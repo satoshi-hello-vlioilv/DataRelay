@@ -23,7 +23,7 @@ mod update;
 
 use router::{error_reply, Backend, Native, Router, Saver};
 use serde_json::{json, Value};
-use sidecar::{Ask, Reply, Supervisor, Watch};
+use sidecar::{runner_wanted, Ask, Reply, Supervisor, Watch};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -223,11 +223,6 @@ fn show_main(app: &AppHandle, shell: &Shell) {
     }
     shell.resident_reason.lock().unwrap().clear();
     shell.set_tooltip(TITLE);
-}
-
-/// 実行役を Rust にするか（環境変数 DATARELAY_RUNNER=rust）。中身（Python）は同じ環境変数を引き継いで、実行を流す係と予定の巡回を止める。
-fn runner_wanted() -> bool {
-    std::env::var("DATARELAY_RUNNER").is_ok_and(|v| v.trim().eq_ignore_ascii_case("rust"))
 }
 
 /// 実行役を載せて、裏の係（実行を流す・予定の巡回）を起こす。
@@ -698,7 +693,7 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
         });
     }
     let index_file = program.join("templates").join("index.html");
-    // 実行役（DATARELAY_RUNNER=rust のとき、窓が持つ。中身（Python）は同じ環境変数で、実行を流す係と予定の巡回を止めている）
+    // 実行役（既定は窓の Rust が持つ。DATARELAY_RUNNER=python のときだけ Python。中身（Python）へは起こすときに同じ値を渡し、実行を流す係と予定の巡回を止める）
     let core = Arc::new(datarelay_core::Core::with_program(&program));
     let runner_on = runner_wanted();
     if runner_on {

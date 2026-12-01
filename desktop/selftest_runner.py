@@ -5,9 +5,10 @@
   restart … 中身（Python）を外から強制終了 → 窓が問い合わせを待たずに起こし直す
   local   … exe だけを手元に置いた形（隣の DataRelay.program.txt が共有のアプリのフォルダーを指す）で full を流す。
              Windows では本物の install_local.cmd で置く（それ以外では同じ形を作る）
-  rust    … 実行役を Rust にして（DATARELAY_RUNNER=rust）full を流し、本物の窓・本物のワーカーで手元の対象を1件流す。
+  rust    … 実行役は既定（Rust）のまま full を流し、本物の窓・本物のワーカーで手元の対象を1件流す。
              走っているあいだ中身（Python）にも実行中と見えること・出力ができること・終わるときに実行役の後始末をすることを確かめる
-  rust-close … close を、実行役を Rust にして流す。× で終わる前に、実行役の後始末（待機キューを空にして実行を止める）をする
+  rust-close … close を、既定（Rust）の実行役で流す。× で終わる前に、実行役の後始末（待機キューを空にして実行を止める）をする
+  python  … 退避口（DATARELAY_RUNNER=python）で full を流す。窓は実行役を起こさず、これまでどおり Python が流す
   update  … 手元の exe に古い版のふりをさせて起動 → 自分を入れ替えて起こし直し、入れ替わった exe が full を流す
   release … 配布（1.98.0）。作業ツリーから配る zip を作って置き場へ2つの版を置き、
              入口（置き場の DataRelay.exe）から写す → 次の版へそろえる（exe も変わるので開き直す）→ 前の版へ戻す、を
@@ -72,16 +73,18 @@ def place_locally(exe,work,checks):
 def run(exe,wrap,mode,work):
  rust_close=mode=='rust-close'
  if rust_close:mode='close'
+ python_runner=mode=='python'
+ if python_runner:mode='full'
  local=work/'local';result=work/'result.json';checks=[]
  env=dict(os.environ,DATARELAY_PROGRAM=str(ROOT),NAVI_LOCAL_ROOT=str(local),NAVI_CONFIG_DIR=str(work/'config'),
           DATARELAY_SELFTEST=str(result),DATARELAY_SELFTEST_MODE='' if mode in ('full','local','update','rust') else mode,
           NAVI_SECRET_FILE=str(local/'secrets'/'navigator.json'))   # 手元の PC の資格情報マネージャーを上書きしない
  env.pop('DATARELAY_NO_BOOT',None)
- if rust_close:env['DATARELAY_RUNNER']='rust'
+ if python_runner:env['DATARELAY_RUNNER']='python'   # 退避口。既定（指定なし）は Rust
  if mode=='rust':
   # 実行役を Rust にする。流す対象の入力は、窓の外で作っておく（画面からは書けない）
   src=work/'in'/'受注.csv';src.parent.mkdir(parents=True);src.write_bytes('番号,品名\r\nA1,ボルト\r\nA2,ナット\r\n'.encode('cp932'))
-  env.update(DATARELAY_RUNNER='rust',DATARELAY_SELFTEST_INPUT=str(src))
+  env.update(DATARELAY_SELFTEST_INPUT=str(src))   # 実行役の指定なし＝既定（Rust）
  if mode in ('local','update'):
   # アプリのフォルダーは exe の隣の DataRelay.program.txt で知る（DATARELAY_PROGRAM は使わない）
   env.pop('DATARELAY_PROGRAM',None)
@@ -131,6 +134,8 @@ def run(exe,wrap,mode,work):
   checks.append(('窓の記録に実行役の開始がある','RUNNER started mode=rust' in dlog,'desktop.log の RUNNER'))
   log=(local/'logs'/'app.log').read_text(encoding='utf-8',errors='replace') if (local/'logs'/'app.log').exists() else ''
   checks.append(('実行の記録が残った（実行役が書いた）','COMMAND_QUEUE_END' in log and 'WORKER_END' in log,'app.log の COMMAND_QUEUE_END・WORKER_END'))
+ if python_runner:
+  checks.append(('退避口（DATARELAY_RUNNER=python）では、窓は実行役を起こさない','RUNNER started' not in dlog,'desktop.log の RUNNER'))
  if mode=='restart':
   pids=backend_pids(local)
   checks.append(('窓の記録に起こし直しが残る',len(pids)>=2,f'中身の pid {pids}'))
@@ -252,7 +257,7 @@ def run_release(exe,wrap,work):
 
 def main():
  ap=argparse.ArgumentParser()
- ap.add_argument('exe');ap.add_argument('--wrap',default='');ap.add_argument('--modes',default='full,close,restart,local,update,release,rust,rust-close')
+ ap.add_argument('exe');ap.add_argument('--wrap',default='');ap.add_argument('--modes',default='full,close,restart,local,update,release,rust,rust-close,python')
  a=ap.parse_args();bad=0
  for mode in a.modes.split(','):
   with tempfile.TemporaryDirectory() as d:

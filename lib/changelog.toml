@@ -15,6 +15,20 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.45.0"
+date = "2026-12-01"
+title = "実行役を Rust にした（Python へ戻す退避口つき）"
+notes = [
+  """\
+    【Rust への作り直し・段 5e の6回目】<b>実行（<code>/api/run</code>）・実行キュー・状態・知らせ・予定の巡回を、窓（Rust）が受け持つのを既定にしました。</b>\
+    画面の見え方・操作は変わりません。実際に流すワーカー（Navigator・CSV・Power Query）は、これまでどおり Python です。\
+    万一うまくいかないときのために、環境変数 <code>DATARELAY_RUNNER=python</code> を付けて起動すると、これまでどおり Python が実行します。""",
+  """\
+    【まだ Python のままの部分】窓を使わずに <code>python app.py</code> で動かした場合は、Python が実行します（窓がないので）。\
+    実際の Navigator での実行は、実機での確認がまだです。気になる動きがあれば、上の環境変数で戻せます。""",
+]
+
+[[release]]
 version = "2.44.0"
 date = "2026-12-01"
 title = "Rust の実行役を窓に載せた（切り替えはまだ入っていない）"
