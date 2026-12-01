@@ -179,6 +179,14 @@ impl Commands {
         item
     }
 
+    /// 外（Python）が積んだ知らせを足す（直近 50 件だけ残す）。
+    pub fn push_alert(&mut self, item: Map<String, Value>) {
+        self.alerts.push(item);
+        if self.alerts.len() > ALERTS_KEEP {
+            self.alerts.drain(..self.alerts.len() - ALERTS_KEEP);
+        }
+    }
+
     /// GET /api/alerts（未確認の知らせ・いちばん重い種類・待っている取り直し）。
     pub fn alerts_view(&self) -> Value {
         let has = |k: &str| self.alerts.iter().any(|x| x.get("kind").and_then(Value::as_str) == Some(k));

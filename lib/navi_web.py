@@ -41,7 +41,7 @@ import navi_post     # 後処理（2.6.0）の取り決めの形と、手順か�
 
 from app import (
     variant_jobs, load_variant_count, save_variant_count,
-    APP_ID, APP_NAME, PARALLEL_LINES_DEFAULT, APP_RELEASED_AT, APP_VERSION, APP_VERSION_TITLE, BASE, BUILD_VERSION, CHANGELOG, CONFIG_DIR, DATA_ROOT,
+    APP_ID, APP_NAME, PARALLEL_LINES_DEFAULT, run_active, APP_RELEASED_AT, APP_VERSION, APP_VERSION_TITLE, BASE, BUILD_VERSION, CHANGELOG, CONFIG_DIR, DATA_ROOT,
     DATA_ROOT_SOURCE, LOCAL_ROOT, RELEASE_WATCH, release_check, release_place, release_shared, restart_block_reason,
     DEFAULT_DLL_SEARCH_ROOTS, DOCS, INSPECT_ALL_ORDER, INSPECT_ALL_SPEC,
     INSPECT_TASK_SPECS, INSTANCE_ID, LOCAL_RUNTIME, LOG_FILTERS, LOG_PATH, LOG_READ_BYTES,
@@ -1242,14 +1242,14 @@ def clear_log():
 @app.post('/api/log/rotate')
 def rotate_log_now():
  """いますぐ付け替える。実行中はワーカーが書いているのでできない。"""
- if status.get('running'):return jsonify(ok=False,error='実行中は付け替えできません（ワーカーが同じファイルへ書いています）'),409
+ if run_active():return jsonify(ok=False,error='実行中は付け替えできません（ワーカーが同じファイルへ書いています）'),409
  size=rotate_log_if_needed(force=True)
  return jsonify(ok=True,rotated=bool(size),size_mb=round((size or 0)/1024/1024,1))
 
 @app.post('/api/log/delete-lines')
 def delete_log_lines():
  data=request.get_json(silent=True) or {}; remove=set(data.get('lines') or [])
- if status.get('running'):return jsonify(ok=False,error='実行中は削除できません（ワーカーが同じファイルへ書いています）'),409
+ if run_active():return jsonify(ok=False,error='実行中は削除できません（ワーカーが同じファイルへ書いています）'),409
  p=LOG_PATH
  if not p.exists():return jsonify(ok=True,removed=0)
  lines=p.read_text(encoding='utf-8',errors='replace').splitlines()
@@ -1261,7 +1261,7 @@ def delete_log_lines():
 def delete_old_log():
  data=request.get_json(silent=True) or {}
  days=max(1,min(3650,int(data.get('days',30) or 30)))
- if status.get('running'):return jsonify(ok=False,error='実行中は削除できません（ワーカーが同じファイルへ書いています）'),409
+ if run_active():return jsonify(ok=False,error='実行中は削除できません（ワーカーが同じファイルへ書いています）'),409
  cutoff=datetime.now().timestamp()-(days*86400)
  p=LOG_PATH
  if not p.exists():return jsonify(ok=True,removed=0,kept=0,days=days)
@@ -1622,7 +1622,7 @@ def defaults_tick():
   d,why=_defaults_read()
   if not d:return
   pend=mark.get('pending')
-  if pend and pend.get('id')==d['manifest'].get('id') and not status.get('running'):
+  if pend and pend.get('id')==d['manifest'].get('id') and not run_active():
    r=_apply_defaults(d,pend.get('mode') or 'add','pending')
    navi_defaults.write_mark(DATA_ROOT,pending=None,ack=d['manifest'].get('id'),lastMode=r['mode'])
   elif mark.get('ack')!=d['manifest'].get('id') and navi_defaults.has_data(_local_payloads()):
@@ -1630,7 +1630,7 @@ def defaults_tick():
    dif=navi_defaults.diff(d,_local_payloads(),DATA_ROOT/navi_defaults.RNE_DIR)
    if not any(dif[p]['add'] or dif[p]['change'] for p in navi_defaults.PARTS+('rne',)):
     navi_defaults.write_mark(DATA_ROOT,ack=d['manifest'].get('id'),lastMode='same')
-  elif mark.get('ack')!=d['manifest'].get('id') and not navi_defaults.has_data(_local_payloads()) and not status.get('running'):
+  elif mark.get('ack')!=d['manifest'].get('id') and not navi_defaults.has_data(_local_payloads()) and not run_active():
    r=_apply_defaults(d,'overwrite','first')
    navi_defaults.write_mark(DATA_ROOT,ack=d['manifest'].get('id'),lastMode='first')
    add_alert('info','既定の設定から始めました',f"置き場の既定の設定（{d['manifest'].get('savedAt','')}）を、このPCの手元に入れました")

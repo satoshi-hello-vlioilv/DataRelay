@@ -596,6 +596,20 @@ impl Board {
         self.waiting.clear();
     }
 
+    /// この対象たちを、いま足せるか（join の「足さない」条件だけを、材料の関係を引く前に軽く見る）。
+    pub fn has_room(&self, ids: &[String]) -> bool {
+        if self.closed || self.cancelled || ids.iter().any(|i| self.jobs.contains_key(i)) {
+            return false;
+        }
+        let settled = self.settled();
+        self.plan.iter().filter(|e| !settled.contains(&e.id)).count() + ids.len() <= self.s.cap.max(1)
+    }
+
+    /// いま持っている対象（流す順）。合流で材料の関係を引き直すとき、持っている対象も一緒に渡すのに使う。
+    pub fn jobs_in_order(&self) -> Vec<Map<String, Value>> {
+        self.plan.iter().filter_map(|e| self.jobs.get(&e.id).cloned()).collect()
+    }
+
     /// 走っている間に入れた対象を足す（join）。足せたら true。
     /// 足さないのは: 締めた・中止した、同じ対象がこの実行に入っている、足すと同時に流す数が cap を超える。
     /// deps は合わせた全体の材料の関係（引き直した物）。

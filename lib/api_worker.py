@@ -52,6 +52,18 @@ def main():
                                   sp.get('row_axis'))
         atomic_json(os.environ['NAVI_WORKER_RESULT'],result)
         return 0 if result.get('ok') else 2
+    if payload.get('query_inputs'):
+        # クエリ（Power Query）の対象が読む材料の場所（2.43.0）。M の式を読むのは Python の側だけなので、Rust の実行役が
+        # 材料の関係（どの対象を先に流すか）を決めるときに、ここへ聞く。式に書いた File.Contents・Folder.Files の文字だけを返す
+        import app  # noqa: F401 ―― 本体を先に読む（部品は本体から名前を借りる）
+        from navi_mrun import job_inputs
+        try:
+            files,folders=job_inputs(payload['job'])
+            result={'ok':True,'files':[str(x) for x in files],'folders':[str(x) for x in folders]}
+        except Exception as e:
+            result={'ok':False,'error':str(e)}
+        atomic_json(os.environ['NAVI_WORKER_RESULT'],result)
+        return 0 if result.get('ok') else 2
     if payload.get('local'):
         # 手元のファイルから作る対象1件（テキスト・結合・クエリ。2.35.0）。Navigator へはつながない。
         # 材料の待ち合わせと実行の記録は親が受け持つ（記録は答えの record に入れて返す）。
