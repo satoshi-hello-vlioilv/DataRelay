@@ -20,6 +20,9 @@ LEGACY_LOCAL_NAMES=('SymfoNaviDataHub','NaviToSQLite')
 # 1ジョブごとに約90msの無駄な起動時間が発生していた（ジョブ数に比例して積み上がる）。
 # ワーカーではFlaskを取り込まず、経路定義のデコレーターだけを無害化する。
 WORKER_MODE=os.environ.get('NAVI_WORKER_MODE')=='1'
+# 実行役が Rust（窓）のとき '1'（窓が DATARELAY_RUNNER=rust を渡して中身を起こす）。実行を流す係と予定の巡回は Rust が持ち、
+# こちらは流さない。実行中かどうか・待機キューの数は、Rust が書く run_state.json で知る（run_active・external_run_state）
+RUNNER_RUST=os.environ.get('DATARELAY_RUNNER','').strip().lower()=='rust'
 if WORKER_MODE:
  class _UnusedWebLayer:
   """ワーカーでは呼ばれないHTTP層の代替。@app.get 等を素通しにするだけの器。"""
@@ -104,7 +107,7 @@ def rotate_log_if_needed(cfg=None,force=False):
  ここにあるのはこの判断だけで、押し出す機構そのものは navi_log.rotate_files。"""
  if WORKER_MODE:return None
  if not force:
-  if status.get('running'):return None
+  if run_active():return None
   with active_workers_lock:
    if active_workers:return None
  try:
@@ -4666,6 +4669,16 @@ def add_alert(kind,title,detail,job_names=None):
  with alerts_lock:
   alerts.append(item)
   del alerts[:-50]   # 溜め込まない。読むのは直近だけ
+ if RUNNER_RUST:
+  # 画面へ出す一覧（/api/alerts）は Rust が持つ。1行ずつ足し、Rust が読みに来たとき持っていく
+  # Rust が置き場を付け替えている瞬間は、Windows だと開けない。少し待ってやり直す
+  for _ in range(5):
+   try:
+    with ALERT_SPOOL.open('a',encoding='utf-8') as f:f.write(json.dumps(item,ensure_ascii=False)+'\n')
+    break
+   except PermissionError:time.sleep(0.02)
+   except OSError:log.exception('ALERT_SPOOL_FAILED');break
+  else:log.error('ALERT_SPOOL_FAILED 開けませんでした')
  log.info('ALERT kind=%s title=%s jobs=%s detail=%s',kind,title,item['jobs'],item['detail'][:120])
  return item
 
@@ -4976,11 +4989,36 @@ def any_enabled_schedule_exists():
 # タブが無くなっても、実行中・実行キューあり・自動実行の予定ありのいずれかなら常駐を続ける。
 # 常駐（× を押しても通知領域に残って自動実行を続ける）の判断。隠す・出す・アイコンは窓（DataRelay.exe）が持ち、
 # ここは「続ける理由があるか」だけを答える（/api/residency）。
+# ---- 実行役が Rust のときの、実行の様子（2.43.0） ------------------------------------------------------
+# Rust の実行役は別のプロセス（窓）にいて、こちらの status・command_queue には何も入らない。見ないままだと
+# 「走っていない」と答え、実行中に開き直し・ログの削除・記録の付け替えができてしまう。
+# 窓が run_state.json（running・pending・completed・total・at）を書き続けるので、ここで読む。
+# 更新が RUN_STATE_FRESH_SEC 秒以上止まっていれば、窓が落ちたとみて「無い」ことにする（走っていると思い込み続けない）。
+RUN_STATE_FILE=SETTINGS_LOCAL_DIR/'run_state.json'
+RUN_STATE_FRESH_SEC=30
+ALERT_SPOOL=SETTINGS_LOCAL_DIR/'alerts_spool.jsonl'   # こちらが積んだ知らせを、Rust の知らせの一覧へ渡す（add_alert）
+def external_run_state():
+ if not RUNNER_RUST:return {}
+ # Rust が置き換えている瞬間は、Windows だと読めない（共有違反）ことがある。「走っていない」と取り違えると、実行中に
+ # 開き直せてしまう（危ない側）ので、読めなかったときは短く待ってやり直す。ファイルが無いときは、無い（走っていない）
+ for _ in range(5):
+  try:
+   d=json.loads(RUN_STATE_FILE.read_text(encoding='utf-8'))
+   if not isinstance(d,dict) or time.time()-float(d.get('at') or 0)>RUN_STATE_FRESH_SEC:return {}
+   return d
+  except FileNotFoundError:return {}
+  except (PermissionError,ValueError,TypeError):time.sleep(0.02)
+  except OSError:return {}
+ return {}
+def run_active():
+ """いま実行が走っているか（こちらの実行・Rust の実行役のどちらでも）。実行中は止めてはいけない操作の見張りが使う。"""
+ return bool(status.get('running')) or bool(external_run_state().get('running'))
 def pending_queue_count():
- with command_queue_lock:return len(command_queue)+(1 if active_command else 0)
+ ext=external_run_state()
+ with command_queue_lock:return len(command_queue)+(1 if active_command else 0)+int(ext.get('pending') or 0)
 def residency_reason():
  """常駐を続ける理由。無ければ空文字（＝終了してよい）。"""
- if status.get('running'):return '処理を実行中'
+ if run_active():return '処理を実行中'
  queued=pending_queue_count()
  if queued:return f'実行キュー {queued}件が待機中'
  if any_enabled_schedule_exists():return '自動実行の予定あり'
@@ -4993,6 +5031,8 @@ def tray_status_text():
  reason=residency_reason()
  if status.get('running'):
   return f'実行中 {status.get("completed_jobs",0)}/{status.get("total_jobs",0)}'
+ ext=external_run_state()
+ if ext.get('running'):return f'実行中 {ext.get("completed",0)}/{ext.get("total",0)}'
  return reason or '待機中'
 # ==== 配布（1.98.0・lib/navi_release.py） ===========================
 # 配る版を決めるのも、各PCを配る版へそろえるのも、ふだんは起動のとき（窓の release.rs）。ただし DataRelay は
@@ -5032,7 +5072,7 @@ def release_watch_loop():
   time.sleep(RELEASE_WATCH.every)
 def restart_block_reason():
  """いま開き直してはいけない理由（無ければ空文字）。自動実行の予定があるだけなら開き直してよい（窓がすぐ戻る）。"""
- if status.get('running'):return '処理を実行中です'
+ if run_active():return '処理を実行中です'
  queued=pending_queue_count()
  if queued:return f'実行キュー {queued}件が待機中です'
  if split_batch_state.get('running') or split_trial_state.get('running'):return '分け方を試しています'
@@ -5141,6 +5181,9 @@ def scheduler():
  busy_since=None
  while not stop_event.wait(15):
   try:
+   if RUNNER_RUST:
+    # 予定の巡回は Rust が持つ。こちらはログの付け替えだけ（実行中は rotate_log_if_needed が見送る）
+    rotate_log_if_needed(load());continue
    if status['running']:
     if busy_since is None:busy_since=datetime.now()
     continue
@@ -5765,7 +5808,7 @@ def residency_status():
  """常駐を続ける理由（実行中・キュー・自動実行の予定・影実行・頼まれた常駐）。無ければ空文字。
 
  窓が、× を押されたとき・通知領域の文言を更新するときに聞く。理由があれば窓を隠して通知領域に残り、無ければ終わる。"""
- return jsonify(ok=True,reason=residency_reason(),running=bool(status.get('running')),
+ return jsonify(ok=True,reason=residency_reason(),running=run_active(),
                 queued=pending_queue_count(),status_text=tray_status_text())
 
 @app.post('/api/app-cleanup')
@@ -5909,7 +5952,8 @@ def boot_app(_spawn_at=0.0):
   (log.info if _note.startswith('本人だけのアクセス権にしました') else log.warning)('PRIVATE_DIR path=%s note=%s',_p,_note)
  threading.Thread(target=navi_web.defaults_tick,daemon=True,name='defaults-first').start()   # 新しく写したPCへ既定をすぐ入れる
  threading.Thread(target=release_watch_loop,daemon=True,name='release-watch').start()
- _t=time.perf_counter(); threading.Thread(target=scheduler,daemon=True,name='scheduler').start(); threading.Thread(target=command_dispatcher,daemon=True,name='command-dispatcher').start()
+ _t=time.perf_counter(); threading.Thread(target=scheduler,daemon=True,name='scheduler').start()
+ if not RUNNER_RUST:threading.Thread(target=command_dispatcher,daemon=True,name='command-dispatcher').start()
  log.info('APP_START_THREADS elapsed=%.2fs',time.perf_counter()-_t)
  log.info('APP_START_TOTAL boot_to_run=%.2fs total_since_spawn=%.2fs',time.perf_counter()-startup_clock,(time.time()-_spawn_at) if _spawn_at else -1)
 

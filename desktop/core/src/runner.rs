@@ -12,6 +12,7 @@ use crate::board::{Board, Settings};
 use crate::commands::{self, Commands};
 use crate::config::{self, Pass};
 use crate::paths::Bases;
+use crate::worker::{Spawn, Worker};
 use crate::{joinplan, lane, naming, pyish, routes::Core, schedule, secret};
 use chrono::NaiveDateTime;
 use serde_json::{json, Map, Value};
@@ -22,6 +23,8 @@ use std::time::{Duration, Instant};
 
 type R<T> = Result<T, Pass>;
 type Deps = HashMap<String, BTreeSet<String>>;
+/// クエリの対象が読む材料（ファイル, フォルダー）。
+type Inputs = (Vec<String>, Vec<String>);
 
 /// 接続情報が無いときの言い方（app.NO_LOGIN_MESSAGE）。
 pub const NO_LOGIN_MESSAGE: &str =
@@ -38,6 +41,14 @@ pub struct Env {
     pub tick: Duration,
 }
 
+/// 走っている実行へ足す計画（plan_join）。
+struct JoinPlan {
+    board: Arc<Mutex<Board>>,
+    jobs: Vec<Map<String, Value>>,
+    deps: Deps,
+    kinds: HashMap<String, String>,
+}
+
 /// 受け口・流す役・見張りが共有する持ち物。
 #[derive(Default)]
 pub struct State {
@@ -46,12 +57,32 @@ pub struct State {
     /// 中止が押された（次の輪で黒板を止める）
     pub cancel: bool,
     pub live: Option<Arc<Mutex<Board>>>,
+    /// run_state.json を最後に書いた時（書きすぎない）
+    pub published: Option<Instant>,
 }
 
 /// 実行の受け付けと、流す役。
-#[derive(Default)]
 pub struct Runner {
     pub st: Mutex<State>,
+    pub env: Env,
+}
+
+/// 窓の外（Python）が見る、いまの実行の様子の置き場（app.RUN_STATE_FILE）。
+fn run_state_path() -> PathBuf {
+    crate::paths::local_root().join("cache").join("run_state.json")
+}
+
+/// こちらの知らせを渡してもらう置き場（app.ALERT_SPOOL）。
+fn spool_path() -> PathBuf {
+    crate::paths::local_root().join("cache").join("alerts_spool.jsonl")
+}
+
+/// 書き込みを待たずに読めるよう、一時の名前で書いてから置き換える。
+fn write_atomic(p: &std::path::Path, bytes: &[u8]) {
+    let tmp = p.with_extension("tmp");
+    if std::fs::write(&tmp, bytes).is_ok() {
+        let _ = std::fs::rename(&tmp, p);
+    }
 }
 
 /// 画面の状態の最初の形（app.status の初期値）。
@@ -81,9 +112,47 @@ fn kind_of(j: &Map<String, Value>) -> String {
     crate::settings::job_source(&pyish::text_or_empty(j.get("source"))).to_string()
 }
 
-/// 設定の全部の対象の材料の関係（navi_orderrun.job_dependencies(cfg['jobs'])）。Power Query の対象があれば Pass。
-fn all_deps(core: &Core, b: &Bases, cfg: &Map<String, Value>, runs: &[(Value, Map<String, Value>)]) -> R<Deps> {
-    joinplan::dependencies(core, b, cfg, runs, &jobs_of(cfg), &|_| None)
+/// クエリ（Power Query）の対象が読む材料を、ワーカーに聞く（M の式を読むのは Python の側だけ）。聞く対象を同時に起こして待つ。
+/// 式を読めなかった・クエリが無いときは、Python と同じく材料なし（navi_orderrun の except）。ワーカーを起こせなければ None。
+fn mquery_inputs(env: &Env, jobs: &[Map<String, Value>]) -> Option<HashMap<String, Inputs>> {
+    let mut running = Vec::new();
+    for j in jobs.iter().filter(|j| kind_of(j) == "mquery") {
+        let dir = env.work.join("query_inputs").join(uuid::Uuid::new_v4().simple().to_string());
+        let payload = json!({"query_inputs": true, "job": j});
+        let w =
+            Worker::spawn(&Spawn { python: &env.python, program_root: &env.program_root, dir: &dir, payload: &payload, line: "材料" })
+                .ok()?;
+        running.push((id_of(j), w, dir));
+    }
+    let mut out = HashMap::new();
+    for (id, mut w, dir) in running {
+        let end = loop {
+            if let Some(e) = w.poll(Some(Duration::from_secs(60))) {
+                break e;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let list =
+            |k: &str| -> Vec<String> { end.result.get(k).and_then(Value::as_array).into_iter().flatten().map(pyish::py_str).collect() };
+        let got = if end.result.get("ok") == Some(&json!(true)) { (list("files"), list("folders")) } else { (vec![], vec![]) };
+        let _ = std::fs::remove_dir_all(dir);
+        out.insert(id, got);
+    }
+    Some(out)
+}
+
+/// 流す対象の材料の関係（navi_orderrun.job_dependencies(jobs)）。持ち主は設定の全部の対象から引く。
+/// Power Query の対象は、材料の場所をワーカーに聞く（ワーカーを起こせなければ Pass）。
+fn run_deps(
+    core: &Core,
+    env: &Env,
+    b: &Bases,
+    cfg: &Map<String, Value>,
+    runs: &[(Value, Map<String, Value>)],
+    jobs: &[Map<String, Value>],
+) -> R<Deps> {
+    let asked = mquery_inputs(env, jobs).ok_or(Pass)?;
+    joinplan::dependencies(core, b, cfg, runs, jobs, &|j| asked.get(&id_of(j)).cloned())
 }
 
 /// navi_connection（利用者ID・サーバー。パスワードはワーカーが自分で置き場から読むので持たない）。
@@ -116,8 +185,57 @@ fn num(s: &Map<String, Value>, k: &str, default: f64) -> f64 {
 }
 
 impl Runner {
-    pub fn new(build: &str) -> Arc<Runner> {
-        Arc::new(Runner { st: Mutex::new(State { status: idle_status(build), ..State::default() }) })
+    pub fn new(build: &str, env: Env) -> Arc<Runner> {
+        Arc::new(Runner { st: Mutex::new(State { status: idle_status(build), ..State::default() }), env })
+    }
+
+    /// 窓の外（Python）へ、いまの実行の様子を知らせる（run_state.json）。実行中は変わるたびに、待っているあいだも
+    /// 数秒おきに書く（止まったら Python は窓が落ちたとみて、走っていないことにする）。force なら間引かない。
+    pub fn publish_state(&self, force: bool) {
+        let body = {
+            let mut st = self.lock();
+            if !force && st.published.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+                return;
+            }
+            st.published = Some(Instant::now());
+            let n = |k: &str| st.status.get(k).and_then(Value::as_i64).unwrap_or(0);
+            let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+            json!({"pid": std::process::id(), "at": at, "running": st.status.get("running").is_some_and(pyish::truthy),
+                   "pending": st.cmds.queue.len() + usize::from(st.cmds.active.is_some()), "completed": n("completed_jobs"), "total": n("total_jobs")})
+        };
+        let p = run_state_path();
+        if let Some(d) = p.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        write_atomic(&p, body.to_string().as_bytes());
+    }
+
+    /// Python が積んだ知らせ（add_alert の spool）を、知らせの一覧へ取り込む。取り込んだ数。
+    /// 読む前に名前を付け替えて取る（読んでいるあいだに Python が足しても、消さずに次へ回る）。
+    pub fn drain_spool(&self) -> usize {
+        let (p, claim) = (spool_path(), spool_path().with_extension("claim"));
+        if p.exists() && !claim.exists() {
+            let _ = std::fs::rename(&p, &claim);
+        }
+        let Ok(text) = std::fs::read_to_string(&claim) else { return 0 };
+        let items: Vec<Map<String, Value>> =
+            text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter_map(|v| v.as_object().cloned()).collect();
+        let _ = std::fs::remove_file(&claim);
+        let n = items.len();
+        self.lock_cmds(|c| items.into_iter().for_each(|i| c.push_alert(i)));
+        n
+    }
+
+    /// GET /api/alerts（Python が積んだ知らせも含める）。
+    pub fn alerts_view(&self) -> Value {
+        self.drain_spool();
+        self.lock_cmds(|c| c.alerts_view())
+    }
+
+    /// POST /api/alerts/ack。(消した数, 残りの数)。
+    pub fn ack(&self, ids: &[Value]) -> (usize, usize) {
+        self.drain_spool();
+        self.lock_cmds(|c| c.ack(ids))
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -145,34 +263,64 @@ impl Runner {
         let cfg = config::read(core).map_err(|_| "設定を読めませんでした".to_string())?;
         let mut item = Commands::new_item(&cfg, job_ids, trigger, lines, attempt, core.now())?;
         if trigger.starts_with("manual") {
+            let plan = {
+                let st = self.lock();
+                (st.cmds.active.is_some() && st.cmds.queue.is_empty()).then(|| st.live.clone()).flatten()
+            }
+            .and_then(|board| self.plan_join(core, &cfg, &item, board));
             let mut st = self.lock();
-            if st.cmds.active.is_some() && st.cmds.queue.is_empty() && self.join_live(core, &mut st, &cfg, &item) {
-                item.insert("joined".into(), json!(true));
-                item.insert("joined_to".into(), st.cmds.active.as_ref().and_then(|a| a.get("id").cloned()).unwrap_or(Value::Null));
-                core.log(&format!("COMMAND_QUEUE_JOIN id={} jobs={:?} trigger={trigger}", item["id"], item["job_names"]));
-                return Ok((item, 0));
+            // 計画を立てているあいだに、先に並んだ指令・実行の終わりがあれば、合流せず並ぶ
+            if let Some(plan) = plan.filter(|_| st.cmds.active.is_some() && st.cmds.queue.is_empty()) {
+                if self.apply_join(core, &mut st, &item, plan) {
+                    item.insert("joined".into(), json!(true));
+                    item.insert("joined_to".into(), st.cmds.active.as_ref().and_then(|a| a.get("id").cloned()).unwrap_or(Value::Null));
+                    core.log(&format!("COMMAND_QUEUE_JOIN id={} jobs={:?} trigger={trigger}", item["id"], item["job_names"]));
+                    drop(st);
+                    self.publish_state(true);
+                    return Ok((item, 0));
+                }
             }
         }
         let pos = self.lock().cmds.enqueue(item.clone());
+        self.publish_state(true);
         core.log(&format!("COMMAND_QUEUE_ENQUEUE id={} position={pos} jobs={:?} trigger={trigger}", item["id"], item["job_names"]));
         Ok((item, pos))
     }
 
-    /// 走っている実行の黒板へ、指令の対象を足す（join_live）。足せたら流している指令に joined_ids・joined_names を足して true。
-    fn join_live(&self, core: &Core, st: &mut State, cfg: &Map<String, Value>, item: &Map<String, Value>) -> bool {
-        let Some(board) = st.live.clone() else { return false };
+    /// 走っている実行へ足す計画（足す対象・合わせた全体の材料の関係・種類）。空きが無ければ None。
+    /// 状態の鍵を握らずに作る（Power Query の対象はワーカーに聞くので、数秒かかることがある）。
+    fn plan_join(&self, core: &Core, cfg: &Map<String, Value>, item: &Map<String, Value>, board: Arc<Mutex<Board>>) -> Option<JoinPlan> {
         let ids: Vec<String> = item.get("job_ids").and_then(Value::as_array).into_iter().flatten().map(pyish::py_str).collect();
         let jobs: Vec<Map<String, Value>> =
             jobs_of(cfg).into_iter().filter(|j| j.get("enabled").is_some_and(pyish::truthy) && ids.contains(&id_of(j))).collect();
         if jobs.is_empty() {
+            return None;
+        }
+        // 足せないなら、材料の関係を引かない（待っているあいだ毎回ワーカーを起こさない）
+        let existing = {
+            let b = board.lock().unwrap_or_else(|e| e.into_inner());
+            if !b.has_room(&jobs.iter().map(id_of).collect::<Vec<_>>()) {
+                return None;
+            }
+            b.jobs_in_order()
+        };
+        let b = core.bases()?;
+        let (_, runs) = config::read_with(core, |_, c| schedule::job_runs(c)).ok()?;
+        let mut all = existing;
+        all.extend(jobs.iter().cloned());
+        let deps = run_deps(core, &self.env, &b, cfg, &runs, &all).ok()?;
+        let kinds = jobs.iter().map(|j| (id_of(j), kind_of(j))).collect();
+        Some(JoinPlan { board, jobs, deps, kinds })
+    }
+
+    /// 計画を黒板へ当てる（状態の鍵の中で。黒板の鍵は 状態 → 黒板 の順）。足せたら流している指令に合流の印を足して true。
+    fn apply_join(&self, core: &Core, st: &mut State, item: &Map<String, Value>, plan: JoinPlan) -> bool {
+        // 計画を立てた黒板が、いまの黒板と同じことを確かめる（別の実行に替わっていたら足さない）
+        if !st.live.as_ref().is_some_and(|b| Arc::ptr_eq(b, &plan.board)) {
             return false;
         }
-        let Some(b) = core.bases() else { return false };
-        let Ok((_, runs)) = config::read_with(core, |_, c| schedule::job_runs(c)) else { return false };
-        let Ok(deps) = all_deps(core, &b, cfg, &runs) else { return false };
-        let kinds: HashMap<String, String> = jobs.iter().map(|j| (id_of(j), kind_of(j))).collect();
         let trigger = pyish::text_or_empty(item.get("trigger"));
-        let ok = board.lock().unwrap_or_else(|e| e.into_inner()).join(core, jobs, &deps, &kinds, &trigger);
+        let ok = plan.board.lock().unwrap_or_else(|e| e.into_inner()).join(core, plan.jobs, &plan.deps, &plan.kinds, &trigger);
         if ok {
             if let Some(a) = st.cmds.active.as_mut() {
                 for (k, src) in [("joined_ids", "job_ids"), ("joined_names", "job_names")] {
@@ -190,17 +338,30 @@ impl Runner {
         let Ok(cfg) = config::read(core) else { return 0 };
         let mut n = 0;
         loop {
-            let mut st = self.lock();
-            let Some(head) = st.cmds.queue.first().cloned() else { return n };
-            if st.cmds.active.is_none() || !pyish::text_or_empty(head.get("trigger")).starts_with("manual") {
+            // 先頭と黒板を借りて、鍵を離して計画を立てる
+            let (head, board) = {
+                let st = self.lock();
+                let Some(head) = st.cmds.queue.first().cloned() else { return n };
+                let Some(board) = st.live.clone().filter(|_| st.cmds.active.is_some()) else { return n };
+                (head, board)
+            };
+            if !pyish::text_or_empty(head.get("trigger")).starts_with("manual") {
                 return n;
             }
-            if !self.join_live(core, &mut st, &cfg, &head) {
+            let Some(plan) = self.plan_join(core, &cfg, &head, board) else { return n };
+            let mut st = self.lock();
+            // 計画を立てているあいだに、先頭が替わっていたら（消された・動かされた）やり直す
+            if st.cmds.queue.first().and_then(|x| x.get("id")) != head.get("id") {
+                continue;
+            }
+            if !self.apply_join(core, &mut st, &head, plan) {
                 return n;
             }
             st.cmds.queue.remove(0);
             n += 1;
             core.log(&format!("COMMAND_QUEUE_JOIN_WAITING id={} jobs={:?}", head["id"], head["job_names"]));
+            drop(st);
+            self.publish_state(true);
         }
     }
 
@@ -212,22 +373,29 @@ impl Runner {
         if running {
             st.cancel = true;
         }
+        drop(st);
+        self.publish_state(true);
         (running, cleared)
     }
 
     /// command_dispatcher の1回ぶん（流している指令が無く、待機キューに指令があれば、先頭を最後まで流して締める）。流したら true。
-    pub fn dispatch_one(&self, core: &Core, env: &Env) -> bool {
+    pub fn dispatch_one(&self, core: &Core) -> bool {
         let item = {
             let mut st = self.lock();
             if st.cmds.active.is_some() || st.cmds.queue.is_empty() {
+                drop(st);
+                // 待っているあいだも、生きていることを知らせ続ける。Python が積んだ知らせも取り込む
+                self.publish_state(false);
+                self.drain_spool();
                 return false;
             }
             let item = st.cmds.queue.remove(0);
             st.cmds.active = Some(item.clone());
             item
         };
+        self.publish_state(true);
         core.log(&format!("COMMAND_QUEUE_START id={} jobs={:?}", item["id"], item["job_names"]));
-        let err = match self.process(core, env, &item) {
+        let err = match self.process(core, &item) {
             Ok(()) => String::new(),
             Err(e) => e,
         };
@@ -238,6 +406,8 @@ impl Runner {
         let cancelled = status.get("step").and_then(Value::as_str) == Some("cancelled");
         st.cmds.after_command(&done, &status, &err, cancelled, &cfg, core.now());
         core.log(&format!("COMMAND_QUEUE_END id={} remaining={}", done["id"], st.cmds.queue.len()));
+        drop(st);
+        self.publish_state(true);
         true
     }
 
@@ -247,7 +417,8 @@ impl Runner {
     }
 
     /// process（指令1つを最後まで流す）。中止は正常に戻る（status の step が cancelled）。失敗は Err(画面へ出す文)。
-    fn process(&self, core: &Core, env: &Env, item: &Map<String, Value>) -> Result<(), String> {
+    fn process(&self, core: &Core, item: &Map<String, Value>) -> Result<(), String> {
+        let env = &self.env;
         let started = Instant::now();
         self.lock().cancel = false;
         let ids: Vec<String> = item.get("job_ids").and_then(Value::as_array).into_iter().flatten().map(pyish::py_str).collect();
@@ -263,9 +434,9 @@ impl Runner {
         if jobs.is_empty() {
             return self.finish_error(core, started, "実行対象がありません".into());
         }
-        let deps = all_deps(core, &b, &cfg, &runs);
+        let deps = run_deps(core, env, &b, &cfg, &runs, &jobs);
         let Ok(deps) = deps else {
-            return self.finish_error(core, started, "材料の関係を決められません（Power Query の対象があります）".into());
+            return self.finish_error(core, started, "材料の関係を決められません（Python の窓口を起こせませんでした）".into());
         };
         let s = cfg.get("settings").and_then(Value::as_object).cloned().unwrap_or_default();
         let lines = commands::clamp_lines(item.get("parallel_lines"), &cfg, 1);
@@ -388,6 +559,7 @@ impl Runner {
             v.insert("elapsed_seconds".into(), json!(started.elapsed().as_secs()));
             v.insert("heartbeat_at".into(), json!(stamp(core.now())));
             self.set_status(v);
+            self.publish_state(false);
             if !more {
                 break;
             }

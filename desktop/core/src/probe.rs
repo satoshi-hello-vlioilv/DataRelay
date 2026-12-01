@@ -276,7 +276,15 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
         // 予定実行の巡回（scheduler.rs）。巡回のたびに予定の状態を読み直し、待機キューへ入った指令を取り出して返す
         "scheduler" => {
             let core = crate::routes::Core::with_program(Path::new(s(a, "base")));
-            let runner = crate::runner::Runner::new("test");
+            let runner = crate::runner::Runner::new(
+                "test",
+                crate::runner::Env {
+                    python: PathBuf::from("python3"),
+                    program_root: PathBuf::from("."),
+                    work: PathBuf::from("."),
+                    tick: std::time::Duration::from_millis(40),
+                },
+            );
             let at = |k: &str, op: &Value| chrono::NaiveDateTime::parse_from_str(s(op, k), "%Y-%m-%dT%H:%M:%S").map_err(|e| e.to_string());
             let mut out = vec![];
             for op in a["ops"].as_array().into_iter().flatten() {
@@ -339,13 +347,13 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
         "run_commands" => {
             use std::time::{Duration, Instant};
             let core = crate::routes::Core::with_program(Path::new(s(a, "base")));
-            let runner = crate::runner::Runner::new("test");
             let env = crate::runner::Env {
                 python: PathBuf::from(s(a, "python")),
                 program_root: PathBuf::from(s(a, "program_root")),
                 work: PathBuf::from(s(a, "work")),
                 tick: Duration::from_millis(40),
             };
+            let runner = crate::runner::Runner::new("test", env);
             let stop = std::sync::atomic::AtomicBool::new(false);
             let t0 = Instant::now();
             let mut enq = vec![];
@@ -354,7 +362,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 let h = sc.spawn(|| {
                     let mut n = 0;
                     while !stop.load(std::sync::atomic::Ordering::SeqCst) {
-                        if runner.dispatch_one(&core, &env) {
+                        if runner.dispatch_one(&core) {
                             n += 1;
                         } else {
                             std::thread::sleep(Duration::from_millis(30));
@@ -398,8 +406,9 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 dispatched = h.join().unwrap_or(0);
             });
             core.settle_writes("probe");
+            let alerts = runner.alerts_view();
             let st = runner.st.lock().unwrap_or_else(|e| e.into_inner());
-            json!({"enq": enq, "dispatched": dispatched, "status": st.status, "alerts": st.cmds.alerts_view(), "queue": st.cmds.snapshot()})
+            json!({"enq": enq, "dispatched": dispatched, "status": st.status, "alerts": alerts, "queue": st.cmds.snapshot()})
         }
         // 実行の指令の待機キュー・知らせ・取り直し（commands.rs）。ops を順に当て、それぞれの答えを返す。
         // 消す・動かす・読んだ知らせは、いまの並びの何番目かで指す（id は作るたびに違うので）
