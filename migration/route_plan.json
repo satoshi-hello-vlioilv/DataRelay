@@ -8,13 +8,13 @@
   },
   "GET /api/alerts": {
    "area": "実行・キュー・予定",
-   "to": "python",
-   "note": "実行している Python の中の状態（メモリ）を読む。実行を移す段で一緒に移す"
+   "to": "core",
+   "note": "実行役が Rust のとき（DATARELAY_RUNNER=rust）だけ Rust（serve.rs）が答える。実行役を載せていなければ Python へ回す（既定）。 元の注: 実行している Python の中の状態（メモリ）を読む。実行を移す段で一緒に移す"
   },
   "POST /api/alerts/ack": {
    "area": "実行・キュー・予定",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "実行役が Rust のとき（DATARELAY_RUNNER=rust）だけ Rust（serve.rs）が答える。実行役を載せていなければ Python へ回す（既定）。"
   },
   "POST /api/app-cleanup": {
    "area": "起動・常駐・終了",
@@ -138,18 +138,18 @@
   },
   "GET /api/execution-queue": {
    "area": "実行・キュー・予定",
-   "to": "python",
-   "note": "実行している Python の中の状態（メモリ）を読む。実行を移す段で一緒に移す"
+   "to": "core",
+   "note": "実行役が Rust のとき（DATARELAY_RUNNER=rust）だけ Rust（serve.rs）が答える。実行役を載せていなければ Python へ回す（既定）。 元の注: 実行している Python の中の状態（メモリ）を読む。実行を移す段で一緒に移す"
   },
   "DELETE /api/execution-queue/<queue_id>": {
    "area": "実行・キュー・予定",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "実行役が Rust のとき（DATARELAY_RUNNER=rust）だけ Rust（serve.rs）が答える。実行役を載せていなければ Python へ回す（既定）。"
   },
   "POST /api/execution-queue/<queue_id>/move": {
    "area": "実行・キュー・予定",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "実行役が Rust のとき（DATARELAY_RUNNER=rust）だけ Rust（serve.rs）が答える。実行役を載せていなければ Python へ回す（既定）。"
   },
   "GET /api/freshness": {
    "area": "実行・キュー・予定",
@@ -508,8 +508,8 @@
   },
   "POST /api/retries/cancel": {
    "area": "実行・キュー・予定",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "実行役が Rust のとき（DATARELAY_RUNNER=rust）だけ Rust（serve.rs）が答える。実行役を載せていなければ Python へ回す（既定）。"
   },
   "POST /api/rne-master": {
    "area": "RNEの調査・分割",
@@ -533,8 +533,8 @@
   },
   "POST /api/run": {
    "area": "実行・キュー・予定",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "実行役が Rust のとき（DATARELAY_RUNNER=rust）だけ Rust（serve.rs）が答える。実行役を載せていなければ Python へ回す（既定）。"
   },
   "POST /api/run-history/delete": {
    "area": "実行・キュー・予定",
@@ -548,13 +548,13 @@
   },
   "POST /api/run/<job_id>": {
    "area": "実行・キュー・予定",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "実行役が Rust のとき（DATARELAY_RUNNER=rust）だけ Rust（serve.rs）が答える。実行役を載せていなければ Python へ回す（既定）。"
   },
   "POST /api/run/cancel": {
    "area": "実行・キュー・予定",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "実行役が Rust のとき（DATARELAY_RUNNER=rust）だけ Rust（serve.rs）が答える。実行役を載せていなければ Python へ回す（既定）。"
   },
   "GET /api/schedule-preview": {
    "area": "実行・キュー・予定",
@@ -623,8 +623,8 @@
   },
   "GET /api/status": {
    "area": "実行・キュー・予定",
-   "to": "python",
-   "note": "実行している Python の中の状態（メモリ）を読む。実行を移す段で一緒に移す"
+   "to": "core",
+   "note": "実行役が Rust のとき（DATARELAY_RUNNER=rust）だけ Rust（serve.rs）が答える。実行役を載せていなければ Python へ回す（既定）。 元の注: 実行している Python の中の状態（メモリ）を読む。実行を移す段で一緒に移す"
   },
   "POST /api/stay-resident": {
    "area": "起動・常駐・終了",

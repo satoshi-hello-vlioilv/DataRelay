@@ -80,6 +80,8 @@ pub struct Board {
     next_rne_at: Instant,
     rne_slots: BTreeSet<usize>,
     local_slots: BTreeSet<usize>,
+    /// 手元のラインの番号（いままでに作った全部。終わるとき、札を「終了」に直す）
+    local_all: BTreeSet<usize>,
     started_at: Instant,
     cancelled: bool,
     closed: bool,
@@ -142,6 +144,7 @@ impl Board {
             next_rne_at: now,
             rne_slots: (1..=api).collect(),
             local_slots: (api + 1..=api + local).collect(),
+            local_all: (api + 1..=api + local).collect(),
             started_at: now,
             cancelled: false,
             closed: false,
@@ -237,6 +240,7 @@ impl Board {
         self.reap(core);
         if self.cancelled {
             self.stop_all(core);
+            self.end_local_lines();
             self.closed = true;
             return false;
         }
@@ -244,10 +248,24 @@ impl Board {
         self.start_rne(core);
         self.start_local(core, waiter);
         if self.active.is_empty() && self.waiting.is_empty() && self.rne_queue.is_empty() && self.unsettled_pending().is_empty() {
+            self.end_local_lines();
             self.closed = true;
             return false;
         }
         true
+    }
+
+    /// 手元のラインの札を「終了」に直す（Python の手元のラインは、割り当てが済んで抜けるときに書く。RNE のラインは最後の結果のまま残る）。
+    fn end_local_lines(&mut self) {
+        for slot in self.local_all.clone() {
+            let mut card = Map::new();
+            card.insert("job".into(), json!(""));
+            card.insert("state".into(), json!("終了"));
+            card.insert("percent".into(), json!(100));
+            card.insert("slot".into(), json!(slot));
+            card.insert("detail".into(), json!("このラインの割り当ては終わりました"));
+            self.set_line(&format!("ライン {slot}"), card);
+        }
     }
 
     fn unsettled_pending(&self) -> Vec<&Entry> {
@@ -596,6 +614,11 @@ impl Board {
         self.waiting.clear();
     }
 
+    /// いま動いているワーカーの数（中止の答えに使う）。
+    pub fn active_count(&self) -> usize {
+        self.active.len()
+    }
+
     /// この対象たちを、いま足せるか（join の「足さない」条件だけを、材料の関係を引く前に軽く見る）。
     pub fn has_room(&self, ids: &[String]) -> bool {
         if self.closed || self.cancelled || ids.iter().any(|i| self.jobs.contains_key(i)) {
@@ -658,6 +681,7 @@ impl Board {
                     self.rne_slots.insert(n);
                 } else {
                     self.local_slots.insert(n);
+                    self.local_all.insert(n);
                 }
             }
         }

@@ -5,6 +5,9 @@
   restart … 中身（Python）を外から強制終了 → 窓が問い合わせを待たずに起こし直す
   local   … exe だけを手元に置いた形（隣の DataRelay.program.txt が共有のアプリのフォルダーを指す）で full を流す。
              Windows では本物の install_local.cmd で置く（それ以外では同じ形を作る）
+  rust    … 実行役を Rust にして（DATARELAY_RUNNER=rust）full を流し、本物の窓・本物のワーカーで手元の対象を1件流す。
+             走っているあいだ中身（Python）にも実行中と見えること・出力ができること・終わるときに実行役の後始末をすることを確かめる
+  rust-close … close を、実行役を Rust にして流す。× で終わる前に、実行役の後始末（待機キューを空にして実行を止める）をする
   update  … 手元の exe に古い版のふりをさせて起動 → 自分を入れ替えて起こし直し、入れ替わった exe が full を流す
   release … 配布（1.98.0）。作業ツリーから配る zip を作って置き場へ2つの版を置き、
              入口（置き場の DataRelay.exe）から写す → 次の版へそろえる（exe も変わるので開き直す）→ 前の版へ戻す、を
@@ -67,11 +70,18 @@ def place_locally(exe,work,checks):
 
 
 def run(exe,wrap,mode,work):
+ rust_close=mode=='rust-close'
+ if rust_close:mode='close'
  local=work/'local';result=work/'result.json';checks=[]
  env=dict(os.environ,DATARELAY_PROGRAM=str(ROOT),NAVI_LOCAL_ROOT=str(local),NAVI_CONFIG_DIR=str(work/'config'),
-          DATARELAY_SELFTEST=str(result),DATARELAY_SELFTEST_MODE='' if mode in ('full','local','update') else mode,
+          DATARELAY_SELFTEST=str(result),DATARELAY_SELFTEST_MODE='' if mode in ('full','local','update','rust') else mode,
           NAVI_SECRET_FILE=str(local/'secrets'/'navigator.json'))   # 手元の PC の資格情報マネージャーを上書きしない
  env.pop('DATARELAY_NO_BOOT',None)
+ if rust_close:env['DATARELAY_RUNNER']='rust'
+ if mode=='rust':
+  # 実行役を Rust にする。流す対象の入力は、窓の外で作っておく（画面からは書けない）
+  src=work/'in'/'受注.csv';src.parent.mkdir(parents=True);src.write_bytes('番号,品名\r\nA1,ボルト\r\nA2,ナット\r\n'.encode('cp932'))
+  env.update(DATARELAY_RUNNER='rust',DATARELAY_SELFTEST_INPUT=str(src))
  if mode in ('local','update'):
   # アプリのフォルダーは exe の隣の DataRelay.program.txt で知る（DATARELAY_PROGRAM は使わない）
   env.pop('DATARELAY_PROGRAM',None)
@@ -101,7 +111,7 @@ def run(exe,wrap,mode,work):
  time.sleep(1.5)
  left=[x for x in backend_pids(local) if alive(x)]
  checks.append(('終わったあと Python が残っていない',not left,f'残り {left}'))
- if mode in ('full','restart','local','update'):
+ if mode in ('full','restart','local','update','rust'):
   r=json.loads(result.read_text(encoding='utf-8')) if result.exists() else {'ok':False,'checks':[],'error':'結果のファイルがありません'}
   for c in r.get('checks',[]):checks.append((c['name'],c['ok'],c['detail']))
   if r.get('error'):checks.append(('自己診断',False,r['error']))
@@ -115,6 +125,12 @@ def run(exe,wrap,mode,work):
   checks.append(('入れ替わった exe が、入れ替えたことを知っている（通知・アプリ監視）',bool(told) and 'updated_from=0.0.1' in told[0]['detail'],told[0]['detail'] if told else '無い'))
   checks.append(('入れ替えたあとは、もう一度は入れ替えない',dlog.count('EXE_UPDATED from=')==1,f'{dlog.count("EXE_UPDATED from=")}回'))
   checks.append(('入れ替わった exe は共有の exe と同じ中身',exe.read_bytes()==exe.with_name('source-'+exe.name).read_bytes(),exe))
+ if mode=='rust':
+  out=work/'in'/'out'/'受注.csv'
+  checks.append(('出力のファイルができた（本物のワーカーが書いた）',out.is_file() and out.read_text(encoding='utf-8-sig').splitlines()==['番号,品名','A1,ボルト','A2,ナット'],out))
+  checks.append(('窓の記録に実行役の開始がある','RUNNER started mode=rust' in dlog,'desktop.log の RUNNER'))
+  log=(local/'logs'/'app.log').read_text(encoding='utf-8',errors='replace') if (local/'logs'/'app.log').exists() else ''
+  checks.append(('実行の記録が残った（実行役が書いた）','COMMAND_QUEUE_END' in log and 'WORKER_END' in log,'app.log の COMMAND_QUEUE_END・WORKER_END'))
  if mode=='restart':
   pids=backend_pids(local)
   checks.append(('窓の記録に起こし直しが残る',len(pids)>=2,f'中身の pid {pids}'))
@@ -124,6 +140,8 @@ def run(exe,wrap,mode,work):
   checks.append(('× で窓が終わる（終了コード 0）',code==0,f'{code}・{took:.1f}秒'))
   log=(local/'logs'/'app.log').read_text(encoding='utf-8',errors='replace') if (local/'logs'/'app.log').exists() else ''
   checks.append(('終わる前に後始末を頼んだ',('APP_EXIT_PREPARE source=desktop-close' in log),'app.log の APP_EXIT_PREPARE'))
+  if rust_close:
+   checks.append(('終わる前に実行役の後始末をした','RUNNER_CLEANUP done still_running=false' in dlog,'desktop.log の RUNNER_CLEANUP'))
  return checks
 
 
@@ -234,7 +252,7 @@ def run_release(exe,wrap,work):
 
 def main():
  ap=argparse.ArgumentParser()
- ap.add_argument('exe');ap.add_argument('--wrap',default='');ap.add_argument('--modes',default='full,close,restart,local,update,release')
+ ap.add_argument('exe');ap.add_argument('--wrap',default='');ap.add_argument('--modes',default='full,close,restart,local,update,release,rust,rust-close')
  a=ap.parse_args();bad=0
  for mode in a.modes.split(','):
   with tempfile.TemporaryDirectory() as d:

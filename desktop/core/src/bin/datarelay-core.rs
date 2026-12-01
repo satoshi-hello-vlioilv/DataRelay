@@ -4,7 +4,10 @@
 //!   datarelay-core routes   … Rust が答えるルートを JSON の並び（"GET /api/version" など）で出す
 //!   datarelay-core answer [--base <アプリの場所>]
 //!                           … 標準入力の1行1件の問い合わせ {"method","path","query","body","headers"} に、
-//!                             1行1件の答え {"status","headers","body"} で返す（本文は UTF-8 の文字。Rust が答えないルートは status 0）
+//!                             1行1件の答え {"status","headers","body"} で返す（本文は UTF-8 の文字。Rust が答えないルートは status 0）。
+//!                             {"sleep": 秒} の行は、その秒だけ待って {"status":0,…,"slept":true} を返す（流している実行を進める間を作る）。
+//!                             環境変数 DATARELAY_RUNNER=rust のときは、実行役を載せて裏の係（実行を流す・予定の巡回）も動かす
+//!                             （ワーカーを動かす Python は DATARELAY_PYTHON、無ければ python3。ワーカーの置き場は DATARELAY_WORKER_ROOT、無ければ --base）
 //!   datarelay-core call     … 標準入力の1行1件の問い {"fn","args"} に、{"ok","result"|"error"} で返す（関数ごとの突き合わせ。probe.rs）
 
 use datarelay_core::{Ask, Core, ROUTES};
@@ -38,6 +41,21 @@ fn answer() -> ExitCode {
     if let Ok(t) = std::env::var("DATARELAY_FIXED_NOW") {
         core.fixed_now = chrono::NaiveDateTime::parse_from_str(&t, "%Y-%m-%dT%H:%M:%S%.f").ok();
     }
+    let core = std::sync::Arc::new(core);
+    // 実行役を載せる（窓と同じ組み立て）
+    let background = (std::env::var("DATARELAY_RUNNER").is_ok_and(|v| v.eq_ignore_ascii_case("rust"))).then(|| {
+        let base = args.iter().position(|a| a == "--base").and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| ".".into());
+        let env = datarelay_core::runner::Env {
+            python: std::env::var_os("DATARELAY_PYTHON").map(Into::into).unwrap_or_else(|| "python3".into()),
+            // ワーカー（lib/api_worker.py）のあるアプリの場所。試験は偽のワーカーの置き場を指す
+            program_root: std::env::var_os("DATARELAY_WORKER_ROOT").map(Into::into).unwrap_or_else(|| base.clone().into()),
+            work: datarelay_core::paths::local_root().join("work"),
+            tick: std::time::Duration::from_millis(100),
+        };
+        let runner = datarelay_core::runner::Runner::new(&format!("{}-web", datarelay_core::version::version()), env);
+        core.set_runner(runner.clone());
+        (runner.clone(), runner.spawn_background(core.clone()))
+    });
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
     for line in std::io::stdin().lock().lines() {
@@ -52,6 +70,13 @@ fn answer() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
+        if let Some(secs) = q.get("sleep").and_then(Value::as_f64) {
+            std::thread::sleep(std::time::Duration::from_secs_f64(secs.clamp(0.0, 120.0)));
+            if writeln!(out, "{}", json!({"status": 0, "headers": [], "body": "", "slept": true})).and_then(|_| out.flush()).is_err() {
+                return ExitCode::FAILURE;
+            }
+            continue;
+        }
         let s = |k: &str| q.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         let (method, path, query, body) = (s("method"), s("path"), s("query"), s("body"));
         // headers: {"Content-Type": "application/json"} の形（無ければ空）
@@ -68,6 +93,11 @@ fn answer() -> ExitCode {
         if writeln!(out, "{reply}").and_then(|_| out.flush()).is_err() {
             return ExitCode::FAILURE;
         }
+    }
+    // 実行役は、先に後始末して止める
+    if let Some((runner, bg)) = background {
+        runner.prepare_exit(&core, 15.0);
+        bg.join();
     }
     // 保存のあとの裏の書き戻しを待ってから終わる（試験がマスターを確かめられるように）
     core.settle_writes("answer-end");

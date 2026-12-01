@@ -77,7 +77,7 @@ pub struct Router<B: Backend> {
     pub index_file: PathBuf,
     pub backend: B,
     /// 中身の Rust の側。答えられない問い合わせは backend（Python）へ回す
-    pub core: datarelay_core::Core,
+    pub core: std::sync::Arc<datarelay_core::Core>,
     pub native: Native,
     pub saver: Saver,
 }
@@ -264,7 +264,7 @@ mod tests {
             static_dir: dir.to_path_buf(),
             index_file: dir.join("index.html"),
             backend: Echo(Mutex::default()),
-            core: datarelay_core::Core::new(),
+            core: std::sync::Arc::new(datarelay_core::Core::new()),
             native: Box::new(|m, p, _| (m == "POST" && p == "/api/shutdown").then(|| error_reply(200, "stopping", "終了します"))),
             saver: Box::new(|name, body| Ok(Some(PathBuf::from(format!("/saved/{name}/{}", body.len()))))),
         }
@@ -365,7 +365,7 @@ mod tests {
             static_dir: PathBuf::from("."),
             index_file: PathBuf::from("index.html"),
             backend: Attach,
-            core: datarelay_core::Core::new(),
+            core: std::sync::Arc::new(datarelay_core::Core::new()),
             native: Box::new(|_, _, _| None),
             saver: Box::new(|name, body| Ok(Some(PathBuf::from(format!("/saved/{name}/{}", body.len()))))),
         };

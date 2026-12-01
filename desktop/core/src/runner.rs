@@ -18,6 +18,7 @@ use chrono::NaiveDateTime;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -59,12 +60,53 @@ pub struct State {
     pub live: Option<Arc<Mutex<Board>>>,
     /// run_state.json を最後に書いた時（書きすぎない）
     pub published: Option<Instant>,
+    /// 終わる準備に入った（もう実行も予定も受けない）
+    pub stopping: bool,
 }
 
 /// 実行の受け付けと、流す役。
 pub struct Runner {
     pub st: Mutex<State>,
     pub env: Env,
+}
+
+/// 裏で動く係（Runner::spawn_background）。
+pub struct Background {
+    stop: Arc<AtomicBool>,
+    handles: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl Background {
+    /// 止める合図を出す（流している実行は、prepare_exit で先に止める）。
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+
+    /// 係が終わるのを待つ（試験用）。
+    pub fn join(self) {
+        self.stop();
+        for h in self.handles {
+            let _ = h.join();
+        }
+    }
+}
+
+/// 抽出の途中のファイルを置く場所（app.dde_staging_folder）。Navigator は ASCII の道しか読めないので、ASCII で書ける場所を
+/// 順に探す（このPCの置き場の work → 一時置き場の DataRelay\work → Windows だけ C:\DataRelayWork）。
+/// C:\ の直下を本人だけのアクセス権にする手当て（2.5.3）は、まだ移していない（最後の手段なので、使うのはまれ）。
+pub fn staging_folder() -> Option<PathBuf> {
+    let mut cands = vec![crate::paths::local_root().join("work"), std::env::temp_dir().join("DataRelay").join("work")];
+    if cfg!(windows) {
+        cands.push(PathBuf::from("C:/DataRelayWork"));
+    }
+    cands.into_iter().find(|p| {
+        p.to_string_lossy().is_ascii() && std::fs::create_dir_all(p).is_ok() && {
+            let t = p.join(".write_test");
+            let ok = std::fs::write(&t, b"ok").is_ok();
+            let _ = std::fs::remove_file(&t);
+            ok
+        }
+    })
 }
 
 /// 窓の外（Python）が見る、いまの実行の様子の置き場（app.RUN_STATE_FILE）。
@@ -260,6 +302,9 @@ impl Runner {
         lines: Option<&Value>,
         attempt: i64,
     ) -> Result<(Map<String, Value>, usize), String> {
+        if self.lock().stopping {
+            return Err("アプリを終了しています".into());
+        }
         let cfg = config::read(core).map_err(|_| "設定を読めませんでした".to_string())?;
         let mut item = Commands::new_item(&cfg, job_ids, trigger, lines, attempt, core.now())?;
         if trigger.starts_with("manual") {
@@ -322,6 +367,9 @@ impl Runner {
         let trigger = pyish::text_or_empty(item.get("trigger"));
         let ok = plan.board.lock().unwrap_or_else(|e| e.into_inner()).join(core, plan.jobs, &plan.deps, &plan.kinds, &trigger);
         if ok {
+            // 合流の瞬間に、画面の状態（件数・待機の一覧）へ反映する（Python の join は、その場で _publish_locked を呼ぶ）
+            let v = plan.board.lock().unwrap_or_else(|e| e.into_inner()).status();
+            st.status.extend(v);
             if let Some(a) = st.cmds.active.as_mut() {
                 for (k, src) in [("joined_ids", "job_ids"), ("joined_names", "job_names")] {
                     let mut cur = a.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
@@ -335,6 +383,13 @@ impl Runner {
 
     /// absorb_waiting（待機キューの先頭から、手動の指令を走っている実行へ合流させる。追い越さない）。合流させた数。
     pub fn absorb_waiting(&self, core: &Core) -> usize {
+        // 待っている指令が無い・走っている実行が無いなら、設定を読まずに戻る（毎回の輪から呼ばれる）
+        {
+            let st = self.lock();
+            if st.cmds.queue.is_empty() || st.live.is_none() {
+                return 0;
+            }
+        }
         let Ok(cfg) = config::read(core) else { return 0 };
         let mut n = 0;
         loop {
@@ -365,17 +420,109 @@ impl Runner {
         }
     }
 
-    /// POST /api/run/cancel（待機キューを空にし、走っていれば止める）。(走っていたか, 空にした数)。
-    pub fn cancel(&self) -> (bool, usize) {
+    /// POST /api/run/cancel（待機キューを空にし、走っていれば止める）。(走っていたか, 空にした数, 止めるワーカーの数)。
+    pub fn cancel(&self) -> (bool, usize, usize) {
         let mut st = self.lock();
         let cleared = st.cmds.clear_queue();
         let running = st.status.get("running").is_some_and(pyish::truthy);
+        let workers = st.live.as_ref().map(|b| b.lock().unwrap_or_else(|e| e.into_inner()).active_count()).unwrap_or(0);
         if running {
             st.cancel = true;
         }
         drop(st);
         self.publish_state(true);
-        (running, cleared)
+        (running, cleared, workers)
+    }
+
+    /// いま実行が走っているか。
+    pub fn is_running(&self) -> bool {
+        self.lock().status.get("running").is_some_and(pyish::truthy)
+    }
+
+    /// 終わる前の後始末（app.prepare_exit の、実行役の分）。待機キューを空にして、予定も受けなくし、走っていれば中断して
+    /// 止まるまで（最大 wait_seconds 秒）待つ。待ち切っても実行中のままだったか、を返す。
+    pub fn prepare_exit(&self, core: &Core, wait_seconds: f64) -> bool {
+        {
+            let mut st = self.lock();
+            st.stopping = true;
+            st.cmds.clear_queue();
+        }
+        core.log(&format!("APP_EXIT_PREPARE_RUNNER running={}", self.is_running()));
+        if self.is_running() {
+            self.lock().cancel = true;
+            let until = Instant::now() + Duration::from_secs_f64(wait_seconds.max(0.0));
+            while self.is_running() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        self.lock().cmds.clear_queue();
+        self.publish_state(true);
+        self.is_running()
+    }
+
+    /// 予定の巡回の1回ぶん（app.scheduler の輪の中身）。実行中は何もせず、手が空いたところで、実行中に猶予の切れた予定を知らせる。
+    /// busy_since は呼ぶ側が持ち回る（実行中になった時刻）。
+    pub fn scheduler_step(&self, core: &Core, busy_since: &mut Option<NaiveDateTime>) {
+        if self.lock().stopping {
+            return;
+        }
+        if self.is_running() {
+            busy_since.get_or_insert_with(|| core.now());
+            return;
+        }
+        let (Ok(cfg), Ok(mut st)) = (config::read(core), crate::scheduler::load_state(core)) else {
+            core.log("SCHEDULER_ERROR 設定か予定の状態を読めませんでした");
+            return;
+        };
+        let now = core.now();
+        if let Some(since) = busy_since.take() {
+            crate::scheduler::report_missed(core, self, &cfg, &st, since, now);
+        }
+        if crate::scheduler::tick(core, self, &cfg, &mut st, now).is_err() {
+            core.log("SCHEDULER_ERROR 予定の判定を続けられませんでした");
+        }
+    }
+
+    /// 裏で動く係を起こす（実行を流す係・予定の巡回）。止めるときは Background::stop。
+    pub fn spawn_background(self: &Arc<Self>, core: Arc<Core>) -> Background {
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut handles = Vec::new();
+        {
+            let (me, core, stop) = (self.clone(), core.clone(), stop.clone());
+            handles.push(std::thread::spawn(move || {
+                while !stop.load(Ordering::SeqCst) {
+                    if !me.dispatch_one(&core) {
+                        std::thread::sleep(Duration::from_millis(30));
+                    }
+                }
+            }));
+        }
+        {
+            let (me, stop) = (self.clone(), stop.clone());
+            handles.push(std::thread::spawn(move || {
+                let nap = |secs: u64| {
+                    for _ in 0..secs * 5 {
+                        if stop.load(Ordering::SeqCst) {
+                            return false;
+                        }
+                        std::thread::sleep(Duration::from_millis(200));
+                    }
+                    true
+                };
+                // 起動の直後は避ける（app.scheduler の最初の 3 秒）。そのあとは 15 秒おき
+                let mut busy_since = None;
+                if !nap(3) {
+                    return;
+                }
+                while !stop.load(Ordering::SeqCst) {
+                    me.scheduler_step(&core, &mut busy_since);
+                    if !nap(15) {
+                        return;
+                    }
+                }
+            }));
+        }
+        Background { stop, handles }
     }
 
     /// command_dispatcher の1回ぶん（流している指令が無く、待機キューに指令があれば、先頭を最後まで流して締める）。流したら true。

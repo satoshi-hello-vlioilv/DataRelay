@@ -4782,6 +4782,9 @@ def after_command(item,error='',cancelled=False):
   log.exception('AFTER_COMMAND_FAILED')
 
 def enqueue_command(job_ids,trigger,parallel_lines,attempt=0):
+ # 実行役が Rust のとき、実行を流す係は Rust の側にいる。ここへ積むと誰も流さず、黙って消える（受け口が Python へ回ってきた
+ # ときの取りこぼし）。黙らず、画面へ理由を返す
+ if RUNNER_RUST:raise ValueError('実行役は窓（Rust）です。Python の待機キューには積めません。DataRelay を開き直してください')
  cfg=load(); selected=[j for j in cfg['jobs'] if j.get('enabled') and (not job_ids or j['id'] in job_ids)]
  if not selected:raise ValueError('実行対象がありません')
  lines=clamp_parallel_lines(parallel_lines,cfg)

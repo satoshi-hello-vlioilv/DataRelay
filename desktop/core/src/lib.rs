@@ -33,6 +33,7 @@ pub mod runs;
 pub mod schedule;
 pub mod scheduler;
 pub mod secret;
+mod serve;
 pub mod settings;
 pub mod textread;
 pub mod variants;

@@ -5,7 +5,9 @@
 
 use crate::http::{Ask, Reply};
 use crate::paths::{self, Bases};
-use crate::{applog, config, diag, edits, joinplan, joinrun, login, masters, period, places, schedule, textread, version, viewer, writer};
+use crate::{
+    applog, config, diag, edits, joinplan, joinrun, login, masters, period, places, schedule, serve, textread, version, viewer, writer,
+};
 use chrono::{Datelike, Local, NaiveDateTime};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -59,6 +61,18 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/machine-paths", diag::get_machine_paths),
     ("POST", "/api/path-check", diag::post_path_check),
     ("POST", "/api/apply-path-suggestion", diag::post_apply_path_suggestion),
+    // 実行・待機キュー・状態・知らせ（serve.rs）。実行役が Rust のときだけ答える（無ければ Python へ回す）。
+    // /api/run/cancel は /api/run/<job_id> より先に（Flask は決まった道を先に当てる）
+    ("POST", "/api/run", serve::post_run),
+    ("POST", "/api/run/cancel", serve::post_cancel),
+    ("POST", "/api/run/<job_id>", serve::post_run_one),
+    ("GET", "/api/execution-queue", serve::get_queue),
+    ("DELETE", "/api/execution-queue/<queue_id>", serve::delete_queue),
+    ("POST", "/api/execution-queue/<queue_id>/move", serve::post_queue_move),
+    ("GET", "/api/status", serve::get_status),
+    ("GET", "/api/alerts", serve::get_alerts),
+    ("POST", "/api/alerts/ack", serve::post_alerts_ack),
+    ("POST", "/api/retries/cancel", serve::post_retries_cancel),
     ("POST", "/api/join-keys", joinrun::post_keys),
     ("POST", "/api/join-preview", joinrun::post_preview),
     // jobs を先に（Flask は決まった道を <job_id> より先に当てる。こちらは上から順に当てる）
@@ -80,11 +94,22 @@ pub struct Core {
     master_seen: Mutex<Option<(PathBuf, std::time::SystemTime, u64, i64)>>,
     /// 設定の保存のあとの、裏の書き戻し（終わるときに settle_writes で待つ）
     pub(crate) writes: writer::Writes,
+    /// 実行役（実行役が Rust のとき、窓が起動のときに1度だけ載せる）。無ければ、実行まわりの受け口は Python へ回す
+    runner: OnceLock<std::sync::Arc<crate::runner::Runner>>,
 }
 
 impl Core {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 実行役を載せる（1度だけ）。載せたあと、実行・待機キュー・状態・知らせの受け口を Rust が答える。
+    pub fn set_runner(&self, r: std::sync::Arc<crate::runner::Runner>) {
+        let _ = self.runner.set(r);
+    }
+
+    pub fn runner(&self) -> Option<&std::sync::Arc<crate::runner::Runner>> {
+        self.runner.get()
     }
 
     /// アプリの場所を知っている中身。
