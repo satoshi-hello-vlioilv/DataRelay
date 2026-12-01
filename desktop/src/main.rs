@@ -225,6 +225,23 @@ fn show_main(app: &AppHandle, shell: &Shell) {
     shell.set_tooltip(TITLE);
 }
 
+/// 実行役を Rust にするか（環境変数 DATARELAY_RUNNER=rust）。中身（Python）は同じ環境変数を引き継いで、実行を流す係と予定の巡回を止める。
+fn runner_wanted() -> bool {
+    std::env::var("DATARELAY_RUNNER").is_ok_and(|v| v.trim().eq_ignore_ascii_case("rust"))
+}
+
+/// 実行役を載せて、裏の係（実行を流す・予定の巡回）を起こす。
+fn start_runner(core: &Arc<datarelay_core::Core>, py: &locate::Python, program: &Path) -> Result<(), String> {
+    let work = datarelay_core::runner::staging_folder().ok_or("作業用の一時フォルダーを作れません")?;
+    let env =
+        datarelay_core::runner::Env { python: py.exe.clone(), program_root: program.to_path_buf(), work, tick: Duration::from_millis(100) };
+    let runner = datarelay_core::runner::Runner::new(&format!("{}-web", datarelay_core::version::version()), env);
+    core.set_runner(runner.clone());
+    // 裏の係は、プロセスが終わるまで動かす（終わる前の後始末は quit_or_restart の prepare_exit）
+    let _ = runner.spawn_background(core.clone());
+    Ok(())
+}
+
 /// × を押したとき。常駐の理由があれば隠して通知領域に残る。無ければ後始末をして終わる。
 /// 理由を聞けなければ（中身が止まっている等）終わる ―― 見えないまま残る方が困るため。
 fn on_close_requested(app: &AppHandle, shell: &Arc<Shell>) {
@@ -257,6 +274,13 @@ fn quit_or_restart(app: &AppHandle, shell: &Arc<Shell>, source: &str, restart: b
     shell.set_tooltip(&format!("{TITLE}（{}しています…）", if restart { "開き直" } else { "終了" }));
     let (app, shell, source) = (app.clone(), shell.clone(), source.to_string());
     std::thread::spawn(move || {
+        // 実行役が Rust なら、先に実行を止める（待機キューを空にし、走っていれば中断してワーカーごと止める）
+        if let Some(r) = shell.router.get() {
+            if let Some(run) = r.core.runner() {
+                let still = run.prepare_exit(&r.core, CLEANUP_WAIT as f64);
+                rlog(&format!("RUNNER_CLEANUP done still_running={still}"));
+            }
+        }
         if shell.backend().map(|b| b.is_alive()).unwrap_or(false) {
             let body = json!({"source": format!("desktop-{source}"), "wait_seconds": CLEANUP_WAIT}).to_string();
             match shell.ask_json("POST", "/api/app-cleanup", body.as_bytes()) {
@@ -450,6 +474,8 @@ fn native(app: AppHandle, shell: Arc<Shell>, info: Value) -> Native {
             Some(json_reply(&json!({
                 "info": info,
                 "mode": std::env::var("DATARELAY_SELFTEST_MODE").unwrap_or_default(),
+                "runner": if runner_wanted() { "rust" } else { "python" },
+                "input": std::env::var("DATARELAY_SELFTEST_INPUT").unwrap_or_default(),
                 "relaunched": install::relaunched(),
                 "tray": shell.tray.lock().unwrap().is_some(),
                 "visible": w.as_ref().and_then(|w| w.is_visible().ok()),
@@ -672,12 +698,24 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
         });
     }
     let index_file = program.join("templates").join("index.html");
+    // 実行役（DATARELAY_RUNNER=rust のとき、窓が持つ。中身（Python）は同じ環境変数で、実行を流す係と予定の巡回を止めている）
+    let core = Arc::new(datarelay_core::Core::with_program(&program));
+    let runner_on = runner_wanted();
+    if runner_on {
+        match start_runner(&core, &py, &program) {
+            Ok(()) => rlog("RUNNER started mode=rust"),
+            Err(e) => {
+                rlog(&format!("RUNNER_FAILED error={e}"));
+                notify(&app, &format!("{TITLE}: 実行役を起こせません"), &e);
+            }
+        }
+    }
     let r = Router {
         static_dir: program.join("static"),
         index_file,
         backend: sup,
         // アプリの場所から、置き場・データの基準を Python と同じ決まりで知る（中身の起動のあとに作るので、写しの data の引っ越しも済んでいる）
-        core: datarelay_core::Core::with_program(&program),
+        core,
         native: native(app.clone(), shell.clone(), info),
         saver: saver(app.clone(), shell.clone()),
     };

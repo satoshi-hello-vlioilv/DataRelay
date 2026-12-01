@@ -453,6 +453,39 @@
     ok('「タスクバーへ」で窓が隠れる', hid.visible === false, `visible=${hid.visible}`);
     await fetch('/__desktop/show', { method: 'POST' });
 
+    // 実行役が Rust（DATARELAY_RUNNER=rust）: 手元の対象を1件、本物のワーカーで流す。受け口は Rust が答え、中身（Python）にも実行中と見える
+    if (info.runner === 'rust' && info.input) {
+      r = await fetch('/api/status');
+      ok('実行役が Rust のとき、状態は Rust が答える', by(r) === 'core' && (await r.json()).step !== undefined, by(r));
+      const cfg2 = await (await fetch('/api/config')).json();
+      const lay = await (await fetch('/api/text-layouts', json({ name: '実行の試験', mode: 'delimited', delimiter: 'comma', header_row: true, encoding: 'cp932',
+        columns: [{ name: '番号', field: 1 }, { name: '品名', field: 2 }] }))).json();
+      cfg2.jobs = [{ id: 'selftest-run', name: '実行の試験', enabled: true, source: 'text', text_path: info.input, layout_id: lay.layout.id, rne: '', rne_path: '',
+        output_folder: info.input.replace(/[\\/][^\\/]*$/, '') + '/out', output_format: 'csv', output_file: '受注.csv', naming_mode: 'fixed', schedules: [] }];
+      r = await fetch('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg2) });
+      ok('実行の試験の対象を登録できた', r.status === 200, r.status);
+      r = await fetch('/api/run', json({ job_ids: ['selftest-run'], parallel_lines: 2 }));
+      const q = await r.json();
+      ok('実行を入れられる（受け口は Rust）', r.status === 200 && by(r) === 'core' && q.ok === true && q.job_names[0] === '実行の試験', `${r.status} ${by(r)} ${JSON.stringify(q)}`);
+      let sawRunning = false, sawPython = false, last = null;
+      for (let i = 0; i < 400; i++) {
+        last = await (await fetch('/api/status')).json();
+        if (last.running) {
+          sawRunning = true;
+          if (!sawPython) sawPython = (await (await fetch('/api/residency')).json()).running === true;
+        } else if (last.step === 'complete' || last.step === 'error') break;
+        await sleep(100);
+      }
+      ok('走っているあいだ、状態に実行中と出る', sawRunning, `step=${last && last.step}`);
+      ok('走っているあいだ、中身（Python）も実行中と答える（開き直し・削除の見張りが効く）', sawPython, `python の見え方=${sawPython}`);
+      ok('実行が正常に終わる', last && last.step === 'complete' && String(last.last_result).startsWith('正常終了') && last.failed_jobs === 0 && last.completed_jobs === 1,
+        `${last && last.step} ${last && last.last_result}`);
+      const qd = await (await fetch('/api/execution-queue')).json(), al = await (await fetch('/api/alerts')).json();
+      ok('終わったあと、待機キューも知らせも空', qd.total_count === 0 && al.count === 0, `キュー${qd.total_count} 知らせ${al.count}`);
+      const res = await (await fetch('/api/residency')).json();
+      ok('終わったあと、中身（Python）は走っていないと答える', res.running === false, JSON.stringify(res));
+    }
+
     // ブラウザ版の受け口（心拍・閉じる知らせ）は中身から外してある（1.96.0）
     const gone = [];
     for (const [m, u] of [['POST', '/api/heartbeat'], ['GET', '/api/heartbeat-status'], ['POST', '/api/browser-closing']]) {

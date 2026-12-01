@@ -15,6 +15,21 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.44.0"
+date = "2026-12-01"
+title = "Rust の実行役を窓に載せた（切り替えはまだ入っていない）"
+notes = [
+  """\
+    【Rust への作り直し・段 5e の5回目】実行役を Rust にして、窓に載せられるようにしました。環境変数 <code>DATARELAY_RUNNER=rust</code> を\
+    付けて起動したときだけ、実行（<code>/api/run</code>）・実行キュー・状態・知らせ・取り直しの取り消しを窓が受け持ち、\
+    実行を流す係と予定の巡回も窓の中で動きます。終わるとき（×・終了・開き直し）は、実行を中断してワーカーごと止めてから終わります。\
+    <b>環境変数を付けなければ、これまでどおり Python が実行します</b>（まだ既定は切り替えていません）。""",
+  """\
+    【不具合の予防】実行役が Rust のとき、受け口が万一 Python へ回ってきた実行は、誰も流さない Python の待機キューへ黙って積まれて\
+    消えてしまいます。積まずに、画面へ理由を返すようにしました。""",
+]
+
+[[release]]
 version = "2.43.0"
 date = "2026-12-01"
 title = "Rust の実行役を、Python が知る土台を用意した"

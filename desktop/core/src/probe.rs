@@ -377,7 +377,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                     }
                     match s(op, "op") {
                         "cancel" => {
-                            let (was, cleared) = runner.cancel();
+                            let (was, cleared, _workers) = runner.cancel();
                             enq.push(json!({"cancel": was, "cleared": cleared}));
                         }
                         _ => {
