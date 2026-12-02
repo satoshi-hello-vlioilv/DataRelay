@@ -81,6 +81,110 @@ fn m_parse(src: &str) -> Value {
     }
 }
 
+/// M の値の符号化（突き合わせ用）: null・真偽・字はそのまま、数は {"i": 桁} か {"f": ビット}、リストは配列、
+/// レコードは {"r": [[名前, 値]…]}、型は {"type": …}。
+fn m_value(v: &Value) -> Option<crate::mlang::value::Value> {
+    use crate::mlang::parse::MType;
+    use crate::mlang::value::{MRecord, Value as V};
+    Some(match v {
+        Value::Null => V::Null,
+        Value::Bool(b) => V::Bool(*b),
+        Value::String(s) => V::Text(s.clone()),
+        Value::Array(a) => V::List(a.iter().map(m_value).collect::<Option<Vec<_>>>()?),
+        Value::Object(o) => {
+            if let Some(d) = o.get("i").and_then(Value::as_str) {
+                V::Int(d.parse().ok()?)
+            } else if let Some(h) = o.get("f").and_then(Value::as_str) {
+                V::Float(f64::from_bits(u64::from_str_radix(h, 16).ok()?))
+            } else if let Some(r) = o.get("r").and_then(Value::as_array) {
+                let mut names = Vec::new();
+                let mut vals = Vec::new();
+                for p in r {
+                    names.push(p[0].as_str()?.to_string());
+                    vals.push(m_value(&p[1])?);
+                }
+                V::Record(MRecord { names, vals })
+            } else {
+                let t = o.get("type")?;
+                let mut m = MType::new(t["kind"].as_str()?);
+                m.nullable = t["nullable"].as_bool()?;
+                m.facet = t["facet"].as_str().map(String::from);
+                V::Type(m)
+            }
+        }
+        Value::Number(_) => return None,
+    })
+}
+
+fn m_json(v: &crate::mlang::value::Value) -> Value {
+    use crate::mlang::value::Value as V;
+    match v {
+        V::Null => Value::Null,
+        V::Bool(b) => json!(b),
+        V::Int(i) => json!({"i": i.to_string()}),
+        V::Float(f) => json!({"f": format!("{:016x}", f.to_bits())}),
+        V::Text(s) => json!(s),
+        V::List(a) => Value::Array(a.iter().map(m_json).collect()),
+        V::Record(r) => json!({"r": r.names.iter().zip(&r.vals).map(|(n, v)| json!([n, m_json(v)])).collect::<Vec<_>>()}),
+        V::Type(t) => json!({"type": t.to_json()}),
+    }
+}
+
+/// 演算 1 件（{"op": 名前, "args": [値…]}）。誤りは {"error": {"message","reason"}}、扱えなければ {"unsupported": true}。
+fn m_op(case: &Value) -> Value {
+    use crate::mlang::ops;
+    use crate::mlang::value::{EvalErr, Value as V};
+    let args: Vec<V> = match case["args"].as_array().map(|a| a.iter().map(m_value).collect::<Option<Vec<_>>>()) {
+        Some(Some(a)) => a,
+        _ => return json!({"unsupported": true}),
+    };
+    let op = case["op"].as_str().unwrap_or("");
+    let extra = case["extra"].as_str().unwrap_or("");
+    let flag = case["flag"].as_bool().unwrap_or(false);
+    let r: Result<Value, EvalErr> = (|| {
+        let (a, b) = (args.first().cloned().unwrap_or(V::Null), args.get(1).cloned().unwrap_or(V::Null));
+        Ok(match op {
+            "type_name" => json!(ops::type_name(&a)),
+            "is_type" => match &b {
+                V::Type(t) => json!(ops::is_type(&a, t)),
+                _ => return Err(EvalErr::Unsupported),
+            },
+            "equal" => json!(ops::equal(&a, &b)),
+            "compare" => json!(ops::compare(&a, &b)?),
+            "truthy" => json!(ops::truthy(&a, "条件")?),
+            "arith" => m_json(&ops::arith(extra, &a, &b)?),
+            "concat" => m_json(&ops::concat(&a, &b)?),
+            "not" => m_json(&ops::not(&a)?),
+            "neg" => m_json(&ops::neg(&a)?),
+            "item" => m_json(&ops::item_of(&a, &b, flag)?),
+            "field" => m_json(&ops::field_of(&a, extra, flag)?),
+            "project" => m_json(&ops::project(&a, &extra.split('\u{1}').map(String::from).collect::<Vec<_>>(), flag)?),
+            "show" => json!(ops::show(&a)?),
+            "sort" => {
+                let mut idx: Vec<usize> = (0..args.len()).collect();
+                let mut fail = None;
+                idx.sort_by(|&x, &y| match ops::sort_cmp(&args[x], &args[y]) {
+                    Ok(o) => o,
+                    Err(e) => {
+                        fail = Some(e);
+                        std::cmp::Ordering::Equal
+                    }
+                });
+                if let Some(e) = fail {
+                    return Err(e);
+                }
+                json!(idx)
+            }
+            _ => return Err(EvalErr::Unsupported),
+        })
+    })();
+    match r {
+        Ok(v) => json!({"ok": v}),
+        Err(EvalErr::M(e)) => json!({"error": {"message": e.message, "reason": e.reason}}),
+        Err(EvalErr::Unsupported) => json!({"unsupported": true}),
+    }
+}
+
 /// 問い（関数の名前と引数）に答える。
 pub fn call(name: &str, a: &Value) -> Result<Value, String> {
     let env_map: Map<String, Value> = a.get("env").and_then(Value::as_object).cloned().unwrap_or_default();
@@ -109,6 +213,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             .iter()
             .map(|s| m_parse(s.as_str().unwrap_or("")))
             .collect::<Vec<_>>()),
+        "m_ops" => json!(a["cases"].as_array().map(|v| v.as_slice()).unwrap_or(&[]).iter().map(m_op).collect::<Vec<_>>()),
         "data_root" => {
             let place = opt(a, "place").map(PathBuf::from);
             let (root, src) = paths::data_root(Path::new(s(a, "base")), &env, place.as_deref());

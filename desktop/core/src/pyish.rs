@@ -171,7 +171,7 @@ pub fn int_text(s: &str) -> Result<Option<i64>, TooLarge> {
 }
 
 /// `repr(float)`。最短で元に戻る桁を、10^-4 以上 10^16 未満は小数で、それ以外は指数（e-05・e+16）で書く。
-fn float_repr(f: f64) -> String {
+pub(crate) fn float_repr(f: f64) -> String {
     if !f.is_finite() {
         return if f.is_nan() {
             "nan".into()
