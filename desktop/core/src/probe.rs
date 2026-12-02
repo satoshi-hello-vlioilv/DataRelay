@@ -44,11 +44,50 @@ fn when(a: &Value) -> Result<chrono::NaiveDateTime, String> {
     chrono::NaiveDateTime::parse_from_str(s(a, "dt"), "%Y-%m-%dT%H:%M:%S%.f").map_err(|e| format!("日時を読めません: {e}"))
 }
 
+/// 字句の並びを、突き合わせ用の形に（数は {"i": 桁} か {"f": f64 の 16 進のビット}。誤りは {"error": …}）。
+fn m_tokenize(src: &str) -> Value {
+    use crate::mlang::lex::{tokenize, LexErr, Num, Val};
+    match tokenize(src) {
+        Ok(toks) => json!({"tokens": toks.iter().map(|t| {
+            let v = match &t.value {
+                Val::None => Value::Null,
+                Val::Str(s) => json!(s),
+                Val::Num(Num::Int(i)) => json!({"i": i.to_string()}),
+                Val::Num(Num::Big(d)) => json!({"i": d}),
+                Val::Num(Num::Float(f)) => json!({"f": format!("{:016x}", f.to_bits())}),
+            };
+            json!([t.kind, v, t.start, t.end])
+        }).collect::<Vec<_>>()}),
+        Err(e @ LexErr::Syntax { .. }) => {
+            let LexErr::Syntax { line, col, .. } = &e else { unreachable!() };
+            json!({"error": {"message": e.message(), "line": line, "col": col}})
+        }
+        Err(LexErr::ValueError) => json!({"raises": "ValueError"}),
+        Err(LexErr::Unsupported) => json!({"unsupported": true}),
+    }
+}
+
 /// 問い（関数の名前と引数）に答える。
 pub fn call(name: &str, a: &Value) -> Result<Value, String> {
     let env_map: Map<String, Value> = a.get("env").and_then(Value::as_object).cloned().unwrap_or_default();
     let env = move |k: &str| env_map.get(k).and_then(Value::as_str).map(String::from);
     Ok(match name {
+        // M 言語の字句解析（tests/test_rust_mlex.py）。字の仕分けの表は全コードポイントで、字句は式ごとに Python と比べる
+        "pychar_ranges" => {
+            use crate::pychar as pc;
+            let r = |f: &dyn Fn(char) -> bool| json!(pc::ranges_of(f));
+            json!({"version": pc::UNICODE_VERSION, "isalpha": r(&pc::isalpha), "isdigit": r(&pc::isdigit), "isdecimal": r(&pc::isdecimal),
+                   "isnumeric": r(&pc::isnumeric), "isalnum": r(&pc::isalnum), "isspace": r(&pc::isspace), "id_extra": r(&pc::is_id_extra),
+                   "unassigned": r(&pc::is_unassigned),
+                   "digit_value": (0..0x110000u32).filter_map(|cp| char::from_u32(cp).and_then(|c| pc::digit_value(c).map(|v| json!([cp, v])))).collect::<Vec<_>>()})
+        }
+        "m_tokenize" => json!(a["sources"]
+            .as_array()
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
+            .iter()
+            .map(|s| m_tokenize(s.as_str().unwrap_or("")))
+            .collect::<Vec<_>>()),
         "data_root" => {
             let place = opt(a, "place").map(PathBuf::from);
             let (root, src) = paths::data_root(Path::new(s(a, "base")), &env, place.as_deref());

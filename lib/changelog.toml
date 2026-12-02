@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.47.0"
+date = "2026-12-02"
+title = "M 言語の字句解析を Rust に用意した（まだ使っていない）"
+notes = [
+  """\
+    【Rust への作り直し・段 6 の1回目】Power Query の M 言語の処理系を Rust へ移す作業を始めました。最初は、式を字句に分ける部分です\
+    （Python の <code>navi_m.tokenize</code> と同じ答えを返します）。画面の動きは変わりません。クエリの下読み・実行は、まだ Python が行います。""",
+]
+
+[[release]]
 version = "2.46.0"
 date = "2026-12-02"
 title = "ログの付け替え・削除を Rust にした（Python は書くたびに開いて閉じる）"
