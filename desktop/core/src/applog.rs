@@ -1,6 +1,6 @@
 //! 記録（<このPC>\logs\app.log）を読む・Rust の中身の行を書く（2.18.0〜）。
 //!
-//! 書き手はまだ主に Python（lib/navi_log.py の FileHandler）。Rust の中身の行も同じファイルへ、同じ形
+//! 書き手は Python（lib/navi_log.py の AppendHandler。2.46.0〜、書くたびに開いて閉じる）と Rust の中身。Rust の中身の行も同じファイルへ、同じ形
 //! （`2026-11-01 12:00:00,123 [INFO] [pid 1234] …`）で書く ―― 画面の「ログ」と事前診断が同じ読み方で読めるように。
 //! 書くたびに開いて閉じる（開いたままにすると、Python がワーカーの居ない間に行う付け替え〈名前の変更〉を Windows が断る）。
 //!
@@ -85,13 +85,8 @@ pub fn tail_lines(path: &Path, max_bytes: u64) -> (Vec<String>, u64, bool) {
     (lines, size, start > 0)
 }
 
-/// 新しい順に、いま残っている記録（navi_log.log_files）。app.log → app.1.log → app.2.log …
-pub fn log_files(dir: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let main = dir.join("app.log");
-    if main.exists() {
-        out.push(main);
-    }
+/// 世代の記録（app.1.log・app.2.log …）を、番号の小さい順に。→ (番号, 道)。番号は、拡張子の前の最後の区切りの数字だけを読む。
+fn old_logs(dir: &Path) -> Vec<(i64, PathBuf)> {
     let mut olds: Vec<(i64, PathBuf)> = std::fs::read_dir(dir)
         .map(|it| {
             it.filter_map(Result::ok)
@@ -112,7 +107,17 @@ pub fn log_files(dir: &Path) -> Vec<PathBuf> {
         })
         .unwrap_or_default();
     olds.sort_by_key(|(n, _)| *n);
-    out.extend(olds.into_iter().map(|(_, p)| p));
+    olds
+}
+
+/// 新しい順に、いま残っている記録（navi_log.log_files）。app.log → app.1.log → app.2.log …
+pub fn log_files(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let main = dir.join("app.log");
+    if main.exists() {
+        out.push(main);
+    }
+    out.extend(old_logs(dir).into_iter().map(|(_, p)| p));
     out
 }
 
@@ -210,6 +215,207 @@ pub(crate) fn get_log(_: &Core, ask: &Ask, _: &[String]) -> Reply {
             "filters": FILTERS.iter().map(|(id, _, label)| json!({"id": id, "label": label})).collect::<Vec<_>>(),
         }),
     )
+}
+
+// ==== ログの付け替え・空にする・行の削除（2.46.0〜。navi_web の /api/log/*） ====
+// Python は書くたびに開いて閉じる（lib/navi_log.AppendHandler）ので、書いていない間は誰も掴んでいない。
+// 実行役が窓（Rust）のときだけ、ここで答える。実行中はワーカーが同じファイルへ書くので、付け替え・削除は断る（409）。
+// 載せていなければ（実行役が Python）Python へ回す。読めない入力も Python へ回して、同じ答え（500 など）にする。
+// 違い: Python は付け替えの前に、省略で溜めている最後の1行を書き出す（flush_log）。ここからは Python の中身に触れないので、
+// その1行は付け替えのあとの新しい app.log に出る。
+
+fn local_now() -> PathBuf {
+    PathBuf::from(paths::py_path(&paths::local_root().to_string_lossy()))
+}
+
+fn dir_now() -> PathBuf {
+    log_dir(&local_now())
+}
+
+fn running_refusal(core: &Core, what: &str) -> Option<Reply> {
+    core.runner()?.is_running().then(|| {
+        Reply::json(409, &json!({"ok": false, "error": format!("実行中は{what}できません（ワーカーが同じファイルへ書いています）")}))
+    })
+}
+
+/// 本文を辞書として読む（request.get_json(silent=True) or {}）。辞書でない真の値は Python が落ちる形なので、Python へ回す。
+fn body_map(ask: &Ask) -> Option<serde_json::Map<String, Value>> {
+    match serde_json::from_slice::<Value>(ask.body) {
+        Ok(Value::Object(m)) => Some(m),
+        Ok(v) if pyish::truthy(&v) => None,
+        _ => Some(serde_json::Map::new()),
+    }
+}
+
+/// 書き直す（Path.write_text。Windows では改行を \r\n にして、中身を置き換える。開いたまま掴んでいる相手は居ない）。
+fn rewrite(path: &Path, kept: &[&str]) -> std::io::Result<()> {
+    let eol = if cfg!(windows) { "\r\n" } else { "\n" };
+    let mut text = kept.join(eol);
+    if !kept.is_empty() {
+        text.push_str(eol);
+    }
+    std::fs::write(path, text)
+}
+
+/// POST /api/log/clear … 記録を空にする。
+pub(crate) fn post_clear(core: &Core, _: &Ask, _: &[String]) -> Reply {
+    if core.runner().is_none() {
+        return Reply::pass();
+    }
+    let dir = dir_now();
+    let _ = std::fs::create_dir_all(&dir);
+    match std::fs::write(dir.join("app.log"), "") {
+        Ok(()) => Reply::json(200, &json!({"ok": true})),
+        Err(_) => Reply::pass(),
+    }
+}
+
+/// いまのログを app.1.log へ送り、古いほうから押し出す（navi_log.rotate_files）。keep=0 なら残さず消す。
+pub fn rotate_files(dir: &Path, keep: i64) {
+    let main = dir.join("app.log");
+    let warn = |src: &Path, dst: &Path, e: &std::io::Error| {
+        write(&local_now(), "WARNING", &format!("LOG_ROTATE_MOVE_FAILED src={} dst={} error={e}", src.display(), dst.display()));
+    };
+    for n in (2..=keep).rev() {
+        let (src, dst) = (dir.join(format!("app.{}.log", n - 1)), dir.join(format!("app.{n}.log")));
+        if !src.exists() {
+            continue;
+        }
+        if dst.exists() {
+            let _ = std::fs::remove_file(&dst);
+        }
+        if let Err(e) = std::fs::rename(&src, &dst) {
+            warn(&src, &dst, &e);
+        }
+    }
+    if keep >= 1 {
+        let dst = dir.join("app.1.log");
+        if dst.exists() {
+            let _ = std::fs::remove_file(&dst);
+        }
+        if let Err(e) = std::fs::rename(&main, &dst) {
+            warn(&main, &dst, &e);
+        }
+    } else {
+        let _ = std::fs::remove_file(&main);
+    }
+    for (n, p) in old_logs(dir) {
+        if n > keep {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+/// POST /api/log/rotate … いますぐ付け替える。実行中はできない。
+pub(crate) fn post_rotate(core: &Core, _: &Ask, _: &[String]) -> Reply {
+    if core.runner().is_none() {
+        return Reply::pass();
+    }
+    if let Some(r) = running_refusal(core, "付け替え") {
+        return r;
+    }
+    let dir = dir_now();
+    let size = std::fs::metadata(dir.join("app.log")).map(|m| m.len());
+    let Ok(size) = size else { return Reply::json(200, &json!({"ok": true, "rotated": false, "size_mb": 0.0})) };
+    // 設定（読めなければ Python と同じく既定: 10MB・5世代）。int(x or 既定)・範囲に収める
+    let settings = crate::config::read(core).ok().and_then(|c| c.get("settings").and_then(Value::as_object).cloned()).unwrap_or_default();
+    let num = |key: &str, default: i64, fallback: i64| -> i64 {
+        match settings.get(key) {
+            None => default,
+            Some(v) if !pyish::truthy(v) => fallback,
+            Some(v) => pyish::int_or(Some(v), fallback).unwrap_or(fallback),
+        }
+    };
+    let limit_mb = num("log_max_mb", 10, 10).clamp(1, 500);
+    let keep = num("log_keep", 5, 0).clamp(0, 20);
+    rotate_files(&dir, keep);
+    write(
+        &local_now(),
+        "INFO",
+        &format!("LOG_ROTATED size={size} limit_mb={limit_mb} keep={keep} note=ワーカーが居ない間に付け替えました"),
+    );
+    Reply::json(200, &json!({"ok": true, "rotated": size > 0, "size_mb": mb(size)}))
+}
+
+/// POST /api/log/delete-lines … 同じ内容の行を消す。
+pub(crate) fn post_delete_lines(core: &Core, ask: &Ask, _: &[String]) -> Reply {
+    if core.runner().is_none() {
+        return Reply::pass();
+    }
+    let Some(data) = body_map(ask) else { return Reply::pass() };
+    let remove: std::collections::HashSet<&str> = match data.get("lines") {
+        Some(Value::Array(a)) if a.iter().all(Value::is_string) => a.iter().filter_map(Value::as_str).collect(),
+        Some(v) if !pyish::truthy(v) => Default::default(),
+        None => Default::default(),
+        _ => return Reply::pass(),
+    };
+    if let Some(r) = running_refusal(core, "削除") {
+        return r;
+    }
+    let path = dir_now().join("app.log");
+    if !path.exists() {
+        return Reply::json(200, &json!({"ok": true, "removed": 0}));
+    }
+    let Ok(raw) = std::fs::read(&path) else { return Reply::pass() };
+    let text = String::from_utf8_lossy(&raw);
+    let lines = splitlines(&text);
+    let kept: Vec<&str> = lines.iter().copied().filter(|x| !remove.contains(x)).collect();
+    if rewrite(&path, &kept).is_err() {
+        return Reply::pass();
+    }
+    Reply::json(200, &json!({"ok": true, "removed": lines.len() - kept.len()}))
+}
+
+/// 行の頭の時刻（`2026-11-01 12:00:00,123`。この PC の時刻）を、1970年からの秒に。読めなければ None。
+fn line_timestamp(line: &str) -> Option<f64> {
+    use chrono::{NaiveDateTime, TimeZone};
+    let head: String = line.chars().take(23).collect();
+    if head.chars().count() < 23 || head.as_bytes().get(19) != Some(&b',') {
+        return None;
+    }
+    let (sec, frac) = (head.get(..19)?, head.get(20..)?);
+    if !frac.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let naive = NaiveDateTime::parse_from_str(sec, "%Y-%m-%d %H:%M:%S").ok()?;
+    let local = chrono::Local.from_local_datetime(&naive).earliest()?;
+    Some(local.timestamp() as f64 + frac.parse::<f64>().ok()? / 1000.0)
+}
+
+/// POST /api/log/delete-old … 指定の日数より古い行を消す（既定 30 日・1〜3650 日）。
+pub(crate) fn post_delete_old(core: &Core, ask: &Ask, _: &[String]) -> Reply {
+    if core.runner().is_none() {
+        return Reply::pass();
+    }
+    let Some(data) = body_map(ask) else { return Reply::pass() };
+    // int(data.get('days',30) or 30)。読めなければ Python が落ちる（500）ので、Python へ回す
+    let days = match data.get("days") {
+        None => 30,
+        Some(v) if !pyish::truthy(v) => 30,
+        Some(v) => match pyish::int_or(Some(v), i64::MIN) {
+            Ok(n) if n != i64::MIN => n,
+            _ => return Reply::pass(),
+        },
+    };
+    let days = days.clamp(1, 3650);
+    if let Some(r) = running_refusal(core, "削除") {
+        return r;
+    }
+    let path = dir_now().join("app.log");
+    if !path.exists() {
+        return Reply::json(200, &json!({"ok": true, "removed": 0, "kept": 0, "days": days}));
+    }
+    let cutoff = chrono::Local::now().timestamp() as f64 - (days as f64 * 86400.0);
+    let Ok(raw) = std::fs::read(&path) else { return Reply::pass() };
+    let text = String::from_utf8_lossy(&raw);
+    let lines = splitlines(&text);
+    let kept: Vec<&str> = lines.iter().copied().filter(|l| !line_timestamp(l).is_some_and(|ts| ts < cutoff)).collect();
+    if rewrite(&path, &kept).is_err() {
+        return Reply::pass();
+    }
+    let removed = lines.len() - kept.len();
+    write(&local_now(), "INFO", &format!("LOG_RETENTION_DELETE days={days} removed={removed} kept={}", kept.len()));
+    Reply::json(200, &json!({"ok": true, "removed": removed, "kept": kept.len(), "days": days}))
 }
 
 #[cfg(test)]

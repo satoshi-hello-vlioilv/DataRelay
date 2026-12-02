@@ -12,6 +12,23 @@ from pathlib import Path
 
 LOCAL_LOGS=None;LOG_PATH=None;log_dedup=None
 
+class AppendHandler(logging.Handler):
+ """1行ごとに、ファイルを開く → 1回の書き込みで追記 → 閉じる。
+
+ 開いたままにしないので、書いていない間は誰でも名前の付け替え・空にする・書き直しができる。
+ 1行を1回の write で渡す（バッファーなし・O_APPEND）ので、並列のワーカーが同時に書いても行が混ざらない。
+ 改行は、これまでの FileHandler と同じく、その OS の改行（Windows は \r\n）にして書く。"""
+ def __init__(self,path):
+  super().__init__();self.path=path
+
+ def emit(self,record):
+  try:
+   data=(self.format(record)+'\n').replace('\n',os.linesep).encode('utf-8')
+   with open(self.path,'ab',buffering=0) as f:f.write(data)
+  except Exception:self.handleError(record)
+
+ def flush(self):pass   # 溜めない（書いたその場で閉じている）
+
 def setup(local_logs):
  """ログの出力先を決めて、記録の準備をする。app.py から一度だけ呼ぶ。"""
  global LOCAL_LOGS,LOG_PATH,log_dedup
@@ -25,7 +42,10 @@ def setup(local_logs):
   # 追記するため、どれか1つが勝手に付け替えると他のプロセスの書き先が消えたファイルを
   # 指したままになる（Windowsでは開いている最中のリネームがそもそも失敗する）。
   # 付け替えは、ワーカーが1つも居ない瞬間に本体だけが行う。
-  h=logging.FileHandler(LOG_PATH,encoding='utf-8')
+  #
+  # 書くたびに開いて閉じる（AppendHandler）。開いたままにすると、ログの付け替え・空にする・行の削除を
+  # 窓（Rust）が行うとき、Python が掴んでいるせいで Windows が断る（2.46.0〜。Rust の applog.write も同じ形）。
+  h=AppendHandler(LOG_PATH)
   h.setFormatter(logging.Formatter('%(asctime)s [%(levelname)s] [pid %(process)d] %(message)s'))
   log.addHandler(h)
   log_dedup=LogDedupFilter(h);h.addFilter(log_dedup)
@@ -61,7 +81,7 @@ def rotate_files(keep):
   except Exception:pass
 
 def close_handlers():
- """付け替えの直前に、開いているファイルを手放す。"""
+ """付け替えの直前に、開いているファイルを手放す（AppendHandler は開きっぱなしにしないので、実際には何も掴んでいない）。"""
  for x in log.handlers:
   try:x.close()
   except Exception:pass
