@@ -67,6 +67,20 @@ fn m_tokenize(src: &str) -> Value {
     }
 }
 
+/// 式の木を、突き合わせ用の JSON に（Python の tuple の木と同じ並び。誤りは m_tokenize と同じ形）。
+fn m_parse(src: &str) -> Value {
+    use crate::mlang::lex::LexErr;
+    match crate::mlang::parse::parse(src) {
+        Ok(n) => json!({"ast": n.to_json()}),
+        Err(e @ LexErr::Syntax { .. }) => {
+            let LexErr::Syntax { line, col, .. } = &e else { unreachable!() };
+            json!({"error": {"message": e.message(), "line": line, "col": col}})
+        }
+        Err(LexErr::ValueError) => json!({"raises": "ValueError"}),
+        Err(LexErr::Unsupported) => json!({"unsupported": true}),
+    }
+}
+
 /// 問い（関数の名前と引数）に答える。
 pub fn call(name: &str, a: &Value) -> Result<Value, String> {
     let env_map: Map<String, Value> = a.get("env").and_then(Value::as_object).cloned().unwrap_or_default();
@@ -87,6 +101,13 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             .unwrap_or(&[])
             .iter()
             .map(|s| m_tokenize(s.as_str().unwrap_or("")))
+            .collect::<Vec<_>>()),
+        "m_parse" => json!(a["sources"]
+            .as_array()
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
+            .iter()
+            .map(|s| m_parse(s.as_str().unwrap_or("")))
             .collect::<Vec<_>>()),
         "data_root" => {
             let place = opt(a, "place").map(PathBuf::from);

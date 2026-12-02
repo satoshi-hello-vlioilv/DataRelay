@@ -1319,7 +1319,8 @@ class Parser:
             self.next()
             inner = self.parse_type_expr()
             if isinstance(inner, MType):
-                inner.nullable = True
+                # 名前の型（Int64.Type など）は全体で共有している。そのまま nullable にすると、あとの Int64.Type まで変わる（2.48.0 で直した）
+                inner = MType(inner.kind, True, inner.facet, inner.fields, inner.item, inner.open)
             return inner
         if t.kind in ('id', 'kw') and t.value in PRIMITIVE_TYPES:
             self.next()
