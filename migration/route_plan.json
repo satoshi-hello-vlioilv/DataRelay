@@ -249,27 +249,27 @@
   "GET /api/log": {
    "area": "ログ・仕様書・版",
    "to": "core",
-   "note": "2.18.0 で Rust へ（applog.rs）。末尾 4MB・行の区切り・絞り込み・検索は read_log_lines と同じ。Python が溜めている「同じ内容の省略」の最後の1行は、区間が閉じたときに出る（Python は読む前に書き出していた）。付け替え・削除（POST）は実行中かを見るので Python のまま"
+   "note": "2.18.0 で Rust へ（applog.rs）。末尾 4MB・行の区切り・絞り込み・検索は read_log_lines と同じ。Python が溜めている「同じ内容の省略」の最後の1行は、区間が閉じたときに出る（Python は読む前に書き出していた）。付け替え・削除（POST）は 2.46.0 で Rust へ"
   },
   "POST /api/log/clear": {
    "area": "ログ・仕様書・版",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.46.0 で Rust へ（applog.rs。実行役が Rust のときだけ。載せていなければ Python）。Python の記録は書くたびに開いて閉じる（AppendHandler）ので、窓が付け替え・削除しても Windows に断られない。実行中は 409。読めない入力は Python へ回す"
   },
   "POST /api/log/delete-lines": {
    "area": "ログ・仕様書・版",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.46.0 で Rust へ（applog.rs。実行役が Rust のときだけ。載せていなければ Python）。Python の記録は書くたびに開いて閉じる（AppendHandler）ので、窓が付け替え・削除しても Windows に断られない。実行中は 409。読めない入力は Python へ回す"
   },
   "POST /api/log/delete-old": {
    "area": "ログ・仕様書・版",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.46.0 で Rust へ（applog.rs。実行役が Rust のときだけ。載せていなければ Python）。Python の記録は書くたびに開いて閉じる（AppendHandler）ので、窓が付け替え・削除しても Windows に断られない。実行中は 409。読めない入力は Python へ回す"
   },
   "POST /api/log/rotate": {
    "area": "ログ・仕様書・版",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.46.0 で Rust へ（applog.rs。実行役が Rust のときだけ。載せていなければ Python）。Python の記録は書くたびに開いて閉じる（AppendHandler）ので、窓が付け替え・削除しても Windows に断られない。実行中は 409。読めない入力は Python へ回す"
   },
   "GET /api/login": {
    "area": "接続情報",

@@ -12,6 +12,52 @@ from pathlib import Path
 
 LOCAL_LOGS=None;LOG_PATH=None;log_dedup=None
 
+def _append_posix(path,data):
+ """O_APPEND で、1回の write で足す（POSIX は、複数のプロセスが同時に足しても行が混ざらない）。"""
+ with open(path,'ab',buffering=0) as f:f.write(data)
+
+def _make_append_windows():
+ """Windows 用の足し方。CRT の open('ab') は「書く直前に末尾へ移る」だけで、複数のプロセスが同時に足すと互いの行を上書きして消す
+ （実測 2.46.0 の CI: 4 プロセス×300 行で 1200 行のうち 1065 行しか残らない）。ファイルを FILE_APPEND_DATA だけの権限で開くと、
+ NTFS が「末尾へ足す」を1つの操作として行う（Rust の OpenOptions::append も同じ）。FILE_SHARE_DELETE を付けるので、
+ 書いている最中でも、窓が名前を付け替えられる。"""
+ import ctypes
+ from ctypes import wintypes
+ k32=ctypes.WinDLL('kernel32',use_last_error=True)
+ k32.CreateFileW.argtypes=[wintypes.LPCWSTR,wintypes.DWORD,wintypes.DWORD,ctypes.c_void_p,wintypes.DWORD,wintypes.DWORD,ctypes.c_void_p]
+ k32.CreateFileW.restype=ctypes.c_void_p
+ k32.WriteFile.argtypes=[ctypes.c_void_p,ctypes.c_char_p,wintypes.DWORD,ctypes.POINTER(wintypes.DWORD),ctypes.c_void_p]
+ k32.WriteFile.restype=wintypes.BOOL
+ k32.CloseHandle.argtypes=[ctypes.c_void_p];k32.CloseHandle.restype=wintypes.BOOL
+ invalid=ctypes.c_void_p(-1).value
+ FILE_APPEND_DATA,SHARE_ALL,OPEN_ALWAYS,NORMAL=0x4,0x7,4,0x80
+ def append(path,data):
+  h=k32.CreateFileW(str(path),FILE_APPEND_DATA,SHARE_ALL,None,OPEN_ALWAYS,NORMAL,None)
+  if h is None or h==invalid:raise ctypes.WinError(ctypes.get_last_error())
+  try:
+   done=wintypes.DWORD(0)
+   if not k32.WriteFile(h,data,len(data),ctypes.byref(done),None):raise ctypes.WinError(ctypes.get_last_error())
+  finally:k32.CloseHandle(h)
+ return append
+
+_append=_make_append_windows() if os.name=='nt' else _append_posix
+
+class AppendHandler(logging.Handler):
+ """1行ごとに、ファイルを開く → 1回の書き込みで追記 → 閉じる。
+
+ 開いたままにしないので、書いていない間は誰でも名前の付け替え・空にする・書き直しができる。
+ 1行を1回の書き込みで渡す（バッファーなし。足し方は _append）ので、並列のワーカーが同時に書いても行が混ざらず、欠けない。
+ 改行は、これまでの FileHandler と同じく、その OS の改行（Windows は \r\n）にして書く。"""
+ def __init__(self,path):
+  super().__init__();self.path=path
+
+ def emit(self,record):
+  try:
+   _append(self.path,(self.format(record)+'\n').replace('\n',os.linesep).encode('utf-8'))
+  except Exception:self.handleError(record)
+
+ def flush(self):pass   # 溜めない（書いたその場で閉じている）
+
 def setup(local_logs):
  """ログの出力先を決めて、記録の準備をする。app.py から一度だけ呼ぶ。"""
  global LOCAL_LOGS,LOG_PATH,log_dedup
@@ -25,7 +71,10 @@ def setup(local_logs):
   # 追記するため、どれか1つが勝手に付け替えると他のプロセスの書き先が消えたファイルを
   # 指したままになる（Windowsでは開いている最中のリネームがそもそも失敗する）。
   # 付け替えは、ワーカーが1つも居ない瞬間に本体だけが行う。
-  h=logging.FileHandler(LOG_PATH,encoding='utf-8')
+  #
+  # 書くたびに開いて閉じる（AppendHandler）。開いたままにすると、ログの付け替え・空にする・行の削除を
+  # 窓（Rust）が行うとき、Python が掴んでいるせいで Windows が断る（2.46.0〜。Rust の applog.write も同じ形）。
+  h=AppendHandler(LOG_PATH)
   h.setFormatter(logging.Formatter('%(asctime)s [%(levelname)s] [pid %(process)d] %(message)s'))
   log.addHandler(h)
   log_dedup=LogDedupFilter(h);h.addFilter(log_dedup)
@@ -61,7 +110,7 @@ def rotate_files(keep):
   except Exception:pass
 
 def close_handlers():
- """付け替えの直前に、開いているファイルを手放す。"""
+ """付け替えの直前に、開いているファイルを手放す（AppendHandler は開きっぱなしにしないので、実際には何も掴んでいない）。"""
  for x in log.handlers:
   try:x.close()
   except Exception:pass
