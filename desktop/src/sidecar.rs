@@ -19,6 +19,12 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
+
+/// 実行役を窓の Rust にするか。既定は Rust。環境変数 DATARELAY_RUNNER=python のときだけ Python（退避口）。
+/// 中身（Python）を起こすときに同じ値を渡し、Rust のときは Python の実行を流す係と予定の巡回を止める。
+pub fn runner_wanted() -> bool {
+    !std::env::var("DATARELAY_RUNNER").is_ok_and(|v| v.trim().eq_ignore_ascii_case("python"))
+}
 use std::time::{Duration, Instant};
 
 /// 答えと問い合わせの形は、中身（Rust の側・datarelay-core）と同じ物を使う（Rust が答えても Python が答えても同じ形）。
@@ -49,6 +55,7 @@ impl Sidecar {
             .current_dir(program)
             .env("PYTHONIOENCODING", "utf-8")
             .env("DATARELAY_SHELL", "desktop")
+            .env("DATARELAY_RUNNER", if runner_wanted() { "rust" } else { "python" })
             .env("NAVI_LOCAL_ROOT", crate::locate::local_root())
             .env("PYTHONPYCACHEPREFIX", crate::locate::local_root().join("pycache"))
             .stdin(Stdio::piped())
