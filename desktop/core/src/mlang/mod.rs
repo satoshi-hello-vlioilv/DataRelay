@@ -2,3 +2,4 @@
 //! 進め方: 字句（lex）→ 構文 → 評価 → 関数 → ファイルを読む口、の順に、段ごとに Python と突き合わせる。
 
 pub mod lex;
+pub mod parse;
