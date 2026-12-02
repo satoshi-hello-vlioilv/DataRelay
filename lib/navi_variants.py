@@ -29,7 +29,6 @@ TOKENS = ('値', 'value')
 MAX_VALUES = 50          # 1つの対象で分ける数の上限（打ち間違いで数百回問い合わせないように）
 MAX_FOUND = 300          # 出てきた値すべてで作るファイルの上限（日時や番号のような項目を選んだとき、何千ものファイルを作らないように）
 SCOPES = ('listed', 'all')             # 指定した値だけ / 出てきた値すべて
-SCOPE_NAMES = {'listed': '指定した値だけ', 'all': '出てきた値すべて'}
 METHODS = ('combined', 'parallel')     # まとめて1回 / 値ごとに並列
 DEFAULT_METHOD = 'combined'            # 共通設定に何も無いときの既定（問い合わせが1回で済み、サーバーの負担が小さい）
 METHOD_NAMES = {'combined': 'まとめて1回', 'parallel': '値ごとに並列', 'default': '既定に従う'}

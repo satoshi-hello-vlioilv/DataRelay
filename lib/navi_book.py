@@ -21,8 +21,6 @@ from datetime import datetime
 from pathlib import Path
 from navi_log import log
 
-BOOK_FORMATS=('json','xlsx')
-BOOK_FORMAT_LABEL={'json':'JSON（そのまま持ち運ぶ）','xlsx':'EXCEL（開いて直せる）'}
 
 # 見出しと、取り決めの中の名前の対応。読み書きの両方がこれ1つを見る
 # ―― 書くときと読むときで別々に並べると、片方だけ直したときに気づけない。

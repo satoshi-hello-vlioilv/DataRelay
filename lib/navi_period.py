@@ -15,7 +15,6 @@ from datetime import date, datetime, timedelta
 
 TARGETS=('point','cond')
 RANGES=('between','from','to')     # 期間（〜から〜まで）・以降（〜から）・以前（〜まで）
-RANGE_LABEL={'between':'期間','from':'以降','to':'以前'}
 UNITS=('month','day')
 _DATE=re.compile(r'^\s*(\d{4})([/\-.]?)(\d{1,2})\2(\d{1,2})')
 

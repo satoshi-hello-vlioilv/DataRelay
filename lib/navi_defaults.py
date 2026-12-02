@@ -49,7 +49,6 @@ PART_LABEL = dict(navi_bundle.PART_LABEL, settings='共通設定', rne='RNE')
 # パスワードを受け取るので、置き場を書ける人が全員の PC の DLL を差し替えられないよう、PC ごとに決める。
 COMMON_KEYS = ('default_output_folder', 'text_folder', 'rne_folder', 'backup_folder', 'accdb_template')
 MODES = ('overwrite', 'add', 'keep')
-MODE_LABEL = {'overwrite': '上書き', 'add': '差分追加', 'keep': '今のまま'}
 MARK = 'data.json'
 BACKUP_DIR = 'backup'
 BACKUP_KEEP = 10
