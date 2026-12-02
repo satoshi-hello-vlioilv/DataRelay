@@ -48,10 +48,11 @@ class AppendHandlerTest(unittest.TestCase):
  def test_newline_is_the_os_newline(self):
   with tempfile.TemporaryDirectory() as d:
    navi_log,log=fresh(self,d)
-   log.info('甲\n乙')
+   log.info('甲\n乙 \\n そのまま')
    raw=(Path(d)/'app.log').read_bytes()
    self.assertTrue(raw.endswith(os.linesep.encode()))
    self.assertEqual(raw.count(os.linesep.encode()),2,'本文の改行も、その OS の改行で書く')
+   self.assertIn('\\n そのまま'.encode(),raw,'バックスラッシュと n の2文字は、そのまま残す')
 
  def test_parallel_processes_do_not_mix_lines(self):
   with tempfile.TemporaryDirectory() as d:
