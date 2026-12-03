@@ -17,7 +17,7 @@ pub fn type_name(v: &Value) -> &'static str {
         Value::Record(_) => "record",
         Value::Type(_) => "type",
         Value::Function(_) => "function",
-        Value::Lazy(_) => "any", // 呼ぶ前に force する
+        Value::Lazy(_) | Value::ErrorCell(_) => "any", // 呼ぶ前に force する
         Value::Date(_) => "date",
         Value::DateTime(_) => "datetime",
         Value::DateTimeZone(..) => "datetimezone",
