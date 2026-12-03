@@ -21,7 +21,7 @@ import json,struct,sys
 from datetime import date,datetime,time,timedelta
 sys.path[:0]=[sys.argv[1]+'/lib']
 import navi_m,navi_mlib
-from navi_m import Env,MError,MFunction,MRecord,MType,MSyntaxError,compile_node,force,parse
+from navi_m import Env,MError,MFunction,MRecord,MTable,MType,MSyntaxError,compile_node,force,parse
 LIB=navi_mlib.library()
 navi_m._namespaces()
 def mt(t):
@@ -49,6 +49,15 @@ def enc(v):
   return {'r':out}
  if isinstance(v,MType):return {'type':mt(v)}
  if isinstance(v,MFunction):return {'fn':True}
+ if isinstance(v,MTable):
+  rows=[]
+  for r in v.rows:
+   row=[]
+   for x in r:
+    try:row.append(enc(x))
+    except MError as e:row.append({'err':errj(e)})
+   rows.append(row)
+  return {'tbl':{'cols':list(v.columns),'types':[None if t is None else mt(t) for t in v.types],'rows':rows}}
  if isinstance(v,datetime):return {'dt':v.isoformat()}
  if isinstance(v,date):return {'d':str(v)}
  if isinstance(v,time):return {'t':str(v)}

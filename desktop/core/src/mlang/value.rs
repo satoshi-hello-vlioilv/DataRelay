@@ -314,6 +314,49 @@ pub enum Value {
     Time(chrono::NaiveTime),
     /// 期間（マイクロ秒。Python の timedelta と同じく日数は 999999999 まで）
     Duration(i128),
+    /// テーブル（列名・行・列の型）
+    Table(Rc<MTable>),
+}
+
+/// テーブル（navi_m.MTable）。値は求めずにそのまま持つ（誤りのセルも持てる）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct MTable {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<Value>>,
+    pub types: Vec<Option<MType>>,
+}
+
+impl MTable {
+    /// MTable(columns, rows, types)。列名が重なれば誤り。types が短ければ any（None）で埋め、長ければ切る。
+    pub fn new(columns: Vec<String>, rows: Vec<Vec<Value>>, types: Option<Vec<Option<MType>>>) -> R<MTable> {
+        let mut types = types.unwrap_or_default();
+        types.resize(columns.len(), None);
+        let mut dup: Vec<&String> = columns.iter().filter(|c| columns.iter().filter(|d| d == c).count() > 1).collect();
+        dup.sort();
+        dup.dedup();
+        if !dup.is_empty() {
+            let shown: Vec<&str> = dup.iter().take(5).map(|s| s.as_str()).collect();
+            return merr(format!("列名が重なっています: {}", shown.join(", ")));
+        }
+        Ok(MTable { columns, rows, types })
+    }
+
+    pub fn index(&self, name: &str) -> Option<usize> {
+        self.columns.iter().position(|c| c == name)
+    }
+
+    /// MTable.col: 列の位置。無ければ誤り（詳細は {Column: 名前}）。
+    pub fn col(&self, name: &str) -> R<usize> {
+        match self.index(name) {
+            Some(i) => Ok(i),
+            None => Err(EvalErr::M(MErr::with_detail(format!("テーブルの列「{name}」が見つかりませんでした。"), "Column", name))),
+        }
+    }
+
+    /// MTable.record: 行をレコードに（値はそのまま）。
+    pub fn record(&self, row: &[Value]) -> MRecord {
+        MRecord { names: self.columns.clone(), vals: row.to_vec() }
+    }
 }
 
 impl PartialEq for Value {
@@ -334,6 +377,7 @@ impl PartialEq for Value {
             (Value::DateTimeZone(a, p), Value::DateTimeZone(b, q)) => a == b && p == q,
             (Value::Time(a), Value::Time(b)) => a == b,
             (Value::Duration(a), Value::Duration(b)) => a == b,
+            (Value::Table(a), Value::Table(b)) => Rc::ptr_eq(a, b) || **a == **b,
             _ => false,
         }
     }

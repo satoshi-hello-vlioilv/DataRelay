@@ -15,6 +15,19 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.60.0"
+date = "2026-12-03"
+title = "M のテーブルの値と、作る・形を知る関数を Rust に用意した（まだ使っていない）"
+notes = [
+  """\
+    【Rust への作り直し・段 6 の12回目】M の評価器に、テーブルの値を足しました。行の読み〈<code>t{0}</code>・キーのレコード〉・列の読み〈<code>t[列]</code>〉・等しさ・型の判定・文字での表し方と、\
+    テーブルを作る・形を知る・取り出す関数 17 個〈<code>#table</code>〈<code>Table.FromRows</code>〉・<code>FromRecords</code>・<code>FromColumns</code>・<code>FromValue</code>・<code>ColumnNames</code>・<code>ColumnCount</code>・<code>RowCount</code>・<code>IsEmpty</code>・<code>HasColumns</code>・\
+    <code>Column</code>・<code>ToRows</code>・<code>ToRecords</code>・<code>ToColumns</code>・<code>TransformRows</code>・<code>ColumnsOfType</code>・<code>Schema</code>〉を Rust へ移しました。列を選ぶ・行を絞る・結合・集計などは次の回以降です。\
+    まだ画面の処理は Rust を使っていません（Python と同じ答えになることを、約 3,600 通りの呼び方で確かめました）。\
+  """,
+]
+
+[[release]]
 version = "2.59.0"
 date = "2026-12-03"
 title = "M の日付・時刻・期間の値と演算を Rust に用意した（まだ使っていない）"

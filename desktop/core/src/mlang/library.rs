@@ -288,6 +288,7 @@ pub fn functions() -> Vec<(String, Value)> {
     super::list::register(&mut r);
     super::record::register(&mut r);
     super::temporal::register(&mut r);
+    super::table::register(&mut r);
     r.0
 }
 
