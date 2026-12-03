@@ -141,7 +141,7 @@ fn all_positions(a: &[char], b: &[char]) -> Vec<usize> {
 }
 
 /// occurrence（force(x) or 0 が 1・2 に等しいか）。
-fn occurrence(v: &Value) -> u8 {
+pub(super) fn occurrence(v: &Value) -> u8 {
     let n = match v {
         Value::Bool(b) => i128::from(*b),
         Value::Int(i) => *i,
@@ -156,7 +156,7 @@ fn occurrence(v: &Value) -> u8 {
     }
 }
 
-fn opt_pos(p: Option<usize>) -> Value {
+pub(super) fn opt_pos(p: Option<usize>) -> Value {
     Value::Int(p.map(|i| i as i128).unwrap_or(-1))
 }
 

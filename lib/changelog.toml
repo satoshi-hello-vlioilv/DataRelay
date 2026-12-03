@@ -15,6 +15,18 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.57.0"
+date = "2026-12-03"
+title = "M の標準の関数のうちリスト（List.*）の残りを Rust に用意した（まだ使っていない）"
+notes = [
+  """\
+    【Rust への作り直し・段 6 の9回目】M の標準の関数のうちリストの関数 23 個〈同じかどうかを見る物・合計・並べ替え〉を Rust へ移しました。<code>List.Distinct</code>・<code>IsDistinct</code>・<code>Contains</code>・<code>ContainsAny</code>・<code>ContainsAll</code>・<code>PositionOf</code>・<code>PositionOfAny</code>・\
+    <code>RemoveItems</code>・<code>Union</code>・<code>Intersect</code>・<code>Difference</code>・<code>ReplaceMatchingItems</code>・<code>Sum</code>・<code>Product</code>・<code>Average</code>・<code>Median</code>・<code>Mode</code>・<code>StandardDeviation</code>・<code>Max</code>・<code>Min</code>・<code>MaxN</code>・<code>MinN</code>・<code>Sort</code> です。\
+    合計は Python と同じ正確な和〈math.fsum〉で求め、標準偏差の二乗は Python と同じ libm の pow を呼びます。まだ画面の処理は Rust を使っていません（Python と同じ答えになることを、約 1 万通りの呼び方と乱数の並びで確かめました）。\
+  """,
+]
+
+[[release]]
 version = "2.56.0"
 date = "2026-12-03"
 title = "M の標準の関数のうちリスト（List.*）の前半を Rust に用意した（まだ使っていない）"
