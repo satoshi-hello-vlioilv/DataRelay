@@ -4,9 +4,11 @@
 //! 登録は Python の `@m(名前, …)` と同じ: 関数は最初の名前を持ち、別名は同じ関数を指す。引数の数（最小・最大）は Python の定義の
 //! 引数（既定値のある物は省略できる）に合わせて、ここに書く。誤りの文は Python と同じ。Python の例外（TypeError・ValueError・
 //! OverflowError）は、Python の `call` が「関数名: 理由」の M の誤りにして返すので、ここも同じ文を返す。
+//! 第 2 回: 数の変換・丸め（Number.From 系・Int64.From 系・Currency.From・Number.FromText・Number.Round 系）。
 //! 第 1 回: 定数（#infinity・#nan・Number.PI など）と、Logical.FromText・ToText と、Number のうち libm に頼らない物（Abs・Sign・Sqrt・IsNaN・IsEven・IsOdd・Mod・IntegerDivide・
 //! BitwiseAnd・BitwiseOr・Factorial・Power〈整数の冪だけ〉）。
 
+use super::conv;
 use super::ops::{num_of_float, type_name};
 use super::value::{merr, Env, EvalErr, MErr, MFunction, Native, Value, R};
 use crate::pychar;
@@ -51,7 +53,7 @@ fn f64_of(v: &Value) -> f64 {
 }
 
 /// Python の int(x)（x は数・真偽・文）。例外は「関数名: 理由」の誤りに。
-fn py_int(fname: &str, v: &Value) -> R<i128> {
+pub(super) fn py_int(fname: &str, v: &Value) -> R<i128> {
     match v {
         Value::Int(i) => Ok(*i),
         Value::Bool(b) => Ok(i128::from(*b)),
@@ -82,6 +84,17 @@ fn py_int(fname: &str, v: &Value) -> R<i128> {
             };
             py_err(fname, &format!("int() argument must be a string, a bytes-like object or a real number, not '{class}'"))
         }
+    }
+}
+
+/// _culture: 文化圏の引数（名前の字か、[Culture = "…"] のレコード）。
+fn culture_arg(v: &Value) -> R<Value> {
+    match v {
+        Value::Record(r) => match r.position("Culture") {
+            Some(i) => super::value::force(&r.vals[i]),
+            None => Ok(Value::Null),
+        },
+        other => Ok(other.clone()),
     }
 }
 
@@ -142,6 +155,43 @@ pub fn functions() -> Vec<(String, Value)> {
     r.add(&["Logical.ToText"], 1, 1, |a| match &a[0] {
         Value::Null => Ok(Value::Null),
         v => Ok(Value::Text(if super::ops::truthy(v, "条件")? { "true" } else { "false" }.into())),
+    });
+    r.add(&["Number.From", "Decimal.From", "Double.From", "Single.From", "Percentage.From"], 1, 3, |a| {
+        Ok(conv::to_number(&a[0], &culture_arg(&a[1])?, "数値")?.unwrap_or(Value::Null))
+    });
+    r.add(&["Int64.From", "Int32.From", "Int16.From", "Int8.From", "Byte.From"], 1, 3, |a| {
+        let Some(n) = conv::to_number(&a[0], &culture_arg(&a[1])?, "数値")? else { return Ok(Value::Null) };
+        let rounded = conv::round_number("Int64.From", &n, &Value::Int(0), &a[2])?;
+        Ok(Value::Int(py_int("Int64.From", &rounded)?))
+    });
+    r.add(&["Currency.From"], 1, 3, |a| {
+        let Some(n) = conv::to_number(&a[0], &culture_arg(&a[1])?, "数値")? else { return Ok(Value::Null) };
+        conv::round_number("Currency.From", &n, &Value::Int(4), &a[2])
+    });
+    r.add(&["Number.FromText"], 1, 2, |a| {
+        let Some(t) = txt(&a[0], "Number.FromText")? else { return Ok(Value::Null) };
+        Ok(conv::to_number(&Value::Text(t), &culture_arg(&a[1])?, "数値")?.unwrap_or(Value::Null))
+    });
+    r.add(&["Number.Round"], 1, 3, |a| {
+        let Some(n) = numeric(&a[0], "Number.Round")? else { return Ok(Value::Null) };
+        conv::round_number("Number.Round", &n, &a[1], &a[2])
+    });
+    r.add(&["Number.RoundUp"], 1, 2, |a| {
+        let Some(n) = numeric(&a[0], "Number.RoundUp")? else { return Ok(Value::Null) };
+        conv::round_direction("Number.RoundUp", &n, &a[1], true)
+    });
+    r.add(&["Number.RoundDown"], 1, 2, |a| {
+        let Some(n) = numeric(&a[0], "Number.RoundDown")? else { return Ok(Value::Null) };
+        conv::round_direction("Number.RoundDown", &n, &a[1], false)
+    });
+    r.add(&["Number.RoundTowardZero"], 1, 2, |a| {
+        let Some(n) = numeric(&a[0], "")? else { return Ok(Value::Null) };
+        conv::round_toward_zero("Number.RoundTowardZero", &n, &a[1])
+    });
+    r.add(&["Number.RoundAwayFromZero"], 1, 2, |a| {
+        let Some(n) = numeric(&a[0], "")? else { return Ok(Value::Null) };
+        let up = f64_of(&n) >= 0.0 || matches!(n, Value::Int(i) if i >= 0);
+        conv::round_direction("Number.RoundAwayFromZero", &n, &a[1], up)
     });
     r.add(&["Number.Abs"], 1, 1, |a| {
         Ok(match numeric(&a[0], "Number.Abs")? {

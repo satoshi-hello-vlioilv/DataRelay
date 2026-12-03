@@ -29,6 +29,8 @@ uuid = { version = "1", features = ["v4"] }
 encoding_rs = "0.8"
 # 記録の検索（画面で書く正規表現。Python の re と同じく先読み・後方参照も受ける。戻りすぎは上限で止まる）
 fancy-regex = "0.14"
+# 文字の NFKC 正規化（数の読み取り〈mlang/conv.rs〉が、Python の unicodedata.normalize と同じにする）
+unicode-normalization = "0.1"
 
 [target.'cfg(windows)'.dependencies]
 # Navigator の接続情報の置き場（Windows の資格情報マネージャー・汎用資格情報）
