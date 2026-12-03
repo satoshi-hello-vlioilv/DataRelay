@@ -249,7 +249,7 @@ print(json.dumps(out,ensure_ascii=False))
   self.assertEqual([x['status'] for x in rs],[0,0,0,0,0,0])
   self.assertFalse([n for n in os.listdir(self.t/'jbad'/'local'/'work'/'read-cache') if n.endswith('.xlsx') or n.endswith('.accdb')])
   os.remove(self.paths('jbad')[1])
-  self.assertEqual(self.rust('jbad',[get('/api/join-candidates')])[0]['status'],0,'写しを替える場合は回す')
+  self.assertEqual(self.rust('jbad',[get('/api/join-candidates')])[0]['status'],200,'マスターが無くても、Rust が写しから作り直して答える')
 
 
 if __name__=='__main__':unittest.main()

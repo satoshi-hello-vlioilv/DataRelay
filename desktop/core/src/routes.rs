@@ -291,9 +291,8 @@ mod tests {
 
     #[test]
     fn first_matching_route_decides() {
-        // 決まった道（jobs）が Python へ回しても、<job_id> の道が受け直さない
-        let c = Core::with_program(Path::new("/nonexistent-datarelay"));
-        assert!(c.handle(&ask("GET", "/api/data-viewer/jobs", b"")).is_none());
+        // 決まった道（jobs）が Python へ回しても、<job_id> の道が受け直さない（表の順が決める。道ごとの答えは突き合わせの試験が見る。
+        // 設定を読む道は、写しが無ければ作る〈settings_init〉ので、ここでは呼ばない＝試験が利用者の置き場へ書かない）
         let first = ROUTES.iter().position(|(m, p, _)| *m == "GET" && match_path(p, "/api/data-viewer/jobs").is_some());
         assert_eq!(first.map(|i| ROUTES[i].1), Some("/api/data-viewer/jobs"));
     }

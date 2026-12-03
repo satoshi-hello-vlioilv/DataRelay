@@ -38,6 +38,7 @@ pub mod scheduler;
 pub mod secret;
 mod serve;
 pub mod settings;
+pub mod settings_init;
 pub mod textread;
 pub mod variants;
 pub mod version;

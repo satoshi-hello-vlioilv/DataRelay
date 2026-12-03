@@ -198,7 +198,7 @@ class ViewerParityTest(unittest.TestCase):
   self.assertEqual([p['status'] for p in py],[200,200,200,400,400,400,400,400,400,400,400,200])   # 'text' は形式の別名ではない（未対応の形式）
 
  def test_python_only_cases(self):
-  """EXCEL・同じ名前になる値・写しを替える場合は、Python へ回す。"""
+  """EXCEL・同じ名前になる値・マスターが無い場合は Rust が作り直して答える。"""
   o=self.make('vonly',extra_jobs=[dict(id='x1',name='表計算',output_folder=str(self.t/'viewer'),output_file='受注.xlsx',output_format='xlsx'),
                                    dict(id='x2',name='同じ名前',output_folder=str(self.t/'viewer'),output_file='受注.csv',output_format='csv',
                                         variants={'enabled':True,'item':'拠点','values':['東京','大阪'],'pattern':'固定'})])
@@ -209,7 +209,8 @@ class ViewerParityTest(unittest.TestCase):
   rs=self.rust('vonly',[get('/api/data-viewer/x1'),get('/api/data-viewer/x2'),get('/api/data-viewer/jobs'),xl,big])
   self.assertEqual([x['status'] for x in rs],[0,0,0,0,0])   # EXCEL の集計表・Python と同じに読めない数も回す
   os.remove(self.paths('vonly')[1])
-  self.assertEqual(self.rust('vonly',[get('/api/data-viewer/v1')])[0]['status'],0)
+  self.assertEqual(self.rust('vonly',[get('/api/data-viewer/v1')])[0]['status'],200,'マスターが無くても、Rust が写しから作り直して答える')
+  self.assertTrue(os.path.isfile(self.paths('vonly')[1]))
 
 
 if __name__=='__main__':unittest.main()

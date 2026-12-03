@@ -8,6 +8,8 @@
 //!                             {"sleep": 秒} の行は、その秒だけ待って {"status":0,…,"slept":true} を返す（流している実行を進める間を作る）。
 //!                             環境変数 DATARELAY_RUNNER=rust のときは、実行役を載せて裏の係（実行を流す・予定の巡回）も動かす
 //!                             （ワーカーを動かす Python は DATARELAY_PYTHON、無ければ python3。ワーカーの置き場は DATARELAY_WORKER_ROOT、無ければ --base）
+//!   datarelay-core init-settings [--base <アプリの場所>]
+//!                           … 設定の手元の写しを使える形にそろえる（settings_init.rs。突き合わせの試験が Python の init_settings_db と比べる）
 //!   datarelay-core call     … 標準入力の1行1件の問い {"fn","args"} に、{"ok","result"|"error"} で返す（関数ごとの突き合わせ。probe.rs）
 
 use datarelay_core::{Ask, Core, ROUTES};
@@ -24,9 +26,28 @@ fn main() -> ExitCode {
         }
         Some("answer") => answer(),
         Some("call") => call(),
+        Some("init-settings") => init_settings(),
         _ => {
             eprintln!("使い方: datarelay-core routes | answer | call");
             ExitCode::from(2)
+        }
+    }
+}
+
+fn init_settings() -> ExitCode {
+    let args: Vec<String> = std::env::args().collect();
+    let core = match args.iter().position(|a| a == "--base").and_then(|i| args.get(i + 1)) {
+        Some(base) => Core::with_program(std::path::Path::new(base)),
+        None => Core::new(),
+    };
+    match if datarelay_core::settings_init::ensure(&core) { Ok(()) } else { Err("設定の写しを整えられません".to_string()) } {
+        Ok(()) => {
+            core.settle_writes("exit"); // Python も終わるときに、書き戻していない変更をマスターへ書き戻す
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
         }
     }
 }

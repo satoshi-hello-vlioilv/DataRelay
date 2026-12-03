@@ -505,33 +505,29 @@ class ConfigRouteParityTest(unittest.TestCase):
   rs=self.rust(name,env)
   self.assertEqual(rs['status'],0,f'{why}: Rust は答えず Python へ回すはず（{rs["status"]} {rs["body"][:200]}）')
 
- def test_not_settled_goes_to_python(self):
-  """いま Python が読めば写しを替える場合は、Rust は答えない。"""
-  paths=self.make('newer',{'jobs':[{'id':'a','name':'a'}]})
-  with closing(sqlite3.connect(paths['master'])) as c,c:c.execute("INSERT OR REPLACE INTO schema_info(key,value) VALUES('settings_revision','99')")
-  self.assert_passes('newer','マスターの版のほうが新しい（Python が取り込む）')
-  # 一度 Python が読めば（取り込めば）、Rust も答える
-  self.python('newer');self.assertEqual(self.rust('newer')['status'],200)
+ def settles_like_python(self,name,build):
+  """写しが整っていない初めの状態を2つ作り、片方は Python、もう片方は Rust が整えて答える。答えが同じ（2.54.0〜。Rust は写しを自分で整える）。"""
+  for side in ('py','rs'):build(self.make(f'{name}_{side}',{'jobs':[{'id':'a','name':'a'}]}),f'{name}_{side}')
+  rs=self.rust(f'{name}_rs');self.assertEqual(rs['status'],200,f'{name}: Rust が答えなかった（{rs["status"]}）')
+  py=self.python(f'{name}_py');self.assertEqual(py['status'],200,py['body'][:500])
+  strip=lambda d,side:json.loads(json.dumps(json.loads(d['body'])).replace(f'{name}_{side}',name))
+  self.assertEqual(canon(strip(py,'py')),canon(strip(rs,'rs')),name)
 
-  paths=self.make('owner',{'jobs':[]})
-  Path(paths['local']).with_name('app_settings.master.txt').write_text('/elsewhere/app_settings.sqlite3',encoding='utf-8')
-  self.assert_passes('owner','写しが別のマスターの物（Python が退けて取り直す）')
+ def test_not_settled_is_settled_by_rust(self):
+  """Python が読めば写しを替える場合（マスターが新しい・別のマスターの写し・移行がまだ・マスターが無い）も、Rust が整えて Python と同じに答える。"""
+  def newer(p,n):
+   with closing(sqlite3.connect(p['master'])) as c,c:c.execute("INSERT OR REPLACE INTO schema_info(key,value) VALUES('settings_revision','99')")
+  def owner(p,n):Path(p['local']).with_name('app_settings.master.txt').write_text('/elsewhere/app_settings.sqlite3',encoding='utf-8')
+  def migrate(p,n):
+   with closing(sqlite3.connect(p['local'])) as c,c:c.execute("DELETE FROM schema_info WHERE key='migrated_parallel_max_lines_24'")
+  def nomaster(p,n):os.remove(p['master'])
+  for k,f in (('newer',newer),('owner',owner),('migrate',migrate),('nomaster',nomaster)):self.settles_like_python(k,f)
 
-  paths=self.make('migrate',{'jobs':[]})
-  with closing(sqlite3.connect(paths['local'])) as c,c:c.execute("DELETE FROM schema_info WHERE key='migrated_parallel_max_lines_24'")
-  self.assert_passes('migrate','設定の移行がまだ（Python が値を書き換える）')
-
-  paths=self.make('nomaster',{'jobs':[]})
-  os.remove(paths['master'])
-  self.assert_passes('nomaster','マスターが無い（Python が作る）')
-
-  self.assert_passes('nothing','写しも無い（まだ一度も起きていない）')
-
- def test_old_schema_goes_to_python(self):
-  """表の形が古い写し（列が足りない）は、Python が列を足してから読む。Rust は答えない。"""
-  paths=self.make('old',{'jobs':[{'id':'a','name':'a'}]})
-  with closing(sqlite3.connect(paths['local'])) as c,c:c.execute('ALTER TABLE jobs DROP COLUMN group_name')
-  self.assert_passes('old','jobs に group_name が無い')
+ def test_old_schema_is_settled_by_rust(self):
+  """表の形が古い写し（列が足りない）は、Rust が列を足してから読む。Python と同じに答える。"""
+  def old(p,n):
+   with closing(sqlite3.connect(p['local'])) as c,c:c.execute('ALTER TABLE jobs DROP COLUMN group_name')
+  self.settles_like_python('old',old)
 
  def test_broken_values_go_to_python(self):
   """Python が落ちる値（壊れた JSON の設定・予定）・Python だけが読める値（NaN）・バイナリは、Rust は答えない。"""
