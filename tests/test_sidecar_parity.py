@@ -295,11 +295,10 @@ def run_all():
    a=direct.call(r);b=side.call(r);ok,why=compare(a,b,roots)
    results.append({'label':r['label'],'ok':ok,'why':why,'status':a[0],'a_ms':1,'b_ms':1,'bytes':len(b[2])})
    # 同時に40本（長い問い合わせが短いものを待たせないか・取り違えないか）
-   paths=['/api/status','/api/config','/api/version','/api/calendar','/api/docs']*8
+   paths=['/api/status','/api/config','/api/instance','/api/calendar','/api/residency']*8
    with ThreadPoolExecutor(40) as ex:
     got=list(ex.map(lambda p:(p,side.call({'label':p,'method':'GET','path':p,'body':b''})),paths))
    swapped=[p for p,(s,h,b) in got if s!=200 or not b.startswith(b'{')]
-   kinds={p:len(b) for p,(s,h,b) in got if p=='/api/version'}
    results.append({'label':'同時に40本（取り違えなし）','ok':not swapped,'why':f'{len(swapped)}件おかしい','status':200,'a_ms':0,'b_ms':0,'bytes':0})
    ready=[e for e in side.events if e.get('event')=='ready']
   finally:

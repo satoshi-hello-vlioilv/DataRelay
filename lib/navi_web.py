@@ -41,9 +41,9 @@ import navi_post     # 後処理（2.6.0）の取り決めの形と、手順か�
 
 from app import (
     variant_jobs, load_variant_count, save_variant_count,
-    APP_ID, APP_NAME, PARALLEL_LINES_DEFAULT, run_active, APP_RELEASED_AT, APP_VERSION, APP_VERSION_TITLE, BASE, BUILD_VERSION, CHANGELOG, CONFIG_DIR, DATA_ROOT,
+    APP_ID, APP_NAME, PARALLEL_LINES_DEFAULT, run_active, APP_VERSION, BASE, BUILD_VERSION, CONFIG_DIR, DATA_ROOT,
     DATA_ROOT_SOURCE, LOCAL_ROOT, RELEASE_WATCH, release_check, release_place, release_shared, restart_block_reason,
-    DEFAULT_DLL_SEARCH_ROOTS, DOCS, INSPECT_ALL_ORDER, INSPECT_ALL_SPEC,
+    DEFAULT_DLL_SEARCH_ROOTS, INSPECT_ALL_ORDER, INSPECT_ALL_SPEC,
     INSPECT_TASK_SPECS, INSTANCE_ID, LOCAL_RUNTIME, LOG_FILTERS, LOG_PATH, LOG_READ_BYTES,
     Path, ROW_AXIS_MODE_LABEL, SPLIT_BATCH_MAX, _api_diag_cache_path, _dll_requirement,
     _log_api_exports,
@@ -55,7 +55,7 @@ from app import (
     cancel_requested, check_path_item, clamp_parallel_lines, clear_row_axis_blocks,
     column_cache_state, column_weights, command_queue, command_queue_lock, compute_period,
     add_alert, flush_local_to_master, shutil,
-    NAVI_VAULT, NO_LOGIN_MESSAGE, legacy_conf_path, login_state, navi_login, csv, datetime, dll_diagnostic_issues, dll_search_roots, docs_dir, duplicate_columns,
+    NAVI_VAULT, NO_LOGIN_MESSAGE, legacy_conf_path, login_state, navi_login, csv, datetime, dll_diagnostic_issues, dll_search_roots, duplicate_columns,
     enqueue_command, expand_rule_occurrences, find_nearby_file, freshness_view,
     has_template_variables, inspect_task_blank,
     inspect_task_lock, inspect_task_percent, inspect_task_seconds, inspect_tasks,
@@ -2134,42 +2134,6 @@ def instance_info():
  # この中身の名乗り。instance_id は起こし直すたびに変わる（窓の自己診断が起こし直しを見分けるのに使う）。
  r=app.make_response(jsonify(app=APP_ID,instance_id=INSTANCE_ID,display_name=APP_NAME,version=APP_VERSION,build_version=BUILD_VERSION,pid=os.getpid(),path=str(BASE)))
  r.headers['Cache-Control']='no-store'; return r
-
-@app.get('/api/docs')
-def docs_list():
- out=[]
- for d in DOCS:
-  path=docs_dir()/d['file']
-  try:st=path.stat()
-  except OSError:st=None
-  out.append({'id':d['id'],'title':d['title'],'summary':d['summary'],'source':d['source'],
-              'file':d['file'],'path':str(path),'available':bool(st),
-              'bytes':st.st_size if st else 0,
-              'updated_at':datetime.fromtimestamp(st.st_mtime).strftime('%Y-%m-%d %H:%M') if st else ''})
- return jsonify(ok=True,docs=out)
-
-@app.get('/api/docs/<doc_id>')
-def docs_read(doc_id):
- d=next((x for x in DOCS if x['id']==doc_id),None)
- if not d:
-  log.warning('DOC_UNKNOWN id=%s',doc_id)
-  return jsonify(ok=False,error='登録されていない仕様書です'),404
- path=docs_dir()/d['file']
- if not path.is_file():
-  log.warning('DOC_MISSING id=%s path=%s',doc_id,path)
-  return jsonify(ok=False,error=f'{path} が見つかりません。配布物に含まれているか確認してください。'),404
- try:text=path.read_text(encoding='utf-8')
- except Exception as e:
-  log.exception('DOC_READ_FAILED id=%s path=%s',doc_id,path)
-  return jsonify(ok=False,error=str(e)),500
- log.info('DOC_READ id=%s bytes=%s lines=%s',doc_id,len(text.encode('utf-8')),text.count(chr(10))+1)
- return jsonify(ok=True,id=d['id'],title=d['title'],summary=d['summary'],source=d['source'],
-                path=str(path),text=text)
-
-@app.get('/api/version')
-def version_info():
- return jsonify(version=APP_VERSION,build_version=BUILD_VERSION,title=APP_VERSION_TITLE,released_at=APP_RELEASED_AT,changelog=CHANGELOG)
-
 
 
 # ==== 読取マスタ（固定長テキストの切り方）=================================

@@ -128,13 +128,13 @@
   },
   "GET /api/docs": {
    "area": "ログ・仕様書・版",
-   "to": "core",
-   "note": "2.16.0 で Rust へ。仕様書の一覧は lib/changelog.toml の [[doc]]、置き場は paths.rs（設定の置き場・アプリの config の順）"
+   "to": "core-only",
+   "note": "2.53.0 で Python の受け口を消した（Rust だけが答える）。答えの基準は、元のファイル〈lib/navi_version.py・lib/changelog.toml・仕様書の置き場〉から作る期待値（tests/test_rust_core_only.py）"
   },
   "GET /api/docs/<doc_id>": {
    "area": "ログ・仕様書・版",
-   "to": "core",
-   "note": "2.16.0 で Rust へ。改行は Python の読み方と同じく \\n にそろえる。読んだ記録（DOC_READ）は残さない"
+   "to": "core-only",
+   "note": "2.53.0 で Python の受け口を消した（Rust だけが答える）。答えの基準は、元のファイル〈lib/navi_version.py・lib/changelog.toml・仕様書の置き場〉から作る期待値（tests/test_rust_core_only.py）"
   },
   "GET /api/execution-queue": {
    "area": "実行・キュー・予定",
@@ -693,8 +693,8 @@
   },
   "GET /api/version": {
    "area": "ログ・仕様書・版",
-   "to": "core",
-   "note": "2.15.0 で Rust へ（最初の1本）。更新履歴は lib/changelog.toml（Python と Rust が同じ物を読む）"
+   "to": "core-only",
+   "note": "2.53.0 で Python の受け口を消した（Rust だけが答える）。答えの基準は、元のファイル〈lib/navi_version.py・lib/changelog.toml・仕様書の置き場〉から作る期待値（tests/test_rust_core_only.py）"
   },
   "GET /favicon.ico": {
    "area": "画面",

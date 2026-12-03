@@ -24,7 +24,7 @@ import json,sys
 from pathlib import Path
 sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib']
 import app,navi_log
-spec=json.loads(sys.stdin.read());c=app.app.test_client();c.get('/api/version')
+spec=json.loads(sys.stdin.read());c=app.app.test_client();c.get('/api/instance')
 navi_log.flush_log()
 if spec['text'] is None:Path(app.LOG_PATH).unlink()
 else:Path(app.LOG_PATH).write_text(spec['text'],encoding='utf-8')
