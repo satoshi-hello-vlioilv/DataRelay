@@ -20,6 +20,8 @@ pub struct MErrData {
     pub detail: Option<Box<Value>>,
     pub query: Option<String>,
     pub step: Option<String>,
+    /// セルの誤りとして運ばれてきたとき、もとはどのクエリ・ステップで起きたか（navi_m.MError.origin）
+    pub origin: Option<(Option<String>, Option<String>)>,
 }
 
 impl PartialEq for MErr {
@@ -36,6 +38,7 @@ impl MErr {
             detail: None,
             query: None,
             step: None,
+            origin: None,
         })))
     }
 
@@ -63,7 +66,30 @@ impl MErr {
         if let Some(s) = &d.step {
             bits.push(format!("ステップ「{s}」"));
         }
-        bits.join(" の ")
+        let mut out = bits.join(" の ");
+        if let Some((oq, ost)) = &d.origin {
+            // origin が (None, None) のときは Python では None（置かれていない）と同じ
+            if (oq.is_some() || ost.is_some()) && (oq, ost) != (&d.query, &d.step) {
+                if let Some(st) = ost {
+                    let q = match oq {
+                        Some(q) if d.query.as_ref() != Some(q) => format!("クエリ「{q}」の "),
+                        _ => String::new(),
+                    };
+                    out.push_str(&format!("（もとは{q}ステップ「{st}」で起きた誤り）"));
+                }
+            }
+        }
+        out
+    }
+
+    /// MError.mark_origin: セルの誤りとして残すとき、いま求めているステップを、もとの場所として覚える。
+    pub fn mark_origin(&self) -> MErr {
+        let mut d = self.0.borrow_mut();
+        if d.origin.is_none() {
+            d.origin = Some(STEP.with(|s| s.borrow().clone()).map(|(q, st)| (Some(q), Some(st))).unwrap_or((None, None)));
+        }
+        drop(d);
+        self.clone()
     }
 
     /// str(MError)
@@ -216,6 +242,8 @@ impl std::fmt::Debug for Thunk {
 
 thread_local! {
     static DEPTH: Cell<usize> = const { Cell::new(0) };
+    /// いま求めているステップ（クエリ名, ステップ名）。navi_m._STEP
+    static STEP: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
 }
 
 /// 入れ子の評価の深さの上限。Python は RecursionError で落ちる深さ（式の入れ子・再帰）。ここは先に Unsupported を返す。
@@ -266,7 +294,18 @@ impl Thunk {
         };
         let TState::Pending(f) = pending else { return Err(EvalErr::Unsupported) };
         let _guard = DepthGuard::enter()?;
+        // 名前と属するクエリがあり、同じ名前でなければ、求めている間のステップとして覚える（誤りのセルが、もとの場所を残すため）
+        let prev = STEP.with(|s| {
+            let set = matches!((&self.name, &self.query), (Some(n), Some(q)) if n != q);
+            if set {
+                s.replace(Some((self.query.clone().unwrap_or_default(), self.name.clone().unwrap_or_default())))
+            } else {
+                s.borrow().clone()
+            }
+        });
+        let restore = prev;
         let r = f().and_then(|v| force(&v));
+        STEP.with(|s| *s.borrow_mut() = restore);
         match r {
             Ok(v) => {
                 *self.state.borrow_mut() = TState::Done(v.clone());
@@ -316,6 +355,8 @@ pub enum Value {
     Duration(i128),
     /// テーブル（列名・行・列の型）
     Table(Rc<MTable>),
+    /// テーブルのセルに入った誤り（触ったときに初めて誤りになる。navi_m.ErrorCell）
+    ErrorCell(MErr),
 }
 
 /// テーブル（navi_m.MTable）。値は求めずにそのまま持つ（誤りのセルも持てる）。
@@ -378,6 +419,7 @@ impl PartialEq for Value {
             (Value::Time(a), Value::Time(b)) => a == b,
             (Value::Duration(a), Value::Duration(b)) => a == b,
             (Value::Table(a), Value::Table(b)) => Rc::ptr_eq(a, b) || **a == **b,
+            (Value::ErrorCell(a), Value::ErrorCell(b)) => a == b,
             _ => false,
         }
     }
@@ -387,6 +429,7 @@ impl PartialEq for Value {
 pub fn force(v: &Value) -> R<Value> {
     match v {
         Value::Lazy(t) => t.get(),
+        Value::ErrorCell(e) => Err(EvalErr::M(e.clone())),
         other => Ok(other.clone()),
     }
 }

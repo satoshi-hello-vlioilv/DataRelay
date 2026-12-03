@@ -20,7 +20,7 @@ pub(super) fn rec(v: &Value, fname: &str) -> R<MRecord> {
 }
 
 /// 名前として使う値の字（Python の str(x)。字・整数・真偽・null だけ。ほかは repr が要るので Unsupported）。
-fn name_text(v: &Value) -> R<String> {
+pub(super) fn name_text(v: &Value) -> R<String> {
     Ok(match v {
         Value::Text(s) => s.clone(),
         Value::Int(i) => i.to_string(),
@@ -42,7 +42,7 @@ pub(super) fn names(v: &Value) -> R<Vec<String>> {
 }
 
 /// _pairs: {"A", x} か {{"A", x}, {"B", y}}。
-fn pairs(v: &Value) -> R<Vec<Vec<Value>>> {
+pub(super) fn pairs(v: &Value) -> R<Vec<Vec<Value>>> {
     let Value::List(items) = force(v)? else { return merr("{ \"列名\", 値 } の形のリストを渡します。") };
     if let Some(first) = items.first() {
         if !matches!(force(first)?, Value::List(_)) {

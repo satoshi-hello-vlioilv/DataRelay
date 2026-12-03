@@ -61,6 +61,45 @@ class MTableTest(unittest.TestCase):
   out+=['Table.ColumnNames()','Table.Schema()','Table.FromRecords()']
   return out
 
+ def column_calls(self):
+  """列を選ぶ・消す・名前を変える・並べ替える・足す・変える・まとめる・分ける。誤りのセルの扱いも。"""
+  T=['#table({"a","b","c"},{{1,"x",3},{2,"y",null},{3,null,5}})','#table({"a","b"},{})','#table({"a"},{{1},{2/1},{error "e"}})','#table({"a","b"},{{1,2},{3,error "boom"}})',
+     '#table(type table [a=number, b=nullable text],{{1,"x"}})','#table({},{})','null','5',
+     'Table.AddColumn(#table({"a"},{{1},{2},{3}}), "e", (r)=>if r[a]=2 then error "z" else r[a]*10)','Table.AddColumn(#table({"a","b"},{{"p q",1},{"r s",2}}), "e", (r)=>if r[b]=1 then error "bad" else r[a])']
+  N=['"a"','{"a"}','{"b","a"}','{"c","a"}','{"z"}','{"a","z"}','{}','null','1','{"a","a"}','"b"','{"a","b","c"}','{"c","b","a"}','{1}']
+  M=['null','0','1','2','"x"']
+  out=[]
+  for t,n in itertools.product(T,N):
+   for f in ('SelectColumns','RemoveColumns','ReorderColumns'):
+    out.append(f'Table.{f}({t}, {n})')
+    for m in M:out.append(f'Table.{f}({t}, {n}, {m})')
+  R=['{"a","z"}','{{"a","z"}}','{{"a","z"},{"b","y"}}','{{"a","b"}}','{{"a","b"},{"b","a"}}','{{"q","r"}}','{}','null','{{"a"}}','{{"a","b","c"}}','{{"a","a2"},{"a","a3"}}','{{1,2}}','"a"','{"a",5}']
+  for t,rn in itertools.product(T,R):
+   out.append(f'Table.RenameColumns({t}, {rn})')
+   for m in M:out.append(f'Table.RenameColumns({t}, {rn}, {m})')
+  for t in T:
+   out.append(f'Table.TransformColumnNames({t}, Text.Upper)');out.append(f'Table.TransformColumnNames({t}, (c)=>c&"_")');out.append(f'Table.TransformColumnNames({t}, (c)=>"k")');out.append(f'Table.TransformColumnNames({t}, (c)=>1)')
+   for p in ('"p"','""','null','1'):out.append(f'Table.PrefixColumns({t}, {p})')
+   for c,nw in itertools.product(('"a"','"b"','"z"','1','null'),('"d"','"a"','1','null')):out.append(f'Table.DuplicateColumn({t}, {c}, {nw})')
+   out.append(f'Table.DuplicateColumn({t}, "a", "d", type text)')
+   for nm,fn in itertools.product(('"d"','"a"','1'),('(r)=>r[a]','(r)=>r[a]+1','each 1','(r)=>error "bad"','(r)=>r[zzz]','5','null','(r)=>r')):out.append(f'Table.AddColumn({t}, {nm}, {fn})')
+   out.append(f'Table.AddColumn({t}, "d", (r)=>1, type number)');out.append(f'Table.AddColumn({t}, "d", (r)=>1, 5)')
+   for nm,st,sp,ty in itertools.product(('"i"','"a"','1'),('null','0','1','10','-1','0.5','"x"'),('null','1','2','0.5','-1','3','"y"'),('null','type number','5')):out.append(f'Table.AddIndexColumn({t}, {nm}, {st}, {sp}, {ty})')
+   for ops in ('{"a",(x)=>x}','{"a",(x)=>x+1}','{{"a",(x)=>x+1},{"b",(x)=>x&"!"}}','{"z",(x)=>x}','{{"z",(x)=>x},{"a",(x)=>x}}','{"a",(x)=>x,type number}','{"a",(x)=>1/0}','{"a",5}','{"a"}','{}','null','5','{{"a",(x)=>x,null}}','{"a",(x)=>x,5}','{{"a"}}',
+               '{"b",(x)=>error "q"}','{{"a",(x)=>x},{"a",(x)=>x*10}}','{1,(x)=>x}','{"e",(x)=>x+1}','{"e",(x)=>"r"}'):
+    out.append(f'Table.TransformColumns({t}, {ops})')
+    for d in ('null','(x)=>x','(x)=>"d"','5'):out.append(f'Table.TransformColumns({t}, {ops}, {d})')
+    for m in M:out.append(f'Table.TransformColumns({t}, {ops}, null, {m})')
+   for cols,cb,nw in itertools.product(('{"a","b"}','{"b","a"}','{"a"}','{}','{"a","z"}','null','"a"','{"c","a"}'),('(x)=>x','(x)=>Text.Combine(List.Transform(x, Text.From)) ','(x)=>error "z"','5','null'),('"n"','"a"','1')):
+    out.append(f'Table.CombineColumns({t}, {cols}, {cb}, {nw})')
+   for c,sp,nc,d,e in itertools.product(('"a"','"b"','"e"','"z"','1'),('(x)=>{x,x}','(x)=>{}','(x)=>Text.ToList(x)','(x)=>1','null','(x)=>error "s"'),('null','1','3','0','{"p","q"}','"p"','1.5'),('null','"d"'),('null',)):
+    out.append(f'Table.SplitColumn({t}, {c}, {sp}, {nc}, {d})')
+  out.append('Table.SelectColumns()');out.append('Table.AddColumn(#table({"a"},{{1}}))')
+  return out
+
+ def test_column_functions_match_python(self):
+  cs=self.column_calls();used=self.check(cs);self.assertGreater(used,len(cs)*0.5,f'{used}/{len(cs)}')
+
  def test_table_values_and_shape_functions_match_python(self):
   cs=self.calls();used=self.check(cs);self.assertGreater(used,len(cs)*0.6,f'{used}/{len(cs)}')
 
