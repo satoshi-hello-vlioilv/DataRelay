@@ -10,5 +10,16 @@ mod list;
 pub mod ops;
 pub mod parse;
 mod record;
+mod temporal;
 mod text;
 pub mod value;
+
+/// 日付・時刻の値の str（突き合わせの出力・誤りの文）。
+pub fn temporal_str(v: &value::Value) -> String {
+    temporal::str_of(v).unwrap_or_default()
+}
+
+/// 日時の isoformat（期間は合計のマイクロ秒）。
+pub fn temporal_iso(v: &value::Value) -> String {
+    temporal::iso_of(v).unwrap_or_default()
+}

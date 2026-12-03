@@ -304,6 +304,16 @@ pub enum Value {
     Type(MType),
     Function(Rc<MFunction>),
     Lazy(Rc<Thunk>),
+    /// 日付（年 1〜9999）
+    Date(chrono::NaiveDate),
+    /// 日時（タイムゾーンなし。1 マイクロ秒の細かさ）
+    DateTime(chrono::NaiveDateTime),
+    /// タイムゾーン付きの日時（局所の日時と、UTC からのずれの秒）
+    DateTimeZone(chrono::NaiveDateTime, i32),
+    /// 時刻
+    Time(chrono::NaiveTime),
+    /// 期間（マイクロ秒。Python の timedelta と同じく日数は 999999999 まで）
+    Duration(i128),
 }
 
 impl PartialEq for Value {
@@ -319,6 +329,11 @@ impl PartialEq for Value {
             (Value::Type(a), Value::Type(b)) => a == b,
             (Value::Function(a), Value::Function(b)) => Rc::ptr_eq(a, b),
             (Value::Lazy(a), Value::Lazy(b)) => Rc::ptr_eq(a, b),
+            (Value::Date(a), Value::Date(b)) => a == b,
+            (Value::DateTime(a), Value::DateTime(b)) => a == b,
+            (Value::DateTimeZone(a, p), Value::DateTimeZone(b, q)) => a == b && p == q,
+            (Value::Time(a), Value::Time(b)) => a == b,
+            (Value::Duration(a), Value::Duration(b)) => a == b,
             _ => false,
         }
     }

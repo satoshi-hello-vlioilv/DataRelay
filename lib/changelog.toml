@@ -15,6 +15,18 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.59.0"
+date = "2026-12-03"
+title = "M の日付・時刻・期間の値と演算を Rust に用意した（まだ使っていない）"
+notes = [
+  """\
+    【Rust への作り直し・段 6 の11回目】M の評価器に、日付・日時・タイムゾーン付きの日時・時刻・期間の値を足しました。値の作り方〈<code>#date</code>・<code>#datetime</code>・<code>#datetimezone</code>・<code>#time</code>・<code>#duration</code>〉、\
+    足し算・引き算・掛け算・割り算（期間 × 数・期間 ÷ 数は Python と同じ丸め）・<code>&amp;</code>（日付と時刻から日時）・比べ・並べ替え・等しさ・型の判定・値の文字での表し方です。\
+    日付・時刻の関数〈<code>Date.*</code> など〉は次の回です。まだ画面の処理は Rust を使っていません（Python と同じ答えになることを、約 1.8 万通りの組み合わせで確かめました）。\
+  """,
+]
+
+[[release]]
 version = "2.58.0"
 date = "2026-12-03"
 title = "M の標準の関数のうちレコード（Record.*）を Rust に用意した（まだ使っていない）"

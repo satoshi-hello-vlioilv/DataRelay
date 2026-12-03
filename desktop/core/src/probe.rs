@@ -152,6 +152,10 @@ fn m_json(v: &crate::mlang::value::Value) -> Result<Value, crate::mlang::value::
         }
         V::Type(t) => json!({"type": t.to_json()}),
         V::Function(_) => json!({"fn": true}),
+        V::Date(_) => json!({"d": crate::mlang::temporal_str(&v)}),
+        V::Time(_) => json!({"t": crate::mlang::temporal_str(&v)}),
+        V::DateTime(_) | V::DateTimeZone(..) => json!({"dt": crate::mlang::temporal_iso(&v)}),
+        V::Duration(_) => json!({"dur": crate::mlang::temporal_iso(&v)}),
         V::Lazy(_) => return Err(EvalErr::Unsupported),
     })
 }
