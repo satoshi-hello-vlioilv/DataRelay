@@ -69,10 +69,10 @@ def dump(side,root):
   out[label]=d;c.close()
  files=[]
  for base in (side/'local'/'cache',side/'data'/'Config',side/'data'):
-  if base.is_dir():files+=sorted(str(f.relative_to(side)) for f in base.iterdir() if f.is_file() and not f.name.endswith('.tmp'))
+  if base.is_dir():files+=sorted(f.relative_to(side).as_posix() for f in base.iterdir() if f.is_file() and not f.name.endswith('.tmp'))
  out['files']=files
  own=side/'local'/'cache'/'app_settings.master.txt'
- out['owner']=own.read_text(encoding='utf-8').replace(str(side),'<SIDE>').replace('\\','/') if own.is_file() else None
+ out['owner']=own.read_text(encoding='utf-8').replace('\\','/').lower().replace(side.as_posix().lower(),'<side>') if own.is_file() else None   # Windows は normcase で小文字・区切りを揃える
  return out
 
 
