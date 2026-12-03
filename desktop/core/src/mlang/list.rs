@@ -783,8 +783,9 @@ fn register_stats(r: &mut Reg) {
             let d = x - mean;
             let q = d.powf(std::hint::black_box(2.0)); // Python の ** と同じ libm の pow（x*x に置き換えさせない）
             if d.is_finite() && q.is_infinite() {
-                return py_err("List.StandardDeviation", "(34, 'Numerical result out of range')");
-                // Python の ** は、あふれると OverflowError
+                // Python の ** は、あふれると OverflowError(34, strerror(ERANGE))。文は OS が決める
+                let why = if cfg!(windows) { "(34, 'Result too large')" } else { "(34, 'Numerical result out of range')" };
+                return py_err("List.StandardDeviation", why);
             }
             sq.push(q);
         }
