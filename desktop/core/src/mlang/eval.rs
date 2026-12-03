@@ -33,6 +33,7 @@ fn py_str(v: &Value) -> R<String> {
         Value::Type(t) => format!("type {}", ops::type_display(t)),
         Value::Record(r) => format!("[{}]", r.names.iter().map(|n| format!("{n}=…")).collect::<Vec<_>>().join(", ")),
         Value::List(_) | Value::Function(_) | Value::Lazy(_) => return Err(EvalErr::Unsupported),
+        Value::Table(t) => format!("<table {}行×{}列>", t.rows.len(), t.columns.len()),
         other => super::temporal::str_of(other).ok_or(EvalErr::Unsupported)?,
     })
 }

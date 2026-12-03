@@ -10,6 +10,7 @@ mod list;
 pub mod ops;
 pub mod parse;
 mod record;
+mod table;
 mod temporal;
 mod text;
 pub mod value;

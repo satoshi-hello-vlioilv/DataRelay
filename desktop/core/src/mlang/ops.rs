@@ -23,6 +23,7 @@ pub fn type_name(v: &Value) -> &'static str {
         Value::DateTimeZone(..) => "datetimezone",
         Value::Time(_) => "time",
         Value::Duration(_) => "duration",
+        Value::Table(_) => "table",
     }
 }
 
@@ -116,6 +117,19 @@ pub fn equal(a: &Value, b: &Value) -> R<bool> {
                 let (p, q) = (&x.vals[x.position(n).unwrap_or(0)], &y.vals[y.position(n).unwrap_or(0)]);
                 if !equal(p, q)? {
                     return Ok(false);
+                }
+            }
+            true
+        }
+        (Value::Table(x), Value::Table(y)) => {
+            if x.columns != y.columns || x.rows.len() != y.rows.len() {
+                return Ok(false);
+            }
+            for (ra, rb) in x.rows.iter().zip(&y.rows) {
+                for (p, q) in ra.iter().zip(rb) {
+                    if !equal(p, q)? {
+                        return Ok(false);
+                    }
                 }
             }
             true
@@ -337,6 +351,59 @@ pub fn item_of(target: &Value, key: &Value, optional: bool) -> R<Value> {
             }
             merr(format!("リストの要素が足りません（{i}番目を読もうとしましたが、{}個しかありません）。", items.len()))
         }
+        Value::Table(t) => {
+            if is_number(key) {
+                let i: i128 = match key {
+                    Value::Int(i) => *i,
+                    Value::Float(f) if f.is_finite() && f.abs() < 1.0e30 => f.trunc() as i128,
+                    _ => return Err(EvalErr::Unsupported),
+                };
+                if i >= 0 && (i as usize) < t.rows.len() {
+                    return Ok(Value::Record(t.record(&t.rows[i as usize])));
+                }
+                if optional {
+                    return Ok(Value::Null);
+                }
+                return merr(format!("テーブルの行が足りません（{i}番目を読もうとしましたが、{}行しかありません）。", t.rows.len()));
+            }
+            if let Value::Record(k) = key {
+                let mut cols = Vec::new();
+                for n in &k.names {
+                    cols.push((t.col(n)?, force(&k.vals[k.position(n).unwrap_or(0)])?));
+                }
+                let mut hits = Vec::new();
+                for r in &t.rows {
+                    let mut all = true;
+                    for (i, v) in &cols {
+                        if !equal(&r[*i], v)? {
+                            all = false;
+                            break;
+                        }
+                    }
+                    if all {
+                        hits.push(r);
+                    }
+                }
+                return match hits.len() {
+                    1 => Ok(Value::Record(t.record(hits[0]))),
+                    0 if optional => Ok(Value::Null),
+                    0 => {
+                        let mut what = Vec::new();
+                        for n in &k.names {
+                            what.push(format!("{n}={}", show(&k.vals[k.position(n).unwrap_or(0)])?));
+                        }
+                        let hint = if k.names.iter().any(|n| n == "Item") {
+                            "シート名・テーブル名が合っているか確かめてください。"
+                        } else {
+                            ""
+                        };
+                        merr(format!("キーに一致する行がありませんでした（{}）。{hint}", what.join(", ")))
+                    }
+                    _ => merr("キーに一致する行が複数ありました。"),
+                };
+            }
+            merr("テーブルの行は番号かレコードで指定します。")
+        }
         Value::Null if optional => Ok(Value::Null),
         other => merr(format!("{} に {{…}} は使えません。", type_name(other))),
     }
@@ -352,6 +419,13 @@ pub fn field_of(target: &Value, name: &str, optional: bool) -> R<Value> {
                 Some(i) => force(&r.vals[i]),
                 None => Err(EvalErr::M(missing_field(name))),
             }
+        }
+        Value::Table(t) => {
+            if optional && t.index(name).is_none() {
+                return Ok(Value::Null);
+            }
+            let i = t.col(name)?;
+            Ok(Value::List(t.rows.iter().map(|r| r[i].clone()).collect()))
         }
         Value::Null if optional => Ok(Value::Null),
         other => merr(format!("{} から [{name}] は読めません（レコードかテーブルではありません）。", type_name(other))),
@@ -405,6 +479,7 @@ pub fn show(v: &Value) -> R<String> {
         Value::Type(t) => format!("type {}", type_display(t)),
         Value::Record(r) => format!("[{}]", r.names.iter().map(|n| format!("{n}=…")).collect::<Vec<_>>().join(", ")),
         Value::List(_) | Value::Function(_) | Value::Lazy(_) => return Err(EvalErr::Unsupported),
+        Value::Table(t) => format!("<table {}行×{}列>", t.rows.len(), t.columns.len()),
         other => super::temporal::str_of(other).ok_or(EvalErr::Unsupported)?,
     })
 }

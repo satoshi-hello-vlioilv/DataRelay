@@ -156,6 +156,22 @@ fn m_json(v: &crate::mlang::value::Value) -> Result<Value, crate::mlang::value::
         V::Time(_) => json!({"t": crate::mlang::temporal_str(&v)}),
         V::DateTime(_) | V::DateTimeZone(..) => json!({"dt": crate::mlang::temporal_iso(&v)}),
         V::Duration(_) => json!({"dur": crate::mlang::temporal_iso(&v)}),
+        V::Table(t) => {
+            let mut rows = Vec::new();
+            for r in &t.rows {
+                let mut row = Vec::new();
+                for x in r {
+                    row.push(match m_json(x) {
+                        Ok(j) => j,
+                        Err(EvalErr::M(e)) => json!({"err": m_err_json(&e)?}),
+                        Err(e) => return Err(e),
+                    });
+                }
+                rows.push(Value::Array(row));
+            }
+            let types: Vec<Value> = t.types.iter().map(|x| x.as_ref().map(|t| t.to_json()).unwrap_or(Value::Null)).collect();
+            json!({"tbl": {"cols": t.columns, "types": types, "rows": rows}})
+        }
         V::Lazy(_) => return Err(EvalErr::Unsupported),
     })
 }

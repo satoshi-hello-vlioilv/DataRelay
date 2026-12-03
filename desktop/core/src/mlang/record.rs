@@ -8,7 +8,7 @@ use super::library::{py_err, py_int, Reg};
 use super::ops::type_name;
 use super::value::{force, merr, EvalErr, MErr, MRecord, Value, R};
 
-fn rec(v: &Value, fname: &str) -> R<MRecord> {
+pub(super) fn rec(v: &Value, fname: &str) -> R<MRecord> {
     match force(v)? {
         Value::Record(r) => Ok(r),
         other => merr(format!(
@@ -32,7 +32,7 @@ fn name_text(v: &Value) -> R<String> {
 }
 
 /// _names: 列名の指定（"A" か {"A","B"}）。
-fn names(v: &Value) -> R<Vec<String>> {
+pub(super) fn names(v: &Value) -> R<Vec<String>> {
     match force(v)? {
         Value::Null => Ok(Vec::new()),
         Value::Text(s) => Ok(vec![s]),
@@ -59,7 +59,7 @@ fn pairs(v: &Value) -> R<Vec<Vec<Value>>> {
 }
 
 /// _missing: 見つからないときの扱い（null は 0 = 誤り）。
-fn missing(fname: &str, v: &Value) -> R<i128> {
+pub(super) fn missing(fname: &str, v: &Value) -> R<i128> {
     match force(v)? {
         Value::Null => Ok(0),
         other => py_int(fname, &other),
