@@ -59,7 +59,7 @@ for c in json.loads(sys.stdin.read()):
   r=run(c)
   out.append({'ok':enc(r) if op_is_value(r) else r} if False else {'ok':r})
  except MError as e:
-  out.append({'error':{'message':e.message,'reason':e.reason}})
+  out.append({'error':{'message':e.message,'reason':e.reason,'text':str(e),'detail':None if e.detail is None else enc(e.detail)}})
  except Exception as e:
   out.append({'raises':type(e).__name__})
 print(json.dumps(out,ensure_ascii=False))
