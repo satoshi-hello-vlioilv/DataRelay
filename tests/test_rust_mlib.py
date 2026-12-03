@@ -63,6 +63,37 @@ class MLibTest(unittest.TestCase):
   for v in ('#infinity','#nan','Number.PI','Number.E','Number.Epsilon','Number.MaxValue','Number.MinValue','Number.PositiveInfinity','Number.NegativeInfinity','Number.NaN'):out.append(v)
   return out
 
+
+ def number_calls(self):
+  texts=['"1234"','"1,234.5"','"¥1,234"','"$ 12.50"','"(123)"','"12%"','"123-"','"-5-"','"１２３"','"１，２３４．５"','"1e3"','".5"','"5."','"abc"','""','"  42  "','"0x1F"','"0xZ"',
+         '"Infinity"','"-∞"','"NaN"','"+infinity"','"١٢٣"','"1.234,5"','"1#(202F)234,5"','"+5"','"--5"','"1,2,3"','"9223372036854775808"','"1.5.5"','"€1.234,56"','"12 %"','"(1,234.5)"',
+         '"1E-3"','"1e"','"   "','"٣.٥"','"5 000"','"1_000"','"①"','"²"']
+  cults=['null','"de-DE"','"en-US"','"fr-FR"','"ja-JP"','"xx"','"de"','"EN-gb"','5','[Culture = "de-DE"]','[Culture = null]','[Other = 1]','""']
+  out=[]
+  for f in ('Number.From','Number.FromText','Currency.From','Int64.From','Decimal.From','Byte.From'):
+   for x in texts+POOL:
+    out.append(f'{f}({x})')
+    if x in texts[:14]:
+     for c in cults:out.append(f'{f}({x}, {c})')
+  culture_texts=['"1.234,5"','"1,234.5"','"1#(202F)234,5"','"1 234,5"','"€1.234,56"','"12,5%"','"(1.234,5)"','"1.234"','"1,234"','"$1,234.50"','"¥1,234"','"£9.99"']
+  for x in culture_texts:
+   for c in cults:out.append(f'Number.From({x}, {c})');out.append(f'Number.FromText({x}, {c})')
+  for x in texts[:10]:
+   for m in ('null','0','1','2','3','4','9'):out.append(f'Int64.From({x}, null, {m})');out.append(f'Currency.From({x}, null, {m})')
+  nums=['0.5','1.5','2.5','-0.5','-1.5','-2.5','1.005','2.675','1234.5678','-1234.5678','1e22','1e16','123456789012345678901234567890','0.30000000000000004','5e-324','1e-10',
+        '12345678901234567890123456789012','1234567890123456789012345678','12345678901234567890123456789','1.2345678901234568e26','1.2345678901234568e27','0','-0.0','7','-7','1e300','#infinity','#nan','100000000000000000000.5']
+  digits=['null','0','1','2','-1','-2','10','30','-30','1.9','"2"','true','{}']
+  for x in nums:
+   for d in digits:
+    for m in ('null','0','1','2','3','4','9'):out.append(f'Number.Round({x}, {d}, {m})')
+    for f in ('Number.RoundUp','Number.RoundDown','Number.RoundTowardZero','Number.RoundAwayFromZero'):out.append(f'{f}({x}, {d})')
+  for f in ('Number.Round','Number.RoundUp','Number.RoundDown','Number.RoundTowardZero','Number.RoundAwayFromZero'):
+   for x in POOL:out.append(f'{f}({x})')
+  return out
+
+ def test_number_conversion_and_rounding_match_python(self):
+  cs=self.number_calls();used=self.check(cs);self.assertGreater(used,len(cs)*0.9,f'{used}/{len(cs)}')
+
  def test_ported_functions_match_python(self):
   cs=self.calls();used=self.check(cs);self.assertGreater(used,len(cs)*0.75)
 
@@ -71,7 +102,7 @@ class MLibTest(unittest.TestCase):
   self.check(['Number.Factorial(-1)','Number.Factorial("x")','Number.IsEven(null)','Number.IsEven(#nan)','Number.IsOdd(#infinity)'])
 
  def test_unported_names_go_to_python(self):
-  rs,_=self.both(['Table.SelectRows','List.Sum({1})','Text.Upper("a")','Order.Ascending','Number.Round(1.5)'])
+  rs,_=self.both(['Table.SelectRows','List.Sum({1})','Text.Upper("a")','Order.Ascending','Number.ToText(1.5)'])
   self.assertEqual(rs,[{'unsupported':True}]*5)
 
  def test_unknown_names_are_errors_like_python(self):

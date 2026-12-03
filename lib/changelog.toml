@@ -15,6 +15,19 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.52.0"
+date = "2026-12-03"
+title = "M の数の変換と丸めを Rust に用意した（まだ使っていない）"
+notes = [
+  """\
+    【Rust への作り直し・段 6 の6回目】M の標準の関数のうち、数の変換と丸めを Rust へ移しました。<code>Number.From</code>（<code>Decimal.From</code>・\
+    <code>Double.From</code> など）・<code>Int64.From</code>（<code>Int32.From</code>・<code>Byte.From</code> など）・<code>Currency.From</code>・<code>Number.FromText</code>・\
+    <code>Number.Round</code>・<code>RoundUp</code>・<code>RoundDown</code>・<code>RoundTowardZero</code>・<code>RoundAwayFromZero</code> です。桁区切り・通貨記号・％・\
+    括弧の負数・全角数字・文化圏（ja-JP・en-US・en-GB・de-DE・fr-FR）の読み方と、「ちょうど半分は偶数へ」などの丸め方を、Python と同じにしました。\
+    画面の動きは変わりません。""",
+]
+
+[[release]]
 version = "2.51.0"
 date = "2026-12-03"
 title = "M の標準の関数の最初の一群を Rust に用意した（まだ使っていない）"
