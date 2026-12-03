@@ -18,6 +18,11 @@ pub fn type_name(v: &Value) -> &'static str {
         Value::Type(_) => "type",
         Value::Function(_) => "function",
         Value::Lazy(_) => "any", // 呼ぶ前に force する
+        Value::Date(_) => "date",
+        Value::DateTime(_) => "datetime",
+        Value::DateTimeZone(..) => "datetimezone",
+        Value::Time(_) => "time",
+        Value::Duration(_) => "duration",
     }
 }
 
@@ -118,11 +123,12 @@ pub fn equal(a: &Value, b: &Value) -> R<bool> {
         (Value::Type(x), Value::Type(y)) => x.kind == y.kind && x.facet == y.facet && x.nullable == y.nullable,
         (Value::Text(x), Value::Text(y)) => x == y,
         (Value::Function(x), Value::Function(y)) => std::rc::Rc::ptr_eq(x, y),
+        _ if super::temporal::cmp(&a, &b).is_some() => super::temporal::cmp(&a, &b) == Some(Ordering::Equal),
         _ => false,
     })
 }
 
-const ORDERABLE: [&str; 3] = ["number", "text", "logical"];
+const ORDERABLE: [&str; 8] = ["number", "text", "logical", "date", "datetime", "datetimezone", "time", "duration"];
 
 /// < > のための比べ方。どちらかが null なら None。NaN が絡めば 0（Python は a<b も a>b も偽 → 0）。
 pub fn compare(a: &Value, b: &Value) -> R<Option<i8>> {
@@ -137,6 +143,7 @@ pub fn compare(a: &Value, b: &Value) -> R<Option<i8>> {
     let o = match (a, b) {
         (Value::Text(x), Value::Text(y)) => Some(x.cmp(y)),
         (Value::Bool(x), Value::Bool(y)) => Some(x.cmp(y)),
+        _ if super::temporal::cmp(a, b).is_some() => super::temporal::cmp(a, b),
         _ => cmp_num(a, b),
     };
     Ok(Some(match o {
@@ -153,6 +160,11 @@ pub fn sort_cmp(a: &Value, b: &Value) -> R<Ordering> {
             Value::Null => 0,
             Value::Bool(_) => 1,
             Value::Int(_) | Value::Float(_) => 2,
+            Value::Date(_) => 3,
+            Value::DateTime(_) => 4,
+            Value::DateTimeZone(..) => 5,
+            Value::Time(_) => 6,
+            Value::Duration(_) => 7,
             Value::Text(_) => 8,
             _ => return Err(EvalErr::Unsupported),
         })
@@ -165,6 +177,7 @@ pub fn sort_cmp(a: &Value, b: &Value) -> R<Ordering> {
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
         (Value::Text(x), Value::Text(y)) => x.cmp(y),
         (Value::Null, Value::Null) => Ordering::Equal,
+        _ if rank_of_temporal(a) => return super::temporal::sort_cmp(a, b),
         _ => {
             // NaN は -inf として並べる
             let fix = |v: &Value| match v {
@@ -174,6 +187,10 @@ pub fn sort_cmp(a: &Value, b: &Value) -> R<Ordering> {
             cmp_num(&fix(a), &fix(b)).unwrap_or(Ordering::Equal)
         }
     })
+}
+
+fn rank_of_temporal(v: &Value) -> bool {
+    matches!(v, Value::Date(_) | Value::DateTime(_) | Value::DateTimeZone(..) | Value::Time(_) | Value::Duration(_))
 }
 
 pub fn truthy(v: &Value, whence: &str) -> R<bool> {
@@ -250,6 +267,9 @@ pub fn arith(op: &str, a: &Value, b: &Value) -> R<Value> {
     if is_number(a) && is_number(b) {
         return arith_num(op, a, b);
     }
+    if let Some(r) = super::temporal::arith(op, a, b) {
+        return r;
+    }
     let (ta, tb) = (type_name(a), type_name(b));
     let hint = if op == "+" && (ta == "text" || tb == "text") { "（文字をつなぐときは & を使います）" } else { "" };
     merr(format!("演算子 {op} は {ta} と {tb} に使えません{hint}。"))
@@ -269,7 +289,10 @@ pub fn concat(a: &Value, b: &Value) -> R<Value> {
             let second: Vec<(String, Value)> = y.names.iter().map(|n| (n.clone(), y.vals[y.position(n).unwrap_or(0)].clone())).collect();
             Ok(Value::Record(MRecord::of(first.into_iter().chain(second).collect())))
         }
-        _ => merr(format!("演算子 & は {} と {} に使えません。", type_name(a), type_name(b))),
+        _ => match super::temporal::concat(a, b) {
+            Some(v) => Ok(v),
+            None => merr(format!("演算子 & は {} と {} に使えません。", type_name(a), type_name(b))),
+        },
     }
 }
 
@@ -286,7 +309,10 @@ pub fn neg(a: &Value) -> R<Value> {
         Value::Null => Ok(Value::Null),
         Value::Int(i) => i.checked_neg().map(Value::Int).ok_or(EvalErr::Unsupported),
         Value::Float(f) => Ok(num_of_float(-f)),
-        other => merr(format!("- は {} に使えません。", type_name(other))),
+        other => match super::temporal::neg(other) {
+            Some(r) => r,
+            None => merr(format!("- は {} に使えません。", type_name(other))),
+        },
     }
 }
 
@@ -379,6 +405,7 @@ pub fn show(v: &Value) -> R<String> {
         Value::Type(t) => format!("type {}", type_display(t)),
         Value::Record(r) => format!("[{}]", r.names.iter().map(|n| format!("{n}=…")).collect::<Vec<_>>().join(", ")),
         Value::List(_) | Value::Function(_) | Value::Lazy(_) => return Err(EvalErr::Unsupported),
+        other => super::temporal::str_of(other).ok_or(EvalErr::Unsupported)?,
     })
 }
 

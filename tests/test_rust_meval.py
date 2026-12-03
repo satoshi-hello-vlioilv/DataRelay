@@ -18,6 +18,7 @@ from test_rust_mops import canon  # noqa: E402
 
 PY=r'''
 import json,struct,sys
+from datetime import date,datetime,time,timedelta
 sys.path[:0]=[sys.argv[1]+'/lib']
 import navi_m,navi_mlib
 from navi_m import Env,MError,MFunction,MRecord,MType,MSyntaxError,compile_node,force,parse
@@ -48,6 +49,10 @@ def enc(v):
   return {'r':out}
  if isinstance(v,MType):return {'type':mt(v)}
  if isinstance(v,MFunction):return {'fn':True}
+ if isinstance(v,datetime):return {'dt':v.isoformat()}
+ if isinstance(v,date):return {'d':str(v)}
+ if isinstance(v,time):return {'t':str(v)}
+ if isinstance(v,timedelta):return {'dur':str((v.days*86400+v.seconds)*10**6+v.microseconds)}
  raise TypeError(type(v))
 def surrogate(x):
  if isinstance(x,str):return any(0xD800<=ord(c)<0xE000 for c in x)
