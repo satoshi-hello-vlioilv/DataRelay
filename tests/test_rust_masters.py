@@ -103,10 +103,11 @@ class MastersParityTest(unittest.TestCase):
   self.assertIn('.pq',py[9]['disposition'])
 
  def test_not_settled_goes_to_python(self):
-  """写しを替える場合（ここではマスターが無い）は、一覧も書き出しも Rust が答えない。"""
+  """マスターが無い場合は、Rust が写しから作り直して（settings_init.rs）答える。Python へ回さない（2.54.0〜）。"""
   paths=self.run_py(MAKE,'n',json.dumps({'cfg':{'jobs':[]}}))
   os.remove(paths['master'])
-  for x in self.rust('n',PATHS):self.assertEqual(x['status'],0)
+  for x in self.rust('n',PATHS):self.assertEqual(x['status'],200)
+  self.assertTrue(os.path.isfile(paths['master']),'マスターは写しから作り直す')
 
 
 if __name__=='__main__':unittest.main()

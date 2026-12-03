@@ -154,7 +154,7 @@ class SaveParityTest(unittest.TestCase):
   self.assertEqual(len(ja['jobs']),len(jb['jobs']));self.assertEqual(ja['settings'],jb['settings'])
 
  def test_python_only_cases(self):
-  """Python が落ちる値（名前が辞書・実行ルールが字）と、写しを替える場合（マスターが無い）は、Rust は書かずに Python へ回す。"""
+  """Python が落ちる値（名前が辞書・実行ルールが字）は、Rust は書かずに Python へ回す。マスターが無い場合は Rust が作り直して保存する。"""
   cfg=json.loads(self.make_base('base2')['body'])
   self.twin('base2','p2','r2')
   before=dump(self.paths('r2')[0])
@@ -166,7 +166,8 @@ class SaveParityTest(unittest.TestCase):
   self.assertEqual(dump(self.paths('r2')[0]),before,'回したときは何も書かない')
   self.assertEqual([p['status'] for p in self.py(PUT,'p2',json.dumps(reqs,ensure_ascii=False),NOW)],[500,500,500])
   os.remove(self.paths('r2')[1])
-  self.assertEqual(self.rust('r2',[{'method':'PUT','path':'/api/config','body':json.dumps(cfg,ensure_ascii=False)}])[0]['status'],0)
+  self.assertEqual(self.rust('r2',[{'method':'PUT','path':'/api/config','body':json.dumps(cfg,ensure_ascii=False)}])[0]['status'],200,'マスターが無くても、Rust が写しから作り直して保存する')
+  self.assertTrue(os.path.isfile(self.paths('r2')[1]))
 
  def test_flush_snapshot_while_writing(self):
   """Python の書き戻しの写し方（snapshot_db）は、ほかの接続が書いている最中でも、ひとそろいの写しになる。"""

@@ -243,7 +243,7 @@ class WritesParityTest(unittest.TestCase):
   self.assertEqual(len(a['text_layouts']),5)   # 元の2件（1件は置き換え）＋区切り・新しい区切り・BOM 付き
 
  def test_python_only_cases(self):
-  """Python でしか同じに決められない場合は、Rust は書かずに Python へ回す。写しを替える場合（マスターが無い）も同じ。"""
+  """Python でしか同じに決められない場合は、Rust は書かずに Python へ回す。マスターが無い場合は Rust が作り直して答える。"""
   self.make('obase');self.twin('obase','opy','ors')
   before=dump(self.paths('ors')[0])
   reqs=[post('/api/text-layouts',dict(DELIM,delimiter='regex',delimiter_text=r'\s+')),
@@ -265,7 +265,8 @@ class WritesParityTest(unittest.TestCase):
   py=[p['status'] for p in self.py(ASK,'opy',json.dumps(reqs,ensure_ascii=False),NOW)]
   self.assertEqual(py[:2],[200,200],'Python は正規表現の区切りも FULL JOIN も確かめて保存する')
   os.remove(self.paths('ors')[1])
-  self.assertEqual([x['status'] for x in self.rust('ors',[post('/api/settings/columns',{'layout':{}}),delete('/api/m-queries/Q2')])],[0,0])
+  self.assertNotIn(0,[x['status'] for x in self.rust('ors',[post('/api/settings/columns',{'layout':{}}),delete('/api/m-queries/Q2')])],'マスターが無くても、Rust が写しから作り直して答える')
+  self.assertTrue(os.path.isfile(self.paths('ors')[1]))
 
  def test_from_iso_matches_python(self):
   """一時停止の「再開する時刻」の読み方（schedule.rs の from_iso）が、Python の datetime.fromisoformat と食い違わない。

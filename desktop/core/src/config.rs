@@ -1091,7 +1091,7 @@ fn revision(path: &Path) -> i64 {
 }
 
 /// 写しがどのマスターの写しかの記録と比べる字（os.path.normcase(os.path.abspath(マスター))）。
-fn owner_text(master: &str) -> String {
+pub(crate) fn owner_text(master: &str) -> String {
     let abs = if paths::is_absolute(master) {
         master.to_string()
     } else {
@@ -1206,6 +1206,7 @@ where
     T: Sized,
 {
     let local = settings::local_db(Path::new(&paths::py_path(&paths::local_root().to_string_lossy())));
+    crate::settings_init::ensure(core);
     if !local.is_file() {
         return Err(Pass);
     }

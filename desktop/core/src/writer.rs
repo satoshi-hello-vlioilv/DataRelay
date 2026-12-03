@@ -208,6 +208,7 @@ fn local_db() -> PathBuf {
 /// f が積んだ記録の行は、書き終えて（commit して）から記録へ書く（Python も書き終えてから記録する）。
 pub fn transact<T>(core: &Core, f: impl FnOnce(&Connection, &mut Vec<String>) -> R<T>) -> R<T> {
     let local = local_db();
+    crate::settings_init::ensure(core);
     if !local.is_file() {
         return Err(Pass);
     }
@@ -418,7 +419,7 @@ fn snapshot(src: &Path, dst: &Path) -> rusqlite::Result<()> {
 }
 
 /// 更新時刻を src と同じにする（Python の shutil.copy2・copystat と同じ。版が両側とも無いとき、取り込みは更新時刻で新旧を決めるため）。
-fn keep_mtime(src: &Path, dst: &Path) {
+pub(crate) fn keep_mtime(src: &Path, dst: &Path) {
     if let Ok(t) = std::fs::metadata(src).and_then(|m| m.modified()) {
         if let Ok(f) = std::fs::OpenOptions::new().write(true).open(dst) {
             let _ = f.set_modified(t);
@@ -426,7 +427,7 @@ fn keep_mtime(src: &Path, dst: &Path) {
     }
 }
 
-fn readable(p: &Path) -> bool {
+pub(crate) fn readable(p: &Path) -> bool {
     if std::fs::metadata(p).map(|m| m.len() == 0).unwrap_or(true) {
         return false;
     }
@@ -436,12 +437,12 @@ fn readable(p: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn revision_of(p: &Path) -> i64 {
+pub(crate) fn revision_of(p: &Path) -> i64 {
     Connection::open_with_flags(p, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map(|c| revision_in(&c)).unwrap_or(0)
 }
 
 /// os.replace を、相手が開いている間だけ少し待ってやり直す（app.replace_retry と同じ）。
-fn replace_retry(src: &Path, dst: &Path) -> std::io::Result<()> {
+pub(crate) fn replace_retry(src: &Path, dst: &Path) -> std::io::Result<()> {
     let mut last = None;
     for _ in 0..40 {
         match std::fs::rename(src, dst) {
