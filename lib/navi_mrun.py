@@ -562,14 +562,6 @@ def _m_text(s):
     return '"' + str(s).replace('"', '""') + '"'
 
 
-def _m_name(s):
-    s = str(s)
-    import re
-    if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', s) and s not in M.KEYWORDS:
-        return s
-    return '#' + _m_text(s)
-
-
 def build_folder_query(folder, sheet='', pattern='', extensions=('.xlsx', '.xlsm'), header=True, file_column=True,
                        subfolders=True, item_kind='Sheet'):
     """「フォルダーの Excel の、このシートをつなぐ」式を書く。Power Query の「フォルダーから結合」と同じ道筋。

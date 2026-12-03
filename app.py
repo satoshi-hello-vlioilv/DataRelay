@@ -543,7 +543,6 @@ from navi_join import (JOIN_TYPES,JOIN_TYPE_LABEL,JOIN_TYPE_NOTE,SOURCE_FORMATS,
                        normalize_recipe as normalize_join_recipe,
                        validate_recipe as validate_join_recipe,
                        preview_recipe as preview_join_recipe,
-                       run_recipe as run_join_recipe,
                        write_intermediate_csv as write_join_intermediate,
                        recipes_export as join_recipes_export,
                        recipes_import as join_recipes_import)
@@ -1573,22 +1572,6 @@ def split_period_range(start,end,parts):
   return out
  except Exception:
   return None
-
-def plan_grid_split(cand,row_parts,column_plan):
- """行×列の組み合わせ。行の各組について、列の各パートを作る。
-
- 片の数は row_parts × 列パート数。1片が運ぶ量は「行の割合 × 列の割合」まで小さくなるが、
- 固定列は列パートごとに複製されるので、合計で運ぶ量は列分割と同じだけ増える。
- そこが行だけで分けたときとの違いで、まさにそれを測りたい。
- """
- rows=plan_row_split(cand,row_parts)
- if not rows or not column_plan:return None
- out=[]
- for r in rows:
-  for c in column_plan:
-   out.append({'index':len(out)+1,'row_group':r['index'],'col_group':c['index'],
-               'row':r['row'],'drop':list(c.get('drop') or []),'keep':list(c.get('keep') or [])})
- return out
 
 def plan_row_split(cand,parts):
  """行分割の割り当て。候補（範囲の区切り）から、パートごとの条件を作る。"""
@@ -3403,7 +3386,6 @@ def elapsed_tick(expected_seconds,label,note=''):
 
 # データベースが「検索条件式が長すぎる」と断ってきたときの印。値の数を減らす以外に手はない。
 #   KVR52020 データベースに対する検索条件式が長すぎるため問い合わせができません
-SPLIT_FILTER_TOO_LONG_MARKS=('KVR52020','NAVI_ERROR_EXECMD')
 
 def split_filter_too_long(err):
  """その失敗が「条件式が長すぎる」ものかどうか。"""
@@ -5235,10 +5217,6 @@ def open_api_catalog(c,rne_path):
   finally:os.chdir(prev)
  return api,handle
 
-
-def _spawn_split_parts(job,cfg,user,pw,server,work,jobs_spec,timeout=1800):
- """パートを同時に走らせ、全部そろうのを待つ。戻り値は投入順の結果一覧。"""
- return _spawn_racers(job,cfg,user,pw,server,work,jobs_spec,timeout)
 
 def _spawn_racers(job,cfg,user,pw,server,work,jobs_spec,timeout=1800,stop_when=None,on_tick=None,payload_of=None,limit=None):
  """指定した取り方を独立プロセスで同時に起こし、終わった順に結果を集める。

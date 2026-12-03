@@ -15,6 +15,17 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.49.1"
+date = "2026-12-02"
+title = "使われていない Python の定義を整理した"
+notes = [
+  """\
+    【内部の整理】どこからも使われていない Python の定義を消しました（行×列の分割の計画 <code>plan_grid_split</code>・パートを走らせる薄い包み・\
+    使われていない定数・名前を整える関数など）。画面の動きは変わりません。Rust へ移した処理の Python 側は、Rust が答えられない入力の\
+    回し先・退避口（<code>DATARELAY_RUNNER=python</code>）・Rust との突き合わせの基準として、いまも使っているので、残しています。""",
+]
+
+[[release]]
 version = "2.49.0"
 date = "2026-12-02"
 title = "M 言語の値と基本の演算を Rust に用意した（まだ使っていない）"

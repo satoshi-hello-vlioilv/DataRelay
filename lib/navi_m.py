@@ -383,10 +383,6 @@ def type_name(v):
     return 'any'
 
 
-def type_of(v):
-    return MType(type_name(v))
-
-
 def is_type(v, t):
     """v is t。数の細かい型（Int64.Type）は number として見る（Power Query と同じ）。"""
     k = t.kind
