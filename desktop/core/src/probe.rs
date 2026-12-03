@@ -269,6 +269,8 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             .iter()
             .map(|s| m_parse(s.as_str().unwrap_or("")))
             .collect::<Vec<_>>()),
+        "m_libnames" => json!({"names": crate::mlang::libnames::LIBRARY_NAMES, "namespaces": crate::mlang::libnames::NAMESPACES,
+                               "ported": crate::mlang::library::functions().iter().map(|(n, _)| n.clone()).collect::<Vec<_>>()}),
         "m_eval" => json!(a["sources"]
             .as_array()
             .map(|v| v.as_slice())

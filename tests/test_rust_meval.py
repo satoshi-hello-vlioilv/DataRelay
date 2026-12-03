@@ -3,7 +3,7 @@
 式の文字を、Python と Rust で評価して、結果（遅延のフィールドも求めた形）と誤り（文・理由・詳細・どのステップで起きたか）を比べる。
 確かめる範囲: let（遅延・循環）・if・関数（引数の数・省略可・閉包・each）・レコード・リスト（範囲）・フィールドと項目の取り出し・
 try／otherwise／catch・error・?? ・and／or の三値・not・単項・is／as・型・meta・compile 時の誤り〈同じ名前のフィールドは使わない枝でも出る〉。
-標準の関数（Table.* など）・日付・表は、あとの段。ドットを含む名前は Rust が Unsupported と答える。
+標準の関数は、Rust へ移した物だけを比べる（tests/test_rust_mlib.py）。移していない名前は Rust が Unsupported と答える。
 Python が落ちる入力と、Rust が扱わない入力は、突き合わせから除く（Python が落ちるのに Rust が答えたら失敗にする）。
 実行: python -m unittest tests.test_rust_meval -v
 """
@@ -19,8 +19,10 @@ from test_rust_mops import canon  # noqa: E402
 PY=r'''
 import json,struct,sys
 sys.path[:0]=[sys.argv[1]+'/lib']
-import navi_m
+import navi_m,navi_mlib
 from navi_m import Env,MError,MFunction,MRecord,MType,MSyntaxError,compile_node,force,parse
+LIB=navi_mlib.library()
+navi_m._namespaces()
 def mt(t):
  return {'kind':t.kind,'nullable':t.nullable,'facet':t.facet,
          'fields':None if t.fields is None else [[n,mt(x)] for n,x in t.fields],
@@ -56,12 +58,12 @@ out=[]
 for src in json.loads(sys.stdin.read()):
  try:
   node=parse(src)
-  r=enc(compile_node(node)(Env({})))
+  r=enc(compile_node(node)(Env(LIB)))
   out.append({'unsupported':True} if surrogate(r) else {'ok':r})
  except MSyntaxError as e:
   out.append({'syntax':{'message':e.message,'line':e.line,'col':e.col}})
  except MError as e:
-  out.append({'unsupported':True} if '.' in e.message and '見つかりません' in e.message else {'error':errj(e)})
+  out.append({'error':errj(e)})
  except RecursionError:
   out.append({'unsupported':True})
  except Exception as e:
