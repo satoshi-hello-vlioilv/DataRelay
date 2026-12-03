@@ -4,6 +4,7 @@
 //! 登録は Python の `@m(名前, …)` と同じ: 関数は最初の名前を持ち、別名は同じ関数を指す。引数の数（最小・最大）は Python の定義の
 //! 引数（既定値のある物は省略できる）に合わせて、ここに書く。誤りの文は Python と同じ。Python の例外（TypeError・ValueError・
 //! OverflowError）は、Python の `call` が「関数名: 理由」の M の誤りにして返すので、ここも同じ文を返す。
+//! 第 3 回: 文字（text.rs）。
 //! 第 2 回: 数の変換・丸め（Number.From 系・Int64.From 系・Currency.From・Number.FromText・Number.Round 系）。
 //! 第 1 回: 定数（#infinity・#nan・Number.PI など）と、Logical.FromText・ToText と、Number のうち libm に頼らない物（Abs・Sign・Sqrt・IsNaN・IsEven・IsOdd・Mod・IntegerDivide・
 //! BitwiseAnd・BitwiseOr・Factorial・Power〈整数の冪だけ〉）。
@@ -14,12 +15,12 @@ use super::value::{merr, Env, EvalErr, MErr, MFunction, Native, Value, R};
 use crate::pychar;
 use std::rc::Rc;
 
-fn py_err<T>(fname: &str, reason: &str) -> R<T> {
+pub(super) fn py_err<T>(fname: &str, reason: &str) -> R<T> {
     Err(EvalErr::M(MErr::new(format!("{fname}: {reason}"))))
 }
 
 /// _txt: 文か null。
-fn txt(v: &Value, fname: &str) -> R<Option<String>> {
+pub(super) fn txt(v: &Value, fname: &str) -> R<Option<String>> {
     match v {
         Value::Null => Ok(None),
         Value::Text(s) => Ok(Some(s.clone())),
@@ -27,7 +28,7 @@ fn txt(v: &Value, fname: &str) -> R<Option<String>> {
     }
 }
 
-fn or_this(fname: &str) -> &str {
+pub(super) fn or_this(fname: &str) -> &str {
     if fname.is_empty() {
         "この関数"
     } else {
@@ -98,10 +99,10 @@ fn culture_arg(v: &Value) -> R<Value> {
     }
 }
 
-struct Reg(Vec<(String, Value)>);
+pub(super) struct Reg(pub(super) Vec<(String, Value)>);
 
 impl Reg {
-    fn add(&mut self, names: &[&str], min: usize, max: usize, f: impl Fn(&[Value]) -> R<Value> + 'static) {
+    pub(super) fn add(&mut self, names: &[&str], min: usize, max: usize, f: impl Fn(&[Value]) -> R<Value> + 'static) {
         let native: Native = Rc::new(f);
         let func = Value::Function(Rc::new(MFunction {
             name: Some(names[0].to_string()),
@@ -283,6 +284,7 @@ pub fn functions() -> Vec<(String, Value)> {
             _ => Err(EvalErr::Unsupported), // libm の pow・複素数・ZeroDivisionError は、あとの段
         }
     });
+    super::text::register(&mut r);
     r.0
 }
 

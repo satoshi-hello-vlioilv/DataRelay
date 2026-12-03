@@ -8,4 +8,5 @@ pub mod libnames;
 pub mod library;
 pub mod ops;
 pub mod parse;
+mod text;
 pub mod value;
