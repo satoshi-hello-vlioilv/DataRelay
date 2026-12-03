@@ -26,7 +26,7 @@ fn texts(v: Vec<String>) -> Value {
 }
 
 /// Python の t[a:b]（負の数は後ろから数える。範囲の外は切り詰める）。
-fn pslice(cs: &[char], a: Option<i128>, b: Option<i128>) -> Vec<char> {
+pub(super) fn pslice<T: Clone>(cs: &[T], a: Option<i128>, b: Option<i128>) -> Vec<T> {
     let len = cs.len() as i128;
     let fix = |i: i128| if i < 0 { (len + i).max(0) } else { i.min(len) };
     let (a, b) = (a.map(fix).unwrap_or(0), b.map(fix).unwrap_or(len));
@@ -161,7 +161,7 @@ fn opt_pos(p: Option<usize>) -> Value {
 }
 
 /// コンマ区切りの数（f'{n:,}'）。
-fn commas(n: i128) -> String {
+pub(super) fn commas(n: i128) -> String {
     let s = n.abs().to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
@@ -177,9 +177,10 @@ fn commas(n: i128) -> String {
     }
 }
 
-fn guard_size(n: i128, fname: &str) -> R<i128> {
-    if n > MAX_CHARS {
-        return merr(format!("{fname} で作る値が大きすぎます（{}文字。{}文字まで）。", commas(n), commas(MAX_CHARS)));
+/// _guard_size: 1回の関数で作る値の大きさの上限。
+pub(super) fn guard_size(n: i128, limit: i128, fname: &str, unit: &str) -> R<i128> {
+    if n > limit {
+        return merr(format!("{fname} で作る値が大きすぎます（{}{unit}。{}{unit}まで）。", commas(n), commas(limit)));
     }
     Ok(n)
 }
@@ -428,7 +429,7 @@ pub(super) fn register(r: &mut Reg) {
     for (name, left) in [("Text.PadStart", true), ("Text.PadEnd", false)] {
         r.add(&[name], 2, 3, move |a| {
             let Some(t) = txt(&a[0], name)? else { return Ok(Value::Null) };
-            let n = guard_size(py_int(name, &a[1])?, name)?;
+            let n = guard_size(py_int(name, &a[1])?, MAX_CHARS, name, "文字")?;
             let fill = match &a[2] {
                 Value::Text(s) if s.chars().count() == 1 => s.chars().next().unwrap_or(' '),
                 Value::Null | Value::Bool(false) | Value::Int(0) => ' ',
@@ -446,7 +447,7 @@ pub(super) fn register(r: &mut Reg) {
     r.add(&["Text.Repeat"], 2, 2, |a| {
         let Some(t) = txt(&a[0], "")? else { return Ok(Value::Null) };
         let n = py_int("Text.Repeat", &a[1])?.max(0);
-        guard_size(t.chars().count() as i128 * n, "Text.Repeat")?;
+        guard_size(t.chars().count() as i128 * n, MAX_CHARS, "Text.Repeat", "文字")?;
         if n > i128::from(i64::MAX) {
             return py_err("Text.Repeat", "cannot fit 'int' into an index-sized integer");
             // 空の文でも Python は断る

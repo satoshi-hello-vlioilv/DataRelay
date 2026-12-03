@@ -6,6 +6,7 @@ pub mod eval;
 pub mod lex;
 pub mod libnames;
 pub mod library;
+mod list;
 pub mod ops;
 pub mod parse;
 mod text;
