@@ -15,6 +15,19 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.55.0"
+date = "2026-12-03"
+title = "M の標準の関数のうち文字（Text.*）を Rust に用意した（まだ使っていない）"
+notes = [
+  """\
+    【Rust への作り直し・段 6 の7回目】M の標準の関数のうち、文字の関数 35 個を Rust へ移しました。<code>Text.Length</code>・<code>Upper</code>・<code>Lower</code>・<code>Proper</code>・<code>Trim</code>・<code>TrimStart</code>・<code>TrimEnd</code>・<code>Clean</code>・\
+    <code>Contains</code>・<code>StartsWith</code>・<code>EndsWith</code>・<code>Start</code>・<code>End</code>・<code>Middle</code>・<code>Range</code>・<code>At</code>・<code>Replace</code>・<code>ReplaceRange</code>・<code>RemoveRange</code>・<code>Insert</code>・\
+    <code>Remove</code>・<code>Select</code>・<code>Split</code>・<code>SplitAny</code>・<code>Combine</code>・<code>PadStart</code>・<code>PadEnd</code>・<code>Repeat</code>・<code>Reverse</code>・<code>ToList</code>・<code>PositionOf</code>・<code>PositionOfAny</code>・\
+    <code>BeforeDelimiter</code>・<code>AfterDelimiter</code>・<code>BetweenDelimiters</code> です。まだ画面の処理は Rust を使っていません（Python と同じ答えになることを、約 2.4 万通りの呼び方で確かめました）。\
+  """,
+]
+
+[[release]]
 version = "2.54.0"
 date = "2026-12-03"
 title = "設定の写しを整える手順を Rust へ移した（マスターが無くても Rust が作って答える）"
