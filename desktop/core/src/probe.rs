@@ -116,17 +116,70 @@ fn m_value(v: &Value) -> Option<crate::mlang::value::Value> {
     })
 }
 
-fn m_json(v: &crate::mlang::value::Value) -> Value {
-    use crate::mlang::value::Value as V;
-    match v {
+/// 値を、突き合わせ用の JSON に（遅延は求める。レコードのフィールドの誤りは {"err": …}、関数は {"fn": true}）。
+fn m_json(v: &crate::mlang::value::Value) -> Result<Value, crate::mlang::value::EvalErr> {
+    use crate::mlang::value::{force, EvalErr, Value as V};
+    let v = force(v)?;
+    Ok(match &v {
         V::Null => Value::Null,
         V::Bool(b) => json!(b),
         V::Int(i) => json!({"i": i.to_string()}),
         V::Float(f) => json!({"f": format!("{:016x}", f.to_bits())}),
         V::Text(s) => json!(s),
-        V::List(a) => Value::Array(a.iter().map(m_json).collect()),
-        V::Record(r) => json!({"r": r.names.iter().zip(&r.vals).map(|(n, v)| json!([n, m_json(v)])).collect::<Vec<_>>()}),
+        V::List(a) => {
+            let mut out = Vec::new();
+            for x in a {
+                out.push(match m_json(x) {
+                    Ok(j) => j,
+                    Err(EvalErr::M(e)) => json!({"err": m_err_json(&e)?}),
+                    Err(e) => return Err(e),
+                });
+            }
+            Value::Array(out)
+        }
+        V::Record(r) => {
+            let mut out = Vec::new();
+            for (n, x) in r.names.iter().zip(&r.vals) {
+                out.push(match m_json(x) {
+                    Ok(j) => json!([n, j]),
+                    Err(EvalErr::M(e)) => json!([n, {"err": m_err_json(&e)?}]),
+                    Err(e) => return Err(e),
+                });
+            }
+            json!({"r": out})
+        }
         V::Type(t) => json!({"type": t.to_json()}),
+        V::Function(_) => json!({"fn": true}),
+        V::Lazy(_) => return Err(EvalErr::Unsupported),
+    })
+}
+
+fn m_err_json(e: &crate::mlang::value::MErr) -> Result<Value, crate::mlang::value::EvalErr> {
+    let detail = e.0.borrow().detail.as_deref().cloned();
+    Ok(json!({"message": e.message(), "reason": e.reason(), "text": e.text(),
+              "detail": match detail { Some(d) => m_json(&d)?, None => Value::Null }}))
+}
+
+/// 式を評価して、結果（または誤り）を突き合わせ用の形に。
+fn m_eval(src: &str) -> Value {
+    use crate::mlang::lex::LexErr;
+    use crate::mlang::value::EvalErr;
+    let node = match crate::mlang::parse::parse(src) {
+        Ok(n) => n,
+        Err(e @ LexErr::Syntax { .. }) => {
+            let LexErr::Syntax { line, col, .. } = &e else { unreachable!() };
+            return json!({"syntax": {"message": e.message(), "line": line, "col": col}});
+        }
+        Err(LexErr::ValueError) => return json!({"raises": "ValueError"}),
+        Err(LexErr::Unsupported) => return json!({"unsupported": true}),
+    };
+    match crate::mlang::eval::evaluate_expression(&node).and_then(|v| m_json(&v)) {
+        Ok(v) => json!({"ok": v}),
+        Err(EvalErr::M(e)) => match m_err_json(&e) {
+            Ok(j) => json!({"error": j}),
+            Err(_) => json!({"unsupported": true}),
+        },
+        Err(EvalErr::Unsupported) => json!({"unsupported": true}),
     }
 }
 
@@ -149,16 +202,16 @@ fn m_op(case: &Value) -> Value {
                 V::Type(t) => json!(ops::is_type(&a, t)),
                 _ => return Err(EvalErr::Unsupported),
             },
-            "equal" => json!(ops::equal(&a, &b)),
+            "equal" => json!(ops::equal(&a, &b)?),
             "compare" => json!(ops::compare(&a, &b)?),
             "truthy" => json!(ops::truthy(&a, "条件")?),
-            "arith" => m_json(&ops::arith(extra, &a, &b)?),
-            "concat" => m_json(&ops::concat(&a, &b)?),
-            "not" => m_json(&ops::not(&a)?),
-            "neg" => m_json(&ops::neg(&a)?),
-            "item" => m_json(&ops::item_of(&a, &b, flag)?),
-            "field" => m_json(&ops::field_of(&a, extra, flag)?),
-            "project" => m_json(&ops::project(&a, &extra.split('\u{1}').map(String::from).collect::<Vec<_>>(), flag)?),
+            "arith" => m_json(&ops::arith(extra, &a, &b)?)?,
+            "concat" => m_json(&ops::concat(&a, &b)?)?,
+            "not" => m_json(&ops::not(&a)?)?,
+            "neg" => m_json(&ops::neg(&a)?)?,
+            "item" => m_json(&ops::item_of(&a, &b, flag)?)?,
+            "field" => m_json(&ops::field_of(&a, extra, flag)?)?,
+            "project" => m_json(&ops::project(&a, &extra.split('\u{1}').map(String::from).collect::<Vec<_>>(), flag)?)?,
             "show" => json!(ops::show(&a)?),
             "sort" => {
                 let mut idx: Vec<usize> = (0..args.len()).collect();
@@ -180,7 +233,10 @@ fn m_op(case: &Value) -> Value {
     })();
     match r {
         Ok(v) => json!({"ok": v}),
-        Err(EvalErr::M(e)) => json!({"error": {"message": e.message, "reason": e.reason}}),
+        Err(EvalErr::M(e)) => match m_err_json(&e) {
+            Ok(j) => json!({"error": j}),
+            Err(_) => json!({"unsupported": true}),
+        },
         Err(EvalErr::Unsupported) => json!({"unsupported": true}),
     }
 }
@@ -212,6 +268,13 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             .unwrap_or(&[])
             .iter()
             .map(|s| m_parse(s.as_str().unwrap_or("")))
+            .collect::<Vec<_>>()),
+        "m_eval" => json!(a["sources"]
+            .as_array()
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
+            .iter()
+            .map(|s| m_eval(s.as_str().unwrap_or("")))
             .collect::<Vec<_>>()),
         "m_ops" => json!(a["cases"].as_array().map(|v| v.as_slice()).unwrap_or(&[]).iter().map(m_op).collect::<Vec<_>>()),
         "data_root" => {

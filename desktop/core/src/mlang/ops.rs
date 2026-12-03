@@ -2,7 +2,7 @@
 //! item_of・field_of・project・_show）。文の文言は Python と同じ。日付・表・関数は、あとの段で足す。
 
 use super::parse::MType;
-use super::value::{merr, EvalErr, MRecord, Value, R};
+use super::value::{force, merr, EvalErr, MErr, MRecord, Value, R};
 use std::cmp::Ordering;
 
 const TWO53: f64 = 9_007_199_254_740_992.0;
@@ -16,6 +16,8 @@ pub fn type_name(v: &Value) -> &'static str {
         Value::List(_) => "list",
         Value::Record(_) => "record",
         Value::Type(_) => "type",
+        Value::Function(_) => "function",
+        Value::Lazy(_) => "any", // 呼ぶ前に force する
     }
 }
 
@@ -80,29 +82,51 @@ fn cmp_num(a: &Value, b: &Value) -> Option<Ordering> {
     }
 }
 
-pub fn equal(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Null, _) | (_, Value::Null) => matches!((a, b), (Value::Null, Value::Null)),
-        (Value::Bool(_), _) | (_, Value::Bool(_)) => matches!((a, b), (Value::Bool(x), Value::Bool(y)) if x == y),
-        _ if is_number(a) && is_number(b) => cmp_num(a, b) == Some(Ordering::Equal),
-        _ if type_name(a) != type_name(b) => false,
-        (Value::List(x), Value::List(y)) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| equal(p, q)),
+pub fn equal(a: &Value, b: &Value) -> R<bool> {
+    let (a, b) = (force(a)?, force(b)?);
+    Ok(match (&a, &b) {
+        (Value::Null, _) | (_, Value::Null) => matches!((&a, &b), (Value::Null, Value::Null)),
+        (Value::Bool(_), _) | (_, Value::Bool(_)) => matches!((&a, &b), (Value::Bool(x), Value::Bool(y)) if x == y),
+        _ if is_number(&a) && is_number(&b) => cmp_num(&a, &b) == Some(Ordering::Equal),
+        _ if type_name(&a) != type_name(&b) => false,
+        (Value::List(x), Value::List(y)) => {
+            if x.len() != y.len() {
+                return Ok(false);
+            }
+            for (p, q) in x.iter().zip(y) {
+                if !equal(p, q)? {
+                    return Ok(false);
+                }
+            }
+            true
+        }
         (Value::Record(x), Value::Record(y)) => {
             fn set(r: &MRecord) -> std::collections::BTreeSet<&String> {
                 r.names.iter().collect()
             }
-            set(x) == set(y) && x.names.iter().all(|n| equal(&x.vals[x.position(n).unwrap_or(0)], &y.vals[y.position(n).unwrap_or(0)]))
+            if set(x) != set(y) {
+                return Ok(false);
+            }
+            for n in &x.names {
+                let (p, q) = (&x.vals[x.position(n).unwrap_or(0)], &y.vals[y.position(n).unwrap_or(0)]);
+                if !equal(p, q)? {
+                    return Ok(false);
+                }
+            }
+            true
         }
         (Value::Type(x), Value::Type(y)) => x.kind == y.kind && x.facet == y.facet && x.nullable == y.nullable,
         (Value::Text(x), Value::Text(y)) => x == y,
+        (Value::Function(x), Value::Function(y)) => std::rc::Rc::ptr_eq(x, y),
         _ => false,
-    }
+    })
 }
 
 const ORDERABLE: [&str; 3] = ["number", "text", "logical"];
 
 /// < > のための比べ方。どちらかが null なら None。NaN が絡めば 0（Python は a<b も a>b も偽 → 0）。
 pub fn compare(a: &Value, b: &Value) -> R<Option<i8>> {
+    let (a, b) = (&force(a)?, &force(b)?);
     if matches!(a, Value::Null) || matches!(b, Value::Null) {
         return Ok(None);
     }
@@ -153,7 +177,7 @@ pub fn sort_cmp(a: &Value, b: &Value) -> R<Ordering> {
 }
 
 pub fn truthy(v: &Value, whence: &str) -> R<bool> {
-    match v {
+    match &force(v)? {
         Value::Bool(b) => Ok(*b),
         other => merr(format!("{whence}が true／false ではありません（{}）。", type_name(other))),
     }
@@ -219,6 +243,7 @@ fn arith_num(op: &str, a: &Value, b: &Value) -> R<Value> {
 }
 
 pub fn arith(op: &str, a: &Value, b: &Value) -> R<Value> {
+    let (a, b) = (&force(a)?, &force(b)?);
     if matches!(a, Value::Null) || matches!(b, Value::Null) {
         return Ok(Value::Null);
     }
@@ -231,6 +256,7 @@ pub fn arith(op: &str, a: &Value, b: &Value) -> R<Value> {
 }
 
 pub fn concat(a: &Value, b: &Value) -> R<Value> {
+    let (a, b) = (&force(a)?, &force(b)?);
     if matches!(a, Value::Null) || matches!(b, Value::Null) {
         return Ok(Value::Null);
     }
@@ -248,6 +274,7 @@ pub fn concat(a: &Value, b: &Value) -> R<Value> {
 }
 
 pub fn not(a: &Value) -> R<Value> {
+    let a = &force(a)?;
     if matches!(a, Value::Null) {
         return Ok(Value::Null);
     }
@@ -255,7 +282,7 @@ pub fn not(a: &Value) -> R<Value> {
 }
 
 pub fn neg(a: &Value) -> R<Value> {
-    match a {
+    match &force(a)? {
         Value::Null => Ok(Value::Null),
         Value::Int(i) => i.checked_neg().map(Value::Int).ok_or(EvalErr::Unsupported),
         Value::Float(f) => Ok(num_of_float(-f)),
@@ -265,6 +292,7 @@ pub fn neg(a: &Value) -> R<Value> {
 
 /// x{…}（リストだけ。表はあとの段）。
 pub fn item_of(target: &Value, key: &Value, optional: bool) -> R<Value> {
+    let (target, key) = (&force(target)?, &force(key)?);
     match target {
         Value::List(items) => {
             if !is_number(key) {
@@ -276,7 +304,7 @@ pub fn item_of(target: &Value, key: &Value, optional: bool) -> R<Value> {
                 _ => return Err(EvalErr::Unsupported),                                     // int(nan)・int(inf) は Python が落ちる
             };
             if i >= 0 && (i as usize) < items.len() {
-                return Ok(items[i as usize].clone());
+                return force(&items[i as usize]);
             }
             if optional {
                 return Ok(Value::Null);
@@ -289,14 +317,14 @@ pub fn item_of(target: &Value, key: &Value, optional: bool) -> R<Value> {
 }
 
 pub fn field_of(target: &Value, name: &str, optional: bool) -> R<Value> {
-    match target {
+    match &force(target)? {
         Value::Record(r) => {
             if optional && !r.has(name) {
                 return Ok(Value::Null);
             }
             match r.position(name) {
-                Some(i) => Ok(r.vals[i].clone()),
-                None => merr(format!("レコードのフィールド「{name}」が見つかりませんでした。")),
+                Some(i) => force(&r.vals[i]),
+                None => Err(EvalErr::M(missing_field(name))),
             }
         }
         Value::Null if optional => Ok(Value::Null),
@@ -305,20 +333,24 @@ pub fn field_of(target: &Value, name: &str, optional: bool) -> R<Value> {
 }
 
 pub fn project(target: &Value, names: &[String], optional: bool) -> R<Value> {
-    match target {
+    match &force(target)? {
         Value::Record(r) => {
             let mut pairs = Vec::new();
             for n in names {
                 match r.position(n) {
                     Some(i) => pairs.push((n.clone(), r.vals[i].clone())),
                     None if optional => pairs.push((n.clone(), Value::Null)),
-                    None => return merr(format!("レコードのフィールド「{n}」が見つかりませんでした。")),
+                    None => return Err(EvalErr::M(missing_field(n))),
                 }
             }
             Ok(Value::Record(MRecord::of(pairs)))
         }
         other => merr(format!("{} に [[…]] は使えません。", type_name(other))),
     }
+}
+
+fn missing_field(name: &str) -> MErr {
+    MErr::with_detail(format!("レコードのフィールド「{name}」が見つかりませんでした。"), "Field", name)
 }
 
 /// 型の名前（MType.name）。
@@ -333,7 +365,12 @@ pub fn type_display(t: &MType) -> String {
 
 /// 誤りの文に値を書くときの形（navi_m._show）。リスト・レコードの str は Python の repr なので、あとの段。
 pub fn show(v: &Value) -> R<String> {
-    Ok(match v {
+    let v = match force(v) {
+        Ok(v) => v,
+        Err(EvalErr::M(_)) => return Ok("Error".into()),
+        Err(e) => return Err(e),
+    };
+    Ok(match &v {
         Value::Null => "null".into(),
         Value::Text(s) => format!("\"{s}\""),
         Value::Bool(b) => if *b { "True" } else { "False" }.into(),
@@ -341,7 +378,7 @@ pub fn show(v: &Value) -> R<String> {
         Value::Float(f) => crate::pyish::float_repr(*f),
         Value::Type(t) => format!("type {}", type_display(t)),
         Value::Record(r) => format!("[{}]", r.names.iter().map(|n| format!("{n}=…")).collect::<Vec<_>>().join(", ")),
-        Value::List(_) => return Err(EvalErr::Unsupported),
+        Value::List(_) | Value::Function(_) | Value::Lazy(_) => return Err(EvalErr::Unsupported),
     })
 }
 
@@ -360,12 +397,9 @@ mod tests {
         assert_eq!(arith("*", &Value::Float(0.5), &i(4)).unwrap(), i(2));
         assert!(matches!(arith("/", &i(1), &i(0)).unwrap(), Value::Float(f) if f.is_infinite() && f > 0.0));
         assert!(matches!(arith("/", &i(0), &i(0)).unwrap(), Value::Float(f) if f.is_nan()));
-        assert!(equal(&i(1), &Value::Float(1.0)) && !equal(&Value::Bool(true), &i(1)));
-        assert!(!equal(&i((1 << 53) + 1), &Value::Float(9_007_199_254_740_992.0)), "整数と小数は丸めずに比べる");
+        assert!(equal(&i(1), &Value::Float(1.0)).unwrap() && !equal(&Value::Bool(true), &i(1)).unwrap());
+        assert!(!equal(&i((1 << 53) + 1), &Value::Float(9_007_199_254_740_992.0)).unwrap(), "整数と小数は丸めずに比べる");
         assert_eq!(compare(&Value::Float(f64::NAN), &i(1)).unwrap(), Some(0), "NaN は 0（Python の a<b も a>b も偽）");
-        assert_eq!(
-            compare(&i(1), &Value::Text("a".into())).unwrap_err(),
-            EvalErr::M(super::super::value::MErr::new("number と text は大小を比べられません。"))
-        );
+        assert_eq!(compare(&i(1), &Value::Text("a".into())).unwrap_err(), EvalErr::M(MErr::new("number と text は大小を比べられません。")));
     }
 }

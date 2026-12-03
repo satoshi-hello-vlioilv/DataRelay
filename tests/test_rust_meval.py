@@ -1,0 +1,174 @@
+"""M 言語の評価器（desktop/core/src/mlang/eval.rs。2.50.0・段 6-4）が、Python（lib/navi_m.py の compile_node）と同じか。
+
+式の文字を、Python と Rust で評価して、結果（遅延のフィールドも求めた形）と誤り（文・理由・詳細・どのステップで起きたか）を比べる。
+確かめる範囲: let（遅延・循環）・if・関数（引数の数・省略可・閉包・each）・レコード・リスト（範囲）・フィールドと項目の取り出し・
+try／otherwise／catch・error・?? ・and／or の三値・not・単項・is／as・型・meta・compile 時の誤り〈同じ名前のフィールドは使わない枝でも出る〉。
+標準の関数（Table.* など）・日付・表は、あとの段。ドットを含む名前は Rust が Unsupported と答える。
+Python が落ちる入力と、Rust が扱わない入力は、突き合わせから除く（Python が落ちるのに Rust が答えたら失敗にする）。
+実行: python -m unittest tests.test_rust_meval -v
+"""
+import json,random,subprocess,sys,unittest
+from pathlib import Path
+
+ROOT=Path(__file__).resolve().parent.parent
+sys.path.insert(0,str(ROOT/'tests'))
+from test_rust_parity import core_exe,EXE  # noqa: E402
+from test_rust_paths import ref_python  # noqa: E402
+from test_rust_mops import canon  # noqa: E402
+
+PY=r'''
+import json,struct,sys
+sys.path[:0]=[sys.argv[1]+'/lib']
+import navi_m
+from navi_m import Env,MError,MFunction,MRecord,MType,MSyntaxError,compile_node,force,parse
+def mt(t):
+ return {'kind':t.kind,'nullable':t.nullable,'facet':t.facet,
+         'fields':None if t.fields is None else [[n,mt(x)] for n,x in t.fields],
+         'item':None if t.item is None else mt(t.item),'open':t.open}
+def errj(e):
+ return {'message':e.message,'reason':e.reason,'text':str(e),'detail':None if e.detail is None else enc(e.detail)}
+def enc(v):
+ v=force(v)
+ if v is None or isinstance(v,(bool,str)):return v
+ if isinstance(v,int):return {'i':str(v)}
+ if isinstance(v,float):return {'f':struct.pack('>d',v).hex()}
+ if isinstance(v,list):
+  out=[]
+  for x in v:
+   try:out.append(enc(x))
+   except MError as e:out.append({'err':errj(e)})
+  return out
+ if isinstance(v,MRecord):
+  out=[]
+  for n in v.names:
+   try:out.append([n,enc(v.get(n))])
+   except MError as e:out.append([n,{'err':errj(e)}])
+  return {'r':out}
+ if isinstance(v,MType):return {'type':mt(v)}
+ if isinstance(v,MFunction):return {'fn':True}
+ raise TypeError(type(v))
+def surrogate(x):
+ if isinstance(x,str):return any(0xD800<=ord(c)<0xE000 for c in x)
+ if isinstance(x,list):return any(surrogate(i) for i in x)
+ if isinstance(x,dict):return any(surrogate(i) for i in x.values())
+ return False
+out=[]
+for src in json.loads(sys.stdin.read()):
+ try:
+  node=parse(src)
+  r=enc(compile_node(node)(Env({})))
+  out.append({'unsupported':True} if surrogate(r) else {'ok':r})
+ except MSyntaxError as e:
+  out.append({'syntax':{'message':e.message,'line':e.line,'col':e.col}})
+ except MError as e:
+  out.append({'unsupported':True} if '.' in e.message and '見つかりません' in e.message else {'error':errj(e)})
+ except RecursionError:
+  out.append({'unsupported':True})
+ except Exception as e:
+  out.append({'raises':type(e).__name__})
+print(json.dumps(out,ensure_ascii=False))
+'''
+
+CASES=[
+ '1', '1 + 2 * 3', '7 / 2', '6 / 3', '1 / 0', '-1 / 0', '0 / 0', '"a" & "b"', '"a" + "b"', '1 + null', 'null & "a"', '{1,2} & {3}', '[a=1] & [b=2]', '[a=1] & [a=2]',
+ '1 = 1.0', '"a" < "b"', '1 < "a"', 'null < 1', 'true < false', '{1} = {1}', '[a=1,b=2] = [b=2,a=1]',
+ 'not true', 'not null', 'not 1', '-3', '-null', '-"a"', '+5', 'not not true',
+ 'true and false', 'false and error "x"', 'true or error "x"', 'null and false', 'null and true', 'null or true', 'null or false', '1 and true', 'true and 1', 'false or 1', 'true or 1', 'false and 1',
+ 'null ?? 1', '1 ?? error "x"', 'null ?? null ?? 3', '(null ?? 1) + 1',
+ 'if true then 1 else 2', 'if null then 1 else 2', 'if 1 then 1 else 2', 'if false then error "x" else 3', 'if true then 1 else error "x"',
+ 'let a = 1 in a', 'let a = 1, b = a + 1 in b', 'let a = 1, b = 2 in a + b', 'let a = b, b = 1 in a', 'let a = a in a', 'let a = b, b = a in a', 'let a = 1 in let a = 2 in a', 'let a = 1 in let b = a in let a = 3 in a + b',
+ 'let a = error "x", b = 1 in b', 'let a = error "x" in a', 'let a = 1 / "x" in a', 'let a = 1, b = a / "x" in b', 'let a = (let b = error "y" in b) in a', 'let a = error "x", b = a in b', 'let a = error "x", b = try a otherwise 5 in b',
+ 'let f = (x) => x + 1 in f(2)', 'let f = (x, y) => x * y in f(3, 4)', 'let f = (x, optional y) => y ?? x in f(1)', 'let f = (x, optional y) => y ?? x in f(1, 2)', 'let f = (x, optional y) => y ?? x in f()', 'let f = (x, optional y) => y ?? x in f(1,2,3)',
+ 'let f = (x) => x in f(1, 2)', '(x) => x', 'let f = () => 1 in f()', 'let add = (x) => (y) => x + y in add(1)(2)', 'let f = (x) => (y) => x in f(1)(2)', '(each _ + 1)(2)', '(each [a])([a = 5])', '(each _)(1, 2)',
+ 'let fact = (n) => if n <= 1 then 1 else n * fact(n - 1) in fact(10)', 'let fib = (n) => if n < 2 then n else fib(n - 1) + fib(n - 2) in fib(10)', 'let f = (n) => f(n) in 1',
+ '1(2)', '"a"(1)', 'null()', '[a=1](2)', 'let f = (x) => x in f(1)(2)',
+ '{}', '{1, 2, 3}', '{1..5}', '{3..1}', '{"a".."e"}', '{"a".."ab"}', '{1.5..4.2}', '{1..2, 5, 7..8}', '{true..false}', '{{1}, {2}}', '{1,2,3}{0}', '{1,2,3}{5}', '{1,2,3}{5}?', '{1,2,3}{-1}', '{1,2,3}{"a"}', '{1,2,3}{1.9}', 'null{0}?', 'null{0}', '1{0}',
+ '[]', '[a = 1]', '[a = 1, b = a + 1]', '[a = 1, b = a + 1][b]', '[a = 1][a]', '[a = 1][b]', '[a = 1][b]?', '[a = error "x", b = 2][b]', '[a = error "x", b = 2][a]', '[a = b, b = a]', '[a = b, b = a][a]', '[a = 1, a = 2]', 'if true then 1 else [a = 1, a = 2]', '1 + [a=1,a=2]',
+ '[a = 1, b = 2][[a]]', '[a = 1, b = 2][[a],[b]]', '[a = 1, b = 2][[c]]', '[a = 1, b = 2][[c]]?', '[a = 1, b = 2][[a],[c]]', '[a=1][[a]]?', 'null[a]', 'null[a]?', '1[a]', '1[a]?', '[[a]]',
+ '[a = {1,2}, b = a{0}][b]', '[a = [x = 1]][a][x]', '[a = [x = (y) => y + 1]][a][x](2)', '[f = (x) => x + g, g = 10][f](1)',
+ 'try 1', 'try error "x"', 'try error "x" otherwise 5', 'try 1 otherwise 5', 'try error "x" catch (e) => e[Message]', 'try error "x" catch () => 5', 'try error "x" catch 1', '(try error "x")[Error][Reason]', '(try error "x")[HasError]', '(try 1)[Value]', '(try 1)[HasError]',
+ 'try 1 / "a"', 'try [a=1][b]', '(try [a=1][b])[Error][Detail]', '(try zzz)[Error][Detail][Name]', 'try zzz', 'zzz', 'a + 1', '_', '_[a]',
+ 'error "x"', 'error', 'error 1', 'error null', 'error true', 'error [Message = "m", Reason = "r", Detail = 5]', 'error [Message = "m"]', 'error [Reason = "r"]', 'error []', 'error [Message = null]', 'error [Message = 5]', 'error {1}', 'error error "inner"', 'try error [Message = "m", Reason = "r", Detail = [a = 1]]',
+ '1 is number', '1 is text', 'null is number', 'null is nullable number', 'null is null', '"a" is text', '{1} is list', '[a=1] is record', 'true is logical', '(x)=>x is function', '1 is nullable text', '1 is any', '1 is anynonnull', 'null is anynonnull', '1 is Int64.Type', 'type number is type',
+ '1 as number', '1 as text', 'null as nullable number', 'null as number', '"a" as any',
+ 'type number', 'type nullable number', 'type {number}', 'type [a = number]', 'type table [a = number, b = text]', '(type number) = (type number)', '(type number) = (type text)', '(type nullable number) = (type number)',
+ '1 meta [x = 1]', '1 meta error "x"', '(1 meta [a=1]) + 1', '1 meta [a=1,a=2]',
+ 'section S; A = 1;', '"x" & 1', '"x" & null', 'let x = {1,2,3} in x{1}', 'let r = [a = 1] in r[a] + 1', 'let r = [a = 1], s = r & [b = 2] in s[b]', 'let l = {1,2} in l & l',
+ 'let a = 1, b = error "x", c = a + 2 in c', 'let a = 1, b = error "x", c = b in a', '(let a = error "x" in 1)', 'let a = 1 in error "z"', 'let a = (x) => error "in f" in a(1)', 'let a = (x) => error "in f" in try a(1)',
+ 'let a = [p = error "x"] in a', 'let a = [p = error "x"] in try a[p]', 'let a = {error "x", 2} in a', 'let a = {1, 2} in a{0} + a{1}',
+ '[a = 1, b = [c = a]][b][c]', '[a = 1, b = [a = 2, c = a]][b][c]', 'let a = 1 in [a = 2, b = a][b]', 'let a = 1 in [b = a][b]',
+ '0.1 + 0.2', '1e3', '1e400 + 1', '0x10 + 1', '9007199254740993', '9007199254740993 + 1', '9007199254740993 / 3', '2 * 0.5', '3 - 3.0', '-0.0', '-0.0 = 0', '1 / 3',
+ '', ' ', '(', '1 +', 'let', '#', '"abc',
+]
+
+NAMES=['a','b','x','_']
+def gen(rnd,d):
+ if d<=0:
+  return rnd.choice(['1','2','0','1.5','"s"','""','null','true','false','a','b','x','_','{1,2}','[a=1]','(x)=>x','error "e"','zz'])
+ k=rnd.randint(0,21);g=lambda:gen(rnd,d-1)
+ if k==0:return f'({g()} {rnd.choice(["+","-","*","/","&","=","<>","<","<=",">",">="])} {g()})'
+ if k==1:return f'(not {g()})' if rnd.random()<.5 else f'(-{g()})'
+ if k==2:return f'(if {g()} then {g()} else {g()})'
+ if k==3:return f'(let a = {g()}, b = {g()} in {g()})'
+ if k==4:return f'((each {g()})({g()}))'
+ if k==5:return f'(((x) => {g()})({g()}))'
+ if k==6:return '{'+', '.join(g() for _ in range(rnd.randint(0,3)))+'}'
+ if k==7:return '['+', '.join(f'{rnd.choice(["a","b","c"])} = {g()}' for _ in range(rnd.randint(0,3)))+']'
+ if k==8:return f'({g()}[{rnd.choice(["a","b","c"])}]{rnd.choice(["","?"])})'
+ if k==9:return f'({g()}{{{g()}}}{rnd.choice(["","?"])})'
+ if k==10:return f'(try {g()})'
+ if k==11:return f'(try {g()} otherwise {g()})'
+ if k==12:return f'(error {g()})'
+ if k==13:return f'({g()} ?? {g()})'
+ if k==14:return f'({g()} {rnd.choice(["and","or"])} {g()})'
+ if k==15:return f'({g()} {rnd.choice(["is","as"])} {rnd.choice(["number","text","nullable number","list","record","logical","any","null"])})'
+ if k==16:return f'({g()}[[{rnd.choice(["a","b"])}]]{rnd.choice(["","?"])})'
+ if k==17:return f'(try {g()} catch (e) => {g()})'
+ if k==18:return f'({{{g()}..{g()}}})'
+ if k==19:return f'({g()} meta {g()})'
+ if k==20:return f'(let f = (n) => {g()} in f({g()}))'
+ return f'({g()})({g()})'
+
+
+class MEvalTest(unittest.TestCase):
+ @classmethod
+ def setUpClass(cls):
+  cls.exe=core_exe()
+  if not cls.exe:raise AssertionError(f'Rust の答え口（desktop/target/debug/{EXE}）がありません。先に `cd desktop && cargo build --locked` を流してください')
+  cls.py=ref_python()
+
+ def both(self,sources):
+  r=subprocess.run([str(self.exe),'call'],input=json.dumps({'fn':'m_eval','args':{'sources':sources}},ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=900)
+  self.assertEqual(r.returncode,0,r.stderr[-2000:])
+  a=json.loads(r.stdout.strip().splitlines()[-1]);self.assertTrue(a['ok'],a)
+  p=subprocess.run([self.py,'-c',PY,str(ROOT)],input=json.dumps(sources,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=900)
+  self.assertEqual(p.returncode,0,p.stderr[-2000:])
+  return a['result'],json.loads(p.stdout.strip().splitlines()[-1])
+
+ def check(self,sources):
+  rs,py=self.both(sources);self.assertEqual(len(rs),len(py));used=0
+  for src,r,p in zip(sources,rs,py):
+   if r.get('unsupported') or p.get('unsupported'):continue
+   if 'raises' in p:self.fail(f'Python が落ちるのに Rust は答えた: {src!r} → {r} / {p}')
+   self.assertEqual(canon(r),canon(p),f'式 {src!r}');used+=1
+  return used
+
+ def test_handwritten_sources(self):
+  self.assertGreater(self.check(CASES),len(CASES)*0.93)
+
+ def test_random_programs(self):
+  rnd=random.Random(20261203)
+  sources=[gen(rnd,rnd.randint(1,4)) for _ in range(5000)]
+  self.assertGreater(self.check(sources),len(sources)*0.9)
+
+ def test_deep_recursion_is_not_a_crash(self):
+  """深すぎる再帰は、Rust は落ちずに Unsupported を返す（Python は誤りか RecursionError）。"""
+  rs,_=self.both(['let f = (n) => if n = 0 then 0 else 1 + f(n - 1) in f(100000)'])
+  self.assertEqual(rs[0],{'unsupported':True})
+
+ def test_step_is_named_in_the_error_text(self):
+  rs,py=self.both(['let a = 1, b = a / "x" in b'])
+  self.assertEqual(rs,py);self.assertTrue(rs[0]['error']['text'].startswith('ステップ「b」: '),rs[0])
+
+
+if __name__=='__main__':unittest.main()

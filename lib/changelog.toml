@@ -15,6 +15,19 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.50.0"
+date = "2026-12-03"
+title = "M 言語の評価器を Rust に用意した（まだ使っていない）"
+notes = [
+  """\
+    【Rust への作り直し・段 6 の4回目】M 言語の式を実際に計算する評価器の本体を Rust に用意しました。<code>let</code>（使われたときに求める遅延・\
+    循環の検出）・<code>if</code>・関数（引数の数・省略できる引数・外の名前を覚える閉包・<code>each</code>）・レコード・リスト（範囲）・\
+    フィールドや要素の取り出し・<code>try</code>／<code>otherwise</code>／<code>catch</code>・<code>error</code>・<code>??</code>・<code>and</code>／<code>or</code>・\
+    <code>is</code>／<code>as</code> を、Python と同じ結果・同じ誤りの文（どのステップで起きたかも）で返します。画面の動きは変わりません。\
+    標準の関数（<code>Table.*</code> など）・日付・表は、これからの段で足します。""",
+]
+
+[[release]]
 version = "2.49.1"
 date = "2026-12-02"
 title = "使われていない Python の定義を整理した"
