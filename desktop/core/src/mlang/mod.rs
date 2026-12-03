@@ -9,5 +9,6 @@ pub mod library;
 mod list;
 pub mod ops;
 pub mod parse;
+mod record;
 mod text;
 pub mod value;

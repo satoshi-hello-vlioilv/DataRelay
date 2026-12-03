@@ -15,6 +15,18 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.58.0"
+date = "2026-12-03"
+title = "M の標準の関数のうちレコード（Record.*）を Rust に用意した（まだ使っていない）"
+notes = [
+  """\
+    【Rust への作り直し・段 6 の10回目】M の標準の関数のうちレコードの関数 15 個を Rust へ移しました。<code>Record.Field</code>・<code>FieldOrDefault</code>・<code>FieldNames</code>・<code>FieldValues</code>〈<code>ToList</code>〉・<code>FieldCount</code>・<code>HasFields</code>・\
+    <code>AddField</code>・<code>SelectFields</code>・<code>RemoveFields</code>・<code>RenameFields</code>・<code>ReorderFields</code>・<code>TransformFields</code>・<code>Combine</code>・<code>FromList</code> です〈テーブルを作る・読む <code>ToTable</code>・<code>FromTable</code> は、テーブルと一緒に後の回〉。\
+    まだ画面の処理は Rust を使っていません（Python と同じ答えになることを、約 1.2 万通りの呼び方で確かめました）。\
+  """,
+]
+
+[[release]]
 version = "2.57.0"
 date = "2026-12-03"
 title = "M の標準の関数のうちリスト（List.*）の残りを Rust に用意した（まだ使っていない）"
