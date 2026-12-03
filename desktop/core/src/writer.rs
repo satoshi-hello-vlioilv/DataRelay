@@ -207,6 +207,15 @@ fn local_db() -> PathBuf {
 /// いま Python が読めば写しを替える場合（config::settled が偽）は書かずに Pass。f が Err なら巻き戻す。
 /// f が積んだ記録の行は、書き終えて（commit して）から記録へ書く（Python も書き終えてから記録する）。
 pub fn transact<T>(core: &Core, f: impl FnOnce(&Connection, &mut Vec<String>) -> R<T>) -> R<T> {
+    transact_in(core, true, f)
+}
+
+/// settled を確かめない取引（古い config.json を取り込む1度だけ。設定が空で config.json があるのは、確かめが「まだ」と答える状態そのもの）。
+pub(crate) fn save_legacy(core: &Core, v: &Map<String, Value>) -> R<Saved> {
+    transact_in(core, false, |tx, lines| Ok(Saved::Ok(save_in(core, tx, v, false, lines)?)))
+}
+
+fn transact_in<T>(core: &Core, check: bool, f: impl FnOnce(&Connection, &mut Vec<String>) -> R<T>) -> R<T> {
     let local = local_db();
     crate::settings_init::ensure(core);
     if !local.is_file() {
@@ -217,7 +226,7 @@ pub fn transact<T>(core: &Core, f: impl FnOnce(&Connection, &mut Vec<String>) ->
     c.busy_timeout(Duration::from_secs(30)).map_err(|_| Pass)?;
     c.execute_batch("PRAGMA foreign_keys=ON").map_err(|_| Pass)?;
     let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| Pass)?;
-    if !config::settled(core, &local, &tx) {
+    if check && !config::settled(core, &local, &tx) {
         return Err(Pass);
     }
     let mut lines = Vec::new();

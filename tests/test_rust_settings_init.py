@@ -11,7 +11,7 @@ ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'tests'))
 from test_rust_parity import core_exe,EXE  # noqa: E402
 
-PY="import sys;sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib'];import app;app.init_settings_db()"
+PY="import sys;sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib'];import app;app.migrate_legacy_settings()"
 
 def env_for(d):
  return dict(os.environ,NAVI_LOCAL_ROOT=str(d/'local'),NAVI_DATA_ROOT=str(d/'data'),NAVI_CONFIG_DIR=str(d/'data'/'Config'),
@@ -165,3 +165,18 @@ class SettingsInitParityTest(unittest.TestCase):
   # 設定が辞書でない値 → 移行は失敗として記録され、何も変えない
   self.scenario('mig_text',lambda s:good_db(s/'local'/'cache'/'app_settings.sqlite3',rev=1,settings='plain text'))
   self.scenario('mig_list',lambda s:good_db(s/'local'/'cache'/'app_settings.sqlite3',rev=1,settings=[1,2]))
+
+ def test_legacy_config_json(self):
+  """古い config.json（設定を SQLite へ移す前の版）は、設定が空のときだけ取り込み、控え（config.migrated.json）を残して消す。"""
+  cfg={'jobs':[{'id':'a','name':'日次','rne':'x.RNE'}],'backup_folder':'D:\\控え','api_parallel_lines':6}
+  def empty(s):good_db(s/'local'/'cache'/'app_settings.sqlite3',rev=1,extra=lambda c:c.execute('DELETE FROM app_settings'))   # 雛形には設定が入っているので、空の写しを用意する
+  def legacy(s):empty(s);(s/'data'/'config.json').write_text(json.dumps(cfg,ensure_ascii=False),encoding='utf-8')
+  x=self.scenario('legacy',legacy)
+  self.assertTrue(any(f.endswith('config.migrated.json') for f in x['files']))
+  self.assertFalse(any(f.endswith('/config.json') for f in x['files']))
+  # 設定がすでにあれば、取り込まない（config.json はそのまま）
+  def has(s):good_db(s/'local'/'cache'/'app_settings.sqlite3',rev=1,settings={'a':1});(s/'data'/'config.json').write_text('{"jobs":[]}',encoding='utf-8')
+  x=self.scenario('legacy_skip',has);self.assertTrue(any(f.endswith('/config.json') for f in x['files']))
+  # 控えがすでにあれば、上書きしない
+  def kept(s):legacy(s);(s/'data'/'config.migrated.json').write_text('{"old":1}',encoding='utf-8')
+  self.scenario('legacy_kept',kept)

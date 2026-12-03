@@ -131,6 +131,8 @@ pub fn ensure(core: &Core) -> bool {
     match init(core) {
         Ok(()) => {
             done.push(p.local);
+            drop(done);
+            migrate_legacy(core); // 保存を呼ぶ（そこでまた ensure を通る）ので、錠を放してから
             true
         }
         Err(e) => {
@@ -414,4 +416,32 @@ fn migrations(core: &Core, local: &Path) {
         Ok(false) => {}
         Err(_) => log("ERROR", "SETTINGS_MIGRATION_FAILED key=api_parallel_max_lines"),
     }
+}
+
+/// 古い config.json（設定をまだ SQLite へ移す前の版）があり、設定が空なら、取り込んで app_settings へ移す（app.migrate_legacy_settings）。
+/// 取り込めない（辞書でない・読めない・Rust が Python と同じに保存できない）ときは触らず、Python に任せる。
+fn migrate_legacy(core: &Core) {
+    let (Some(p), Some(b)) = (places(core), core.bases()) else { return };
+    let legacy = PathBuf::from(paths::join(&b.data_root, "config.json"));
+    if !legacy.is_file() {
+        return;
+    }
+    let count: i64 = connect(&p.local)
+        .and_then(|c| c.query_row("SELECT COUNT(*) FROM app_settings", [], |r| r.get(0)).map_err(|e| e.to_string()))
+        .unwrap_or(-1);
+    if count != 0 {
+        return;
+    }
+    let Ok(raw) = std::fs::read(&legacy) else { return };
+    let Ok(Value::Object(data)) = serde_json::from_slice::<Value>(raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw)) else { return };
+    if writer::save_legacy(core, &data).is_err() {
+        return;
+    }
+    writer::flush_soon(core, "config-save");
+    let backup = PathBuf::from(paths::join(&b.data_root, "config.migrated.json"));
+    if !backup.exists() {
+        let _ = copy2(&legacy, &backup);
+    }
+    let _ = std::fs::remove_file(&legacy);
+    log("INFO", &format!("config.jsonをapp_settings.sqlite3へ移行しました backup={}", backup.display()));
 }

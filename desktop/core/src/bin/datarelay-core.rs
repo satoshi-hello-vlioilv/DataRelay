@@ -40,7 +40,7 @@ fn init_settings() -> ExitCode {
         Some(base) => Core::with_program(std::path::Path::new(base)),
         None => Core::new(),
     };
-    match datarelay_core::settings_init::init(&core) {
+    match if datarelay_core::settings_init::ensure(&core) { Ok(()) } else { Err("設定の写しを整えられません".to_string()) } {
         Ok(()) => {
             core.settle_writes("exit"); // Python も終わるときに、書き戻していない変更をマスターへ書き戻す
             ExitCode::SUCCESS
