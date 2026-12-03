@@ -156,9 +156,13 @@ impl Env {
             }
             cur = e.parent.as_deref();
         }
-        if name.contains('.') {
-            // 「関数「…」はこのアプリではまだ使えません」と「名前が見つかりません」の分かれ目は、関数の名前空間の一覧（あとの段）
-            return Err(EvalErr::Unsupported);
+        if super::libnames::LIBRARY_NAMES.binary_search(&name).is_ok() {
+            return Err(EvalErr::Unsupported); // Python にはある名前。まだ Rust に移していない
+        }
+        if let Some((space, _)) = name.split_once('.') {
+            if super::libnames::NAMESPACES.contains(&space) {
+                return Err(EvalErr::M(MErr::with_detail(format!("関数「{name}」はこのアプリではまだ使えません。"), "Name", name)));
+            }
         }
         Err(EvalErr::M(MErr::with_detail(
             format!("名前「{name}」が見つかりませんでした。綴りと、参照先のクエリも一緒に貼り付けたかを確かめてください。"),
@@ -170,6 +174,9 @@ impl Env {
 
 pub type Code = Rc<dyn Fn(&Rc<Env>) -> R<Value>>;
 
+/// Rust で書いた組み込みの関数（引数は求めた値。足りない引数は null で埋めて渡す）。
+pub type Native = Rc<dyn Fn(&[Value]) -> R<Value>>;
+
 /// 利用者が書いた関数（params・body・env）。
 pub struct MFunction {
     pub name: Option<String>,
@@ -178,6 +185,7 @@ pub struct MFunction {
     pub env: Rc<Env>,
     pub min: usize,
     pub max: usize,
+    pub native: Option<Native>,
 }
 
 impl std::fmt::Debug for MFunction {

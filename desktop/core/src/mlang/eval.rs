@@ -64,6 +64,11 @@ pub fn call(f: &Value, args: Vec<Value>) -> R<Value> {
         let want = if mf.min == mf.max { format!("{}", mf.min) } else { format!("{}〜{}", mf.min, mf.max) };
         return merr(format!("{} の引数は {want} 個ですが、{n} 個渡されました。", mf.name.clone().unwrap_or_else(|| "関数".into())));
     }
+    if let Some(native) = &mf.native {
+        let mut padded = args;
+        padded.resize(mf.max, Value::Null);
+        return native(&padded);
+    }
     let _guard = DepthGuard::enter()?;
     let env = super::value::Env::new(Some(mf.env.clone()));
     for (i, (pname, _)) in mf.params.iter().enumerate() {
@@ -127,6 +132,7 @@ pub fn compile(node: &Node, query: Option<&str>) -> R<Code> {
                     env: env.clone(),
                     min,
                     max,
+                    native: None,
                 })))
             })
         }
@@ -410,6 +416,6 @@ pub fn compile(node: &Node, query: Option<&str>) -> R<Code> {
 /// 式の文字を評価する（1本の式。root は空の環境。標準の関数・名前空間は、あとの段）。
 pub fn evaluate_expression(node: &Node) -> R<Value> {
     let c = compile(node, None)?;
-    let root = super::value::Env::new(None);
+    let root = super::library::root_env();
     force(&c(&root)?)
 }

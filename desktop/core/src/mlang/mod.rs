@@ -3,6 +3,8 @@
 
 pub mod eval;
 pub mod lex;
+pub mod libnames;
+pub mod library;
 pub mod ops;
 pub mod parse;
 pub mod value;

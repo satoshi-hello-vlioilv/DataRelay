@@ -15,6 +15,19 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.51.0"
+date = "2026-12-03"
+title = "M の標準の関数の最初の一群を Rust に用意した（まだ使っていない）"
+notes = [
+  """\
+    【Rust への作り直し・段 6 の5回目】M の標準の関数（<code>Table.*</code>・<code>List.*</code>・<code>Text.*</code>・<code>Number.*</code> など）を Rust へ\
+    移す作業を始めました。最初は、関数を登録する仕組みと、定数（<code>#infinity</code>・<code>#nan</code>・<code>Number.PI</code> など）、\
+    <code>Logical.FromText</code>／<code>ToText</code>、数の一部（<code>Number.Abs</code>・<code>Sign</code>・<code>Sqrt</code>・<code>IsNaN</code>・<code>IsEven</code>・\
+    <code>IsOdd</code>・<code>Mod</code>・<code>IntegerDivide</code>・<code>BitwiseAnd</code>／<code>Or</code>・<code>Factorial</code>・整数の <code>Power</code>）です。\
+    Python と同じ結果・同じ誤りの文を返します。画面の動きは変わりません。まだ移していない関数は、これまでどおり Python が計算します。""",
+]
+
+[[release]]
 version = "2.50.0"
 date = "2026-12-03"
 title = "M 言語の評価器を Rust に用意した（まだ使っていない）"
