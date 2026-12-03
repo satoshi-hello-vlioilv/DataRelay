@@ -15,6 +15,19 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.56.0"
+date = "2026-12-03"
+title = "M の標準の関数のうちリスト（List.*）の前半を Rust に用意した（まだ使っていない）"
+notes = [
+  """\
+    【Rust への作り直し・段 6 の8回目】M の標準の関数のうちリストの関数 34 個〈鍵・並べ替え・合計・日付を使わない物〉を Rust へ移しました。<code>List.Count</code>・<code>NonNullCount</code>・<code>IsEmpty</code>・<code>First</code>・<code>Last</code>・<code>FirstN</code>・<code>LastN</code>・\
+    <code>Skip</code>・<code>RemoveFirstN</code>・<code>RemoveLastN</code>・<code>Range</code>・<code>Select</code>・<code>Transform</code>・<code>TransformMany</code>・<code>Accumulate</code>・<code>Generate</code>・<code>Reverse</code>・<code>Combine</code>・<code>Zip</code>・<code>Numbers</code>・\
+    <code>Positions</code>・<code>RemoveNulls</code>・<code>RemoveRange</code>・<code>InsertRange</code>・<code>ReplaceRange</code>・<code>ReplaceValue</code>・<code>Repeat</code>・<code>Single</code>・<code>SingleOrDefault</code>・<code>AnyTrue</code>・<code>AllTrue</code>・<code>MatchesAll</code>・<code>MatchesAny</code>・<code>Split</code>・<code>Alternate</code> です。\
+    まだ画面の処理は Rust を使っていません（Python と同じ答えになることを、約 1.1 万通りの呼び方で確かめました）。\
+  """,
+]
+
+[[release]]
 version = "2.55.0"
 date = "2026-12-03"
 title = "M の標準の関数のうち文字（Text.*）を Rust に用意した（まだ使っていない）"
