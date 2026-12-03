@@ -139,7 +139,9 @@ fn m_json(v: &crate::mlang::value::Value) -> Result<Value, crate::mlang::value::
         }
         V::Record(r) => {
             let mut out = Vec::new();
-            for (n, x) in r.names.iter().zip(&r.vals) {
+            for n in &r.names {
+                // Python は v.get(n)（名前で引く。同じ名前が重なれば後ろの値）
+                let x = &r.vals[r.position(n).unwrap_or(0)];
                 out.push(match m_json(x) {
                     Ok(j) => json!([n, j]),
                     Err(EvalErr::M(e)) => json!([n, {"err": m_err_json(&e)?}]),
