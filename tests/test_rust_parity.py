@@ -91,9 +91,6 @@ class RustParityTest(unittest.TestCase):
   if not exe:raise AssertionError(f'Rust の答え口（desktop/target/debug/{EXE}）がありません。先に `cd desktop && cargo build --locked` を流してください')
   cls.cases=json.loads(CASES.read_text(encoding='utf-8'))['cases']+period_sweep()
   cls.tmp=tempfile.TemporaryDirectory();env=test_env(Path(cls.tmp.name).resolve())
-  # 仕様書の置き場（<設定の置き場>\docs）に、改行の違う見本を置く（Windows の CRLF・古い CR を Python と同じく \n にそろえるか）
-  docs=Path(cls.tmp.name).resolve()/'data'/'Config'/'docs';docs.mkdir(parents=True)
-  (docs/'Navigator_API.md').write_bytes('# 見本\r\n一行目\r二行目\n'.encode('utf-8'))
   cls.py=ask_python(cls.cases,env);cls.rs=ask_rust(exe,cls.cases,env)
 
  @classmethod

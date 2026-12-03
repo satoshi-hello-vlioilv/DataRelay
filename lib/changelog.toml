@@ -15,6 +15,17 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.53.0"
+date = "2026-12-03"
+title = "Python に残っていた版・仕様書の受け口を消した（Rust だけが答える）"
+notes = [
+  """\
+    【Rust への作り直し・段 7 の2回目】Rust の中身だけで答えられるようになったルートのうち、版〈<code>GET /api/version</code>〉と仕様書〈<code>GET /api/docs</code>・<code>GET /api/docs/&lt;doc_id&gt;</code>〉の Python 側の受け口を消しました。\
+    これまで Python の答えと突き合わせて確かめていたものを、元のファイル〈版の定数・更新履歴・仕様書の置き場〉から作る期待値の試験に置き換えています。画面の見え方・動きは変わりません。\
+  """,
+]
+
+[[release]]
 version = "2.52.0"
 date = "2026-12-03"
 title = "M の数の変換と丸めを Rust に用意した（まだ使っていない）"

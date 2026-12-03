@@ -52,14 +52,12 @@
   "GET /api/status": "tests/test_rust_serve.py（実行役を載せた窓なしの口と、Python の受け口を比べる）",
   "GET /api/alerts": "tests/test_rust_serve.py（実行役を載せた窓なしの口と、Python の受け口を比べる）",
   "POST /api/alerts/ack": "tests/test_rust_serve.py（実行役を載せた窓なしの口と、Python の受け口を比べる）",
-  "POST /api/retries/cancel": "tests/test_rust_serve.py（実行役を載せた窓なしの口と、Python の受け口を比べる）"
+  "POST /api/retries/cancel": "tests/test_rust_serve.py（実行役を載せた窓なしの口と、Python の受け口を比べる）",
+  "GET /api/version": "tests/test_rust_core_only.py（Python の受け口は消した。元のファイルから作った期待値と比べる）",
+  "GET /api/docs": "tests/test_rust_core_only.py（Python の受け口は消した。元のファイルから作った期待値と比べる）",
+  "GET /api/docs/<doc_id>": "tests/test_rust_core_only.py（Python の受け口は消した。元のファイルから作った期待値と比べる）"
  },
  "cases": [
-  {
-   "name": "版と更新履歴",
-   "method": "GET",
-   "path": "/api/version"
-  },
   {
    "name": "期間の試算（条件欄・以降・日）",
    "method": "POST",
@@ -161,26 +159,6 @@
     "from_offset": -2000000
    },
    "compare": "status"
-  },
-  {
-   "name": "仕様書の一覧",
-   "method": "GET",
-   "path": "/api/docs"
-  },
-  {
-   "name": "仕様書の中身（改行をそろえる）",
-   "method": "GET",
-   "path": "/api/docs/navigator-api"
-  },
-  {
-   "name": "仕様書（登録されていない）",
-   "method": "GET",
-   "path": "/api/docs/nope"
-  },
-  {
-   "name": "仕様書（%XX の id）",
-   "method": "GET",
-   "path": "/api/docs/navigator%2Dapi"
   },
   {
    "name": "ユーザーの置き場",

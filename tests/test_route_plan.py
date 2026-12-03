@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 PLAN=ROOT/'migration'/'route_plan.json'
-DESTINATIONS={'python','rust','python+rust','remove','core'}
+DESTINATIONS={'python','rust','python+rust','remove','core','core-only'}   # core-only: Rust の中身だけが答える（Python の受け口は消した）
 sys.path.insert(0,str(ROOT/'tests'))
 from test_rust_parity import core_routes  # noqa: E402  Rust の中身が答えるルート（desktop/core/src/routes.rs）
 
@@ -53,9 +53,14 @@ class RoutePlanTest(unittest.TestCase):
   """Rust の中身へ移したルート（core）は、Rust の表にあり、表にあるものは core と記録してある（2.15.0〜）。
   Python の受け口は振る舞いの基準として残す（上の test_python_routes_are_served_by_python が見る）。"""
   core=set(core_routes())
-  self.assertEqual(sorted(k for k,v in self.plan.items() if v['to']=='core' and k not in core),[],'core と記録したのに Rust の表に無い')
-  self.assertEqual(sorted(k for k in core if self.plan.get(k,{}).get('to')!='core'),[],'Rust の表にあるのに core と記録していない')
+  mine=lambda v:v['to'] in ('core','core-only')
+  self.assertEqual(sorted(k for k,v in self.plan.items() if mine(v) and k not in core),[],'core と記録したのに Rust の表に無い')
+  self.assertEqual(sorted(k for k in core if not mine(self.plan.get(k,{'to':''}))),[],'Rust の表にあるのに core と記録していない')
   self.assertEqual(sorted(core&self.shell),[],'窓の操作と中身の Rust の側の両方が答えるルート')
+
+ def test_core_only_routes_are_gone_from_python(self):
+  """Rust だけが答えると記録したルートは、Python の受け口を消してある（残すと、誰も呼ばない古い処理になる）。"""
+  self.assertEqual(sorted(k for k,v in self.plan.items() if v['to']=='core-only' and k in self.routes),[])
 
  def test_removed_routes_are_gone(self):
   gone=[k for k,v in self.plan.items() if v['to']=='remove' and (k in self.routes or k in self.shell)]
