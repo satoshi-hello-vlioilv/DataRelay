@@ -8,9 +8,9 @@ use crate::pychar;
 use unicode_normalization::UnicodeNormalization;
 
 pub struct Culture {
-    dec: char,
-    grp: char,
-    cur: char,
+    pub(super) dec: char,
+    pub(super) grp: char,
+    pub(super) cur: char,
 }
 
 const CULTURES: [(&str, Culture); 5] = [
@@ -313,6 +313,23 @@ impl Dec {
         }
         Ok(if self.neg { -v } else { v })
     }
+}
+
+/// `_fixed`: 正の数の文（repr か str）を、小数点以下 digits 桁（0 以下は整数）へ四捨五入（ROUND_HALF_UP）して、固定小数点の文字にする
+/// （Decimal.quantize → format(d, 'f')）。有効桁（28）に収まらなければ None（Python は InvalidOperation）。
+pub(super) fn fixed(text: &str, digits: i64) -> Option<String> {
+    let d = Dec::parse(text)?;
+    let q = if digits > 0 { -digits } else { 0 };
+    let r = d.quantize(q, Rounding::HalfUp)?;
+    let mut s: String = r.digits.iter().map(|d| char::from(b'0' + d)).collect();
+    let scale = (-r.exp) as usize;
+    if scale > 0 {
+        while s.len() <= scale {
+            s.insert(0, '0');
+        }
+        s.insert(s.len() - scale, '.');
+    }
+    Some(s)
 }
 
 /// _quantize: 小数点以下 digits 桁へ丸める。収まらなければ元の値を返す。

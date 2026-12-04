@@ -11,6 +11,7 @@ pub mod lex;
 pub mod libnames;
 pub mod library;
 mod list;
+mod numfmt;
 pub mod ops;
 pub mod parse;
 mod record;

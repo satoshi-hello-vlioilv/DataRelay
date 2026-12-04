@@ -272,7 +272,7 @@ pub(super) fn to_text(v: &Value, cult: &Value) -> R<Option<String>> {
         Value::Null => Ok(None),
         Value::Text(s) => Ok(Some(s.clone())),
         Value::Bool(b) => Ok(Some((if *b { "true" } else { "false" }).into())),
-        Value::Int(_) | Value::Float(_) => unsupported(),
+        Value::Int(_) | Value::Float(_) => Ok(Some(super::numfmt::number_text(v, cult)?)),
         Value::Duration(us) => Ok(Some(duration_text(*us))),
         other => match temporal(other) {
             Some(t) => Ok(Some(format_temporal(t, &Value::Null, cult)?)),
@@ -282,7 +282,7 @@ pub(super) fn to_text(v: &Value, cult: &Value) -> R<Option<String>> {
 }
 
 /// C.options: 書式の引数 → (書式, 文化圏)。レコードなら Format・Culture の欄。
-fn options(v: &Value) -> R<(Value, Value)> {
+pub(super) fn options(v: &Value) -> R<(Value, Value)> {
     match force(v)? {
         Value::Record(r) => Ok((field(&r, "Format")?, field(&r, "Culture")?)),
         other => Ok((other, Value::Null)),
@@ -294,7 +294,7 @@ fn field(r: &MRecord, name: &str) -> R<Value> {
 }
 
 /// _culture: 文化圏の引数（名前の文か [Culture = "…"] のレコード）。
-fn culture_arg(v: &Value) -> R<Value> {
+pub(super) fn culture_arg(v: &Value) -> R<Value> {
     match force(v)? {
         Value::Record(r) => field(&r, "Culture"),
         other => Ok(other),
@@ -302,7 +302,7 @@ fn culture_arg(v: &Value) -> R<Value> {
 }
 
 /// Python の真偽（`a or b` の判定）。数・文・真偽・null だけ。ほかは Unsupported。
-fn py_truthy(v: &Value) -> R<bool> {
+pub(super) fn py_truthy(v: &Value) -> R<bool> {
     Ok(match v {
         Value::Null => false,
         Value::Bool(b) => *b,
