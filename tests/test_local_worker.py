@@ -62,8 +62,8 @@ def as_recorded(rec):
 
 
 def plain(v):
- """所要の秒（毎回違う）と、対象ごとに違う名前を除いた形。"""
- if isinstance(v,dict):return {k:plain(x) for k,x in v.items() if k not in ('elapsed','total_seconds','seconds','wait_seconds')}
+ """所要の秒（毎回違う。Windows の時計は 10 ミリ秒刻みなので、変換の秒は 0.0 と 0.01 でぶれる）と、対象ごとに違う名前を除いた形。"""
+ if isinstance(v,dict):return {k:plain(x) for k,x in v.items() if k not in ('elapsed','total_seconds','seconds','wait_seconds','convert_seconds')}
  if isinstance(v,list):return [plain(x) for x in v]
  if isinstance(v,str):
   v=re.sub(r'[\d.]+秒','N秒',v)
