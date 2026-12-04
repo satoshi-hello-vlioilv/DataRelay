@@ -5,9 +5,12 @@
 
 use super::eval::call;
 use super::library::{py_int, Reg};
+use super::list::{is_true, key};
+use super::ops::sort_cmp;
 use super::ops::type_name;
 use super::parse::MType;
 use super::record::{missing, name_text, names, pairs, rec};
+use super::text::pslice;
 use super::value::{force, merr, EvalErr, MErr, MTable, Value, R};
 use std::rc::Rc;
 
@@ -77,6 +80,7 @@ fn type_label(t: &MType) -> String {
 
 pub(super) fn register(r: &mut Reg) {
     register_columns(r);
+    register_rows(r);
     r.add(&["#table", "Table.FromRows"], 1, 2, |a| {
         let (x, y) = (force(&a[0])?, force(&a[1])?);
         // 引数の並びは #table(列, 行) と Table.FromRows(行, 列) で逆。Python の見分け方（navi_mlib.table_from_rows）と同じ
@@ -582,5 +586,495 @@ fn register_columns(r: &mut Reg) {
         types.extend(std::iter::repeat_n(None, new.len()));
         types.extend(t.types[i + 1..].iter().cloned());
         new_table(cols, rows, types)
+    });
+}
+
+// ==== 行 ====================================================================
+
+fn with_rows(t: &MTable, rows: Vec<Vec<Value>>) -> R<Value> {
+    Ok(Value::Table(Rc::new(MTable { columns: t.columns.clone(), rows, types: t.types.clone() })))
+}
+
+/// 数か条件の引数（FirstN・Skip など）。
+enum Cnt {
+    Func(Value),
+    Num(Option<i128>),
+}
+
+fn cnt(fname: &str, v: &Value) -> R<Cnt> {
+    Ok(match force(v)? {
+        f @ Value::Function(_) => Cnt::Func(f),
+        Value::Null => Cnt::Num(None),
+        other => Cnt::Num(Some(py_int(fname, &other)?)),
+    })
+}
+
+/// FirstN・LastN・Skip・RemoveLastN の、条件の関数を見る道（行をレコードにして渡す）。
+fn row_true(t: &MTable, f: &Value, row: &[Value]) -> R<bool> {
+    is_true(&call(f, vec![Value::Record(t.record(row))])?)
+}
+
+/// 行の中に、触ると誤りになるセルがあるか（_row_has_error）。
+fn row_has_error(row: &[Value], idx: &[usize]) -> R<bool> {
+    for &i in idx {
+        match force(&row[i]) {
+            Ok(_) => {}
+            Err(EvalErr::M(_)) => return Ok(true),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(false)
+}
+
+fn error_cols(t: &MTable, cols: &Value) -> R<Vec<usize>> {
+    if matches!(force(cols)?, Value::Null) {
+        Ok((0..t.columns.len()).collect())
+    } else {
+        names(cols)?.iter().map(|n| t.col(n)).collect()
+    }
+}
+
+/// 並べ方の指定（_sort_specs）: (鍵を作る道, 降順か)。
+enum SortKey {
+    Column(usize),
+    Func(Value),
+}
+
+fn sort_specs(who: &str, t: &MTable, crit: &Value) -> R<Vec<(SortKey, bool)>> {
+    let mut crit = force(crit)?;
+    if let Value::List(c) = &crit {
+        if c.len() == 2 && !matches!(force(&c[0])?, Value::List(_)) && matches!(force(&c[1])?, Value::Int(_) | Value::Float(_)) {
+            crit = Value::List(vec![crit.clone()]);
+        }
+    }
+    let items = match crit {
+        Value::List(c) => c,
+        other => vec![other],
+    };
+    let mut specs = Vec::new();
+    for c in items {
+        let c = force(&c)?;
+        let (sel, order) = match &c {
+            Value::List(parts) => {
+                let Some(first) = parts.first() else { return super::library::py_err(who, "list index out of range") };
+                let order = match parts.get(1) {
+                    Some(o) => py_int(who, &force(o)?)?,
+                    None => 0,
+                };
+                (force(first)?, order)
+            }
+            other => (other.clone(), 0),
+        };
+        match sel {
+            Value::Text(s) => specs.push((SortKey::Column(t.col(&s)?), order == 1)),
+            Value::Function(f) => {
+                if f.max >= 2 {
+                    return Err(EvalErr::Unsupported); // 比べる順が Python の並べ方に依る
+                }
+                specs.push((SortKey::Func(Value::Function(f)), order == 1));
+            }
+            _ => return merr("Table.Sort の並べ方の指定が読めません。"),
+        }
+    }
+    Ok(specs)
+}
+
+fn sort_rows(who: &str, t: &MTable, crit: &Value) -> R<Vec<Vec<Value>>> {
+    let mut rows = t.rows.clone();
+    for (key_of, desc) in sort_specs(who, t, crit)?.into_iter().rev() {
+        let mut keys = Vec::new();
+        for r in &rows {
+            keys.push(match &key_of {
+                SortKey::Column(i) => force(&r[*i])?,
+                SortKey::Func(f) => force(&call(f, vec![Value::Record(t.record(r))])?)?,
+            });
+        }
+        let mut pairs: Vec<(Value, Vec<Value>)> = keys.into_iter().zip(rows).collect();
+        let mut err = None;
+        pairs.sort_by(|a, b| {
+            let (x, y) = if desc { (&b.0, &a.0) } else { (&a.0, &b.0) };
+            sort_cmp(x, y).unwrap_or_else(|e| {
+                err.get_or_insert(e);
+                std::cmp::Ordering::Equal
+            })
+        });
+        if let Some(e) = err {
+            return Err(e);
+        }
+        for (k, _) in &pairs {
+            sort_cmp(k, k)?; // 並べられない種類は Python へ
+        }
+        rows = pairs.into_iter().map(|(_, r)| r).collect();
+    }
+    Ok(rows)
+}
+
+fn distinct_rows(t: &MTable, crit: &Value) -> R<Vec<Vec<Value>>> {
+    let crit = force(crit)?;
+    let mut cols: Option<Vec<String>> = None;
+    match &crit {
+        Value::Function(f) => {
+            if f.name.as_deref().is_some_and(|n| n.contains("IgnoreCase")) {
+                return Err(EvalErr::Unsupported);
+            }
+        }
+        Value::List(c) if c.len() == 2 && matches!(force(&c[1])?, Value::Function(_)) => {
+            if let Value::Function(f) = force(&c[1])? {
+                if f.name.as_deref().is_some_and(|n| n.contains("IgnoreCase")) {
+                    return Err(EvalErr::Unsupported);
+                }
+            }
+            cols = Some(names(&c[0])?);
+        }
+        Value::Null => {}
+        other => cols = Some(names(other)?),
+    }
+    let idx: Vec<usize> = match cols {
+        Some(c) if !c.is_empty() => c.iter().map(|n| t.col(n)).collect::<R<_>>()?,
+        _ => (0..t.columns.len()).collect(),
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for r in &t.rows {
+        let mut k = String::new();
+        for &i in &idx {
+            let part = key(&r[i])?;
+            k.push_str(&format!("{}:{part}", part.len()));
+        }
+        if seen.insert(k) {
+            out.push(r.clone());
+        }
+    }
+    Ok(out)
+}
+
+fn register_rows(r: &mut Reg) {
+    r.add(&["Table.SelectRows"], 2, 2, |a| {
+        let t = tbl(&a[0], "Table.SelectRows")?;
+        let f = func(&a[1])?;
+        let mut out = Vec::new();
+        for row in &t.rows {
+            match force(&call(&f, vec![Value::Record(t.record(row))])?)? {
+                Value::Bool(true) => out.push(row.clone()),
+                Value::Null | Value::Bool(false) => {}
+                other => return merr(format!("行を選ぶ条件が true／false になりません（{}）。", type_name(&other))),
+            }
+        }
+        with_rows(&t, out)
+    });
+    r.add(&["Table.FirstN", "Table.Top"], 2, 2, |a| {
+        let t = tbl(&a[0], "Table.FirstN")?;
+        match cnt("Table.FirstN", &a[1])? {
+            Cnt::Func(f) => {
+                let mut out = Vec::new();
+                for row in &t.rows {
+                    if !row_true(&t, &f, row)? {
+                        break;
+                    }
+                    out.push(row.clone());
+                }
+                with_rows(&t, out)
+            }
+            Cnt::Num(None) => py_int("Table.FirstN", &Value::Null).map(|_| Value::Null), // int(None) の TypeError
+            Cnt::Num(Some(n)) => with_rows(&t, pslice(&t.rows, None, Some(n))),
+        }
+    });
+    r.add(&["Table.LastN"], 2, 2, |a| {
+        let t = tbl(&a[0], "Table.LastN")?;
+        match cnt("Table.LastN", &a[1])? {
+            Cnt::Func(f) => {
+                let mut out = Vec::new();
+                for row in t.rows.iter().rev() {
+                    if !row_true(&t, &f, row)? {
+                        break;
+                    }
+                    out.push(row.clone());
+                }
+                out.reverse();
+                with_rows(&t, out)
+            }
+            Cnt::Num(None) => py_int("Table.LastN", &Value::Null).map(|_| Value::Null),
+            Cnt::Num(Some(n)) => with_rows(&t, if n == 0 { Vec::new() } else { pslice(&t.rows, Some(-n), None) }),
+        }
+    });
+    r.add(&["Table.Skip", "Table.RemoveFirstN"], 1, 2, |a| {
+        let t = tbl(&a[0], "Table.Skip")?;
+        match cnt("Table.Skip", &a[1])? {
+            Cnt::Func(f) => {
+                let mut i = 0;
+                while i < t.rows.len() && row_true(&t, &f, &t.rows[i])? {
+                    i += 1;
+                }
+                with_rows(&t, t.rows[i..].to_vec())
+            }
+            Cnt::Num(n) => with_rows(&t, pslice(&t.rows, Some(n.unwrap_or(1)), None)),
+        }
+    });
+    r.add(&["Table.RemoveLastN"], 1, 2, |a| {
+        let t = tbl(&a[0], "Table.RemoveLastN")?;
+        match cnt("Table.RemoveLastN", &a[1])? {
+            Cnt::Func(f) => {
+                let mut i = t.rows.len();
+                while i > 0 && row_true(&t, &f, &t.rows[i - 1])? {
+                    i -= 1;
+                }
+                with_rows(&t, t.rows[..i].to_vec())
+            }
+            Cnt::Num(n) => {
+                let n = n.unwrap_or(1);
+                with_rows(&t, if n == 0 { t.rows.clone() } else { pslice(&t.rows, None, Some(-n)) })
+            }
+        }
+    });
+    r.add(&["Table.Range"], 2, 3, |a| {
+        let t = tbl(&a[0], "Table.Range")?;
+        let o = py_int("Table.Range", &a[1])?;
+        match force(&a[2])? {
+            Value::Null => with_rows(&t, pslice(&t.rows, Some(o), None)),
+            c => with_rows(&t, pslice(&t.rows, Some(o), Some(o + py_int("Table.Range", &c)?))),
+        }
+    });
+    r.add(&["Table.RemoveRows"], 2, 3, |a| {
+        let t = tbl(&a[0], "Table.RemoveRows")?;
+        let o = py_int("Table.RemoveRows", &a[1])?;
+        let c = match force(&a[2])? {
+            Value::Null => 1,
+            c => py_int("Table.RemoveRows", &c)?,
+        };
+        let mut out = pslice(&t.rows, None, Some(o));
+        out.extend(pslice(&t.rows, Some(o + c), None));
+        with_rows(&t, out)
+    });
+    r.add(&["Table.AlternateRows"], 4, 4, |a| {
+        let t = tbl(&a[0], "")?;
+        let (o, s, k) =
+            (py_int("Table.AlternateRows", &a[1])?, py_int("Table.AlternateRows", &a[2])?, py_int("Table.AlternateRows", &a[3])?);
+        if s + k <= 0 && (o < t.rows.len() as i128) {
+            return Err(EvalErr::Unsupported); // 進まずに終わらない（Python は止まらない）
+        }
+        let mut out = pslice(&t.rows, None, Some(o));
+        let mut i = o;
+        while i < t.rows.len() as i128 {
+            i += s;
+            out.extend(pslice(&t.rows, Some(i), Some(i + k)));
+            i += k;
+        }
+        with_rows(&t, out)
+    });
+    r.add(&["Table.ReverseRows"], 1, 1, |a| {
+        let t = tbl(&a[0], "")?;
+        with_rows(&t, t.rows.iter().rev().cloned().collect())
+    });
+    r.add(&["Table.Repeat"], 2, 2, |a| {
+        let t = tbl(&a[0], "")?;
+        let n = py_int("Table.Repeat", &a[1])?.max(0);
+        if (t.rows.len() as i128).saturating_mul(n) > 10_000_000 {
+            return Err(EvalErr::Unsupported);
+        }
+        with_rows(&t, (0..n).flat_map(|_| t.rows.iter().cloned()).collect())
+    });
+    r.add(&["Table.First"], 1, 2, |a| {
+        let t = tbl(&a[0], "Table.First")?;
+        match t.rows.first() {
+            Some(row) => Ok(Value::Record(t.record(row))),
+            None => force(&a[1]),
+        }
+    });
+    r.add(&["Table.Last"], 1, 2, |a| {
+        let t = tbl(&a[0], "Table.Last")?;
+        match t.rows.last() {
+            Some(row) => Ok(Value::Record(t.record(row))),
+            None => force(&a[1]),
+        }
+    });
+    r.add(&["Table.FirstValue"], 1, 2, |a| {
+        let t = tbl(&a[0], "")?;
+        match (t.rows.first(), t.columns.is_empty()) {
+            (Some(row), false) => force(&row[0]),
+            _ => force(&a[1]),
+        }
+    });
+    r.add(&["Table.SingleRow"], 1, 1, |a| {
+        let t = tbl(&a[0], "")?;
+        if t.rows.len() != 1 {
+            return merr(format!("Table.SingleRow: 行が1行ではありません（{}行）。", t.rows.len()));
+        }
+        Ok(Value::Record(t.record(&t.rows[0])))
+    });
+    r.add(&["Table.InsertRows"], 3, 3, |a| {
+        let t = tbl(&a[0], "")?;
+        let o = py_int("Table.InsertRows", &a[1])?;
+        let mut new = Vec::new();
+        for x in lst(&a[2])? {
+            if t.columns.is_empty() {
+                new.push(Vec::new()); // 列が無ければ、Python は要素を読まない（レコードでなくても誤りにならない）
+                continue;
+            }
+            let rc = rec(&x, "")?;
+            new.push(t.columns.iter().map(|c| rc.position(c).map(|i| rc.vals[i].clone()).unwrap_or(Value::Null)).collect::<Vec<_>>());
+        }
+        let mut out = pslice(&t.rows, None, Some(o));
+        out.extend(new);
+        out.extend(pslice(&t.rows, Some(o), None));
+        with_rows(&t, out)
+    });
+    r.add(&["Table.RemoveRowsWithErrors"], 1, 2, |a| {
+        let t = tbl(&a[0], "Table.RemoveRowsWithErrors")?;
+        let idx = error_cols(&t, &a[1])?;
+        let mut out = Vec::new();
+        for row in &t.rows {
+            if !row_has_error(row, &idx)? {
+                out.push(row.clone());
+            }
+        }
+        with_rows(&t, out)
+    });
+    r.add(&["Table.SelectRowsWithErrors"], 1, 2, |a| {
+        let t = tbl(&a[0], "Table.SelectRowsWithErrors")?;
+        let idx = error_cols(&t, &a[1])?;
+        let mut out = Vec::new();
+        for row in &t.rows {
+            if row_has_error(row, &idx)? {
+                out.push(row.clone());
+            }
+        }
+        with_rows(&t, out)
+    });
+    r.add(&["Table.ReplaceErrorValues"], 2, 2, |a| {
+        let t = tbl(&a[0], "Table.ReplaceErrorValues")?;
+        let mut rows = t.rows.clone();
+        for p in pairs(&a[1])? {
+            let Some(first) = p.first() else { return super::library::py_err("Table.ReplaceErrorValues", "list index out of range") };
+            let i = t.col(&name_text(first)?)?;
+            for row in &mut rows {
+                if is_error_cell(&row[i]) {
+                    let Some(v) = p.get(1) else { return super::library::py_err("Table.ReplaceErrorValues", "list index out of range") };
+                    row[i] = v.clone();
+                }
+            }
+        }
+        with_rows(&t, rows)
+    });
+    r.add(&["Table.ReplaceValue"], 5, 5, |a| {
+        let t = tbl(&a[0], "Table.ReplaceValue")?;
+        let rp = func(&a[3])?;
+        let idx: Vec<usize> = names(&a[4])?.iter().map(|n| t.col(n)).collect::<R<_>>()?;
+        let (old, new) = (force(&a[1])?, force(&a[2])?);
+        let mut rows = Vec::new();
+        for row in &t.rows {
+            let rc = if matches!(old, Value::Function(_)) || matches!(new, Value::Function(_)) {
+                Some(Value::Record(t.record(row)))
+            } else {
+                None
+            };
+            let o = if matches!(old, Value::Function(_)) { call(&old, vec![rc.clone().unwrap_or(Value::Null)])? } else { old.clone() };
+            let n = if matches!(new, Value::Function(_)) { call(&new, vec![rc.clone().unwrap_or(Value::Null)])? } else { new.clone() };
+            let mut out = row.clone();
+            for &i in &idx {
+                if is_error_cell(&out[i]) {
+                    continue;
+                }
+                out[i] = cell(&rp, vec![force(&out[i])?, o.clone(), n.clone()])?;
+            }
+            rows.push(out);
+        }
+        with_rows(&t, rows)
+    });
+    for (name, down) in [("Table.FillDown", true), ("Table.FillUp", false)] {
+        r.add(&[name], 2, 2, move |a| {
+            let t = tbl(&a[0], "")?;
+            let idx: Vec<usize> = names(&a[1])?.iter().map(|n| t.col(n)).collect::<R<_>>()?;
+            let mut rows = t.rows.clone();
+            let mut last: std::collections::HashMap<usize, Value> = idx.iter().map(|&i| (i, Value::Null)).collect();
+            let order: Vec<usize> = if down { (0..rows.len()).collect() } else { (0..rows.len()).rev().collect() };
+            for ri in order {
+                for &i in &idx {
+                    let v = rows[ri][i].clone();
+                    if !is_error_cell(&v) && matches!(force(&v)?, Value::Null) {
+                        rows[ri][i] = last[&i].clone();
+                    } else {
+                        last.insert(i, v);
+                    }
+                }
+            }
+            with_rows(&t, rows)
+        });
+    }
+    r.add(&["Table.Sort"], 2, 2, |a| {
+        let t = tbl(&a[0], "Table.Sort")?;
+        with_rows(&t, sort_rows("Table.Sort", &t, &a[1])?)
+    });
+    r.add(&["Table.Distinct"], 1, 2, |a| {
+        let t = tbl(&a[0], "Table.Distinct")?;
+        with_rows(&t, distinct_rows(&t, &a[1])?)
+    });
+    r.add(&["Table.IsDistinct"], 1, 2, |a| {
+        let t = tbl(&a[0], "")?;
+        Ok(Value::Bool(distinct_rows(&t, &a[1])?.len() == t.rows.len()))
+    });
+    r.add(&["Table.MatchesAllRows"], 2, 2, |a| {
+        let t = tbl(&a[0], "")?;
+        for row in &t.rows {
+            if !is_true(&call(&a[1], vec![Value::Record(t.record(row))])?)? {
+                return Ok(Value::Bool(false));
+            }
+        }
+        Ok(Value::Bool(true))
+    });
+    r.add(&["Table.MatchesAnyRows"], 2, 2, |a| {
+        let t = tbl(&a[0], "")?;
+        for row in &t.rows {
+            if is_true(&call(&a[1], vec![Value::Record(t.record(row))])?)? {
+                return Ok(Value::Bool(true));
+            }
+        }
+        Ok(Value::Bool(false))
+    });
+    r.add(&["Table.FindText"], 2, 2, |a| {
+        let t = tbl(&a[0], "")?;
+        let Value::Text(s) = force(&a[1])? else { return Err(EvalErr::Unsupported) };
+        let mut out = Vec::new();
+        for row in &t.rows {
+            let mut hit = false;
+            for v in row {
+                if is_error_cell(v) {
+                    continue;
+                }
+                if matches!(force(v)?, Value::Text(x) if x.contains(&s)) {
+                    hit = true;
+                    break;
+                }
+            }
+            if hit {
+                out.push(row.clone());
+            }
+        }
+        with_rows(&t, out)
+    });
+    for (name, order) in [("Table.Max", 1), ("Table.Min", 0)] {
+        r.add(&[name], 2, 3, move |a| {
+            let t = tbl(&a[0], "")?;
+            if t.rows.is_empty() {
+                return force(&a[2]);
+            }
+            let rows = sort_rows(name, &t, &Value::List(vec![a[1].clone(), Value::Int(order)]))?;
+            Ok(Value::Record(t.record(&rows[0])))
+        });
+    }
+    r.add(&["Table.Split"], 2, 2, |a| {
+        let t = tbl(&a[0], "")?;
+        let n = py_int("Table.Split", &a[1])?;
+        if n == 0 {
+            return super::library::py_err("Table.Split", "range() arg 3 must not be zero");
+        }
+        if n < 0 {
+            return Ok(Value::List(Vec::new()));
+        }
+        let size = n.min(i128::from(u32::MAX)) as usize;
+        let mut out = Vec::new();
+        for chunk in t.rows.chunks(size) {
+            out.push(with_rows(&t, chunk.to_vec())?);
+        }
+        Ok(Value::List(out))
     });
 }
