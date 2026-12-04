@@ -4,6 +4,7 @@
 //! 文字から日付・日時・時刻を読む処理（文化圏・書式の指定）と、通し番号の小数部（丸め）、DateTimeZone.From（実行する PC の時差）は、まだ
 //! Python のまま（Unsupported）。値どうしの変換・整数の通し番号・期間の文字（`d.hh:mm:ss.fff`）は、Python と同じ答えと誤りの文で返す。
 
+use super::datefmt::culture_arg;
 use super::library::{py_err, py_int, txt, Reg};
 use super::ops::type_name;
 use super::record::rec;
@@ -52,12 +53,22 @@ fn midnight(d: NaiveDate) -> NaiveDateTime {
     NaiveDateTime::new(d, NaiveTime::default())
 }
 
-fn to_date(v: &Value) -> R<Value> {
+pub(super) fn data_format_error<T>(msg: String, text: &str) -> R<T> {
+    let e = MErr::new(msg);
+    {
+        let mut d = e.0.borrow_mut();
+        d.reason = "DataFormat.Error".into();
+        d.detail = Some(Box::new(Value::Text(text.to_string())));
+    }
+    Err(EvalErr::M(e))
+}
+
+fn to_date(v: &Value, cult: &Value) -> R<Value> {
     Ok(match v {
         Value::Null => Value::Null,
         Value::Date(_) => v.clone(),
         Value::DateTime(t) | Value::DateTimeZone(t, _) => Value::Date(t.date()),
-        Value::Text(_) => return unsupported(),
+        Value::Text(t) => super::datetext::convert(t, cult, super::datetext::Want::Date)?,
         other => match whole(other)? {
             Some(n) => Value::Date(serial_day(n)?),
             None => return cannot(other, "日付"),
@@ -65,14 +76,14 @@ fn to_date(v: &Value) -> R<Value> {
     })
 }
 
-fn to_datetime(v: &Value) -> R<Value> {
+fn to_datetime(v: &Value, cult: &Value) -> R<Value> {
     Ok(match v {
         Value::Null => Value::Null,
         Value::DateTime(_) => v.clone(),
         Value::DateTimeZone(t, _) => Value::DateTime(*t),
         Value::Date(d) => Value::DateTime(midnight(*d)),
         Value::Time(t) => Value::DateTime(NaiveDateTime::new(serial_epoch(), *t)),
-        Value::Text(_) => return unsupported(),
+        Value::Text(t) => super::datetext::convert(t, cult, super::datetext::Want::DateTime)?,
         other => match whole(other)? {
             Some(n) => Value::DateTime(midnight(serial_day(n)?)),
             None => return cannot(other, "日時"),
@@ -80,12 +91,12 @@ fn to_datetime(v: &Value) -> R<Value> {
     })
 }
 
-fn to_time(v: &Value) -> R<Value> {
+fn to_time(v: &Value, cult: &Value) -> R<Value> {
     Ok(match v {
         Value::Null => Value::Null,
         Value::Time(_) => v.clone(),
         Value::DateTime(t) | Value::DateTimeZone(t, _) => Value::Time(t.time()),
-        Value::Text(_) => return unsupported(),
+        Value::Text(t) => super::datetext::convert(t, cult, super::datetext::Want::Time)?,
         other => match whole(other)? {
             Some(n) => {
                 if n < 0 {
@@ -161,15 +172,7 @@ fn parse_duration(s: &str) -> R<Option<i128>> {
 fn duration_of(text: &str) -> R<Value> {
     match parse_duration(text)? {
         Some(us) => Ok(Value::Duration(us)),
-        None => {
-            let e = MErr::new(format!("「{text}」を期間に変換できませんでした。"));
-            {
-                let mut d = e.0.borrow_mut();
-                d.reason = "DataFormat.Error".into();
-                d.detail = Some(Box::new(Value::Text(text.to_string())));
-            }
-            Err(EvalErr::M(e))
-        }
+        None => data_format_error(format!("「{text}」を期間に変換できませんでした。"), text),
     }
 }
 
@@ -201,17 +204,30 @@ fn field(r: &MRecord, name: &str) -> R<Value> {
 pub(super) fn register(r: &mut Reg) {
     // 文化圏の引数は、値より先に評価される（誤りがあれば先に出る）。
     r.add(&["Date.From"], 1, 2, |a| {
-        force(&a[1])?;
-        to_date(&force(&a[0])?)
+        let c = culture_arg(&a[1])?;
+        to_date(&force(&a[0])?, &c)
     });
     r.add(&["DateTime.From"], 1, 2, |a| {
-        force(&a[1])?;
-        to_datetime(&force(&a[0])?)
+        let c = culture_arg(&a[1])?;
+        to_datetime(&force(&a[0])?, &c)
     });
     r.add(&["Time.From"], 1, 2, |a| {
-        force(&a[1])?;
-        to_time(&force(&a[0])?)
+        let c = culture_arg(&a[1])?;
+        to_time(&force(&a[0])?, &c)
     });
+    r.add(&["Time.FromText"], 1, 2, |a| {
+        let c = culture_arg(&a[1])?;
+        match txt(&force(&a[0])?, "")? {
+            None => Ok(Value::Null),
+            Some(t) => to_time(&Value::Text(t), &c),
+        }
+    });
+    for (name, want) in [("Date.FromText", super::datetext::Want::Date), ("DateTime.FromText", super::datetext::Want::DateTime)] {
+        r.add(&[name], 1, 2, move |a| {
+            let Some(t) = txt(&force(&a[0])?, name)? else { return Ok(Value::Null) };
+            super::datetext::from_text(&t, &a[1], want)
+        });
+    }
     r.add(&["Duration.From"], 1, 1, |a| to_duration(&force(&a[0])?));
     r.add(&["Duration.FromText"], 1, 1, |a| match txt(&force(&a[0])?, "")? {
         None => Ok(Value::Null),
