@@ -516,6 +516,47 @@ fn register_columns(r: &mut Reg) {
         }
         new_table(t.columns.clone(), rows, types)
     });
+    r.add(&["Table.TransformColumnTypes"], 2, 3, |a| {
+        let fname = "Table.TransformColumnTypes";
+        let t = tbl(&a[0], fname)?;
+        // 3 つ目の引数: 文化圏の名前か [Culture = …, MissingField = …]
+        let (culture, miss) = match force(&a[2])? {
+            Value::Record(o) => {
+                let get = |n: &str| o.position(n).map_or(Ok(Value::Null), |i| force(&o.vals[i]));
+                let culture = get("Culture")?;
+                let miss = missing(fname, &get("MissingField")?)?;
+                (culture, miss)
+            }
+            other => (other, 0),
+        };
+        let mut rows = t.rows.clone();
+        let mut types = t.types.clone();
+        for p in pairs(&a[1])? {
+            let (Some(n), Some(typ)) = (p.first(), p.get(1)) else {
+                return super::library::py_err(fname, "list index out of range");
+            };
+            let name = name_text(n)?;
+            let Some(i) = t.index(&name) else {
+                if miss == 0 {
+                    return col_missing(fname, &name);
+                }
+                continue;
+            };
+            let Value::Type(ty) = typ else { return merr("型が要るところに型ではない値があります。") };
+            for r in &mut rows {
+                if is_error_cell(&r[i]) || matches!(r[i], Value::Null) {
+                    continue;
+                }
+                r[i] = match super::convert::convert_to(ty, &r[i], &culture) {
+                    Ok(v) => v,
+                    Err(EvalErr::M(e)) => Value::ErrorCell(e.mark_origin()),
+                    Err(e) => return Err(e),
+                };
+            }
+            types[i] = Some(ty.clone());
+        }
+        new_table(t.columns.clone(), rows, types)
+    });
     r.add(&["Table.CombineColumns"], 4, 4, |a| {
         let t = tbl(&a[0], "Table.CombineColumns")?;
         let ns = names(&a[1])?;

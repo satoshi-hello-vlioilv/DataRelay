@@ -175,11 +175,35 @@ pub fn to_number(v: &Value, cult: &Value, what: &str) -> R<Option<Value>> {
                 Err(EvalErr::M(e))
             }
         },
+        Value::Date(d) => Ok(Some(Value::Int(i128::from(d.signed_duration_since(serial_epoch()).num_days())))),
+        Value::DateTime(t) | Value::DateTimeZone(t, _) => {
+            let days = t.date().signed_duration_since(serial_epoch()).num_days();
+            Ok(Some(num_of_float(days as f64 + day_fraction(&t.time()))))
+        }
+        Value::Time(t) => Ok(Some(num_of_float(day_fraction(t)))),
+        Value::Duration(us) => {
+            if us.abs() >= (1i128 << 53) {
+                return Err(EvalErr::Unsupported); // total_seconds() の 2 度丸め
+            }
+            Ok(Some(num_of_float(*us as f64 / 1e6 / 86400.0)))
+        }
         other => {
             let e = MErr::new(format!("{} を{what}に変換できません。", type_name(other)));
             Err(EvalErr::M(e))
         }
     }
+}
+
+/// 通し番号の起点（1899-12-30。Excel・Power Query）。
+fn serial_epoch() -> chrono::NaiveDate {
+    chrono::NaiveDate::from_ymd_opt(1899, 12, 30).unwrap_or_default()
+}
+
+/// 時刻が 1 日のどれだけか（(時*3600 + 分*60 + 秒 + マイクロ秒/1e6) / 86400）。
+fn day_fraction(t: &chrono::NaiveTime) -> f64 {
+    use chrono::Timelike;
+    let whole = i64::from(t.hour()) * 3600 + i64::from(t.minute()) * 60 + i64::from(t.second());
+    (whole as f64 + f64::from(t.nanosecond() / 1000) / 1e6) / 86400.0
 }
 
 // ---- 丸め（decimal.Decimal の quantize と同じ）-------------------------------------

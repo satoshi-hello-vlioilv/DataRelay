@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.70.0"
+date = "2026-12-04"
+title = "M の列の型の変換（Table.TransformColumnTypes）と型の名前（Int64.Type など）を Rust に用意した（まだ使っていない）"
+notes = [
+  "【M の型の変換】Table.TransformColumnTypes と、型の名前（Int64.Type・Currency.Type・Text.Type など 31 個）を Rust で動くようにしました。文・数・日付・期間・真偽への変換（Int64 は偶数丸め・Currency は 4 桁・文化圏の指定・MissingField の指定）と、変換できないセルを誤りのセルとして残す扱いを、Python と同じ答えで返します。日付・時刻・期間を数（通し番号）にする変換も、あわせて動きます。",
+  "【まだ使っていません】画面の動きは変わりません。小数の通し番号を日付にする変換など、丸めが要る入力は、これまでどおり Python が処理します。",
+]
+
+[[release]]
 version = "2.69.0"
 date = "2026-12-04"
 title = "M の文字から日付・日時・時刻を読む処理を Rust に用意した（まだ使っていない）"
