@@ -102,7 +102,7 @@ class MLibTest(unittest.TestCase):
   self.check(['Number.Factorial(-1)','Number.Factorial("x")','Number.IsEven(null)','Number.IsEven(#nan)','Number.IsOdd(#infinity)'])
 
  def test_unported_names_go_to_python(self):
-  rs,_=self.both(["Table.SelectRows","List.Dates(1, 2, 3)","Text.Format(\"a\", {})",'Order.Ascending','Number.ToText(1.5)'])
+  rs,_=self.both(["Table.Join","List.Dates(1, 2, 3)","Text.Format(\"a\", {})",'Order.Ascending','Number.ToText(1.5)'])
   self.assertEqual(rs,[{'unsupported':True}]*5)
 
  def test_unknown_names_are_errors_like_python(self):
