@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.64.0"
+date = "2026-12-04"
+title = "M の定数・比べ方・分け方・まとめ方・置き換え方を Rust に用意した（まだ使っていない）"
+notes = [
+  "【M の部品】Order.Ascending などの定数、Comparer.Ordinal・FromCulture・Equals、Splitter 9 種、Combiner 3 種、Replacer、Table.FromList・ToList を Rust で動くようにしました。Python と同じ答えを 5,299 通りで突き合わせています。",
+  "【まだ使っていません】画面の動きは変わりません。Rust が再現できない入力（関数の比べ方など）は、これまでどおり Python が処理します。",
+]
+
+[[release]]
 version = "2.63.0"
 date = "2026-12-04"
 title = "M のテーブルの見出し・転置・結合・展開・グループ化・ピボットを Rust に用意した（まだ使っていない）"
