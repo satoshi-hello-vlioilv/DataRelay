@@ -97,6 +97,57 @@ class MTableTest(unittest.TestCase):
   out.append('Table.SelectColumns()');out.append('Table.AddColumn(#table({"a"},{{1}}))')
   return out
 
+ def row_calls(self):
+  """行を選ぶ・数える・読む・並べる・まとめる。誤りのセルの扱いも。"""
+  T=['#table({"a","b"},{{3,"x"},{1,"y"},{2,"x"},{1,"z"},{null,"y"}})','#table({"a","b"},{})','#table({"a"},{{1}})','#table({"a","b"},{{1,null},{null,2},{3,null},{null,null}})',
+     '#table({"a","b"},{{"b",1},{"a",2},{"B",3},{"a",4}})','#table({"a","b"},{{1,1.0},{1,1},{true,1},{"1",1}})','null','5',
+     'Table.AddColumn(#table({"a"},{{1},{2},{3}}), "e", (r)=>if r[a]=2 then error "z" else r[a]*10)','#table({},{})']
+  C=['null','0','1','2','3','-1','-2','100','1.5','"2"','true','(r)=>r[a]>1','(r)=>true','(r)=>false','(r)=>null','(r)=>1','each _[a] = 1','5']
+  out=[]
+  for t in T:
+   out.append(f'Table.SelectRows({t}, (r)=>r[a]>1)')
+   for c in ('(r)=>true','(r)=>false','(r)=>null','(r)=>1','(r)=>r[b]="x"','(r)=>r[a]=1','5','null','(r)=>r[zzz]','(r)=>error "q"'):out.append(f'Table.SelectRows({t}, {c})')
+   for f in ('FirstN','Top','LastN','Skip','RemoveFirstN','RemoveLastN'):
+    for c in C:out.append(f'Table.{f}({t}, {c})')
+    if f not in ('FirstN','Top','LastN'):out.append(f'Table.{f}({t})')
+   for o in ('0','1','2','5','-1','null','1.5'):
+    for c in ('null','0','1','2','-1','100'):
+     out.append(f'Table.Range({t}, {o}, {c})');out.append(f'Table.RemoveRows({t}, {o}, {c})')
+    out.append(f'Table.Range({t}, {o})');out.append(f'Table.RemoveRows({t}, {o})')
+   for o,sk,tk in itertools.product(('0','1','2','-1','100'),('0','1','2','-1'),('0','1','2','-1')):
+    if int(sk)+int(tk)<=0:continue   # 進まずに繰り返す（Python は止まらない。Rust は Unsupported）
+    out.append(f'Table.AlternateRows({t}, {o}, {sk}, {tk})')
+   out.append(f'Table.ReverseRows({t})')
+   for n in ('0','1','2','-1','null','1.5'):out.append(f'Table.Repeat({t}, {n})')
+   for f in ('First','Last','FirstValue'):
+    out.append(f'Table.{f}({t})');out.append(f'Table.{f}({t}, "d")')
+   out.append(f'Table.SingleRow({t})')
+   for o,rs in itertools.product(('0','1','2','100','-1','null'),('{}','{[a=9]}','{[a=9,b="n"],[b="m"]}','{[z=1]}','{1}','null','{null}')):out.append(f'Table.InsertRows({t}, {o}, {rs})')
+   for c in ('null','{"a"}','{"b","a"}','{"z"}','"a"','{}'):
+    out.append(f'Table.RemoveRowsWithErrors({t}, {c})');out.append(f'Table.SelectRowsWithErrors({t}, {c})')
+   out.append(f'Table.RemoveRowsWithErrors({t})');out.append(f'Table.SelectRowsWithErrors({t})')
+   for ops in ('{"e",0}','{{"e",0},{"a",9}}','{"z",1}','{}','{"e"}','{{}}','null','{{"a",1}}'):out.append(f'Table.ReplaceErrorValues({t}, {ops})')
+   for old,new,cols in itertools.product(('1','null','"x"','(r)=>r[a]'),('9','"n"','(r)=>0'),('{"a"}','{"b"}','{"a","b"}','{"z"}','null','{}')):
+    out.append(f'Table.ReplaceValue({t}, {old}, {new}, (v,o,n)=>if v=o then n else v, {cols})')
+   out.append(f'Table.ReplaceValue({t}, 1, 2, 5, {{"a"}})')
+   for cols in ('{"a"}','{"b"}','{"a","b"}','{"z"}','null','{}','"a"','{"a","b","e"}'):
+    out.append(f'Table.FillDown({t}, {cols})');out.append(f'Table.FillUp({t}, {cols})')
+   for crit in ('"a"','"b"','{"a",Order.Descending}','{"b",Order.Ascending}','{{"b",Order.Descending},{"a",Order.Ascending}}','{"b","a"}','{{"b",0},"a"}','(r)=>r[a]','(r)=>-r[a]','"z"','5','null','{}','{{"a"}}','{"a",1}','{"a",null}','{(r)=>r[a],1}','(x,y)=>1','{"a",1,2}',
+              '{{"a",Order.Descending},{"b",Order.Descending}}','"e"','(r)=>r'):
+    out.append(f'Table.Sort({t}, {crit})')
+    out.append(f'Table.Max({t}, {crit})');out.append(f'Table.Min({t}, {crit}, "d")')
+   for c in ('null','"a"','{"a"}','{"b"}','{"a","b"}','{"z"}','(x,y)=>true','{"a",(x,y)=>true}','5','{}','(r)=>r[a]'):
+    out.append(f'Table.Distinct({t}, {c})');out.append(f'Table.IsDistinct({t}, {c})')
+   out.append(f'Table.Distinct({t})');out.append(f'Table.IsDistinct({t})')
+   for c in ('(r)=>r[a]>0','(r)=>true','(r)=>false','(r)=>null','(r)=>1','(r)=>r[a]=1','5'):out.append(f'Table.MatchesAllRows({t}, {c})');out.append(f'Table.MatchesAnyRows({t}, {c})')
+   for x in ('"x"','"y"','""','"1"','null','1','"b"'):out.append(f'Table.FindText({t}, {x})')
+   for n in ('1','2','3','5','10','0','-1','null','1.5'):out.append(f'Table.Split({t}, {n})')
+  out+=['Table.SelectRows()','Table.Sort(#table({"a"},{{1}}))']
+  return out
+
+ def test_row_functions_match_python(self):
+  cs=self.row_calls();used=self.check(cs);self.assertGreater(used,len(cs)*0.5,f'{used}/{len(cs)}')
+
  def test_column_functions_match_python(self):
   cs=self.column_calls();used=self.check(cs);self.assertGreater(used,len(cs)*0.5,f'{used}/{len(cs)}')
 

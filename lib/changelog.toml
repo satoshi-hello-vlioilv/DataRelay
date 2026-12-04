@@ -15,6 +15,19 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.62.0"
+date = "2026-12-04"
+title = "M のテーブルの行の関数を Rust に用意した（まだ使っていない）"
+notes = [
+  """\
+    【Rust への作り直し・段 6 の14回目】M の標準の関数のうちテーブルの行の関数 29 個を Rust へ移しました。<code>Table.SelectRows</code>・<code>FirstN</code>〈<code>Top</code>〉・<code>LastN</code>・<code>Skip</code>〈<code>RemoveFirstN</code>〉・<code>RemoveLastN</code>・<code>Range</code>・\
+    <code>RemoveRows</code>・<code>AlternateRows</code>・<code>ReverseRows</code>・<code>Repeat</code>・<code>First</code>・<code>Last</code>・<code>FirstValue</code>・<code>SingleRow</code>・<code>InsertRows</code>・<code>RemoveRowsWithErrors</code>・<code>SelectRowsWithErrors</code>・\
+    <code>ReplaceErrorValues</code>・<code>ReplaceValue</code>・<code>FillDown</code>・<code>FillUp</code>・<code>Sort</code>・<code>Distinct</code>・<code>IsDistinct</code>・<code>MatchesAllRows</code>・<code>MatchesAnyRows</code>・<code>FindText</code>・<code>Max</code>・<code>Min</code>・<code>Split</code> です。\
+    まだ画面の処理は Rust を使っていません（Python と同じ答えになることを、約 5 千通りの呼び方で確かめました）。\
+  """,
+]
+
+[[release]]
 version = "2.61.0"
 date = "2026-12-03"
 title = "M のテーブルの列の関数を Rust に用意した（まだ使っていない）"

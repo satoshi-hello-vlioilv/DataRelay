@@ -39,7 +39,7 @@ fn func(v: &Value) -> R<Value> {
 }
 
 /// _is_true: null は false、それ以外は真偽でなければ誤り。
-fn is_true(v: &Value) -> R<bool> {
+pub(super) fn is_true(v: &Value) -> R<bool> {
     match force(v)? {
         Value::Null => Ok(false),
         other => truthy(&other, "条件"),
@@ -385,7 +385,7 @@ pub(super) fn register(r: &mut Reg) {
 
 /// _key: 同じかどうかを辞書で数えるための鍵（Distinct・Contains・Union など）。true と 1 は別、1 と 1.0 は同じ。
 /// NaN（Python は同じ物かどうかが物の同一性で決まる）・型・関数は、同じにできないので Unsupported。
-fn key(v: &Value) -> R<String> {
+pub(super) fn key(v: &Value) -> R<String> {
     fn part(s: String) -> String {
         format!("{}:{s}", s.len())
     }
