@@ -19,21 +19,9 @@ fn lst(v: &Value) -> R<Vec<Value>> {
     }
 }
 
-/// C.to_text（文化圏の書式が要らない値だけ）。null は null。
+/// C.to_text（数の書式はまだ。数は Unsupported）。null は null。
 fn to_text(v: &Value) -> R<Option<String>> {
-    match force(v)? {
-        Value::Null => Ok(None),
-        Value::Text(s) => Ok(Some(s)),
-        Value::Bool(b) => Ok(Some((if b { "true" } else { "false" }).into())),
-        Value::Int(_)
-        | Value::Float(_)
-        | Value::Date(_)
-        | Value::DateTime(_)
-        | Value::DateTimeZone(..)
-        | Value::Time(_)
-        | Value::Duration(_) => Err(EvalErr::Unsupported),
-        other => merr(format!("{} を文字に変換できません。", type_name(&other))),
-    }
+    super::datefmt::to_text(&force(v)?, &Value::Null)
 }
 
 /// 区切りなどの文字の引数（null は偽の値＝空と同じ扱い。ほかの文でない値は Unsupported）。

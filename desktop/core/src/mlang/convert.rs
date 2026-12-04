@@ -190,20 +190,6 @@ fn to_duration(v: &Value) -> R<Value> {
     })
 }
 
-/// format_duration（`d.hh:mm:ss.fffffff`）。
-fn duration_text(us: i128) -> String {
-    let sign = if us < 0 { "-" } else { "" };
-    let a = us.abs();
-    let (days, rem) = (a / DAY_US, a % DAY_US);
-    let (h, mi, se, micro) = (rem / 3_600_000_000, rem % 3_600_000_000 / 60_000_000, rem % 60_000_000 / 1_000_000, rem % 1_000_000);
-    let frac = if micro != 0 { format!(".{micro:06}0") } else { String::new() };
-    if days != 0 {
-        format!("{sign}{days}.{h:02}:{mi:02}:{se:02}{frac}")
-    } else {
-        format!("{sign}{h:02}:{mi:02}:{se:02}{frac}")
-    }
-}
-
 /// レコードの欄（無ければ Python の MError。`r.get(name)`）。
 fn field(r: &MRecord, name: &str) -> R<Value> {
     match r.position(name) {
@@ -233,7 +219,7 @@ pub(super) fn register(r: &mut Reg) {
     });
     r.add(&["Duration.ToText"], 1, 2, |a| match force(&a[0])? {
         Value::Null => Ok(Value::Null),
-        Value::Duration(us) => Ok(Value::Text(duration_text(us))),
+        Value::Duration(us) => Ok(Value::Text(super::datefmt::duration_text(us))),
         _ => unsupported(), // timedelta でなければ AttributeError
     });
     r.add(&["Date.FromRecord"], 1, 1, |a| {

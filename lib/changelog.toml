@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.67.0"
+date = "2026-12-04"
+title = "M の日付・時刻の書式と文化圏の曜日・月の名前を Rust に用意した（まだ使っていない）"
+notes = [
+  "【M の書式】Date.ToText・DateTime.ToText・DateTimeZone.ToText・Time.ToText・Date.DayOfWeekName・Date.MonthName・Text.From（日付・時刻・期間・文・真偽）を Rust で動くようにしました。書式の字（yyyy/MM/dd・tt・'…' など）と、文化圏（ja-JP・en-US・en-GB・de-DE・fr-FR）ごとの曜日・月の名前を、Python と同じ答えで返します。",
+  "【まだ使っていません】画面の動きは変わりません。数の書式（Text.From の数・Number.ToText）は、これまでどおり Python が処理します。",
+]
+
+[[release]]
 version = "2.66.0"
 date = "2026-12-04"
 title = "M の日付・日時・時刻・期間への変換と期間の文字を Rust に用意した（まだ使っていない）"
