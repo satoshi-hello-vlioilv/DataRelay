@@ -1,7 +1,7 @@
 """M の日付・日時・時刻・期間への変換（desktop/core/src/mlang/convert.rs・段 6-18）が、Python（lib/navi_mconv.py）と同じか。
 
 Date.From・DateTime.From・Time.From・Duration.From・FromText・ToText・Date.FromRecord を、値・整数の通し番号・期間の文字・型違いで総当たりに呼び、
-答え（値・誤りの文・誤りの種類と詳細）を Python と比べる。文字から日付を読む処理と小数の通し番号は Rust は Unsupported（回す）。
+答え（値・誤りの文・誤りの種類と詳細）を Python と比べる。小数の通し番号は Rust は Unsupported（回す）。文字から読む処理は test_rust_mdatetext。
 実行: python -m unittest tests.test_rust_mconvert -v
 """
 import itertools,sys,unittest
@@ -54,8 +54,10 @@ class MConvertTest(unittest.TestCase):
   cs=self.calls();used=self.check(cs);self.assertGreater(used,len(cs)*0.5,f'{used}/{len(cs)}')
 
  def test_texts_to_dates_go_to_python(self):
-  rs,_=self.both(['Date.From("2026-01-02")','DateTime.From("2026/1/2 3:04")','Time.From("3:04")','Date.From(45000.5)','Duration.From(1.5)','Duration.ToText(1)'])
-  self.assertEqual(rs,[{'unsupported':True}]*6)
+  rs,_=self.both(['Date.From(45000.5)','Duration.From(1.5)','Duration.ToText(1)'])
+  self.assertEqual(rs,[{'unsupported':True}]*3)
+  rs,_=self.both(['Date.From("2026-01-02")','DateTime.From("2026/1/2 3:04")','Time.From("3:04")'])   # 文字から読む処理は datetext.rs（段 6-21）で動く
+  self.assertEqual(rs,[{'ok':{'d':'2026-01-02'}},{'ok':{'dt':'2026-01-02T03:04:00'}},{'ok':{'t':'03:04:00'}}])
 
  def test_the_names_are_ported(self):
   rs,_=self.both(['Date.From(#datetime(2026,1,2,3,4,5))','Duration.From("1:02")','Duration.ToText(#duration(1,2,3,4))','Date.FromRecord([Year=2026,Month=1,Day=2])','Time.From(#datetime(2026,1,2,3,4,5))'])

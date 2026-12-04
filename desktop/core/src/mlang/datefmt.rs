@@ -17,8 +17,8 @@ pub(super) struct DateCulture {
     long_t: &'static str,
     md: &'static str,
     ym: &'static str,
-    months: [&'static str; 12],
-    months_abbr: [&'static str; 12],
+    pub(super) months: [&'static str; 12],
+    pub(super) months_abbr: [&'static str; 12],
     days: [&'static str; 7],
     days_abbr: [&'static str; 7],
     am: &'static str,
@@ -26,7 +26,7 @@ pub(super) struct DateCulture {
 }
 
 /// 文化圏の順は conv.rs の CULTURES と同じ（ja-JP・en-US・en-GB・de-DE・fr-FR）。
-static DATE_CULTURES: [DateCulture; 5] = [
+pub(super) static DATE_CULTURES: [DateCulture; 5] = [
     DateCulture {
         d: "yyyy/MM/dd",
         long_d: "yyyy年M月d日",
@@ -128,7 +128,7 @@ const LITERALS: [&str; 38] = [
     "ffffff", "fffff", "ffff", "fff", "ff", "f", "FFF", "FF", "F", "tt", "t", "gg", "g", "zzz", "zz", "z", "K",
 ];
 
-fn next_token(cs: &[char], i: usize) -> usize {
+pub(super) fn next_token(cs: &[char], i: usize) -> usize {
     for lit in LITERALS {
         let n = lit.chars().count();
         if cs.len() - i >= n && cs[i..i + n].iter().copied().eq(lit.chars()) {
