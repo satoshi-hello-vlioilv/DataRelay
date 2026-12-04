@@ -1,0 +1,251 @@
+//! M の日付・日時・時刻・期間への変換（Date.From・DateTime.From・Time.From・Duration.From・FromText・ToText・Date.FromRecord）。
+//! lib/navi_mconv.py の to_date・to_datetime・to_time・to_duration と format_duration。
+//!
+//! 文字から日付・日時・時刻を読む処理（文化圏・書式の指定）と、通し番号の小数部（丸め）、DateTimeZone.From（実行する PC の時差）は、まだ
+//! Python のまま（Unsupported）。値どうしの変換・整数の通し番号・期間の文字（`d.hh:mm:ss.fff`）は、Python と同じ答えと誤りの文で返す。
+
+use super::library::{py_err, py_int, txt, Reg};
+use super::ops::type_name;
+use super::record::rec;
+use super::temporal::{c_int, check_date, DAY_US};
+use super::value::{force, EvalErr, MErr, MRecord, Value, R};
+use chrono::{Datelike, Duration as Cd, NaiveDate, NaiveDateTime, NaiveTime};
+
+fn unsupported<T>() -> R<T> {
+    Err(EvalErr::Unsupported)
+}
+
+/// 通し番号の起点（1899-12-30）。
+fn serial_epoch() -> NaiveDate {
+    NaiveDate::from_ymd_opt(1899, 12, 30).unwrap_or_default()
+}
+
+fn m_err<T>(msg: String) -> R<T> {
+    Err(EvalErr::M(MErr::new(msg)))
+}
+
+/// 「…に変換できません」（型が合わない）。
+fn cannot<T>(v: &Value, what: &str) -> R<T> {
+    m_err(format!("{} を{what}に変換できません。", type_name(v)))
+}
+
+/// 整数の通し番号（小数を含む数は丸めが要るので Unsupported。整数で表せる小数は整数と同じ）。
+fn whole(v: &Value) -> R<Option<i128>> {
+    Ok(match v {
+        Value::Int(i) => Some(*i),
+        Value::Float(f) if f.is_finite() && f.fract() == 0.0 && f.abs() < 9.0e15 => Some(*f as i128),
+        Value::Float(_) => return unsupported(),
+        _ => None,
+    })
+}
+
+/// 通し番号の日（起点 + n 日。年が 1〜9999 を出れば Unsupported）。
+fn serial_day(n: i128) -> R<NaiveDate> {
+    let d = i64::try_from(n).ok().and_then(|n| serial_epoch().checked_add_signed(Cd::days(n)));
+    match d {
+        Some(d) if (1..=9999).contains(&d.year()) => Ok(d),
+        _ => unsupported(),
+    }
+}
+
+fn midnight(d: NaiveDate) -> NaiveDateTime {
+    NaiveDateTime::new(d, NaiveTime::default())
+}
+
+fn to_date(v: &Value) -> R<Value> {
+    Ok(match v {
+        Value::Null => Value::Null,
+        Value::Date(_) => v.clone(),
+        Value::DateTime(t) | Value::DateTimeZone(t, _) => Value::Date(t.date()),
+        Value::Text(_) => return unsupported(),
+        other => match whole(other)? {
+            Some(n) => Value::Date(serial_day(n)?),
+            None => return cannot(other, "日付"),
+        },
+    })
+}
+
+fn to_datetime(v: &Value) -> R<Value> {
+    Ok(match v {
+        Value::Null => Value::Null,
+        Value::DateTime(_) => v.clone(),
+        Value::DateTimeZone(t, _) => Value::DateTime(*t),
+        Value::Date(d) => Value::DateTime(midnight(*d)),
+        Value::Time(t) => Value::DateTime(NaiveDateTime::new(serial_epoch(), *t)),
+        Value::Text(_) => return unsupported(),
+        other => match whole(other)? {
+            Some(n) => Value::DateTime(midnight(serial_day(n)?)),
+            None => return cannot(other, "日時"),
+        },
+    })
+}
+
+fn to_time(v: &Value) -> R<Value> {
+    Ok(match v {
+        Value::Null => Value::Null,
+        Value::Time(_) => v.clone(),
+        Value::DateTime(t) | Value::DateTimeZone(t, _) => Value::Time(t.time()),
+        Value::Text(_) => return unsupported(),
+        other => match whole(other)? {
+            Some(n) => {
+                if n < 0 {
+                    serial_day(n)?; // 負の通し番号は日付を作る（範囲を出ると誤り）
+                }
+                Value::Time(NaiveTime::default())
+            }
+            None => return cannot(other, "時刻"),
+        },
+    })
+}
+
+/// 期間の文字（`-1.02:03:04.5` など）。Python の正規表現
+/// `\s*(-)?(?:(\d+)\.)?(\d{1,2}):(\d{1,2})(?::(\d{1,2})(?:\.(\d+))?)?\s*` の全体一致。ASCII だけ（Unicode の数字・空白は Unsupported）。
+fn parse_duration(s: &str) -> R<Option<i128>> {
+    if !s.is_ascii() {
+        return unsupported();
+    }
+    let ws = |c: char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c' | '\x1c' | '\x1d' | '\x1e' | '\x1f');
+    let t = s.trim_start_matches(ws);
+    let (neg, t) = t.strip_prefix('-').map_or((false, t), |r| (true, r));
+    let digits = |x: &str| x.bytes().take_while(u8::is_ascii_digit).count();
+    // 日の部分: 数字の並びのあとに「.」が続くときだけ
+    let n = digits(t);
+    let (days, rest) = if n > 0 && t[n..].starts_with('.') && digits(&t[n + 1..]) > 0 { (&t[..n], &t[n + 1..]) } else { ("", t) };
+    fn two(x: &str) -> Option<(&str, &str)> {
+        let k = x.bytes().take_while(u8::is_ascii_digit).count().min(2);
+        (k > 0).then(|| x.split_at(k))
+    }
+    let Some((h, rest)) = two(rest) else { return Ok(None) };
+    let Some(rest) = rest.strip_prefix(':') else { return Ok(None) };
+    // 分は 1〜2 桁（3 桁以上の並びは、あとの文字が合わず不一致）
+    let Some((m, rest)) = two(rest) else { return Ok(None) };
+    let (mut sec, mut frac, mut tail) = ("", "", rest);
+    if let Some(r) = rest.strip_prefix(':') {
+        if let Some((sx, r2)) = two(r) {
+            sec = sx;
+            tail = r2;
+            if let Some(r3) = r2.strip_prefix('.') {
+                let k = digits(r3);
+                if k > 0 {
+                    frac = &r3[..k];
+                    tail = &r3[k..];
+                }
+            }
+        }
+    }
+    if !tail.trim_start_matches(ws).is_empty() {
+        return Ok(None);
+    }
+    let num = |x: &str| -> R<i128> {
+        if x.is_empty() {
+            Ok(0)
+        } else {
+            x.parse::<i128>().or_else(|_| unsupported())
+        }
+    };
+    let us = {
+        let mut f = frac.to_string();
+        f.push_str("000000");
+        f[..6].parse::<i128>().unwrap_or(0)
+    };
+    let total = num(days)?
+        .checked_mul(DAY_US)
+        .and_then(|d| d.checked_add(num(h).ok()? * 3_600_000_000 + num(m).ok()? * 60_000_000 + num(sec).ok()? * 1_000_000 + us))
+        .ok_or(EvalErr::Unsupported)?;
+    if total.div_euclid(DAY_US) > 999_999_999 {
+        return unsupported();
+    }
+    Ok(Some(if neg { -total } else { total }))
+}
+
+fn duration_of(text: &str) -> R<Value> {
+    match parse_duration(text)? {
+        Some(us) => Ok(Value::Duration(us)),
+        None => {
+            let e = MErr::new(format!("「{text}」を期間に変換できませんでした。"));
+            {
+                let mut d = e.0.borrow_mut();
+                d.reason = "DataFormat.Error".into();
+                d.detail = Some(Box::new(Value::Text(text.to_string())));
+            }
+            Err(EvalErr::M(e))
+        }
+    }
+}
+
+fn to_duration(v: &Value) -> R<Value> {
+    Ok(match v {
+        Value::Null => Value::Null,
+        Value::Duration(_) => v.clone(),
+        Value::Text(t) => duration_of(t)?,
+        other => match whole(other)? {
+            Some(n) => {
+                if n.abs() > 999_999_999 {
+                    return unsupported();
+                }
+                Value::Duration(n * DAY_US)
+            }
+            None => return cannot(other, "期間"),
+        },
+    })
+}
+
+/// format_duration（`d.hh:mm:ss.fffffff`）。
+fn duration_text(us: i128) -> String {
+    let sign = if us < 0 { "-" } else { "" };
+    let a = us.abs();
+    let (days, rem) = (a / DAY_US, a % DAY_US);
+    let (h, mi, se, micro) = (rem / 3_600_000_000, rem % 3_600_000_000 / 60_000_000, rem % 60_000_000 / 1_000_000, rem % 1_000_000);
+    let frac = if micro != 0 { format!(".{micro:06}0") } else { String::new() };
+    if days != 0 {
+        format!("{sign}{days}.{h:02}:{mi:02}:{se:02}{frac}")
+    } else {
+        format!("{sign}{h:02}:{mi:02}:{se:02}{frac}")
+    }
+}
+
+/// レコードの欄（無ければ Python の MError。`r.get(name)`）。
+fn field(r: &MRecord, name: &str) -> R<Value> {
+    match r.position(name) {
+        Some(i) => force(&r.vals[i]),
+        None => Err(EvalErr::M(MErr::with_detail(format!("レコードのフィールド「{name}」が見つかりませんでした。"), "Field", name))),
+    }
+}
+
+pub(super) fn register(r: &mut Reg) {
+    // 文化圏の引数は、値より先に評価される（誤りがあれば先に出る）。
+    r.add(&["Date.From"], 1, 2, |a| {
+        force(&a[1])?;
+        to_date(&force(&a[0])?)
+    });
+    r.add(&["DateTime.From"], 1, 2, |a| {
+        force(&a[1])?;
+        to_datetime(&force(&a[0])?)
+    });
+    r.add(&["Time.From"], 1, 2, |a| {
+        force(&a[1])?;
+        to_time(&force(&a[0])?)
+    });
+    r.add(&["Duration.From"], 1, 1, |a| to_duration(&force(&a[0])?));
+    r.add(&["Duration.FromText"], 1, 1, |a| match txt(&force(&a[0])?, "")? {
+        None => Ok(Value::Null),
+        Some(t) => duration_of(&t),
+    });
+    r.add(&["Duration.ToText"], 1, 2, |a| match force(&a[0])? {
+        Value::Null => Ok(Value::Null),
+        Value::Duration(us) => Ok(Value::Text(duration_text(us))),
+        _ => unsupported(), // timedelta でなければ AttributeError
+    });
+    r.add(&["Date.FromRecord"], 1, 1, |a| {
+        let rc = rec(&a[0], "")?;
+        let name = "Date.FromRecord";
+        let y = py_int(name, &field(&rc, "Year")?)?;
+        let m = py_int(name, &field(&rc, "Month")?)?;
+        let d = py_int(name, &field(&rc, "Day")?)?;
+        let (y, m, d) = (c_int(name, &Value::Int(y))?, c_int(name, &Value::Int(m))?, c_int(name, &Value::Int(d))?);
+        match check_date(y, m, d) {
+            Ok(x) => Ok(Value::Date(x)),
+            Err(e) => py_err(name, &e),
+        }
+    });
+}

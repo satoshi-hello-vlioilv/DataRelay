@@ -323,7 +323,7 @@ pub fn neg(v: &Value) -> Option<R<Value>> {
 // ==== コンストラクター（#date・#datetime・#datetimezone・#time・#duration） ===============
 
 /// C の int に収まる整数（収まらない場合の OverflowError の文は Python の版に依るので、回す）。
-fn c_int(fname: &str, v: &Value) -> R<i64> {
+pub(super) fn c_int(fname: &str, v: &Value) -> R<i64> {
     let n = py_int(fname, &force(v)?)?;
     if n.unsigned_abs() >= (1u128 << 31) {
         return Err(EvalErr::Unsupported);
@@ -347,7 +347,7 @@ fn split_seconds(fname: &str, s: &Value) -> R<(i64, i128)> {
 }
 
 /// date(y, mo, d) の検査（CPython の check_date_args の順と文）。
-fn check_date(y: i64, mo: i64, d: i64) -> Result<NaiveDate, String> {
+pub(super) fn check_date(y: i64, mo: i64, d: i64) -> Result<NaiveDate, String> {
     if !(1..=9999).contains(&y) {
         return Err(format!("year {y} is out of range"));
     }
