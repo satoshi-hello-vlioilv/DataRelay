@@ -81,6 +81,7 @@ fn type_label(t: &MType) -> String {
 pub(super) fn register(r: &mut Reg) {
     register_columns(r);
     register_rows(r);
+    register_shape(r);
     r.add(&["#table", "Table.FromRows"], 1, 2, |a| {
         let (x, y) = (force(&a[0])?, force(&a[1])?);
         // 引数の並びは #table(列, 行) と Table.FromRows(行, 列) で逆。Python の見分け方（navi_mlib.table_from_rows）と同じ
@@ -1076,5 +1077,534 @@ fn register_rows(r: &mut Reg) {
             out.push(with_rows(&t, chunk.to_vec())?);
         }
         Ok(Value::List(out))
+    });
+}
+
+// ==== 見出し・転置・結合・展開・グループ化・ピボット =========================================
+
+fn row_key(r: &[Value], idx: &[usize]) -> R<String> {
+    let mut k = String::new();
+    for &i in idx {
+        let part = key(&r[i])?;
+        k.push_str(&format!("{}:{part}", part.len()));
+    }
+    Ok(k)
+}
+
+/// 比べ方（comparer）が、大文字小文字を無視するかもしれない関数なら Python へ。
+fn plain_comparers(v: &Value) -> R<()> {
+    let one = |x: &Value| -> R<()> {
+        match force(x)? {
+            Value::Function(f) if f.name.as_deref().is_some_and(|n| n.contains("IgnoreCase")) => Err(EvalErr::Unsupported),
+            _ => Ok(()),
+        }
+    };
+    match force(v)? {
+        Value::List(items) => items.iter().try_for_each(one),
+        other => one(&other),
+    }
+}
+
+fn type_value() -> Option<MType> {
+    Some(MType::new("table"))
+}
+
+/// Table.Combine の本体（`&` も使う）。
+pub(super) fn combine(ts: &[Rc<MTable>], columns: Option<Vec<String>>) -> R<MTable> {
+    let names: Vec<String> = match columns {
+        Some(n) => n,
+        None => {
+            let mut out: Vec<String> = Vec::new();
+            for x in ts {
+                for c in &x.columns {
+                    if !out.contains(c) {
+                        out.push(c.clone());
+                    }
+                }
+            }
+            out
+        }
+    };
+    let mut types = Vec::new();
+    for c in &names {
+        let got: Vec<Option<MType>> = ts.iter().filter_map(|x| x.index(c).map(|i| x.types[i].clone())).collect();
+        let first = got.first().cloned().flatten();
+        let same = first.as_ref().is_some_and(|f| {
+            got.iter().all(|g| g.as_ref().is_some_and(|g| g.kind == f.kind && g.facet == f.facet)) && got.len() == ts.len()
+        });
+        types.push(if same { first } else { None });
+    }
+    let mut rows = Vec::new();
+    for x in ts {
+        let idx: Vec<Option<usize>> = names.iter().map(|c| x.index(c)).collect();
+        for r in &x.rows {
+            rows.push(idx.iter().map(|i| i.map(|i| r[i].clone()).unwrap_or(Value::Null)).collect());
+        }
+    }
+    MTable::new(names, rows, Some(types))
+}
+
+fn expand_names(spec: &Value, new_names: &Value) -> R<(Vec<String>, Vec<String>)> {
+    let ns = names(spec)?;
+    let new = if matches!(force(new_names)?, Value::Null) { ns.clone() } else { names(new_names)? };
+    if new.len() != ns.len() {
+        return merr("展開する列の名前と、新しい名前の数が合いません。");
+    }
+    Ok((ns, new))
+}
+
+fn nulls(n: usize) -> Vec<Value> {
+    vec![Value::Null; n]
+}
+
+fn unpivot(t: &MTable, piv: &[usize], attr: &Value, value: &Value) -> R<Value> {
+    let (attr, value) = (text_of(attr)?, text_of(value)?);
+    let keep: Vec<usize> = (0..t.columns.len()).filter(|i| !piv.contains(i)).collect();
+    let mut rows = Vec::new();
+    for r in &t.rows {
+        let base: Vec<Value> = keep.iter().map(|&i| r[i].clone()).collect();
+        for &i in piv {
+            let v = &r[i];
+            if !is_error_cell(v) && matches!(force(v)?, Value::Null) {
+                continue; // 値が null のセルは出さない
+            }
+            let mut row = base.clone();
+            row.push(Value::Text(t.columns[i].clone()));
+            row.push(v.clone());
+            rows.push(row);
+        }
+    }
+    let mut cols: Vec<String> = keep.iter().map(|&i| t.columns[i].clone()).collect();
+    cols.push(attr);
+    cols.push(value);
+    let mut types: Vec<Option<MType>> = keep.iter().map(|&i| t.types[i].clone()).collect();
+    types.push(Some(MType::new("text")));
+    types.push(None);
+    new_table(cols, rows, types)
+}
+
+fn register_shape(r: &mut Reg) {
+    r.add(&["Table.PromoteHeaders"], 1, 2, |a| {
+        let t = tbl(&a[0], "Table.PromoteHeaders")?;
+        if t.rows.is_empty() {
+            return Ok(Value::Table(t));
+        }
+        let all_scalars = match force(&a[1])? {
+            Value::Record(o) => match o.position("PromoteAllScalars") {
+                None => false,
+                Some(i) => match force(&o.vals[i])? {
+                    Value::Null | Value::Bool(false) | Value::Int(0) => false,
+                    Value::Bool(true) | Value::Int(_) => true,
+                    Value::Text(s) => !s.is_empty(),
+                    _ => return Err(EvalErr::Unsupported),
+                },
+            },
+            _ => false,
+        };
+        let mut ns: Vec<String> = Vec::new();
+        for (i, v) in t.rows[0].iter().enumerate() {
+            let v = if is_error_cell(v) { Value::Null } else { force(v)? };
+            let n = match &v {
+                Value::Text(s) if !s.is_empty() => s.clone(),
+                Value::Null => format!("Column{}", i + 1),
+                Value::Text(_) => format!("Column{}", i + 1),
+                Value::List(_) | Value::Record(_) | Value::Table(_) => format!("Column{}", i + 1),
+                _ if all_scalars => return Err(EvalErr::Unsupported), // 文化圏の書式で文字にする（Text.From）
+                _ => format!("Column{}", i + 1),
+            };
+            let (base, mut k) = (n.clone(), 0);
+            let mut n = n;
+            while ns.contains(&n) {
+                k += 1;
+                n = format!("{base}_{k}");
+            }
+            ns.push(n);
+        }
+        let len = ns.len();
+        new_table(ns, t.rows[1..].to_vec(), vec![None; len])
+    });
+    r.add(&["Table.DemoteHeaders"], 1, 1, |a| {
+        let t = tbl(&a[0], "Table.DemoteHeaders")?;
+        let mut rows = vec![t.columns.iter().cloned().map(Value::Text).collect::<Vec<_>>()];
+        rows.extend(t.rows.iter().cloned());
+        new_table(generic_names(t.columns.len()), rows, Vec::new())
+    });
+    r.add(&["Table.Transpose"], 1, 2, |a| {
+        let t = tbl(&a[0], "Table.Transpose")?;
+        let n = t.rows.len();
+        let ns = if matches!(force(&a[1])?, Value::Null) { generic_names(n) } else { column_spec(&a[1])?.0 };
+        let rows = (0..t.columns.len()).map(|c| (0..n).map(|r| t.rows[r][c].clone()).collect()).collect();
+        new_table(ns, rows, Vec::new())
+    });
+    r.add(&["Table.Combine"], 1, 2, |a| {
+        let mut ts = Vec::new();
+        for x in lst_named(&a[0], "Table.Combine")? {
+            ts.push(tbl(&x, "Table.Combine")?);
+        }
+        let cols = if matches!(force(&a[1])?, Value::Null) { None } else { Some(column_spec(&a[1])?.0) };
+        Ok(Value::Table(Rc::new(combine(&ts, cols)?)))
+    });
+    r.add(&["Table.ExpandTableColumn"], 3, 4, |a| {
+        let t = tbl(&a[0], "Table.ExpandTableColumn")?;
+        let i = t.col(&text_of(&a[1])?)?;
+        let (ns, new) = expand_names(&a[2], &a[3])?;
+        if let Some(c) = new.iter().find(|n| t.index(n).is_some() && **n != t.columns[i]) {
+            return merr(format!("展開した列の名前「{c}」が、もとの列と重なっています。"));
+        }
+        let mut rows = Vec::new();
+        let mut types: Option<Vec<Option<MType>>> = None;
+        for r in &t.rows {
+            let (head, tail) = (&r[..i], &r[i + 1..]);
+            let plain = |mid: Vec<Value>| -> Vec<Value> { head.iter().cloned().chain(mid).chain(tail.iter().cloned()).collect() };
+            match force(&r[i])? {
+                Value::Null => rows.push(plain(nulls(ns.len()))),
+                Value::Table(v) => {
+                    let idx: Vec<Option<usize>> = ns.iter().map(|n| v.index(n)).collect();
+                    if types.is_none() {
+                        types = Some(idx.iter().map(|j| j.and_then(|j| v.types[j].clone())).collect());
+                    }
+                    if v.rows.is_empty() {
+                        rows.push(plain(nulls(ns.len())));
+                    }
+                    for nr in &v.rows {
+                        rows.push(plain(idx.iter().map(|j| j.map(|j| nr[j].clone()).unwrap_or(Value::Null)).collect()));
+                    }
+                }
+                other => return merr(format!("列「{}」の中身がテーブルではありません（{}）。", t.columns[i], type_name(&other))),
+            }
+        }
+        let mut cols: Vec<String> = t.columns[..i].to_vec();
+        cols.extend(new.iter().cloned());
+        cols.extend(t.columns[i + 1..].iter().cloned());
+        let mut ty: Vec<Option<MType>> = t.types[..i].to_vec();
+        ty.extend(types.unwrap_or_else(|| vec![None; new.len()]));
+        ty.extend(t.types[i + 1..].iter().cloned());
+        new_table(cols, rows, ty)
+    });
+    r.add(&["Table.ExpandRecordColumn"], 3, 4, |a| {
+        let t = tbl(&a[0], "Table.ExpandRecordColumn")?;
+        let i = t.col(&text_of(&a[1])?)?;
+        let (ns, new) = expand_names(&a[2], &a[3])?;
+        let mut rows = Vec::new();
+        for r in &t.rows {
+            let cells: Vec<Value> = match force(&r[i])? {
+                Value::Null => nulls(ns.len()),
+                Value::Record(v) => ns.iter().map(|n| v.position(n).map(|p| v.vals[p].clone()).unwrap_or(Value::Null)).collect(),
+                other => return merr(format!("列「{}」の中身がレコードではありません（{}）。", t.columns[i], type_name(&other))),
+            };
+            rows.push(r[..i].iter().cloned().chain(cells).chain(r[i + 1..].iter().cloned()).collect());
+        }
+        let mut cols: Vec<String> = t.columns[..i].to_vec();
+        cols.extend(new.iter().cloned());
+        cols.extend(t.columns[i + 1..].iter().cloned());
+        let mut ty: Vec<Option<MType>> = t.types[..i].to_vec();
+        ty.extend(std::iter::repeat_n(None, new.len()));
+        ty.extend(t.types[i + 1..].iter().cloned());
+        new_table(cols, rows, ty)
+    });
+    r.add(&["Table.ExpandListColumn"], 2, 2, |a| {
+        let t = tbl(&a[0], "Table.ExpandListColumn")?;
+        let i = t.col(&text_of(&a[1])?)?;
+        let mut rows = Vec::new();
+        for r in &t.rows {
+            let mk =
+                |x: Value| -> Vec<Value> { r[..i].iter().cloned().chain(std::iter::once(x)).chain(r[i + 1..].iter().cloned()).collect() };
+            match force(&r[i])? {
+                Value::Null => rows.push(mk(Value::Null)),
+                Value::List(v) if v.is_empty() => rows.push(mk(Value::Null)),
+                Value::List(v) => rows.extend(v.into_iter().map(mk)),
+                other => return merr(format!("列「{}」の中身がリストではありません（{}）。", t.columns[i], type_name(&other))),
+            }
+        }
+        let mut ty = t.types[..i].to_vec();
+        ty.push(None);
+        ty.extend(t.types[i + 1..].iter().cloned());
+        new_table(t.columns.clone(), rows, ty)
+    });
+    r.add(&["Table.AggregateTableColumn"], 3, 3, |a| {
+        let t = tbl(&a[0], "")?;
+        let i = t.col(&text_of(&a[1])?)?;
+        let mut specs: Vec<Vec<Value>> = Vec::new();
+        for s in lst(&a[2])? {
+            specs.push(lst(&s)?.iter().map(force).collect::<R<_>>()?);
+        }
+        let mut rows = Vec::new();
+        for r in &t.rows {
+            let v = force(&r[i])?;
+            let mut cells = Vec::new();
+            for s in &specs {
+                let (Some(col), Some(f)) = (s.first(), s.get(1)) else {
+                    return super::library::py_err("Table.AggregateTableColumn", "list index out of range");
+                };
+                let vals = if matches!(v, Value::Null) {
+                    Vec::new()
+                } else {
+                    let tv = tbl(&v, "Table.Column")?;
+                    let c = tv.col(&text_of(col)?)?;
+                    tv.rows.iter().map(|r| r[c].clone()).collect()
+                };
+                cells.push(cell(f, vec![Value::List(vals)])?);
+            }
+            rows.push(r[..i].iter().cloned().chain(cells).chain(r[i + 1..].iter().cloned()).collect());
+        }
+        let mut cols: Vec<String> = t.columns[..i].to_vec();
+        for s in &specs {
+            let Some(n) = s.get(2) else { return super::library::py_err("Table.AggregateTableColumn", "list index out of range") };
+            cols.push(text_of(n)?);
+        }
+        cols.extend(t.columns[i + 1..].iter().cloned());
+        new_table(cols, rows, Vec::new())
+    });
+    r.add(&["Table.NestedJoin"], 5, 7, |a| {
+        let (ta, tb) = (tbl(&a[0], "Table.NestedJoin")?, tbl(&a[2], "Table.NestedJoin")?);
+        let (k1, k2) = (names(&a[1])?, names(&a[3])?);
+        if k1.len() != k2.len() {
+            return merr("Table.NestedJoin: キーの列の数が左右で違います。");
+        }
+        let kind = match force(&a[5])? {
+            Value::Null => 1,
+            k => py_int("Table.NestedJoin", &k)?,
+        };
+        plain_comparers(&a[6])?;
+        let ia: Vec<usize> = k1.iter().map(|k| ta.col(k)).collect::<R<_>>()?;
+        let ib: Vec<usize> = k2.iter().map(|k| tb.col(k)).collect::<R<_>>()?;
+        let mut index: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
+        for (n, r) in tb.rows.iter().enumerate() {
+            index.entry(row_key(r, &ib)?).or_default().push(n);
+        }
+        let name = text_of(&a[4])?;
+        if ta.index(&name).is_some() {
+            return merr(format!("列「{name}」はもうあります。"));
+        }
+        let sub = |hits: &[usize]| {
+            Value::Table(Rc::new(MTable {
+                columns: tb.columns.clone(),
+                rows: hits.iter().map(|&h| tb.rows[h].clone()).collect(),
+                types: tb.types.clone(),
+            }))
+        };
+        let mut used = std::collections::HashSet::new();
+        let mut rows: Vec<Vec<Value>> = Vec::new();
+        for r in &ta.rows {
+            let hits = index.get(&row_key(r, &ia)?).cloned().unwrap_or_default();
+            used.extend(hits.iter().copied());
+            if (kind == 0 && hits.is_empty()) || (kind == 4 && !hits.is_empty()) || kind == 2 || kind == 5 {
+                continue;
+            }
+            let mut row = r.clone();
+            row.push(sub(&hits));
+            rows.push(row);
+        }
+        if matches!(kind, 2 | 3 | 5) {
+            if kind == 2 {
+                rows = Vec::new();
+                for r in &ta.rows {
+                    let hits = index.get(&row_key(r, &ia)?).cloned().unwrap_or_default();
+                    if !hits.is_empty() {
+                        let mut row = r.clone();
+                        row.push(sub(&hits));
+                        rows.push(row);
+                    }
+                }
+            }
+            for (n, r) in tb.rows.iter().enumerate() {
+                if !used.contains(&n) {
+                    let mut row = nulls(ta.columns.len());
+                    row.push(Value::Table(Rc::new(MTable { columns: tb.columns.clone(), rows: vec![r.clone()], types: tb.types.clone() })));
+                    rows.push(row);
+                }
+            }
+        }
+        let mut cols = ta.columns.clone();
+        cols.push(name);
+        let mut ty = ta.types.clone();
+        ty.push(type_value());
+        new_table(cols, rows, ty)
+    });
+    r.add(&["Table.Join"], 4, 7, |a| {
+        let (ta, tb) = (tbl(&a[0], "Table.Join")?, tbl(&a[2], "Table.Join")?);
+        let (k1, k2) = (names(&a[1])?, names(&a[3])?);
+        if let Some(c) = tb.columns.iter().find(|c| ta.index(c).is_some()) {
+            return merr(format!(
+                "Table.Join: 左右のテーブルに同じ名前の列「{c}」があります（先に名前を変えるか、NestedJoin を使ってください）。"
+            ));
+        }
+        let kind = match force(&a[4])? {
+            Value::Null => 0,
+            k => py_int("Table.Join", &k)?,
+        };
+        plain_comparers(&a[6])?;
+        let ia: Vec<usize> = k1.iter().map(|k| ta.col(k)).collect::<R<_>>()?;
+        let ib: Vec<usize> = k2.iter().map(|k| tb.col(k)).collect::<R<_>>()?;
+        let mut index: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
+        for (n, r) in tb.rows.iter().enumerate() {
+            index.entry(row_key(r, &ib)?).or_default().push(n);
+        }
+        let mut used = std::collections::HashSet::new();
+        let mut rows: Vec<Vec<Value>> = Vec::new();
+        for r in &ta.rows {
+            let hits = index.get(&row_key(r, &ia)?).cloned().unwrap_or_default();
+            used.extend(hits.iter().copied());
+            if !hits.is_empty() {
+                if matches!(kind, 4 | 5) {
+                    continue;
+                }
+                for h in hits {
+                    rows.push(r.iter().cloned().chain(tb.rows[h].iter().cloned()).collect());
+                }
+            } else if matches!(kind, 1 | 3 | 4) {
+                rows.push(r.iter().cloned().chain(nulls(tb.columns.len())).collect());
+            }
+        }
+        if matches!(kind, 2 | 3 | 5) {
+            for (n, r) in tb.rows.iter().enumerate() {
+                if !used.contains(&n) {
+                    rows.push(nulls(ta.columns.len()).into_iter().chain(r.iter().cloned()).collect());
+                }
+            }
+        }
+        if kind == 5 {
+            rows.retain(|r| r[..ta.columns.len()].iter().all(|x| matches!(x, Value::Null)));
+        }
+        let cols = ta.columns.iter().chain(&tb.columns).cloned().collect();
+        let ty = ta.types.iter().chain(&tb.types).cloned().collect();
+        new_table(cols, rows, ty)
+    });
+    r.add(&["Table.Group"], 3, 5, |a| {
+        let t = tbl(&a[0], "Table.Group")?;
+        let kn = names(&a[1])?;
+        let kidx: Vec<usize> = kn.iter().map(|k| t.col(k)).collect::<R<_>>()?;
+        let mut aggs = match force(&a[2])? {
+            Value::List(x) => x,
+            _ => return Err(EvalErr::Unsupported),
+        };
+        if let Some(first) = aggs.first() {
+            if !matches!(force(first)?, Value::List(_)) {
+                aggs = vec![Value::List(aggs.clone())];
+            }
+        }
+        let mut specs: Vec<Vec<Value>> = Vec::new();
+        for s in &aggs {
+            specs.push(lst(s)?.iter().map(force).collect::<R<_>>()?);
+        }
+        plain_comparers(&a[4])?;
+        let local = matches!(force(&a[3])?, Value::Int(0) | Value::Bool(false)) || matches!(force(&a[3])?, Value::Float(f) if f == 0.0);
+        let mut order: Vec<(String, Vec<Vec<Value>>)> = Vec::new();
+        let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for r in &t.rows {
+            let k = row_key(r, &kidx)?;
+            if local {
+                match order.last_mut() {
+                    Some(last) if last.0 == k => last.1.push(r.clone()),
+                    _ => order.push((k, vec![r.clone()])),
+                }
+            } else {
+                match at.get(&k) {
+                    Some(&i) => order[i].1.push(r.clone()),
+                    None => {
+                        at.insert(k.clone(), order.len());
+                        order.push((k, vec![r.clone()]));
+                    }
+                }
+            }
+        }
+        let mut rows = Vec::new();
+        for (_, members) in &order {
+            let sub = Value::Table(Rc::new(MTable { columns: t.columns.clone(), rows: members.clone(), types: t.types.clone() }));
+            let mut row: Vec<Value> = kidx.iter().map(|&i| members[0][i].clone()).collect();
+            for s in &specs {
+                let Some(f) = s.get(1) else { return super::library::py_err("Table.Group", "list index out of range") };
+                row.push(cell(f, vec![sub.clone()])?);
+            }
+            rows.push(row);
+        }
+        let mut cols = kn.clone();
+        let mut ty: Vec<Option<MType>> = kidx.iter().map(|&i| t.types[i].clone()).collect();
+        for s in &specs {
+            let Some(n) = s.first() else { return super::library::py_err("Table.Group", "list index out of range") };
+            cols.push(text_of(n)?);
+            ty.push(match s.get(2) {
+                None | Some(Value::Null) => None,
+                Some(Value::Type(x)) => Some(x.clone()),
+                _ => return Err(EvalErr::Unsupported),
+            });
+        }
+        new_table(cols, rows, ty)
+    });
+    for (name, other) in [("Table.Unpivot", false), ("Table.UnpivotOtherColumns", true)] {
+        r.add(&[name], 4, 4, move |a| {
+            let t = tbl(&a[0], name)?;
+            let ns = names(&a[1])?;
+            let mut uniq: Vec<String> = Vec::new();
+            for n in ns {
+                if !uniq.contains(&n) {
+                    uniq.push(n);
+                }
+            }
+            let missing_cols: Vec<&String> = uniq.iter().filter(|c| t.index(c).is_none()).collect();
+            if missing_cols.len() > 1 {
+                return Err(EvalErr::Unsupported); // Python は集合の順で最初の誤りを返す（順が決まらない）
+            }
+            if let Some(c) = missing_cols.first() {
+                return t.col(c).map(|_| Value::Null);
+            }
+            let piv: Vec<usize> = (0..t.columns.len()).filter(|&i| uniq.contains(&t.columns[i]) != other).collect();
+            unpivot(&t, &piv, &force(&a[2])?, &force(&a[3])?)
+        });
+    }
+    r.add(&["Table.Pivot"], 4, 5, |a| {
+        let t = tbl(&a[0], "Table.Pivot")?;
+        let ai = t.col(&text_of(&a[2])?)?;
+        let vi = t.col(&text_of(&a[3])?)?;
+        let pv: Vec<Value> = lst(&a[1])?.iter().map(force).collect::<R<_>>()?;
+        let mut ns = Vec::new();
+        for x in &pv {
+            ns.push(match x {
+                Value::Null => String::new(),
+                Value::Text(s) => s.clone(),
+                _ => return Err(EvalErr::Unsupported), // 文化圏の書式で文字にする
+            });
+        }
+        let mut pos: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for (n, x) in pv.iter().enumerate() {
+            pos.insert(key(x)?, n);
+        }
+        let others: Vec<usize> = (0..t.columns.len()).filter(|&i| i != ai && i != vi).collect();
+        let mut order: Vec<(Vec<Value>, Vec<Vec<Value>>)> = Vec::new();
+        let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for r in &t.rows {
+            let k = row_key(r, &others)?;
+            let gi = match at.get(&k) {
+                Some(&i) => i,
+                None => {
+                    at.insert(k, order.len());
+                    order.push((r.clone(), vec![Vec::new(); pv.len()]));
+                    order.len() - 1
+                }
+            };
+            if let Some(&p) = pos.get(&key(&r[ai])?) {
+                order[gi].1[p].push(r[vi].clone());
+            }
+        }
+        let f = force(&a[4])?;
+        let mut rows = Vec::new();
+        for (first, cells) in &order {
+            let mut row: Vec<Value> = others.iter().map(|&i| first[i].clone()).collect();
+            for vals in cells {
+                if !matches!(f, Value::Null) {
+                    row.push(cell(&f, vec![Value::List(vals.clone())])?);
+                } else if vals.len() > 1 {
+                    row.push(Value::ErrorCell(MErr::new("列の値が多すぎます（集計の関数を指定してください）。").mark_origin()));
+                } else {
+                    row.push(vals.first().cloned().unwrap_or(Value::Null));
+                }
+            }
+            rows.push(row);
+        }
+        let mut cols: Vec<String> = others.iter().map(|&i| t.columns[i].clone()).collect();
+        cols.extend(ns.iter().cloned());
+        let mut ty: Vec<Option<MType>> = others.iter().map(|&i| t.types[i].clone()).collect();
+        ty.extend(std::iter::repeat_n(None, ns.len()));
+        new_table(cols, rows, ty)
     });
 }

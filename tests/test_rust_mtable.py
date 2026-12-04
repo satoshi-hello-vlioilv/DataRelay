@@ -145,6 +145,76 @@ class MTableTest(unittest.TestCase):
   out+=['Table.SelectRows()','Table.Sort(#table({"a"},{{1}}))']
   return out
 
+ def shape_calls(self):
+  """見出し・転置・結合・展開・グループ化・ピボット。入れ子のテーブル・レコード・リストの列も。"""
+  A='#table({"k","v"},{{1,"a"},{2,"b"},{2,"c"},{null,"d"}})'
+  B='#table({"k","w"},{{2,"x"},{3,"y"},{1,"z"},{2,"q"},{null,"n"}})'
+  E='#table({"k","v"},{})'
+  H='#table({"A","B","C"},{{"h1","h2","h1"},{1,2,3},{4,5,6}})'
+  H2='#table({"A","B","C"},{{"",null,"x"},{1,2,3}})'
+  H3='#table({"A","B"},{{1,2},{3,4}})'
+  X='Table.AddColumn(#table({"k"},{{1},{2}}), "t", (r)=>#table({"p","q"},{{r[k],"a"},{r[k]*10,"b"}}))'
+  X2='#table({"k","t"},{{1,#table({"p"},{{5}})},{2,null},{3,#table({"p"},{})}})'
+  R='#table({"k","r"},{{1,[a=1,b=2]},{2,null},{3,[a=9]}})'
+  L='#table({"k","l"},{{1,{1,2}},{2,null},{3,{}},{4,{7}}})'
+  TS=[A,B,E,H,H2,H3,X,X2,R,L,'null','1','{1}']
+  out=[]
+  for t in TS:
+   out.append(f'Table.PromoteHeaders({t})');out.append(f'Table.DemoteHeaders({t})')
+   for o in ('[PromoteAllScalars=true]','[PromoteAllScalars=false]','[]','null','5','[Culture="de-DE"]'):out.append(f'Table.PromoteHeaders({t}, {o})')
+   out.append(f'Table.Transpose({t})')
+   for c in ('{"a","b"}','{"a"}','3','null','type table [x=number,y=text]','{}'):out.append(f'Table.Transpose({t}, {c})')
+   out.append(f'Table.Unpivot({t}, {{"v"}}, "attr", "val")');out.append(f'Table.UnpivotOtherColumns({t}, {{"k"}}, "attr", "val")')
+  for u in ('{"v"}','{"k"}','{"k","v"}','{}','{"z"}','{"k","z"}','"v"','null','{"v","v"}'):
+   for t in (A,B,H3,E):
+    for f in ('Unpivot','UnpivotOtherColumns'):
+     out.append(f'Table.{f}({t}, {u}, "attr", "val")')
+   out.append(f'Table.Unpivot({A}, {u}, null, "val")');out.append(f'Table.Unpivot({A}, {u}, "a", 5)')
+  out.append(f'Table.Unpivot(Table.AddColumn({A}, "e", (r)=>if r[k]=1 then error "x" else null), {{"e"}}, "a", "b")')
+  for a,b in itertools.product((A,B,E,H3,'#table({"k"},{{1}})','null','5'),(A,B,E,H3,'#table({"z"},{{1}})','null','{}')):
+   out.append(f'Table.Combine({{{a},{b}}})');out.append(f'({a}) & ({b})')
+  for l in ('{}','{{{A}}}'.replace('{{{A}}}','{'+A+'}'),'{'+A+','+B+','+E+'}','{'+A+',null}','null','{1}'):
+   out.append(f'Table.Combine({l})')
+   for c in ('{"k"}','{"k","v","w"}','{"z"}','null','2','type table [k=number]'):out.append(f'Table.Combine({l}, {c})')
+  out.append('Table.Combine({#table(type table [k=number],{{1}}),#table(type table [k=number],{{2}})})')
+  out.append('Table.Combine({#table(type table [k=number],{{1}}),#table(type table [k=text],{{"a"}})})')
+  for t,c in itertools.product((X,X2,A,E,'null'),('"t"','"k"','"z"','1','null')):
+   for ns in ('{"p"}','{"p","q"}','{"q","p"}','{"z"}','{}','"p"','null'):
+    out.append(f'Table.ExpandTableColumn({t}, {c}, {ns})')
+    for nn in ('null','{"P"}','{"P","Q"}','{"k"}','{"x","y"}'):out.append(f'Table.ExpandTableColumn({t}, {c}, {ns}, {nn})')
+  for t,c in itertools.product((R,A,'null'),('"r"','"k"','"z"')):
+   for ns in ('{"a"}','{"a","b"}','{"z"}','{}','null'):
+    out.append(f'Table.ExpandRecordColumn({t}, {c}, {ns})')
+    for nn in ('null','{"A"}','{"A","B"}','{"x"}'):out.append(f'Table.ExpandRecordColumn({t}, {c}, {ns}, {nn})')
+  for t,c in itertools.product((L,A,R,'null'),('"l"','"k"','"z"','1')):out.append(f'Table.ExpandListColumn({t}, {c})')
+  for c,ag in itertools.product(('"t"','"k"','"z"'),('{{"p",(x)=>List.Sum(x),"sum"}}','{{"p",(x)=>List.Count(x),"n"},{"q",(x)=>x,"qs"}}','{{"p",(x)=>x}}','{{"z",(x)=>x,"zz"}}','{}','{{"p",(x)=>error "e","e"}}','5')):
+   out.append(f'Table.AggregateTableColumn({X}, {c}, {ag})');out.append(f'Table.AggregateTableColumn({X2}, {c}, {ag})')
+  for a,b in itertools.product((A,E,B),(B,A,E)):
+   for ka,kb in (('{"k"}','{"k"}'),('"k"','"k"'),('{"v"}','{"w"}'),('{"k","v"}','{"k","w"}'),('{"k"}','{"z"}'),('{"k"}','{"k","w"}'),('null','null')):
+    for kind in ('null','0','1','2','3','4','5','6','JoinKind.Inner','JoinKind.LeftOuter','JoinKind.FullOuter','JoinKind.LeftAnti','JoinKind.RightAnti'):
+     out.append(f'Table.NestedJoin({a}, {ka}, {b}, {kb}, "nj", {kind})')
+     bb=b.replace('"k"','"k2"') if False else b
+     out.append(f'Table.Join({a}, {ka}, Table.RenameColumns({bb}, {{{{"k","k2"}}}}), {kb.replace(chr(34)+"k"+chr(34),chr(34)+"k2"+chr(34))}, {kind})')
+    out.append(f'Table.NestedJoin({a}, {ka}, {b}, {kb}, "nj")')
+    out.append(f'Table.NestedJoin({a}, {ka}, {b}, {kb}, "k")')
+    out.append(f'Table.Join({a}, {ka}, {b}, {kb})')
+  out+=['Table.Join(1,2,3,4)','Table.NestedJoin()']
+  G=[A,B,E,'#table({"g","n"},{{"x",1},{"y",2},{"x",3},{"y",4},{"x",5}})','#table({"g","n"},{{"x",1},{"x",2},{"y",3},{"x",4}})','#table({"g","n"},{{1,1},{1.0,2},{true,3},{"1",4},{null,5},{null,6}})']
+  for t in G:
+   for k in ('"g"','{"g"}','{"k"}','{"g","n"}','{}','null','"z"','{"n","g"}'):
+    for ag in ('{{"c",(s)=>Table.RowCount(s),type number}}','{{"c",(s)=>Table.RowCount(s)},{"first",(s)=>s[n]{0}}}','{"c",(s)=>Table.RowCount(s)}','{}','{{"c"}}','{{"c",(s)=>error "e"}}','null','5','{{"s",(s)=>List.Sum(s[n])}}','{{1,(s)=>1}}'):
+     out.append(f'Table.Group({t}, {k}, {ag})')
+     if k=='"g"' and ag.startswith('{{"c",(s)=>Table.RowCount(s),type'):
+      for kind in ('0','1','GroupKind.Local','GroupKind.Global','null','true'):out.append(f'Table.Group({t}, {k}, {ag}, {kind})')
+  for t,vals,at,vl,ag in itertools.product(('#table({"id","k","v"},{{1,"a",10},{1,"b",20},{2,"a",30},{2,"a",40},{3,"c",5}})','#table({"k","v"},{{"a",1},{"b",2}})',E,'#table({"id","k","v"},{{1,"a",1},{1,"a",2}})'),
+        ('{"a","b"}','{"a","b","c"}','{}','{"a","a"}','{1}','{null}','null','{"A"}'),('"k"','"z"','"id"'),('"v"','"k"'),('null','(x)=>List.Sum(x)','(x)=>List.Count(x)','(x)=>error "e"','5')):
+   out.append(f'Table.Pivot({t}, {vals}, {at}, {vl}, {ag})')
+  out.append('Table.Pivot(#table({"k","v"},{{"a",1}}), {"a"}, "k", "v")')
+  return out
+
+ def test_shape_functions_match_python(self):
+  cs=self.shape_calls();used=self.check(cs);self.assertGreater(used,len(cs)*0.5,f'{used}/{len(cs)}')
+
  def test_row_functions_match_python(self):
   cs=self.row_calls();used=self.check(cs);self.assertGreater(used,len(cs)*0.5,f'{used}/{len(cs)}')
 

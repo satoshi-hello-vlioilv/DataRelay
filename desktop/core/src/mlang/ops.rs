@@ -303,6 +303,7 @@ pub fn concat(a: &Value, b: &Value) -> R<Value> {
             let second: Vec<(String, Value)> = y.names.iter().map(|n| (n.clone(), y.vals[y.position(n).unwrap_or(0)].clone())).collect();
             Ok(Value::Record(MRecord::of(first.into_iter().chain(second).collect())))
         }
+        (Value::Table(x), Value::Table(y)) => Ok(Value::Table(std::rc::Rc::new(super::table::combine(&[x.clone(), y.clone()], None)?))),
         _ => match super::temporal::concat(a, b) {
             Some(v) => Ok(v),
             None => merr(format!("演算子 & は {} と {} に使えません。", type_name(a), type_name(b))),

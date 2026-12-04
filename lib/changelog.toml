@@ -15,6 +15,18 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.63.0"
+date = "2026-12-04"
+title = "M のテーブルの見出し・転置・結合・展開・グループ化・ピボットを Rust に用意した（まだ使っていない）"
+notes = [
+  """\
+    【Rust への作り直し・段 6 の15回目】M の標準の関数のうちテーブルの見出し・転置・結合・展開・グループ化・ピボットの関数 14 個を Rust へ移しました。<code>Table.PromoteHeaders</code>・<code>DemoteHeaders</code>・<code>Transpose</code>・<code>Combine</code>〈<code>&amp;</code> も同じ〉・\
+    <code>ExpandTableColumn</code>・<code>ExpandRecordColumn</code>・<code>ExpandListColumn</code>・<code>AggregateTableColumn</code>・<code>NestedJoin</code>・<code>Join</code>・<code>Group</code>・<code>Unpivot</code>・<code>UnpivotOtherColumns</code>・<code>Pivot</code> です。\
+    まだ画面の処理は Rust を使っていません（Python と同じ答えになることを、約 5 千通りの呼び方で確かめました）。\
+  """,
+]
+
+[[release]]
 version = "2.62.0"
 date = "2026-12-04"
 title = "M のテーブルの行の関数を Rust に用意した（まだ使っていない）"
