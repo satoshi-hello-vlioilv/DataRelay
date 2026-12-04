@@ -2,7 +2,7 @@
 
 Date.ToText・DateTime.ToText・DateTimeZone.ToText・Time.ToText・Date.DayOfWeekName・Date.MonthName・Text.From（日付・時刻・期間・文・真偽・null）を、
 書式の字（.NET の書き方・標準の 1 字・引用・逃がし）・文化圏（名前・レコード・怪しい値）・値の種類で総当たりに呼び、Python と比べる。
-数の書式（Text.From の数）は、まだ Rust にないので Unsupported（回す）。
+数の書式は numfmt.rs（段 6-20）。
 実行: python -m unittest tests.test_rust_mdatefmt -v
 """
 import itertools,sys,unittest
@@ -53,9 +53,11 @@ class MDateFmtTest(unittest.TestCase):
  def test_formats_match_python(self):
   cs=self.calls();used=self.check(cs);self.assertGreater(used,len(cs)*0.55,f'{used}/{len(cs)}')
 
- def test_numbers_go_to_python(self):
-  rs,_=self.both(['Text.From(1)','Text.From(1.5,"de-DE")','Date.ToText(1)','Date.ToText(#date(2026,1,2),1)','Date.DayOfWeekName(#time(1,2,3))','Date.ToText(#duration(1,0,0,0))'])
-  self.assertEqual(rs,[{'unsupported':True}]*6)
+ def test_non_dates_go_to_python(self):
+  rs,_=self.both(['Date.ToText(1)','Date.ToText(#date(2026,1,2),1)','Date.DayOfWeekName(#time(1,2,3))','Date.ToText(#duration(1,0,0,0))'])
+  self.assertEqual(rs,[{'unsupported':True}]*4)
+  rs,_=self.both(['Text.From(1)','Text.From(1.5,"de-DE")'])   # 数の書式は numfmt.rs（段 6-20）で動く
+  self.assertEqual(rs,[{'ok':'1'},{'ok':'1,5'}])
 
  def test_the_names_are_ported(self):
   rs,_=self.both(['Date.ToText(#date(2026,1,2))','Date.MonthName(#date(2026,1,2),"en-US")','Text.From(#duration(1,2,3,4))','Text.From("a")','Text.From(null)','Text.From(true)'])

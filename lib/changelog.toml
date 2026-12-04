@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.68.0"
+date = "2026-12-04"
+title = "M の数の書式（Number.ToText・Text.From の数）を Rust に用意した（まだ使っていない）"
+notes = [
+  "【M の数の書式】Number.ToText と、Text.From の数を Rust で動くようにしました。N2・F0・P1・C・D3・E3・X などの標準の書式と、0.00・#,##0・%・‰・正負ゼロの区切り（;）・引用・逃がしの自分で書く書式を、文化圏（ja-JP・en-US・en-GB・de-DE・fr-FR）の小数点・桁区切り・通貨記号まで含めて、Python と同じ答えで返します。",
+  "【まだ使っていません】画面の動きは変わりません。有効桁 28 に収まらない数・非常に大きな整数・書式が文でも null でもない場合は、これまでどおり Python が処理します。",
+]
+
+[[release]]
 version = "2.67.0"
 date = "2026-12-04"
 title = "M の日付・時刻の書式と文化圏の曜日・月の名前を Rust に用意した（まだ使っていない）"
