@@ -2,6 +2,7 @@
 //! 進め方: 字句（lex）→ 構文 → 評価 → 関数 → ファイルを読む口、の順に、段ごとに Python と突き合わせる。
 
 mod build;
+mod calendar;
 pub mod conv;
 pub mod eval;
 pub mod lex;
