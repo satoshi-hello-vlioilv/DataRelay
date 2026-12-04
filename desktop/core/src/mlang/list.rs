@@ -430,11 +430,11 @@ pub(super) fn key(v: &Value) -> R<String> {
 }
 
 /// 比べ方（comparer）が関数なら、大文字小文字を無視するかもしれないので Python へ。
-fn plain(v: &Value) -> R<()> {
-    if matches!(force(v)?, Value::Function(_)) {
-        Err(EvalErr::Unsupported)
-    } else {
-        Ok(())
+pub(super) fn plain(v: &Value) -> R<()> {
+    // Python の _ignore_case: 名前に IgnoreCase を含む関数だけが、大文字小文字を無視する（casefold が要るので Unsupported）
+    match force(v)? {
+        Value::Function(f) if f.name.as_deref().is_some_and(|n| n.contains("IgnoreCase")) => Err(EvalErr::Unsupported),
+        _ => Ok(()),
     }
 }
 
@@ -843,7 +843,10 @@ fn register_stats(r: &mut Reg) {
             if xs.is_empty() {
                 return force(&a[1]);
             }
-            plain(&a[2])?;
+            // Python は、関数の比べ方を実際に使う（2 引数なら比べる関数・1 引数なら鍵の関数）ので、名前に関わらず Python へ回す
+            if matches!(force(&a[2])?, Value::Function(_)) {
+                return Err(EvalErr::Unsupported);
+            }
             let mut best = xs[0].clone();
             for x in &xs[1..] {
                 let o = sort_cmp(x, &best)?;

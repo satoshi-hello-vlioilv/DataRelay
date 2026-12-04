@@ -86,7 +86,7 @@ fn strip(s: &str, set: &Option<BTreeSet<char>>, start: bool, end: bool) -> Strin
 }
 
 /// _char_set の要素: 1字として一致しうる物（文・整数の字）。それ以外の値は、1字と一致しない文字列になる。
-fn char_set(v: &Value) -> R<BTreeSet<char>> {
+pub(super) fn char_set(v: &Value) -> R<BTreeSet<char>> {
     match v {
         Value::Text(s) => Ok(s.chars().collect()),
         Value::List(items) => {
@@ -263,13 +263,7 @@ pub(super) fn register(r: &mut Reg) {
         Ok(Value::Text(t.chars().filter(|c| !(*c <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(c))).collect()))
     });
     // 比べ方（comparer）は、関数でなければ使わない（既定の比べ方）。関数のときは大文字小文字の無視かもしれないので Python へ
-    let plain = |v: &Value| -> R<()> {
-        if matches!(v, Value::Function(_)) {
-            Err(EvalErr::Unsupported)
-        } else {
-            Ok(())
-        }
-    };
+    let plain = |v: &Value| -> R<()> { super::list::plain(v) };
     r.add(&["Text.Contains"], 2, 3, move |a| {
         let (t, sub) = (txt(&a[0], "Text.Contains")?, txt(&a[1], "Text.Contains")?);
         let Some(t) = t else { return Ok(Value::Null) };
@@ -510,9 +504,5 @@ pub(super) fn register(r: &mut Reg) {
 }
 
 fn plain_cmp(v: &Value) -> R<()> {
-    if matches!(v, Value::Function(_)) {
-        Err(EvalErr::Unsupported)
-    } else {
-        Ok(())
-    }
+    super::list::plain(v)
 }

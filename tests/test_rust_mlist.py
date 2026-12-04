@@ -148,8 +148,8 @@ class MListTest(unittest.TestCase):
   used=self.check(out);self.assertGreater(used,len(out)*0.9,f'{used}/{len(out)}')
 
  def test_comparers_with_two_params_go_to_python(self):
-  rs,_=self.both(['List.Sort({3,1,2}, (a,b)=>a-b)','List.Max({3,1,2}, null, (a,b)=>a-b)'])
-  self.assertEqual(rs,[{'unsupported':True}]*2)
+  rs,_=self.both(['List.Sort({3,1,2}, (a,b)=>a-b)','List.Max({3,1,2}, null, (a,b)=>a-b)','List.Min({3,1,2}, null, (x)=>-x)','List.Max({3,1,2}, null, Comparer.Ordinal)'])
+  self.assertEqual(rs,[{'unsupported':True}]*4)
 
  def test_the_names_are_ported(self):
   rs,_=self.both(['List.Count({1,2})','List.Reverse({1,2})','List.Single({1})'])

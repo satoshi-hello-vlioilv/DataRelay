@@ -14,7 +14,7 @@ use super::text::pslice;
 use super::value::{force, merr, EvalErr, MErr, MTable, Value, R};
 use std::rc::Rc;
 
-fn tbl(v: &Value, fname: &str) -> R<Rc<MTable>> {
+pub(super) fn tbl(v: &Value, fname: &str) -> R<Rc<MTable>> {
     match force(v)? {
         Value::Table(t) => Ok(t),
         other => merr(format!(
@@ -47,7 +47,7 @@ fn is_list(v: &Value) -> bool {
 type Spec = (Vec<String>, Option<Vec<Option<MType>>>);
 
 /// _column_spec: 列の指定（数・名前のリスト・テーブルの型）→ (名前, 型)。
-fn column_spec(cols: &Value) -> R<Spec> {
+pub(super) fn column_spec(cols: &Value) -> R<Spec> {
     match force(cols)? {
         Value::Type(t) => {
             let f = t.fields.clone().unwrap_or_default();

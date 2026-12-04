@@ -101,6 +101,20 @@ fn culture_arg(v: &Value) -> R<Value> {
 
 pub(super) struct Reg(pub(super) Vec<(String, Value)>);
 
+/// Rust で書いた組み込みの関数の値（呼ぶとき足りない引数は null で埋める。名前は誤りの文の頭に出る）。
+pub(super) fn native_fn(name: &str, min: usize, max: usize, f: impl Fn(&[Value]) -> R<Value> + 'static) -> Value {
+    let native: Native = Rc::new(f);
+    Value::Function(Rc::new(MFunction {
+        name: Some(name.to_string()),
+        params: vec![],
+        body: Rc::new(|_| Err(EvalErr::Unsupported)),
+        env: Env::new(None),
+        min,
+        max,
+        native: Some(native),
+    }))
+}
+
 impl Reg {
     pub(super) fn add(&mut self, names: &[&str], min: usize, max: usize, f: impl Fn(&[Value]) -> R<Value> + 'static) {
         let native: Native = Rc::new(f);
@@ -289,6 +303,7 @@ pub fn functions() -> Vec<(String, Value)> {
     super::record::register(&mut r);
     super::temporal::register(&mut r);
     super::table::register(&mut r);
+    super::build::register(&mut r);
     r.0
 }
 
