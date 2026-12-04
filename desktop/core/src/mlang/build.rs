@@ -112,8 +112,49 @@ fn constants() -> Vec<(String, Value)> {
         out.push((format!("TextEncoding.{n}"), Value::Int(v)));
     }
     out.push(("Culture.Current".into(), Value::Text("ja-JP".into())));
+    // Int64.Type などの名前の型（Python の named_types()。式の中でも型の中でも同じ物）
+    for n in NAMED_TYPES {
+        if let Some(t) = super::parse::named_type(n) {
+            out.push(((*n).to_string(), Value::Type(t)));
+        }
+    }
     out
 }
+
+/// Python の `_NAMED_TYPES` の名前（navi_m.py。登録順）。
+const NAMED_TYPES: [&str; 31] = [
+    "Int64.Type",
+    "Int32.Type",
+    "Int16.Type",
+    "Int8.Type",
+    "Byte.Type",
+    "Currency.Type",
+    "Percentage.Type",
+    "Decimal.Type",
+    "Double.Type",
+    "Single.Type",
+    "Number.Type",
+    "Text.Type",
+    "Date.Type",
+    "DateTime.Type",
+    "DateTimeZone.Type",
+    "Time.Type",
+    "Duration.Type",
+    "Logical.Type",
+    "Binary.Type",
+    "List.Type",
+    "Record.Type",
+    "Table.Type",
+    "Function.Type",
+    "Type.Type",
+    "Any.Type",
+    "Null.Type",
+    "None.Type",
+    "Character.Type",
+    "Guid.Type",
+    "Uri.Type",
+    "Password.Type",
+];
 
 fn splitter(f: impl Fn(&str) -> R<Value> + 'static) -> Value {
     native_fn("Splitter", 1, 1, move |a| match to_text(&a[0])? {

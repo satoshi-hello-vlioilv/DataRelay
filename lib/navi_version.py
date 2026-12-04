@@ -4,5 +4,5 @@
 changelog.toml（navi_changelog.py が読む）にある ―― 3000行余りの読みものなので、それを必要としない経路
 （抽出ワーカー）が読み込まずに済むように分けてある。
 """
-APP_VERSION='2.69.0'; APP_VERSION_TITLE='M の文字から日付・日時・時刻を読む処理を Rust に用意した（まだ使っていない）'; APP_RELEASED_AT='2026-12-04'
+APP_VERSION='2.70.0'; APP_VERSION_TITLE='M の列の型の変換（Table.TransformColumnTypes）と型の名前（Int64.Type など）を Rust に用意した（まだ使っていない）'; APP_RELEASED_AT='2026-12-04'
 BUILD_VERSION=f'{APP_VERSION}-web'

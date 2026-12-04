@@ -9,7 +9,7 @@ ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'tests'))
 import test_rust_meval as me  # noqa: E402
 
-CONSTS=['Order.Ascending','Order.Descending','JoinKind.Inner','JoinKind.LeftOuter','JoinKind.RightOuter','JoinKind.FullOuter','JoinKind.LeftAnti','JoinKind.RightAnti','JoinAlgorithm.Dynamic','JoinAlgorithm.RightIndex',
+CONSTS=['Any.Type', 'Binary.Type', 'Byte.Type', 'Character.Type', 'Currency.Type', 'Date.Type', 'DateTime.Type', 'DateTimeZone.Type', 'Decimal.Type', 'Double.Type', 'Duration.Type', 'Function.Type', 'Guid.Type', 'Int16.Type', 'Int32.Type', 'Int64.Type', 'Int8.Type', 'List.Type', 'Logical.Type', 'None.Type', 'Null.Type', 'Number.Type', 'Password.Type', 'Percentage.Type', 'Record.Type', 'Single.Type', 'Table.Type', 'Text.Type', 'Time.Type', 'Type.Type', 'Uri.Type']+['Order.Ascending','Order.Descending','JoinKind.Inner','JoinKind.LeftOuter','JoinKind.RightOuter','JoinKind.FullOuter','JoinKind.LeftAnti','JoinKind.RightAnti','JoinAlgorithm.Dynamic','JoinAlgorithm.RightIndex',
         'JoinSide.Left','JoinSide.Right','MissingField.Error','MissingField.Ignore','MissingField.UseNull','QuoteStyle.None','QuoteStyle.Csv','CsvStyle.QuoteAfterDelimiter','CsvStyle.QuoteAlways',
         'ExtraValues.List','ExtraValues.Error','ExtraValues.Ignore','GroupKind.Local','GroupKind.Global','Occurrence.First','Occurrence.Last','Occurrence.All','RoundingMode.Up','RoundingMode.ToEven',
         'Day.Sunday','Day.Saturday','RelativePosition.FromStart','RelativePosition.FromEnd','Precision.Double','Precision.Decimal','TraceLevel.Critical','TraceLevel.Verbose',
