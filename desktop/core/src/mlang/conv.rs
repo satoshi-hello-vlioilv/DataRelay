@@ -21,18 +21,21 @@ const CULTURES: [(&str, Culture); 5] = [
     ("fr-FR", Culture { dec: ',', grp: '\u{202f}', cur: '€' }),
 ];
 
-/// culture(name): 名前 → 文化圏。見つからなければ、言語の頭（ja・en・de・fr）が合う最初の物、それも無ければ ja-JP。
-pub fn culture(name: &Value) -> &'static Culture {
-    let default = &CULTURES[0].1;
-    let Value::Text(n) = name else { return default }; // 字でない値の str() は、どの文化圏とも合わない
+/// culture(name) の位置（CULTURES の添字）: 名前 → 文化圏。見つからなければ、言語の頭（ja・en・de・fr）が合う最初の物、それも無ければ ja-JP。
+pub fn culture_index(name: &Value) -> usize {
+    let Value::Text(n) = name else { return 0 }; // 字でない値の str() は、どの文化圏とも合わない
     if n.is_empty() {
-        return default;
+        return 0;
     }
-    if let Some((_, c)) = CULTURES.iter().find(|(k, _)| k == n) {
-        return c;
+    if let Some(i) = CULTURES.iter().position(|(k, _)| k == n) {
+        return i;
     }
     let head = n.split('-').next().unwrap_or("").to_lowercase();
-    CULTURES.iter().find(|(k, _)| k.split('-').next().unwrap_or("").to_lowercase() == head).map_or(default, |(_, c)| c)
+    CULTURES.iter().position(|(k, _)| k.split('-').next().unwrap_or("").to_lowercase() == head).unwrap_or(0)
+}
+
+pub fn culture(name: &Value) -> &'static Culture {
+    &CULTURES[culture_index(name)].1
 }
 
 fn is_decimal(c: char) -> bool {
