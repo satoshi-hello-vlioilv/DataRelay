@@ -4,6 +4,7 @@
 mod build;
 mod calendar;
 pub mod conv;
+mod convert;
 pub mod eval;
 pub mod lex;
 pub mod libnames;
