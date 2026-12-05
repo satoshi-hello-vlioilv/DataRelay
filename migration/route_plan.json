@@ -323,8 +323,8 @@
   },
   "POST /api/m-query/add-step": {
    "area": "クエリ（Power Query）",
-   "to": "python",
-   "note": "2.6.0"
+   "to": "core",
+   "note": "2.78.0（poststeps.rs）。手順を M の式に直して、選んだクエリの最後に足す。足した式は Python と一字ずつ同じ"
   },
   "POST /api/m-query/repeat": {
    "area": "クエリ（Power Query）",
@@ -358,8 +358,8 @@
   },
   "POST /api/post/to-query": {
    "area": "後処理（Power Query）",
-   "to": "python",
-   "note": "2.6.0"
+   "to": "core",
+   "note": "2.78.0（poststeps.rs）。取り出した表を受け取る式に手順を足して保存。名前が重なれば「 (2)」"
   },
   "POST /api/m-query/samples": {
    "area": "クエリ（Power Query）",

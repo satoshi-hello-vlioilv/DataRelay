@@ -153,6 +153,15 @@ fn save(core: &Core, q: &Value, count: usize) -> R<Result<(String, String), Stri
     )
 }
 
+/// save_m_query（式を読んで確かめてから保存する）。駄目な理由・同じ名前は Err(その文)。→ 保存した1件（id・更新時刻つき）。
+pub(crate) fn save_checked(core: &Core, q: &Value) -> R<Result<Value, String>> {
+    let (bad, count) = validate(q)?;
+    if !bad.is_empty() {
+        return Ok(Err(bad.join("／")));
+    }
+    Ok(save(core, q, count)?.map(|(id, now)| masters::stamped(q.clone(), &id, &now)))
+}
+
 /// 取り込みの保存（同じ名前の確認は取り込みの側で済ませてある。断りが出る場面は無いので、出たら Python へ回す）。
 fn save_imported(core: &Core, q: &Value) -> R<(String, String)> {
     let (_, count) = validate(q)?;
