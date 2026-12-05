@@ -16,6 +16,7 @@ pub mod commands;
 pub mod config;
 pub mod diag;
 pub mod edits;
+mod folderquery;
 pub mod http;
 pub mod joinplan;
 pub mod joinrun;

@@ -62,7 +62,8 @@
   "GET /api/post/meta": "tests/test_rust_post.py（同じ問い合わせを Python と Rust に流して答えを比べる。手で書いた場合と、乱数で作った 400 通りの列名。Python へ回す場合は答えないことも確かめる）",
   "POST /api/m-query/repeat": "tests/test_rust_post.py（同じ問い合わせを Python と Rust に流して答えを比べる。手で書いた場合と、乱数で作った 400 通りの列名。Python へ回す場合は答えないことも確かめる）",
   "POST /api/m-query/add-step": "tests/test_rust_poststeps.py（同じ問い合わせを Python と Rust に流して、答えと足した式の文字列、to-query は写しの中身も比べる。全部の手順×書き方の違う式の組み合わせと、乱数 300 通り）",
-  "POST /api/post/to-query": "tests/test_rust_poststeps.py（同じ問い合わせを Python と Rust に流して、答えと足した式の文字列、to-query は写しの中身も比べる。全部の手順×書き方の違う式の組み合わせと、乱数 300 通り）"
+  "POST /api/post/to-query": "tests/test_rust_poststeps.py（同じ問い合わせを Python と Rust に流して、答えと足した式の文字列、to-query は写しの中身も比べる。全部の手順×書き方の違う式の組み合わせと、乱数 300 通り）",
+  "POST /api/m-query/build": "tests/test_rust_mfolder.py（同じ問い合わせを Python と Rust に流して、答えの式を一字ずつ比べる。フォルダー・シート・絞り込みの文字と旗の組み合わせ 340 通り余り）"
  },
  "cases": [
   {
