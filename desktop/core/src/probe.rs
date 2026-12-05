@@ -637,6 +637,17 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                     }
                     match s(op, "op") {
                         "cancel" => {
+                            // "wait_active": 走り始めるまで待ってから中止する（遅い PC では、決まった秒数では走り始める前に中止が届いてしまう）
+                            if op["wait_active"].as_bool().unwrap_or(false) {
+                                let limit = Instant::now() + Duration::from_secs(15);
+                                while Instant::now() < limit {
+                                    let active = runner.st.lock().unwrap_or_else(|e| e.into_inner()).cmds.active.is_some();
+                                    if active {
+                                        break;
+                                    }
+                                    std::thread::sleep(Duration::from_millis(20));
+                                }
+                            }
                             let (was, cleared, _workers) = runner.cancel();
                             enq.push(json!({"cancel": was, "cleared": cleared}));
                         }
