@@ -160,7 +160,7 @@ fn is_temporal(v: &Value) -> bool {
 }
 
 /// 日付・時刻に期間を足す（navi_m._add_dur）。
-fn add_dur(a: &Value, d: i128) -> R<Value> {
+pub(super) fn add_dur(a: &Value, d: i128) -> R<Value> {
     match a {
         Value::Time(t) => {
             // date(2000,1,1) の日時に足して時刻だけを取る。日付の範囲を出たら誤り

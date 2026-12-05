@@ -83,7 +83,7 @@ fn key_text(v: &Value) -> R<String> {
 }
 
 /// MRecord.of(組のリスト): 同じ名前も畳まずにそのまま並べる（辞書を渡したときだけ畳む）。
-fn of_list(pairs: Vec<(String, Value)>) -> MRecord {
+pub(super) fn of_list(pairs: Vec<(String, Value)>) -> MRecord {
     let (names, vals) = pairs.into_iter().unzip();
     MRecord { names, vals }
 }
