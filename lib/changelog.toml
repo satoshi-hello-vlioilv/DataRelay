@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.76.0"
+date = "2026-12-05"
+title = "Power Query のクエリの一覧・保存・取り込みを Rust が答えるようにした"
+notes = [
+  "【クエリの一覧・保存・取り込み】画面の「クエリ」の一覧（使っている対象・中のクエリ名・出す既定のクエリ・読めない式の理由）、1 件の保存（式を読んで確かめる・同じ名前は重ねられない・更新は並び順を動かさない）、持ち出した JSON と式そのもののテキスト（.pq・.m・.txt）の取り込み（同じ名前は置き換え）を、Rust が答えるようにしました。Python と同じ答え・同じ断りの文・同じ設定の写しの中身になることを、同じ手順を両方に流して比べています。",
+  "【これまでどおり Python が受け持つもの】Excel（.xlsx・.xlsm）と .odc からの取り込み、JSON として読めないファイル、新しい名前が重なる取り込みなど、Python と同じに決められない場合は、これまでどおり Python が処理します。画面の動きは変わりません。",
+]
+
+[[release]]
 version = "2.75.0"
 date = "2026-12-05"
 title = "Power Query のクエリの集まり（名前・主のクエリ・ステップ・足りない名前）を Rust に用意した（まだ使っていない）"
