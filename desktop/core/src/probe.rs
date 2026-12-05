@@ -294,13 +294,20 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             .collect::<Vec<_>>()),
         "m_libnames" => json!({"names": crate::mlang::libnames::LIBRARY_NAMES, "namespaces": crate::mlang::libnames::NAMESPACES,
                                "ported": crate::mlang::library::functions().iter().map(|(n, _)| n.clone()).collect::<Vec<_>>()}),
-        "m_eval" => json!(a["sources"]
-            .as_array()
-            .map(|v| v.as_slice())
-            .unwrap_or(&[])
-            .iter()
-            .map(|s| m_eval(s.as_str().unwrap_or("")))
-            .collect::<Vec<_>>()),
+        "m_eval" => {
+            // 「いま」を固定して評価する（"now": "2026-03-15T10:20:30"。Python の Host(now=…) に当たる）
+            let now = a["now"].as_str().and_then(|t| chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S%.f").ok());
+            crate::mlang::clock::set_now(now);
+            let out = json!(a["sources"]
+                .as_array()
+                .map(|v| v.as_slice())
+                .unwrap_or(&[])
+                .iter()
+                .map(|s| m_eval(s.as_str().unwrap_or("")))
+                .collect::<Vec<_>>());
+            crate::mlang::clock::set_now(None);
+            out
+        }
         "m_ops" => json!(a["cases"].as_array().map(|v| v.as_slice()).unwrap_or(&[]).iter().map(m_op).collect::<Vec<_>>()),
         "data_root" => {
             let place = opt(a, "place").map(PathBuf::from);
@@ -630,6 +637,17 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                     }
                     match s(op, "op") {
                         "cancel" => {
+                            // "wait_active": 走り始めるまで待ってから中止する（遅い PC では、決まった秒数では走り始める前に中止が届いてしまう）
+                            if op["wait_active"].as_bool().unwrap_or(false) {
+                                let limit = Instant::now() + Duration::from_secs(15);
+                                while Instant::now() < limit {
+                                    let active = runner.st.lock().unwrap_or_else(|e| e.into_inner()).cmds.active.is_some();
+                                    if active {
+                                        break;
+                                    }
+                                    std::thread::sleep(Duration::from_millis(20));
+                                }
+                            }
                             let (was, cleared, _workers) = runner.cancel();
                             enq.push(json!({"cancel": was, "cleared": cleared}));
                         }

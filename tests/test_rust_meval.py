@@ -17,10 +17,11 @@ from test_rust_paths import ref_python  # noqa: E402
 from test_rust_mops import canon  # noqa: E402
 
 PY=r'''
-import json,struct,sys
+import json,os,struct,sys
 from datetime import date,datetime,time,timedelta
 sys.path[:0]=[sys.argv[1]+'/lib']
 import navi_m,navi_mlib
+if os.environ.get('M_NOW'):navi_m._HOST.set(navi_m.Host(now=datetime.fromisoformat(os.environ['M_NOW'])))
 from navi_m import Env,MError,MFunction,MRecord,MTable,MType,MSyntaxError,compile_node,force,parse
 LIB=navi_mlib.library()
 navi_m._namespaces()
@@ -153,16 +154,23 @@ class MEvalTest(unittest.TestCase):
   if not cls.exe:raise AssertionError(f'Rust の答え口（desktop/target/debug/{EXE}）がありません。先に `cd desktop && cargo build --locked` を流してください')
   cls.py=ref_python()
 
- def both(self,sources):
-  r=subprocess.run([str(self.exe),'call'],input=json.dumps({'fn':'m_eval','args':{'sources':sources}},ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=900)
+ def both(self,sources,now=None,tz=None):
+  """now: 「いま」を固定する時刻（'2026-03-15T10:20:30'。Python は Host(now=…)、Rust は m_eval の now）。tz: TZ の名前（現地時刻の時差の試験）。"""
+  import os
+  env=dict(os.environ)
+  if tz:env['TZ']=tz
+  if now:env['M_NOW']=now
+  args={'sources':sources}
+  if now:args['now']=now
+  r=subprocess.run([str(self.exe),'call'],input=json.dumps({'fn':'m_eval','args':args},ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=900,env=env)
   self.assertEqual(r.returncode,0,r.stderr[-2000:])
   a=json.loads(r.stdout.strip().splitlines()[-1]);self.assertTrue(a['ok'],a)
-  p=subprocess.run([self.py,'-c',PY,str(ROOT)],input=json.dumps(sources,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=900)
+  p=subprocess.run([self.py,'-c',PY,str(ROOT)],input=json.dumps(sources,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=900,env=env)
   self.assertEqual(p.returncode,0,p.stderr[-2000:])
   return a['result'],json.loads(p.stdout.strip().splitlines()[-1])
 
- def check(self,sources):
-  rs,py=self.both(sources);self.assertEqual(len(rs),len(py));used=0
+ def check(self,sources,now=None,tz=None):
+  rs,py=self.both(sources,now,tz);self.assertEqual(len(rs),len(py));used=0
   for src,r,p in zip(sources,rs,py):
    if r.get('unsupported') or p.get('unsupported'):continue
    if 'raises' in p:self.fail(f'Python が落ちるのに Rust は答えた: {src!r} → {r} / {p}')

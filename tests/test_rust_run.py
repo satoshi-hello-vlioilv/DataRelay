@@ -122,7 +122,7 @@ class RunTest(unittest.TestCase):
   o=self.run_ops('rcancel',[job('A',sleep=20),job('B')],
                  [{'at':0,'op':'enqueue','ids':['A'],'trigger':'schedule:朝','lines':1},
                   {'at':0.05,'op':'enqueue','ids':['B'],'trigger':'schedule:朝','lines':1},
-                  {'at':0.8,'op':'cancel'}],timeout=20)
+                  {'at':0.8,'op':'cancel','wait_active':True}],timeout=20)   # 走り始めるまで待つ（遅い PC で決まった秒数だと、走り始める前に中止が届く）
   self.assertEqual(o['enq'][2],{'cancel':True,'cleared':1})
   self.assertEqual(o['status']['step'],'cancelled')
   self.assertEqual(o['status']['last_result'],'中断されました: 0/1件完了後に中断されました')

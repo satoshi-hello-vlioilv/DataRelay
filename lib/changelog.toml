@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.73.0"
+date = "2026-12-05"
+title = "M の「いま」に依る関数（LocalNow・UtcNow・IsInCurrentMonth・DateTimeZone.From など）を Rust に用意した（まだ使っていない）"
+notes = [
+  "【M の「いま」】DateTime.LocalNow・DateTimeZone.LocalNow・UtcNow（と Fixed 付き）、DateTimeZone.From、Date.IsInCurrentMonth・IsInCurrentYear・IsInPreviousMonth、DateTime.IsInPreviousNDays を Rust で動くようにしました。「いま」は固定できる形（Python の Host(now=…) に当たる）で、固定がなければこの PC の現地時刻です。夏時間の切り替えの前後（曖昧な 1 時間は早い方）も Python と同じ時差で返します。",
+  "【まだ使っていません】画面の動きは変わりません。1971 年より前・2038 年以降・夏時間で存在しない時刻は、これまでどおり Python が処理します。",
+]
+
+[[release]]
 version = "2.72.0"
 date = "2026-12-05"
 title = "M の数学関数と値・型の問い合わせ（Number.Sin・Value.Type・Type.Is など）を Rust に用意した（まだ使っていない）"

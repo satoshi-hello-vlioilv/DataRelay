@@ -3,6 +3,7 @@
 
 mod build;
 mod calendar;
+pub mod clock;
 pub mod conv;
 mod convert;
 mod datefmt;
