@@ -6,8 +6,8 @@
 use crate::http::{Ask, Reply};
 use crate::paths::{self, Bases};
 use crate::{
-    applog, config, diag, edits, joinplan, joinrun, login, masters, mqueries, period, places, schedule, serve, textread, version, viewer,
-    writer,
+    applog, config, diag, edits, joinplan, joinrun, login, masters, mqueries, period, places, post, schedule, serve, textread, version,
+    viewer, writer,
 };
 use chrono::{Datelike, Local, NaiveDateTime};
 use serde_json::{json, Value};
@@ -40,6 +40,7 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/text-layouts/export", masters::get_text_layouts_export),
     ("GET", "/api/join-recipes", masters::get_join_recipes),
     ("GET", "/api/join-recipes/export", masters::get_join_recipes_export),
+    ("GET", "/api/post/meta", post::get_meta),
     ("GET", "/api/m-queries", mqueries::get_m_queries),
     ("GET", "/api/m-queries/export", masters::get_m_queries_export),
     ("GET", "/api/schedule-preview", schedule::get_schedule_preview),
@@ -56,6 +57,7 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("DELETE", "/api/join-recipes/<recipe_id>", masters::delete_join_recipe),
     ("POST", "/api/m-queries", mqueries::post_m_query),
     ("POST", "/api/m-queries/import", mqueries::post_m_queries_import),
+    ("POST", "/api/m-query/repeat", post::post_repeat),
     ("DELETE", "/api/m-queries/<query_id>", masters::delete_m_query),
     ("POST", "/api/run-history/delete", edits::post_run_history_delete),
     ("POST", "/api/preview-filename", config::post_preview_filename),
