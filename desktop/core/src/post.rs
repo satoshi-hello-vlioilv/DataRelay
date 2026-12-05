@@ -18,7 +18,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 type R<T> = Result<T, Pass>;
 
 /// 手順の種類（並びは画面の「手順を足す」の並び）。(鍵, 名前, Power Query が付けるステップ名, 説明)
-const OPS: [(&str, &str, &str, &str); 9] = [
+pub(crate) const OPS: [(&str, &str, &str, &str); 9] = [
     ("unpivot", "ピボット解除", "ピボット解除された列", "横に並んだ列（1月・2月…）を、「属性」「値」の2列の縦持ちにします"),
     (
         "repeat",
@@ -364,7 +364,7 @@ fn repeat_of(step: &Value) -> Repeat {
 }
 
 /// 繰り返し列の展開の足りないところ。columns（いまの表の列）が分かれば、無い列・共通の列との名前の重なりも見る。
-fn repeat_problems(step: &Value, columns: Option<&[String]>) -> Vec<String> {
+pub(crate) fn repeat_problems(step: &Value, columns: Option<&[String]>) -> Vec<String> {
     let s = repeat_of(step);
     let mut bad = Vec::new();
     if s.groups.len() < 2 {

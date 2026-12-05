@@ -6,8 +6,8 @@
 use crate::http::{Ask, Reply};
 use crate::paths::{self, Bases};
 use crate::{
-    applog, config, diag, edits, joinplan, joinrun, login, masters, mqueries, period, places, post, schedule, serve, textread, version,
-    viewer, writer,
+    applog, config, diag, edits, joinplan, joinrun, login, masters, mqueries, period, places, post, poststeps, schedule, serve, textread,
+    version, viewer, writer,
 };
 use chrono::{Datelike, Local, NaiveDateTime};
 use serde_json::{json, Value};
@@ -58,6 +58,8 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/m-queries", mqueries::post_m_query),
     ("POST", "/api/m-queries/import", mqueries::post_m_queries_import),
     ("POST", "/api/m-query/repeat", post::post_repeat),
+    ("POST", "/api/m-query/add-step", poststeps::post_add_step),
+    ("POST", "/api/post/to-query", poststeps::post_to_query),
     ("DELETE", "/api/m-queries/<query_id>", masters::delete_m_query),
     ("POST", "/api/run-history/delete", edits::post_run_history_delete),
     ("POST", "/api/preview-filename", config::post_preview_filename),
