@@ -308,5 +308,8 @@
     "yes": false
    }
   }
- ]
+ ],
+ "GET /api/m-queries": "tests/test_rust_mqueries.py（同じ写しを2つ用意し、同じ問い合わせを Python と Rust に流して、答え・写しの中身・書き戻したマスターを比べる。Python へ回す場合は書かないことも確かめる）",
+ "POST /api/m-queries": "tests/test_rust_mqueries.py（同じ写しを2つ用意し、同じ問い合わせを Python と Rust に流して、答え・写しの中身・書き戻したマスターを比べる。Python へ回す場合は書かないことも確かめる）",
+ "POST /api/m-queries/import": "tests/test_rust_mqueries.py（同じ写しを2つ用意し、同じ問い合わせを Python と Rust に流して、答え・写しの中身・書き戻したマスターを比べる。Python へ回す場合は書かないことも確かめる）"
 }

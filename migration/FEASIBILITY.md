@@ -501,3 +501,4 @@ cd desktop && cargo build
 python desktop/selftest_runner.py desktop/target/debug/DataRelay --wrap "dbus-run-session -- xvfb-run -a"   # Linux
 python desktop/selftest_runner.py desktop/target/release/DataRelay.exe                                      # Windows
 ```
+| 6-28 | Power Query のクエリの一覧・保存・取り込みを Rust が答える〈desktop/core/src/mqueries.rs。GET /api/m-queries〈使っている対象・中のクエリ名・出す既定のクエリ・読めない式の理由〉・POST /api/m-queries〈式を読んで確かめて保存。同じ名前は断る〉・POST /api/m-queries/import〈JSON の持ち出しと式そのもののテキスト〉。masters.rs の upsert に「書く前の確かめ」を足し、取り込みを受け取る・読む・保存するの3段に分けて共用。EXCEL・.odc・JSON として読めない文・新しい名前が重なる取り込み・パスの区切りを含むファイル名は Python へ回す〉。突き合わせ: tests/test_rust_mqueries.py〈同じ手順を両方に流して答え・写し・マスターを比べる。変異試験 26 件をすべて検出〈初回は 2 件が生き残り、入力を足して検出〉〉 | 2.76.0 |

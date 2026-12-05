@@ -1,8 +1,7 @@
 //! 読取マスタ・結合マスタ・クエリの一覧と書き出し（2.20.0〜）。lib/navi_web.py の受け口と同じ答えを返す。
 //!
 //! 読むのは設定の写し（config::read。写しを替える場合・Python でしか同じに読めない値は Python へ回す）。
-//! 書き出しの EXCEL（navi_book）と、クエリの一覧（M の式を読んで中のクエリ名を出す）は、まだ Python が受け持つ
-//! （EXCEL は出力の段、M の式は Power Query の段で移す）。
+//! 書き出しの EXCEL（navi_book）は、まだ Python が受け持つ（出力の段で移す）。クエリの一覧・保存・取り込みは mqueries.rs。
 //!
 //! 画面の選択肢の言葉（下の表）は Python の navi_text・navi_output・navi_join と同じ字にする（tests/test_rust_masters.py が比べる）。
 
@@ -175,11 +174,11 @@ fn usage(cfg: &Map<String, Value>, source: &str, key: &str, id: &Value) -> Vec<V
         .collect()
 }
 
-fn jobs(cfg: &Map<String, Value>) -> &[Value] {
+pub(crate) fn jobs(cfg: &Map<String, Value>) -> &[Value] {
     cfg.get("jobs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
 }
 
-fn list<'a>(cfg: &'a Map<String, Value>, key: &str) -> &'a [Value] {
+pub(crate) fn list<'a>(cfg: &'a Map<String, Value>, key: &str) -> &'a [Value] {
     cfg.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
 }
 
@@ -353,7 +352,7 @@ pub(crate) fn get_m_queries_export(core: &Core, ask: &Ask, _: &[String]) -> Repl
 //
 // app の save_text_layout・save_join_recipe・delete_text_layout・delete_join_recipe・delete_m_query と同じに書く。
 // どれも設定の版は進めない（マスタは版の外。Python も _mark_settings_dirty と裏の書き戻しだけ）。
-// クエリの保存は M の式を読んで確かめる（navi_m）ので、Power Query の段まで Python が受け持つ。
+// クエリの保存・取り込みは mqueries.rs（M の式を読んで確かめる。upsert・取り込みの部品はここを共用）。
 
 /// navi_text._stamp_plan の役割だけ（YYYY/YY/MM/DD/HH/MI(NN)/SS を順に拾う。ほかの字は区切り）。→ (役割, 桁数)。
 pub(crate) fn stamp_plan(pattern: &str) -> Vec<(Option<char>, usize)> {
@@ -383,7 +382,7 @@ pub(crate) fn stamp_plan(pattern: &str) -> Vec<(Option<char>, usize)> {
 }
 
 /// f'{n:,}'（3 桁ごとのカンマ）。
-fn grouped(n: usize) -> String {
+pub(crate) fn grouped(n: usize) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
@@ -408,7 +407,7 @@ fn dupes<'a>(names: impl Iterator<Item = &'a str>) -> Option<String> {
     (!d.is_empty()).then(|| d.join("、"))
 }
 
-fn s(v: &Value) -> &str {
+pub(crate) fn s(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
@@ -506,7 +505,7 @@ pub(crate) fn validate_recipe(r: &Value) -> R<Vec<String>> {
 }
 
 /// request.get_json(force=True) or {} を辞書として（辞書でない真の値は Python が落ちる）。
-fn body_dict(ask: &Ask) -> R<Map<String, Value>> {
+pub(crate) fn body_dict(ask: &Ask) -> R<Map<String, Value>> {
     match writer::body_json(ask, true)? {
         Some(Value::Object(m)) => Ok(m),
         Some(v) if pyish::truthy(&v) => Err(Pass),
@@ -514,9 +513,9 @@ fn body_dict(ask: &Ask) -> R<Map<String, Value>> {
     }
 }
 
-type Sql = rusqlite::types::Value;
+pub(crate) type Sql = rusqlite::types::Value;
 
-fn text(v: impl Into<String>) -> Sql {
+pub(crate) fn text(v: impl Into<String>) -> Sql {
     Sql::Text(v.into())
 }
 
@@ -530,9 +529,27 @@ fn upsert(
     row: impl FnOnce(&str, Sql, &str) -> Vec<Sql>,
     line: impl FnOnce(&str) -> String,
 ) -> R<(String, String)> {
+    // 確かめ（guard）は付けない。断る場面が無いので、Err は来ない
+    upsert_guarded(core, table, id, cols, |_, _| Ok(None), row, line)?.map_err(|_| Pass)
+}
+
+/// upsert に「書く前の確かめ」を足した形。guard（取引の中で、これから書く id を受ける）が断りの文を返したら、何も書かずに Err(その文) を返す
+/// （Python が ValueError を投げる場面。例: 同じ名前のクエリがもうある）。
+pub(crate) fn upsert_guarded(
+    core: &Core,
+    table: &str,
+    id: &str,
+    cols: &str,
+    guard: impl FnOnce(&rusqlite::Connection, &str) -> R<Option<String>>,
+    row: impl FnOnce(&str, Sql, &str) -> Vec<Sql>,
+    line: impl FnOnce(&str) -> String,
+) -> R<Result<(String, String), String>> {
     let id = if id.is_empty() { uuid::Uuid::new_v4().to_string() } else { id.to_string() };
     let now = writer::stamp(core);
-    writer::transact(core, |tx, log| {
+    let done = writer::transact(core, |tx, log| {
+        if let Some(why) = guard(tx, &id)? {
+            return Ok(Some(why));
+        }
         let order: Sql =
             tx.query_row(&format!("SELECT COALESCE(MAX(display_order),-1)+1 n FROM {table}"), [], |r| r.get(0)).map_err(|_| Pass)?;
         let cur: Option<Sql> = match tx.query_row(&format!("SELECT display_order FROM {table} WHERE id=?"), [&id], |r| r.get(0)) {
@@ -545,10 +562,20 @@ fn upsert(
         tx.execute(&format!("INSERT OR REPLACE INTO {table} ({cols}) VALUES({marks})"), rusqlite::params_from_iter(params))
             .map_err(|_| Pass)?;
         log.push(line(&id));
-        Ok(())
+        Ok(None)
     })?;
-    writer::flush_soon(core, if table == "text_layouts" { "text-layout-save" } else { "join-recipe-save" });
-    Ok((id, now))
+    if let Some(why) = done {
+        return Ok(Err(why));
+    }
+    writer::flush_soon(
+        core,
+        match table {
+            "text_layouts" => "text-layout-save",
+            "m_queries" => "m-query-save",
+            _ => "join-recipe-save",
+        },
+    );
+    Ok(Ok((id, now)))
 }
 
 fn refused(bad: &[String]) -> Reply {
@@ -556,7 +583,7 @@ fn refused(bad: &[String]) -> Reply {
 }
 
 /// 整えた1件に id と更新時刻を入れる（dict(l, id=…, updated_at=…)）。
-fn stamped(mut v: Value, id: &str, now: &str) -> Value {
+pub(crate) fn stamped(mut v: Value, id: &str, now: &str) -> Value {
     if let Value::Object(m) = &mut v {
         m.insert("id".into(), json!(id));
         m.insert("updated_at".into(), json!(now));
@@ -682,20 +709,24 @@ fn save_recipe(core: &Core, r: &Value) -> R<(String, String)> {
 // ==== 取り込み（JSON。EXCEL は Python が読む） ===============================
 
 /// 取り込む物の種類ごとの違い（読取マスタ・結合マスタ）。
-struct Import {
+pub(crate) struct Import {
     /// 持ち出しファイルの印（kind）と、中の並びの鍵
-    kind: &'static str,
-    list: &'static str,
+    pub(crate) kind: &'static str,
+    pub(crate) list: &'static str,
     /// 設定の中の一覧の鍵（同じ名前の物を置き換えるため）
-    table: &'static str,
+    pub(crate) table: &'static str,
     /// 印が違うときの言い方・1件も無いときの言い方・取り込める物が無いときの断り
-    what: &'static str,
-    none: &'static str,
-    empty: &'static str,
-    log: &'static str,
-    normalize: fn(&Map<String, Value>) -> R<Value>,
-    validate: fn(&Value) -> R<Vec<String>>,
-    save: fn(&Core, &Value) -> R<(String, String)>,
+    pub(crate) what: &'static str,
+    pub(crate) none: &'static str,
+    pub(crate) empty: &'static str,
+    pub(crate) log: &'static str,
+    pub(crate) normalize: fn(&Map<String, Value>) -> R<Value>,
+    pub(crate) validate: fn(&Value) -> R<Vec<String>>,
+    pub(crate) save: fn(&Core, &Value) -> R<(String, String)>,
+    /// 印が違うときの「kind=…」の見せ方。false: 空なら「なし」（読取・結合マスタ）、true: 無ければ None・値はそのまま（クエリ）
+    pub(crate) raw_kind: bool,
+    /// true: 新しい名前が1回の取り込みの中で重なると、Python は2件目の保存で落ちる（同じ名前は重ねられない）ので、書く前に Python へ回す
+    pub(crate) unique_new: bool,
 }
 
 const LAYOUT_IMPORT: Import = Import {
@@ -709,6 +740,8 @@ const LAYOUT_IMPORT: Import = Import {
     normalize: config::normalize_layout,
     validate: validate_layout,
     save: save_layout,
+    raw_kind: false,
+    unique_new: false,
 };
 
 const RECIPE_IMPORT: Import = Import {
@@ -722,6 +755,8 @@ const RECIPE_IMPORT: Import = Import {
     normalize: config::normalize_recipe,
     validate: validate_recipe,
     save: save_recipe,
+    raw_kind: false,
+    unique_new: false,
 };
 
 /// POST /api/text-layouts/import（JSON の持ち出しファイル。EXCEL は Python が読む）
@@ -735,7 +770,7 @@ pub(crate) fn post_join_recipes_import(core: &Core, ask: &Ask, _: &[String]) -> 
 }
 
 /// layouts_import・recipes_import（読めた物と、読めなかった理由）。
-fn read_import(text: &str, how: &Import) -> R<(Vec<Value>, Vec<String>)> {
+pub(crate) fn read_import(text: &str, how: &Import) -> R<(Vec<Value>, Vec<String>)> {
     // JSON として読めない文は Python の json の例外の文を作れないので回す。16 桁を超える数も（Rust は小数で読む）
     if text.as_bytes().windows(16).any(|w| w.iter().all(u8::is_ascii_digit)) {
         return Err(Pass);
@@ -748,7 +783,11 @@ fn read_import(text: &str, how: &Import) -> R<(Vec<Value>, Vec<String>)> {
     };
     let kind = payload.get("kind").filter(|v| pyish::truthy(v));
     if kind.map(pyish::py_str).as_deref() != Some(how.kind) {
-        let shown = kind.map(pyish::py_str).unwrap_or_else(|| "なし".into());
+        let shown = if how.raw_kind {
+            payload.get("kind").map(pyish::py_str).unwrap_or_else(|| "None".into())
+        } else {
+            kind.map(pyish::py_str).unwrap_or_else(|| "なし".into())
+        };
         return Ok((vec![], vec![format!("{}の持ち出しファイルではありません（kind={shown}）", how.what)]));
     }
     let items = match payload.get(how.list) {
@@ -779,18 +818,27 @@ fn read_import(text: &str, how: &Import) -> R<(Vec<Value>, Vec<String>)> {
     Ok((out, bad))
 }
 
-fn answer_import(core: &Core, ask: &Ask, how: &Import) -> R<Reply> {
-    // 画面は本文をそのまま送る。multipart（request.files）は Python が受ける
+/// 持ち込まれたファイルを (本文, 名前) で受ける（navi_web._uploaded。画面は本文をそのまま送る。multipart（request.files）は Python が受ける）。
+pub(crate) fn upload<'a>(ask: &'a Ask) -> R<(&'a [u8], String)> {
     if ask.headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("content-type") && v.to_ascii_lowercase().starts_with("multipart/")) {
         return Err(Pass);
     }
-    let blob = ask.body;
-    let fname = ask.arg("filename").map_err(|_| Pass)?.unwrap_or_default().to_lowercase();
+    Ok((ask.body, ask.arg("filename").map_err(|_| Pass)?.unwrap_or_default()))
+}
+
+fn answer_import(core: &Core, ask: &Ask, how: &Import) -> R<Reply> {
+    let (blob, fname) = upload(ask)?;
+    let fname = fname.to_lowercase();
     if blob.starts_with(b"PK") || fname.ends_with(".xlsx") || fname.ends_with(".xlsm") {
         return Err(Pass); // EXCEL は Python が読む
     }
     let text = std::str::from_utf8(blob.strip_prefix(b"\xef\xbb\xbf").unwrap_or(blob)).map_err(|_| Pass)?;
     let (items, bad) = read_import(text, how)?;
+    apply_import(core, items, bad, how)
+}
+
+/// 読めた物を取り込む（同じ名前は置き換え）。読めた物が無ければ、読めなかった理由を 400 で返す。
+pub(crate) fn apply_import(core: &Core, items: Vec<Value>, bad: Vec<String>, how: &Import) -> R<Reply> {
     if items.is_empty() {
         let error = if bad.is_empty() { how.empty.to_string() } else { bad.join("／") };
         return Ok(Reply::json(400, &json!({"ok": false, "error": error})));
@@ -803,6 +851,15 @@ fn answer_import(core: &Core, ask: &Ask, how: &Import) -> R<Reply> {
         match have.iter_mut().find(|(k, _)| *k == n) {
             Some(slot) => slot.1 = id,
             None => have.push((n, id)),
+        }
+    }
+    if how.unique_new {
+        let mut fresh: Vec<&str> = Vec::new();
+        for l in &items {
+            let n = s(&l["name"]);
+            if have.iter().all(|(k, _)| k != n) && repeated(&mut fresh, n) {
+                return Err(Pass); // 新しい名前が重なる → 2件目の保存で Python が落ちる（途中まで書く）。そのまま Python に任せる
+            }
         }
     }
     let (mut added, mut replaced) = (Vec::new(), Vec::new());
@@ -821,13 +878,22 @@ fn answer_import(core: &Core, ask: &Ask, how: &Import) -> R<Reply> {
     Ok(Reply::json(200, &json!({"ok": true, "added": added, "replaced": replaced, "skipped": bad})))
 }
 
+/// 名前を控え、すでにあれば true（重なり）。
+fn repeated<'a>(seen: &mut Vec<&'a str>, n: &'a str) -> bool {
+    if seen.contains(&n) {
+        return true;
+    }
+    seen.push(n);
+    false
+}
+
 /// 記録に書く str(list)（['a', 'b']）。
-fn py_list(v: &[String]) -> String {
+pub(crate) fn py_list(v: &[String]) -> String {
     pyish::py_repr(&json!(v))
 }
 
 /// navi_mrun.m_query_usage（入力に使う対象と、後処理に使う対象の両方）。
-fn query_usage(cfg: &Map<String, Value>, qid: &str) -> R<Vec<Value>> {
+pub(crate) fn query_usage(cfg: &Map<String, Value>, qid: &str) -> R<Vec<Value>> {
     if qid.is_empty() {
         return Ok(vec![]);
     }

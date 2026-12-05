@@ -4,5 +4,5 @@
 changelog.toml（navi_changelog.py が読む）にある ―― 3000行余りの読みものなので、それを必要としない経路
 （抽出ワーカー）が読み込まずに済むように分けてある。
 """
-APP_VERSION='2.75.0'; APP_VERSION_TITLE='Power Query のクエリの集まり（名前・主のクエリ・ステップ・足りない名前）を Rust に用意した（まだ使っていない）'; APP_RELEASED_AT='2026-12-05'
+APP_VERSION='2.76.0'; APP_VERSION_TITLE='Power Query のクエリの一覧・保存・取り込みを Rust が答えるようにした'; APP_RELEASED_AT='2026-12-05'
 BUILD_VERSION=f'{APP_VERSION}-web'

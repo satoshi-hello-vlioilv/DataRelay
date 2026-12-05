@@ -298,18 +298,18 @@
   },
   "GET /api/m-queries": {
    "area": "クエリ（Power Query）",
-   "to": "python",
-   "note": "2.4.0"
+   "to": "core",
+   "note": "2.76.0（mqueries.rs）。使っている対象・中のクエリ名・出す既定のクエリ・読めない式の理由（broken）。式の読みは mlang::document"
   },
   "POST /api/m-queries": {
    "area": "クエリ（Power Query）",
-   "to": "python",
-   "note": "2.4.0"
+   "to": "core",
+   "note": "2.76.0（mqueries.rs）。式を読んで確かめて保存。同じ名前は断る・更新は並び順を動かさない"
   },
   "DELETE /api/m-queries/<query_id>": {
    "area": "クエリ（Power Query）",
    "to": "core",
-   "note": "2.23.0（masters.rs）。入力に使う対象と後処理に使う対象があれば 409。クエリの保存は M の式を読むので Power Query の段で移す"
+   "note": "2.23.0（masters.rs）。入力に使う対象と後処理に使う対象があれば 409"
   },
   "GET /api/m-queries/export": {
    "area": "クエリ（Power Query）",
@@ -318,8 +318,8 @@
   },
   "POST /api/m-queries/import": {
    "area": "クエリ（Power Query）",
-   "to": "python",
-   "note": "2.4.0"
+   "to": "core",
+   "note": "2.76.0（mqueries.rs）。JSON の持ち出しと式そのもののテキスト。EXCEL（.xlsx・.xlsm）と .odc は Python が読む"
   },
   "POST /api/m-query/add-step": {
    "area": "クエリ（Power Query）",
