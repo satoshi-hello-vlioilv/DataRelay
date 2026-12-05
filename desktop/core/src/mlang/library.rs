@@ -311,6 +311,7 @@ pub fn functions() -> Vec<(String, Value)> {
     super::misc::register(&mut r);
     super::mathfn::register(&mut r);
     super::values::register(&mut r);
+    super::clock::register(&mut r);
     r.0
 }
 

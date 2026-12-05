@@ -102,7 +102,7 @@ class MLibTest(unittest.TestCase):
   self.check(['Number.Factorial(-1)','Number.Factorial("x")','Number.IsEven(null)','Number.IsEven(#nan)','Number.IsOdd(#infinity)'])
 
  def test_unported_names_go_to_python(self):
-  rs,_=self.both(["Expression.Evaluate(\"1\")","Text.NewGuid()","Number.Random()",'Date.IsInCurrentYear(#date(2020,1,1))','Date.IsInCurrentMonth(#date(2020,1,1))'])
+  rs,_=self.both(["Expression.Evaluate(\"1\")","Text.NewGuid()","Number.Random()",'Binary.Length(1)','Csv.Document(1)'])
   self.assertEqual(rs,[{'unsupported':True}]*5)
 
  def test_unknown_names_are_errors_like_python(self):

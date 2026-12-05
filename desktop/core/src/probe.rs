@@ -294,13 +294,20 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             .collect::<Vec<_>>()),
         "m_libnames" => json!({"names": crate::mlang::libnames::LIBRARY_NAMES, "namespaces": crate::mlang::libnames::NAMESPACES,
                                "ported": crate::mlang::library::functions().iter().map(|(n, _)| n.clone()).collect::<Vec<_>>()}),
-        "m_eval" => json!(a["sources"]
-            .as_array()
-            .map(|v| v.as_slice())
-            .unwrap_or(&[])
-            .iter()
-            .map(|s| m_eval(s.as_str().unwrap_or("")))
-            .collect::<Vec<_>>()),
+        "m_eval" => {
+            // 「いま」を固定して評価する（"now": "2026-03-15T10:20:30"。Python の Host(now=…) に当たる）
+            let now = a["now"].as_str().and_then(|t| chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S%.f").ok());
+            crate::mlang::clock::set_now(now);
+            let out = json!(a["sources"]
+                .as_array()
+                .map(|v| v.as_slice())
+                .unwrap_or(&[])
+                .iter()
+                .map(|s| m_eval(s.as_str().unwrap_or("")))
+                .collect::<Vec<_>>());
+            crate::mlang::clock::set_now(None);
+            out
+        }
         "m_ops" => json!(a["cases"].as_array().map(|v| v.as_slice()).unwrap_or(&[]).iter().map(m_op).collect::<Vec<_>>()),
         "data_root" => {
             let place = opt(a, "place").map(PathBuf::from);
