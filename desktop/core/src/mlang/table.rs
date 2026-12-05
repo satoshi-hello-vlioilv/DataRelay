@@ -5,7 +5,7 @@
 
 use super::eval::call;
 use super::library::{py_int, Reg};
-use super::list::{is_true, key};
+use super::list::{ignore_case, is_true, key, key_with};
 use super::ops::sort_cmp;
 use super::ops::type_name;
 use super::parse::MType;
@@ -754,18 +754,11 @@ fn sort_rows(who: &str, t: &MTable, crit: &Value) -> R<Vec<Vec<Value>>> {
 fn distinct_rows(t: &MTable, crit: &Value) -> R<Vec<Vec<Value>>> {
     let crit = force(crit)?;
     let mut cols: Option<Vec<String>> = None;
+    let mut ci = false; // 比べ方が IgnoreCase の関数なら、文を casefold で畳んで比べる
     match &crit {
-        Value::Function(f) => {
-            if f.name.as_deref().is_some_and(|n| n.contains("IgnoreCase")) {
-                return Err(EvalErr::Unsupported);
-            }
-        }
+        Value::Function(_) => ci = ignore_case(&crit)?,
         Value::List(c) if c.len() == 2 && matches!(force(&c[1])?, Value::Function(_)) => {
-            if let Value::Function(f) = force(&c[1])? {
-                if f.name.as_deref().is_some_and(|n| n.contains("IgnoreCase")) {
-                    return Err(EvalErr::Unsupported);
-                }
-            }
+            ci = ignore_case(&c[1])?;
             cols = Some(names(&c[0])?);
         }
         Value::Null => {}
@@ -780,7 +773,7 @@ fn distinct_rows(t: &MTable, crit: &Value) -> R<Vec<Vec<Value>>> {
     for r in &t.rows {
         let mut k = String::new();
         for &i in &idx {
-            let part = key(&r[i])?;
+            let part = key_with(&r[i], ci)?;
             k.push_str(&format!("{}:{part}", part.len()));
         }
         if seen.insert(k) {
@@ -1123,26 +1116,26 @@ fn register_rows(r: &mut Reg) {
 
 // ==== 見出し・転置・結合・展開・グループ化・ピボット =========================================
 
-fn row_key(r: &[Value], idx: &[usize]) -> R<String> {
+fn row_key(r: &[Value], idx: &[usize], ci: bool) -> R<String> {
     let mut k = String::new();
     for &i in idx {
-        let part = key(&r[i])?;
+        let part = key_with(&r[i], ci)?;
         k.push_str(&format!("{}:{part}", part.len()));
     }
     Ok(k)
 }
 
-/// 比べ方（comparer）が、大文字小文字を無視するかもしれない関数なら Python へ。
-fn plain_comparers(v: &Value) -> R<()> {
-    let one = |x: &Value| -> R<()> {
-        match force(x)? {
-            Value::Function(f) if f.name.as_deref().is_some_and(|n| n.contains("IgnoreCase")) => Err(EvalErr::Unsupported),
-            _ => Ok(()),
-        }
-    };
+/// `_join_ci`: 結合の比べ方（1 つか、キーごとのリスト）のどれかが IgnoreCase の関数なら、大文字小文字を無視する。
+fn join_ci(v: &Value) -> R<bool> {
     match force(v)? {
-        Value::List(items) => items.iter().try_for_each(one),
-        other => one(&other),
+        Value::List(items) => {
+            let mut any = false;
+            for x in &items {
+                any |= ignore_case(x)?;
+            }
+            Ok(any)
+        }
+        other => ignore_case(&other),
     }
 }
 
@@ -1406,12 +1399,12 @@ fn register_shape(r: &mut Reg) {
             Value::Null => 1,
             k => py_int("Table.NestedJoin", &k)?,
         };
-        plain_comparers(&a[6])?;
+        let ci = join_ci(&a[6])?;
         let ia: Vec<usize> = k1.iter().map(|k| ta.col(k)).collect::<R<_>>()?;
         let ib: Vec<usize> = k2.iter().map(|k| tb.col(k)).collect::<R<_>>()?;
         let mut index: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
         for (n, r) in tb.rows.iter().enumerate() {
-            index.entry(row_key(r, &ib)?).or_default().push(n);
+            index.entry(row_key(r, &ib, ci)?).or_default().push(n);
         }
         let name = text_of(&a[4])?;
         if ta.index(&name).is_some() {
@@ -1427,7 +1420,7 @@ fn register_shape(r: &mut Reg) {
         let mut used = std::collections::HashSet::new();
         let mut rows: Vec<Vec<Value>> = Vec::new();
         for r in &ta.rows {
-            let hits = index.get(&row_key(r, &ia)?).cloned().unwrap_or_default();
+            let hits = index.get(&row_key(r, &ia, ci)?).cloned().unwrap_or_default();
             used.extend(hits.iter().copied());
             if (kind == 0 && hits.is_empty()) || (kind == 4 && !hits.is_empty()) || kind == 2 || kind == 5 {
                 continue;
@@ -1440,7 +1433,7 @@ fn register_shape(r: &mut Reg) {
             if kind == 2 {
                 rows = Vec::new();
                 for r in &ta.rows {
-                    let hits = index.get(&row_key(r, &ia)?).cloned().unwrap_or_default();
+                    let hits = index.get(&row_key(r, &ia, ci)?).cloned().unwrap_or_default();
                     if !hits.is_empty() {
                         let mut row = r.clone();
                         row.push(sub(&hits));
@@ -1474,17 +1467,17 @@ fn register_shape(r: &mut Reg) {
             Value::Null => 0,
             k => py_int("Table.Join", &k)?,
         };
-        plain_comparers(&a[6])?;
+        let ci = join_ci(&a[6])?;
         let ia: Vec<usize> = k1.iter().map(|k| ta.col(k)).collect::<R<_>>()?;
         let ib: Vec<usize> = k2.iter().map(|k| tb.col(k)).collect::<R<_>>()?;
         let mut index: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
         for (n, r) in tb.rows.iter().enumerate() {
-            index.entry(row_key(r, &ib)?).or_default().push(n);
+            index.entry(row_key(r, &ib, ci)?).or_default().push(n);
         }
         let mut used = std::collections::HashSet::new();
         let mut rows: Vec<Vec<Value>> = Vec::new();
         for r in &ta.rows {
-            let hits = index.get(&row_key(r, &ia)?).cloned().unwrap_or_default();
+            let hits = index.get(&row_key(r, &ia, ci)?).cloned().unwrap_or_default();
             used.extend(hits.iter().copied());
             if !hits.is_empty() {
                 if matches!(kind, 4 | 5) {
@@ -1528,12 +1521,12 @@ fn register_shape(r: &mut Reg) {
         for s in &aggs {
             specs.push(lst(s)?.iter().map(force).collect::<R<_>>()?);
         }
-        plain_comparers(&a[4])?;
+        let ci = ignore_case(&a[4])?; // Table.Group は、リストの比べ方は使わない（_ignore_case(list) は偽）
         let local = matches!(force(&a[3])?, Value::Int(0) | Value::Bool(false)) || matches!(force(&a[3])?, Value::Float(f) if f == 0.0);
         let mut order: Vec<(String, Vec<Vec<Value>>)> = Vec::new();
         let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
         for r in &t.rows {
-            let k = row_key(r, &kidx)?;
+            let k = row_key(r, &kidx, ci)?;
             if local {
                 match order.last_mut() {
                     Some(last) if last.0 == k => last.1.push(r.clone()),
@@ -1614,7 +1607,7 @@ fn register_shape(r: &mut Reg) {
         let mut order: Vec<(Vec<Value>, Vec<Vec<Value>>)> = Vec::new();
         let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
         for r in &t.rows {
-            let k = row_key(r, &others)?;
+            let k = row_key(r, &others, false)?;
             let gi = match at.get(&k) {
                 Some(&i) => i,
                 None => {

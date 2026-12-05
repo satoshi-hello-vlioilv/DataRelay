@@ -10,6 +10,8 @@
 
 pub mod applog;
 pub mod board;
+pub mod casefold;
+mod casefold_tables;
 pub mod commands;
 pub mod config;
 pub mod diag;

@@ -292,6 +292,14 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             .iter()
             .map(|s| m_parse(s.as_str().unwrap_or("")))
             .collect::<Vec<_>>()),
+        // 文を casefold で畳む（Python の str.casefold との突き合わせ用）
+        "casefold" => json!(a["texts"]
+            .as_array()
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
+            .iter()
+            .map(|x| crate::casefold::casefold(x.as_str().unwrap_or("")))
+            .collect::<Vec<_>>()),
         "m_libnames" => json!({"names": crate::mlang::libnames::LIBRARY_NAMES, "namespaces": crate::mlang::libnames::NAMESPACES,
                                "ported": crate::mlang::library::functions().iter().map(|(n, _)| n.clone()).collect::<Vec<_>>()}),
         "m_eval" => {

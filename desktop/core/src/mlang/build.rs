@@ -2,13 +2,15 @@
 //! （Table.FromList・ToList）の、Rust へ移した物（段 6 の第 7 回）。lib/navi_mlib.py の「定数」「比べ方」「分割・結合・置換の関数を作る関数」の節。
 //!
 //! 作る関数は、Python と同じく名前が Splitter・Combiner（誤りの文の頭）で、引数は 1 つ。Text.From が要る文字への変換は、
-//! 文・真偽・null だけ（数・日付・期間の文化圏の書式はまだ。Unsupported）。大文字小文字を無視する比べ方（casefold が要る）も Unsupported。
+//! 文・真偽・数・日付・期間・null（文化圏の書式は datefmt・numfmt）。大文字小文字を無視する比べ方は casefold（表は gen_casefold.py の生成物）で畳んでから比べる。
 
+use super::datefmt::py_truthy;
 use super::eval::call;
 use super::library::{native_fn, py_err, py_int, Reg};
 use super::ops::{compare, equal, truthy, type_name};
 use super::text::{char_set, pslice};
 use super::value::{force, merr, EvalErr, MTable, Value, R};
+use crate::casefold::casefold;
 use crate::pychar;
 use std::rc::Rc;
 
@@ -156,6 +158,18 @@ const NAMED_TYPES: [&str; 31] = [
     "Password.Type",
 ];
 
+/// 比べ方の関数: ci が真なら、文どうしは casefold で畳んでから比べる。0（同じ）・-1・1。
+fn comparer(name: &str, ci: bool) -> Value {
+    native_fn(name, 2, 2, move |a| {
+        let (x, y) = (force(&a[0])?, force(&a[1])?);
+        let (x, y) = match (&x, &y) {
+            (Value::Text(p), Value::Text(q)) if ci => (Value::Text(casefold(p)), Value::Text(casefold(q))),
+            _ => (x, y),
+        };
+        Ok(Value::Int(if equal(&x, &y)? { 0 } else { i128::from(compare(&x, &y)?.unwrap_or(0)) }))
+    })
+}
+
 fn splitter(f: impl Fn(&str) -> R<Value> + 'static) -> Value {
     native_fn("Splitter", 1, 1, move |a| match to_text(&a[0])? {
         None => Ok(null_list()),
@@ -193,18 +207,12 @@ fn comma_combiner() -> Value {
 
 pub(super) fn register(r: &mut Reg) {
     r.0.extend(constants());
-    // ---- 比べ方 ----
-    let ordinal = native_fn("Comparer.Ordinal", 2, 2, |a| {
-        Ok(Value::Int(if equal(&a[0], &a[1])? { 0 } else { i128::from(compare(&a[0], &a[1])?.unwrap_or(0)) }))
-    });
-    r.0.push(("Comparer.Ordinal".into(), ordinal));
+    // ---- 比べ方（Python の _comparer(name, ci)）----
+    r.0.push(("Comparer.Ordinal".into(), comparer("Comparer.Ordinal", false)));
+    r.0.push(("Comparer.OrdinalIgnoreCase".into(), comparer("Comparer.OrdinalIgnoreCase", true)));
     r.add(&["Comparer.FromCulture"], 1, 2, |a| {
-        if !matches!(force(&a[1])?, Value::Null | Value::Bool(false) | Value::Int(0)) {
-            return Err(EvalErr::Unsupported); // 大文字小文字を無視する比べ方は casefold が要る
-        }
-        Ok(native_fn("Comparer.FromCulture", 2, 2, |a| {
-            Ok(Value::Int(if equal(&a[0], &a[1])? { 0 } else { i128::from(compare(&a[0], &a[1])?.unwrap_or(0)) }))
-        }))
+        let ci = py_truthy(&force(&a[1])?)?;
+        Ok(comparer(if ci { "Comparer.FromCulture.IgnoreCase" } else { "Comparer.FromCulture" }, ci))
     });
     r.add(&["Comparer.Equals"], 3, 3, |a| {
         let r = call(&a[0], vec![a[1].clone(), a[2].clone()])?;
