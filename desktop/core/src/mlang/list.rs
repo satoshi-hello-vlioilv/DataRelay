@@ -386,6 +386,11 @@ pub(super) fn register(r: &mut Reg) {
 /// _key: 同じかどうかを辞書で数えるための鍵（Distinct・Contains・Union など）。true と 1 は別、1 と 1.0 は同じ。
 /// NaN（Python は同じ物かどうかが物の同一性で決まる）・型・関数は、同じにできないので Unsupported。
 pub(super) fn key(v: &Value) -> R<String> {
+    key_with(v, false)
+}
+
+/// `_key(v, ci)`: ci が真なら、文は casefold で畳んでから鍵にする（大文字小文字を無視する比べ方）。
+pub(super) fn key_with(v: &Value, ci: bool) -> R<String> {
     fn part(s: String) -> String {
         format!("{}:{s}", s.len())
     }
@@ -404,18 +409,18 @@ pub(super) fn key(v: &Value) -> R<String> {
                 format!("xf{:016x}", f.to_bits())
             }
         }
-        Value::Text(s) => format!("t{}", part(s)),
+        Value::Text(s) => format!("t{}", part(if ci { crate::casefold::casefold(&s) } else { s })),
         Value::List(items) => {
             let mut out = format!("l{}", items.len());
             for x in &items {
-                out.push_str(&part(key(x)?));
+                out.push_str(&part(key_with(x, ci)?));
             }
             out
         }
         Value::Record(r) => {
             let mut pairs: Vec<(&String, String)> = Vec::new();
             for (n, x) in r.names.iter().zip(&r.vals) {
-                pairs.push((n, key(x)?));
+                pairs.push((n, key_with(x, ci)?));
             }
             pairs.sort_by(|a, b| a.0.cmp(b.0));
             let mut out = format!("r{}", pairs.len());
@@ -429,42 +434,38 @@ pub(super) fn key(v: &Value) -> R<String> {
     })
 }
 
-/// 比べ方（comparer）が関数なら、大文字小文字を無視するかもしれないので Python へ。
-pub(super) fn plain(v: &Value) -> R<()> {
-    // Python の _ignore_case: 名前に IgnoreCase を含む関数だけが、大文字小文字を無視する（casefold が要るので Unsupported）
-    match force(v)? {
-        Value::Function(f) if f.name.as_deref().is_some_and(|n| n.contains("IgnoreCase")) => Err(EvalErr::Unsupported),
-        _ => Ok(()),
-    }
+/// `_ignore_case(comparer)`: 名前に IgnoreCase を含む関数だけが、大文字小文字を無視する（ほかの比べ方は使わない）。
+pub(super) fn ignore_case(v: &Value) -> R<bool> {
+    Ok(matches!(force(v)?, Value::Function(f) if f.name.as_deref().is_some_and(|n| n.contains("IgnoreCase"))))
 }
 
-fn keys_of(items: &[Value]) -> R<HashSet<String>> {
-    items.iter().map(key).collect()
+fn keys_of(items: &[Value], ci: bool) -> R<HashSet<String>> {
+    items.iter().map(|x| key_with(x, ci)).collect()
 }
 
-fn count_of(items: &[Value]) -> R<HashMap<String, i64>> {
+fn count_of(items: &[Value], ci: bool) -> R<HashMap<String, i64>> {
     let mut m = HashMap::new();
     for x in items {
-        *m.entry(key(x)?).or_insert(0) += 1;
+        *m.entry(key_with(x, ci)?).or_insert(0) += 1;
     }
     Ok(m)
 }
 
-fn distinct(items: &[Value]) -> R<Vec<Value>> {
+fn distinct(items: &[Value], ci: bool) -> R<Vec<Value>> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for x in vals(items)? {
-        if seen.insert(key(&x)?) {
+        if seen.insert(key_with(&x, ci)?) {
             out.push(x);
         }
     }
     Ok(out)
 }
 
-fn positions(xs: &[Value], ks: &HashSet<String>, occ: &Value) -> R<Value> {
+fn positions(xs: &[Value], ks: &HashSet<String>, occ: &Value, ci: bool) -> R<Value> {
     let mut pos = Vec::new();
     for (i, x) in xs.iter().enumerate() {
-        if ks.contains(&key(x)?) {
+        if ks.contains(&key_with(x, ci)?) {
             pos.push(i);
         }
     }
@@ -477,72 +478,72 @@ fn positions(xs: &[Value], ks: &HashSet<String>, occ: &Value) -> R<Value> {
 
 fn register_keyed(r: &mut Reg) {
     r.add(&["List.Distinct"], 1, 2, |a| {
-        plain(&a[1])?;
-        Ok(Value::List(distinct(&lst(&a[0], "List.Distinct")?)?))
+        let ci = ignore_case(&a[1])?;
+        Ok(Value::List(distinct(&lst(&a[0], "List.Distinct")?, ci)?))
     });
     r.add(&["List.IsDistinct"], 1, 2, |a| {
-        plain(&a[1])?;
+        let ci = ignore_case(&a[1])?;
         let xs = lst(&a[0], "")?;
-        Ok(Value::Bool(distinct(&xs)?.len() == xs.len()))
+        Ok(Value::Bool(distinct(&xs, ci)?.len() == xs.len()))
     });
     r.add(&["List.Contains"], 2, 3, |a| {
-        plain(&a[2])?;
-        let k = key(&a[1])?;
+        let ci = ignore_case(&a[2])?;
+        let k = key_with(&a[1], ci)?;
         for x in lst(&a[0], "List.Contains")? {
-            if key(&x)? == k {
+            if key_with(&x, ci)? == k {
                 return Ok(Value::Bool(true));
             }
         }
         Ok(Value::Bool(false))
     });
     r.add(&["List.ContainsAny"], 2, 3, |a| {
-        plain(&a[2])?;
-        let have = keys_of(&lst(&a[0], "")?)?;
+        let ci = ignore_case(&a[2])?;
+        let have = keys_of(&lst(&a[0], "")?, ci)?;
         for v in lst(&a[1], "")? {
-            if have.contains(&key(&v)?) {
+            if have.contains(&key_with(&v, ci)?) {
                 return Ok(Value::Bool(true));
             }
         }
         Ok(Value::Bool(false))
     });
     r.add(&["List.ContainsAll"], 2, 3, |a| {
-        plain(&a[2])?;
-        let have = keys_of(&lst(&a[0], "")?)?;
+        let ci = ignore_case(&a[2])?;
+        let have = keys_of(&lst(&a[0], "")?, ci)?;
         for v in lst(&a[1], "")? {
-            if !have.contains(&key(&v)?) {
+            if !have.contains(&key_with(&v, ci)?) {
                 return Ok(Value::Bool(false));
             }
         }
         Ok(Value::Bool(true))
     });
     r.add(&["List.PositionOf"], 2, 4, |a| {
-        plain(&a[3])?;
-        let ks = HashSet::from([key(&a[1])?]);
-        positions(&lst(&a[0], "")?, &ks, &a[2])
+        let ci = ignore_case(&a[3])?;
+        let ks = HashSet::from([key_with(&a[1], ci)?]);
+        positions(&lst(&a[0], "")?, &ks, &a[2], ci)
     });
     r.add(&["List.PositionOfAny"], 2, 4, |a| {
-        plain(&a[3])?;
-        let ks = keys_of(&lst(&a[1], "")?)?;
-        positions(&lst(&a[0], "")?, &ks, &a[2])
+        let ci = ignore_case(&a[3])?;
+        let ks = keys_of(&lst(&a[1], "")?, ci)?;
+        positions(&lst(&a[0], "")?, &ks, &a[2], ci)
     });
     r.add(&["List.RemoveItems", "List.RemoveMatchingItems"], 2, 3, |a| {
-        plain(&a[2])?;
-        let ks = keys_of(&lst(&a[1], "")?)?;
+        let ci = ignore_case(&a[2])?;
+        let ks = keys_of(&lst(&a[1], "")?, ci)?;
         let mut out = Vec::new();
         for x in lst(&a[0], "")? {
-            if !ks.contains(&key(&x)?) {
+            if !ks.contains(&key_with(&x, ci)?) {
                 out.push(x);
             }
         }
         Ok(Value::List(out))
     });
     r.add(&["List.Union"], 1, 2, |a| {
-        plain(&a[1])?;
+        let ci = ignore_case(&a[1])?;
         let (mut out, mut counts) = (Vec::new(), HashMap::<String, i64>::new());
         for l in lst(&a[0], "")? {
             let mut here = HashMap::<String, i64>::new();
             for x in lst(&l, "")? {
-                let k = key(&x)?;
+                let k = key_with(&x, ci)?;
                 let h = here.entry(k.clone()).or_insert(0);
                 *h += 1;
                 if *h > counts.get(&k).copied().unwrap_or(0) {
@@ -554,13 +555,13 @@ fn register_keyed(r: &mut Reg) {
         Ok(Value::List(out))
     });
     r.add(&["List.Intersect"], 1, 2, |a| {
-        plain(&a[1])?;
+        let ci = ignore_case(&a[1])?;
         let ls: Vec<Vec<Value>> = lst(&a[0], "")?.iter().map(|x| lst(x, "")).collect::<R<_>>()?;
         let Some((first, rest)) = ls.split_first() else { return Ok(Value::List(Vec::new())) };
-        let others: Vec<HashSet<String>> = rest.iter().map(|l| keys_of(l)).collect::<R<_>>()?;
+        let others: Vec<HashSet<String>> = rest.iter().map(|l| keys_of(l, ci)).collect::<R<_>>()?;
         let (mut out, mut seen) = (Vec::new(), HashSet::new());
         for x in first {
-            let k = key(x)?;
+            let k = key_with(x, ci)?;
             if !seen.contains(&k) && others.iter().all(|o| o.contains(&k)) {
                 seen.insert(k);
                 out.push(x.clone());
@@ -569,11 +570,11 @@ fn register_keyed(r: &mut Reg) {
         Ok(Value::List(out))
     });
     r.add(&["List.Difference"], 2, 3, |a| {
-        plain(&a[2])?;
-        let mut remove = count_of(&lst(&a[1], "")?)?;
+        let ci = ignore_case(&a[2])?;
+        let mut remove = count_of(&lst(&a[1], "")?, ci)?;
         let mut out = Vec::new();
         for x in lst(&a[0], "")? {
-            let k = key(&x)?;
+            let k = key_with(&x, ci)?;
             match remove.get_mut(&k) {
                 Some(n) if *n > 0 => *n -= 1,
                 _ => out.push(x),

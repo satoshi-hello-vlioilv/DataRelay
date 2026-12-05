@@ -5,8 +5,10 @@
 //! 比べ方（comparer）が関数の物・文化圏を使う物（Text.From・Text.Format）はまだ移していない。
 
 use super::library::{py_err, py_int, txt, Reg};
+use super::list::ignore_case;
 use super::ops::type_name;
 use super::value::{force, merr, EvalErr, Value, R};
+use crate::casefold::casefold;
 use crate::pychar;
 use std::collections::BTreeSet;
 
@@ -262,32 +264,32 @@ pub(super) fn register(r: &mut Reg) {
         let Some(t) = txt(&a[0], "Text.Clean")? else { return Ok(Value::Null) };
         Ok(Value::Text(t.chars().filter(|c| !(*c <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(c))).collect()))
     });
-    // 比べ方（comparer）は、関数でなければ使わない（既定の比べ方）。関数のときは大文字小文字の無視かもしれないので Python へ
-    let plain = |v: &Value| -> R<()> { super::list::plain(v) };
+    // 比べ方（comparer）は、名前に IgnoreCase を含む関数のときだけ、両方の文を casefold で畳んでから比べる（Python の _ci_text）
+    let fold = |ci: bool, s: String| if ci { casefold(&s) } else { s };
     r.add(&["Text.Contains"], 2, 3, move |a| {
         let (t, sub) = (txt(&a[0], "Text.Contains")?, txt(&a[1], "Text.Contains")?);
         let Some(t) = t else { return Ok(Value::Null) };
-        plain(&a[2])?;
+        let ci = ignore_case(&a[2])?;
         match sub {
-            Some(s) => Ok(Value::Bool(t.contains(&s))),
+            Some(s) => Ok(Value::Bool(fold(ci, t).contains(&fold(ci, s)))),
             None => Err(EvalErr::Unsupported), // None in str の TypeError
         }
     });
     r.add(&["Text.StartsWith"], 2, 3, move |a| {
         let (t, sub) = (txt(&a[0], "Text.StartsWith")?, txt(&a[1], "Text.StartsWith")?);
         let Some(t) = t else { return Ok(Value::Null) };
-        plain(&a[2])?;
+        let ci = ignore_case(&a[2])?;
         match sub {
-            Some(s) => Ok(Value::Bool(t.starts_with(&s))),
+            Some(s) => Ok(Value::Bool(fold(ci, t).starts_with(&fold(ci, s)))),
             None => Err(EvalErr::Unsupported),
         }
     });
     r.add(&["Text.EndsWith"], 2, 3, move |a| {
         let (t, sub) = (txt(&a[0], "Text.EndsWith")?, txt(&a[1], "Text.EndsWith")?);
         let Some(t) = t else { return Ok(Value::Null) };
-        plain(&a[2])?;
+        let ci = ignore_case(&a[2])?;
         match sub {
-            Some(s) => Ok(Value::Bool(t.ends_with(&s))),
+            Some(s) => Ok(Value::Bool(fold(ci, t).ends_with(&fold(ci, s)))),
             None => Err(EvalErr::Unsupported),
         }
     });
@@ -453,9 +455,9 @@ pub(super) fn register(r: &mut Reg) {
     r.add(&["Text.PositionOf"], 2, 4, |a| {
         let (t, sub) = (txt(&a[0], "")?, txt(&a[1], "")?);
         let Some(t) = t else { return Ok(Value::Null) };
-        plain_cmp(&a[3])?;
+        let ci = ignore_case(&a[3])?;
         let Some(sub) = sub else { return Err(EvalErr::Unsupported) };
-        let (ac, bc) = (chars(&t), chars(&sub));
+        let (ac, bc) = (chars(&if ci { casefold(&t) } else { t }), chars(&if ci { casefold(&sub) } else { sub }));
         Ok(match occurrence(&a[2]) {
             1 => opt_pos(rfind(&ac, &bc)),
             2 => Value::List(all_positions(&ac, &bc).into_iter().map(|i| Value::Int(i as i128)).collect()),
@@ -501,8 +503,4 @@ pub(super) fn register(r: &mut Reg) {
             Some(q) => text(pslice(&rest, None, Some(q as i128))),
         })
     });
-}
-
-fn plain_cmp(v: &Value) -> R<()> {
-    super::list::plain(v)
 }
