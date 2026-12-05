@@ -328,8 +328,8 @@
   },
   "POST /api/m-query/repeat": {
    "area": "クエリ（Power Query）",
-   "to": "python",
-   "note": "2.7.0"
+   "to": "core",
+   "note": "2.77.0（post.rs）。繰り返し列の候補探し・並びで決める・足りないところ。指定の数が読めない・番号が極端に大きい場合は Python"
   },
   "POST /api/m-query/build": {
    "area": "クエリ（Power Query）",
@@ -348,8 +348,8 @@
   },
   "GET /api/post/meta": {
    "area": "後処理（Power Query）",
-   "to": "python",
-   "note": "2.6.0"
+   "to": "core",
+   "note": "2.77.0（post.rs）。手順の種類・集計の仕方の言葉"
   },
   "POST /api/post/preview": {
    "area": "後処理（Power Query）",

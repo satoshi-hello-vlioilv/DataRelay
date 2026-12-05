@@ -276,7 +276,7 @@ fn post_names(v: Option<&Value>) -> Vec<String> {
 }
 
 /// navi_post.normalize_step（知らない手順は None）。
-fn normalize_step(s: &Value) -> R<Option<Value>> {
+pub(crate) fn normalize_step(s: &Value) -> R<Option<Value>> {
     let s = dict_of(Some(s))?;
     let op = ptext(s.get("op"), 200);
     if !POST_OPS.contains(&op.as_str()) {
