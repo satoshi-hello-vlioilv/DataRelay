@@ -309,6 +309,7 @@ pub fn functions() -> Vec<(String, Value)> {
     super::datefmt::register(&mut r);
     super::numfmt::register(&mut r);
     super::misc::register(&mut r);
+    super::unavailable::register(&mut r);
     super::mathfn::register(&mut r);
     super::values::register(&mut r);
     super::clock::register(&mut r);
