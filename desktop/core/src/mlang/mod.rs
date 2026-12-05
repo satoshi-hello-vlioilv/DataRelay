@@ -8,6 +8,7 @@ pub mod conv;
 mod convert;
 mod datefmt;
 mod datetext;
+pub mod document;
 pub mod eval;
 pub mod lex;
 pub mod libnames;

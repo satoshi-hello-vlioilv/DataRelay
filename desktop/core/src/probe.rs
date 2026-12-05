@@ -206,6 +206,35 @@ fn m_eval(src: &str) -> Value {
     }
 }
 
+/// クエリの集まりの答え（Python の navi_m.Document と同じ並びの JSON）。
+fn m_document(text: &str) -> Value {
+    use crate::mlang::document::{DocErr, Document};
+    let doc = match Document::from_text(text, "クエリ1") {
+        Ok(d) => d,
+        Err(DocErr::Syntax(m)) => return json!({"syntax": m}),
+        Err(DocErr::Unsupported) => return json!({"unsupported": true}),
+    };
+    let build = || -> Result<Value, crate::mlang::value::EvalErr> {
+        let names = doc.names();
+        let mut kinds = serde_json::Map::new();
+        let (mut steps, mut spans, mut deps) = (serde_json::Map::new(), serde_json::Map::new(), serde_json::Map::new());
+        for n in &names {
+            kinds.insert(n.clone(), json!(doc.kind(n)));
+            steps.insert(n.clone(), json!(doc.steps(n)));
+            spans.insert(n.clone(), json!(doc.step_spans(n).map(|v| v.into_iter().map(|(a, b, c)| json!([a, b, c])).collect::<Vec<_>>())));
+            deps.insert(n.clone(), json!(doc.dependencies(n)?));
+        }
+        Ok(
+            json!({"names": names, "main": doc.main_name()?, "helpers": doc.helpers()?, "kinds": kinds, "steps": steps, "spans": spans, "deps": deps,
+                  "missing": doc.missing_names(&[]), "uses_input": doc.uses_input()?}),
+        )
+    };
+    match build() {
+        Ok(v) => json!({"ok": v}),
+        Err(_) => json!({"unsupported": true}),
+    }
+}
+
 /// 演算 1 件（{"op": 名前, "args": [値…]}）。誤りは {"error": {"message","reason"}}、扱えなければ {"unsupported": true}。
 fn m_op(case: &Value) -> Value {
     use crate::mlang::ops;
@@ -291,6 +320,14 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             .unwrap_or(&[])
             .iter()
             .map(|s| m_parse(s.as_str().unwrap_or("")))
+            .collect::<Vec<_>>()),
+        // クエリの集まり（mlang/document.rs）。文ごとに、名前・主・補助・種類・ステップ・ステップの場所・つながり・足りない名前
+        "m_document" => json!(a["texts"]
+            .as_array()
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
+            .iter()
+            .map(|x| m_document(x.as_str().unwrap_or("")))
             .collect::<Vec<_>>()),
         // 文を casefold で畳む（Python の str.casefold との突き合わせ用）
         "casefold" => json!(a["texts"]
