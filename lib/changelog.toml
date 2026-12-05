@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.72.0"
+date = "2026-12-05"
+title = "M の数学関数と値・型の問い合わせ（Number.Sin・Value.Type・Type.Is など）を Rust に用意した（まだ使っていない）"
+notes = [
+  "【M の数学関数】Number.Sin・Cos・Tan・Atan・Exp・Ln・Log10・Log を Rust で動くようにしました。計算は C の数学ライブラリ（Python の math と同じ物）で、範囲外の誤り（math domain error・math range error）も同じ文で返します。",
+  "【M の値と型】Value.Is・As・Type・Equals・NullableEquals・Compare・ReplaceType・Metadata・FromText、Type.Is・TableColumn・ListItem・NonNullable、Error.Record、Diagnostics.Trace、Function.Invoke・InvokeAfter を Rust で動くようにしました。",
+  "【まだ使っていません】画面の動きは変わりません。底が 1 の対数や、型でない値を型として渡す場合は、これまでどおり Python が処理します。",
+]
+
+[[release]]
 version = "2.71.0"
 date = "2026-12-05"
 title = "M の小さな関数（Record.ToTable・Lines.*・Text.Format・List.Dates など）を Rust に用意した（まだ使っていない）"
