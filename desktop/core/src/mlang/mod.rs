@@ -23,6 +23,7 @@ mod record;
 mod table;
 mod temporal;
 mod text;
+mod unavailable;
 pub mod value;
 mod values;
 
