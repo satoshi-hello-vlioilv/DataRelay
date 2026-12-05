@@ -333,8 +333,8 @@
   },
   "POST /api/m-query/build": {
    "area": "クエリ（Power Query）",
-   "to": "python",
-   "note": "2.4.0"
+   "to": "core",
+   "note": "2.79.0（folderquery.rs）。フォルダー・シート・絞り込みから「フォルダーから結合」と同じ道筋の式を書く。式は Python と一字ずつ同じ"
   },
   "POST /api/m-query/folder": {
    "area": "クエリ（Power Query）",

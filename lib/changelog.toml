@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.79.0"
+date = "2026-12-05"
+title = "「フォルダーから作る」の式の組み立てを Rust が答えるようにした"
+notes = [
+  "【フォルダーから作る】Power Query エディターの「フォルダーから作る」で、フォルダー・シート・絞り込みの文字から「フォルダーから結合」と同じ道筋の式を書く部分を、Rust が答えるようにしました。書いた式は Python と一字ずつ同じです（そのまま画面に出して直せる式なので）。",
+  "【これまでどおり Python が受け持つもの】フォルダーの中の Excel とシートの候補を調べる部分と、見本のファイルの候補を出す部分は、ファイルを読んで式を評価するので、これまでどおり Python が処理します。画面の動きは変わりません。",
+]
+
+[[release]]
 version = "2.78.0"
 date = "2026-12-05"
 title = "「変換」の札の手順の追加と、後処理のクエリづくりを Rust が答えるようにした"

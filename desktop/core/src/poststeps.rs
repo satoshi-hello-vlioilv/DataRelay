@@ -42,7 +42,7 @@ const KEYWORDS: [&str; 21] = [
     "type",
 ];
 
-fn m_text(s: &str) -> String {
+pub(crate) fn m_text(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }
 
