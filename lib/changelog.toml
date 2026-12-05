@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.71.0"
+date = "2026-12-05"
+title = "M の小さな関数（Record.ToTable・Lines.*・Text.Format・List.Dates など）を Rust に用意した（まだ使っていない）"
+notes = [
+  "【M の小さな関数】Record.ToTable・Record.FromTable・Lines.FromText・Lines.ToText・Character.FromNumber・Character.ToNumber・Logical.From・List.Dates／DateTimes／Durations／Times・Text.Format（#{0}・#[名前]）と、そのまま返す Table.Buffer・List.Buffer などを Rust で動くようにしました。Python と同じ答えと誤りの文で返します。",
+  "【まだ使っていません】画面の動きは変わりません。範囲外の日付・版に依る誤りの文・単独のサロゲートの字などは、これまでどおり Python が処理します。",
+]
+
+[[release]]
 version = "2.70.0"
 date = "2026-12-04"
 title = "M の列の型の変換（Table.TransformColumnTypes）と型の名前（Int64.Type など）を Rust に用意した（まだ使っていない）"

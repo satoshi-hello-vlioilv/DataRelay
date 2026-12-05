@@ -256,7 +256,7 @@ pub(super) fn register(r: &mut Reg) {
 }
 
 /// to_logical: 真偽（数は 0 かどうか、文は true・yes／false・no）。
-fn to_logical(v: &Value) -> R<Value> {
+pub(super) fn to_logical(v: &Value) -> R<Value> {
     Ok(match v {
         Value::Null => Value::Null,
         Value::Bool(_) => v.clone(),
