@@ -12,6 +12,7 @@ pub mod lex;
 pub mod libnames;
 pub mod library;
 mod list;
+mod mathfn;
 mod misc;
 mod numfmt;
 pub mod ops;
@@ -21,6 +22,7 @@ mod table;
 mod temporal;
 mod text;
 pub mod value;
+mod values;
 
 /// 日付・時刻の値の str（突き合わせの出力・誤りの文）。
 pub fn temporal_str(v: &value::Value) -> String {

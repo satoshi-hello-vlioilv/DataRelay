@@ -37,7 +37,7 @@ pub(super) fn or_this(fname: &str) -> &str {
 }
 
 /// _num: 数か null。
-fn numeric(v: &Value, fname: &str) -> R<Option<Value>> {
+pub(super) fn numeric(v: &Value, fname: &str) -> R<Option<Value>> {
     match v {
         Value::Null => Ok(None),
         Value::Int(_) | Value::Float(_) => Ok(Some(v.clone())),
@@ -309,6 +309,8 @@ pub fn functions() -> Vec<(String, Value)> {
     super::datefmt::register(&mut r);
     super::numfmt::register(&mut r);
     super::misc::register(&mut r);
+    super::mathfn::register(&mut r);
+    super::values::register(&mut r);
     r.0
 }
 
