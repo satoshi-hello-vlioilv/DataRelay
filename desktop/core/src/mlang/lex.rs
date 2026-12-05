@@ -88,7 +88,7 @@ fn id_start(c: char) -> bool {
     c == '_' || pychar::isalpha(c)
 }
 
-fn id_part(c: char) -> bool {
+pub(super) fn id_part(c: char) -> bool {
     c == '_' || pychar::isalnum(c) || pychar::is_id_extra(c)
 }
 

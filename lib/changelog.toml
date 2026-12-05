@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.75.0"
+date = "2026-12-05"
+title = "Power Query のクエリの集まり（名前・主のクエリ・ステップ・足りない名前）を Rust に用意した（まだ使っていない）"
+notes = [
+  "【クエリの集まり】Power Query の詳細エディターに貼る式を、1 本のクエリ・「// 名前」で区切った複数のクエリ・section の文書に読み分け、クエリの名前・主のクエリ・補助クエリ（サンプル ファイル など）・種類（関数・パラメーター・表）・適用したステップとその式の場所・クエリどうしのつながり・足りない名前を答える部分を Rust で動くようにしました。Python と同じ答えを、読めない式の誤りの文まで含めて返します。",
+  "【まだ使っていません】画面の動きは変わりません。名前が id の束縛・欄（Python の木歩きが取り違える）や、クエリが 1 本も無い section は、これまでどおり Python が処理します。",
+]
+
+[[release]]
 version = "2.74.0"
 date = "2026-12-05"
 title = "M の大文字小文字を無視する比べ方（Comparer.OrdinalIgnoreCase など）を Rust に用意した（まだ使っていない）"
