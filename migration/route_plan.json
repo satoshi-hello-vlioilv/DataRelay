@@ -343,8 +343,8 @@
   },
   "POST /api/m-query/preview": {
    "area": "クエリ（Power Query）",
-   "to": "python",
-   "note": "2.4.0"
+   "to": "core",
+   "note": "2.88.0（mpreview.rs）。式の下読み〈クエリの並び・ステップ・その時点の表の先頭 200 行・列の型・誤りの場所〉。評価は Rust の M〈場所の読み替え・下読みの行数の上限 1000〉。取り出した表を使う後処理の式・数が 64 ビットに収まらない値は Python"
   },
   "GET /api/post/meta": {
    "area": "後処理（Power Query）",

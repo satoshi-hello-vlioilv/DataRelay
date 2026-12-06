@@ -46,6 +46,16 @@ impl MType {
         MType { kind: kind.into(), nullable: false, facet: None, fields: None, item: None, open: false }
     }
 
+    /// MType.name()（nullable の接頭辞と、Int64.Type などの名前）。
+    pub fn name(&self) -> String {
+        let base = match &self.facet {
+            Some(f) => format!("{f}.Type"),
+            None => self.kind.clone(),
+        };
+        let nullable = self.nullable && self.kind != "any" && self.kind != "null";
+        format!("{}{base}", if nullable { "nullable " } else { "" })
+    }
+
     pub fn to_json(&self) -> Value {
         json!({"kind": self.kind, "nullable": self.nullable, "facet": self.facet,
                "fields": self.fields.as_ref().map(|f| f.iter().map(|(n, t)| json!([n, t.to_json()])).collect::<Vec<_>>()),
