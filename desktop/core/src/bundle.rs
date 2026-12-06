@@ -1,7 +1,7 @@
 //! 登録内容の持ち出し（GET /api/bundle/info・GET /api/bundle/export）。lib/navi_bundle.py・lib/navi_web.py の受け口と同じ答えを返す。
 //!
 //! 対象の登録・自動実行の予定・読取マスタ・結合マスタ・クエリを、素の JSON にして 1 つの ZIP にまとめる。id は持ち出さず、
-//! 結び直しは名前で行う。持ち込み（POST /api/bundle/import）は、書き込みを移す段で足す。
+//! 結び直しは名前で行う。持ち込み（POST /api/bundle/import）は、同じ名前を置き換え、無いものを足す。
 
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
@@ -483,6 +483,432 @@ fn answer_export(core: &Core, ask: &Ask) -> R<Reply> {
     let mut reply = file_reply(blob, "application/zip", format!("attachment; filename*=UTF-8''{}", masters::url_quote(&name)));
     reply.headers.push(("Cache-Control".into(), "no-store".into()));
     Ok(reply)
+}
+
+// ==== 持ち込み（POST /api/bundle/import）=======================================================
+
+/// 持ち出しの ZIP の中の 1 つのファイルの上限（展開したあと。Python の ZIP_PART_MAX）。
+const ZIP_PART_MAX: usize = 256 * 1024 * 1024;
+/// 1 つの部分から読む件数の上限。
+const MAX_ITEMS: usize = 2000;
+
+/// 部分の読み取り結果（部分ごとの JSON・覚書・読めなかった理由）。
+struct Read {
+    bodies: Vec<(&'static str, Value)>,
+    manifest: Map<String, Value>,
+    bad: Vec<String>,
+}
+
+fn utf8_sig(bytes: &[u8]) -> R<&str> {
+    std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)).map_err(|_| Pass)
+}
+
+/// looks_like_bundle + read_zip。ZIP として読めない形・JSON として読めない部品は、Python が例外の文を返すので Pass。
+fn read_zip(blob: &[u8]) -> R<Option<Read>> {
+    if !blob.starts_with(b"PK") {
+        return Ok(None);
+    }
+    let zip = mlang::ZipView::open(blob).map_err(|_| Pass)?;
+    let names = zip.names();
+    if !(names.contains(&"manifest.json") || PARTS.iter().any(|p| names.contains(&file_of(p)))) {
+        return Ok(None); // EXCEL など
+    }
+    let (mut bodies, mut bad, mut manifest) = (Vec::new(), Vec::new(), Map::new());
+    if names.contains(&"manifest.json") {
+        let raw = zip.read("manifest.json", ZIP_PART_MAX).map_err(|_| Pass)?.ok_or(Pass)?;
+        // 辞書でなければ、空として扱う（kind の確かめも掛からない）
+        if let Value::Object(m) = masters::parse_json(utf8_sig(&raw)?)? {
+            manifest = m;
+        }
+    }
+    if let Some(k) = manifest.get("kind").filter(|k| pyish::truthy(k)) {
+        if pyish::py_str(k) != "datarelay-bundle" {
+            let msg = format!("DataRelay の持ち出しファイルではありません（kind={}）", pyish::py_str(k));
+            return Ok(Some(Read { bodies: vec![], manifest: Map::new(), bad: vec![msg] }));
+        }
+    }
+    for p in PARTS_IN_FILE_ORDER {
+        let f = file_of(p);
+        if !names.contains(&f) {
+            continue;
+        }
+        let raw = zip.read(f, ZIP_PART_MAX).map_err(|_| Pass)?.ok_or(Pass)?;
+        let body = masters::parse_json(utf8_sig(&raw)?)?;
+        let ok = body.as_object().is_some_and(|m| pyish::text_or_empty(m.get("kind")) == kind_of(p));
+        if !ok {
+            bad.push(format!("{f} の中身が {} ではありません", label(p)));
+            continue;
+        }
+        bodies.push((p, body));
+    }
+    if bodies.is_empty() && bad.is_empty() {
+        bad.push("取り込めるものが1件も入っていません".into());
+    }
+    Ok(Some(Read { bodies, manifest, bad }))
+}
+
+/// read_zip が部品を見る順（PART_FILE の並び）。
+const PARTS_IN_FILE_ORDER: [&str; 5] = ["jobs", "schedules", "layouts", "recipes", "queries"];
+
+/// validate_job（駄目な理由の一覧。空なら通す）。
+fn validate_job(job: &Map<String, Value>) -> Vec<String> {
+    let t = |k: &str| pyish::text_or_empty(job.get(k));
+    let mut bad = Vec::new();
+    if pyish::strip(&t("name")).is_empty() {
+        bad.push("名前がありません".to_string());
+    }
+    let src = if truthy(job.get("source")) { t("source") } else { "rne".to_string() };
+    if !["rne", "text", "join", "mquery"].contains(&src.as_str()) {
+        bad.push(format!("入力の種類が分かりません（{src}）"));
+    }
+    if src == "rne" {
+        let rne = if truthy(job.get("rne")) { t("rne") } else { t("rne_path") };
+        if pyish::strip(&rne).is_empty() {
+            bad.push("RNEの指定がありません".to_string());
+        }
+    }
+    if src == "text" && pyish::strip(&t("text_path")).is_empty() {
+        bad.push("読み込むテキストの指定がありません".to_string());
+    }
+    if pyish::strip(&t("output_file")).is_empty() {
+        bad.push("出力ファイル名がありません".to_string());
+    }
+    bad
+}
+
+/// 部分の中の「jobs」の並び（先頭から MAX_ITEMS 件）。
+fn first_items(payload: &Value) -> R<Vec<Value>> {
+    let mut v = iter_items(payload.get("jobs"))?;
+    v.truncate(MAX_ITEMS);
+    Ok(v)
+}
+
+/// jobs_import（読めた対象と、読めなかった理由）。
+fn jobs_import(payload: &Value) -> R<Read2<Map<String, Value>>> {
+    let (mut out, mut bad) = (Vec::new(), Vec::new());
+    for (i, x) in first_items(payload)?.iter().enumerate() {
+        let i = i + 1;
+        let Value::Object(x) = x else {
+            bad.push(format!("{i}件目: 読める形ではありません"));
+            continue;
+        };
+        let mut j = x.clone();
+        for k in ["id", "schedules"] {
+            j.shift_remove(k);
+        }
+        let problems = validate_job(&j);
+        if !problems.is_empty() {
+            let name = text(j.get("name"), 60);
+            bad.push(format!("{i}件目「{}」: {}", if name.is_empty() { "名前なし" } else { &name }, problems.join("／")));
+            continue;
+        }
+        out.push(j);
+    }
+    if out.is_empty() && bad.is_empty() {
+        bad.push("取り込める対象が1件もありませんでした".into());
+    }
+    Ok((out, bad))
+}
+
+/// 予定: (対象の名前, 予定の並び)。
+type SchedulePart = (String, Vec<Value>);
+
+/// validate_rule（整えたあとの予定）。
+fn validate_rule(rule: &Value) -> Vec<String> {
+    let mut bad = Vec::new();
+    let kind = pyish::text_or_empty(rule.get("type"));
+    if !SCHEDULE_TYPES.contains(&kind.as_str()) {
+        bad.push(format!("実行パターンが分かりません（{kind}）"));
+    }
+    if kind == "weekdays" && !truthy(rule.get("weekdays")) {
+        bad.push("曜日が選ばれていません".to_string());
+    }
+    if kind == "specific_dates" && !truthy(rule.get("dates")) {
+        bad.push("日付が選ばれていません".to_string());
+    }
+    bad
+}
+
+/// schedules_import（読めた予定と、読めなかった理由）。
+fn schedules_import(payload: &Value) -> R<Read2<SchedulePart>> {
+    let (mut out, mut bad) = (Vec::new(), Vec::new());
+    for (i, x) in first_items(payload)?.iter().enumerate() {
+        let i = i + 1;
+        let Value::Object(x) = x else {
+            bad.push(format!("{i}件目: 読める形ではありません"));
+            continue;
+        };
+        let name = pyish::strip(&text(x.get("job_name"), 120)).to_string();
+        if name.is_empty() {
+            bad.push(format!("{i}件目: どの対象の予定か分かりません（名前がありません）"));
+            continue;
+        }
+        let mut rules = Vec::new();
+        let mut raw = iter_items(x.get("schedules"))?;
+        raw.truncate(200);
+        for (n, r) in raw.iter().enumerate() {
+            let rule = normalize_rule(r)?;
+            let problems = validate_rule(&rule);
+            if !problems.is_empty() {
+                bad.push(format!("「{name}」の{}件目: {}", n + 1, problems.join("／")));
+                continue;
+            }
+            rules.push(rule);
+        }
+        if rules.is_empty() {
+            continue;
+        }
+        out.push((name, rules));
+    }
+    if out.is_empty() && bad.is_empty() {
+        bad.push("取り込める予定が1件もありませんでした".into());
+    }
+    Ok((out, bad))
+}
+
+/// 名前 → id（同じ名前が重なれば、後のもの。辞書の内包表記と同じ）。
+fn id_of_name(cfg: &Map<String, Value>, key: &str) -> std::collections::HashMap<String, String> {
+    masters::list(cfg, key).iter().map(|x| (pyish::text_or_empty(x.get("name")), pyish::text_or_empty(x.get("id")))).collect()
+}
+
+/// 名前ごとの席（登録順の添字）。
+fn seats_by_name(jobs: &[Value]) -> std::collections::HashMap<String, Vec<usize>> {
+    let mut spare: std::collections::HashMap<String, Vec<usize>> = Default::default();
+    for (i, y) in jobs.iter().enumerate() {
+        spare.entry(pyish::text_or_empty(y.get("name"))).or_default().push(i);
+    }
+    spare
+}
+
+/// 名前で突き合わせて、対象を足す・置き換える（_merge_jobs）。→（足した名前, 置き換えた名前, 覚書）
+fn merge_jobs(c: &mut Map<String, Value>, items: Vec<Map<String, Value>>) -> R<(Vec<String>, Vec<String>, Vec<String>)> {
+    let (lay, rec, qry) = (id_of_name(c, "text_layouts"), id_of_name(c, "join_recipes"), id_of_name(c, "m_queries"));
+    let Some(Value::Array(jobs)) = c.get_mut("jobs") else { return Err(Pass) };
+    let mut spare = seats_by_name(jobs);
+    let mut dup: Vec<&String> = spare.iter().filter(|(_, v)| v.len() > 1).map(|(k, _)| k).collect();
+    dup.sort();
+    let (mut added, mut replaced, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+    if !dup.is_empty() {
+        let shown: Vec<&str> = dup.iter().take(5).map(|s| s.as_str()).collect();
+        notes.push(format!("同じ名前の対象が複数あります（{}）。名前で結び直すので、登録順に上から当てました", shown.join("・")));
+    }
+    for mut j in items {
+        let name = pyish::text_or_empty(j.get("name"));
+        let pop = |j: &mut Map<String, Value>, k: &str| pyish::text_or_empty(j.shift_remove(k).as_ref());
+        let (ln, rn) = (pop(&mut j, "layout_name"), pop(&mut j, "recipe_name"));
+        if !ln.is_empty() {
+            j.insert("layout_id".into(), json!(lay.get(&ln).cloned().unwrap_or_default()));
+            if !lay.contains_key(&ln) {
+                notes.push(format!("「{name}」が使う読取マスタ「{ln}」がこのPCにありません"));
+            }
+        }
+        if !rn.is_empty() {
+            j.insert("recipe_id".into(), json!(rec.get(&rn).cloned().unwrap_or_default()));
+            if !rec.contains_key(&rn) {
+                notes.push(format!("「{name}」が使う結合マスタ「{rn}」がこのPCにありません"));
+            }
+        }
+        let qn = pop(&mut j, "mquery_name");
+        if !qn.is_empty() {
+            j.insert("query_id".into(), json!(qry.get(&qn).cloned().unwrap_or_default()));
+            if !qry.contains_key(&qn) {
+                notes.push(format!("「{name}」が使うクエリ「{qn}」がこのPCにありません"));
+            }
+        }
+        if let Some(Value::Object(post)) = j.get("post").cloned().filter(|p| truthy(p.get("query_name"))) {
+            let mut post = post;
+            let pn = pyish::text_or_empty(post.shift_remove("query_name").as_ref());
+            post.insert("query_id".into(), json!(qry.get(&pn).cloned().unwrap_or_default()));
+            j.insert("post".into(), Value::Object(post));
+            if !qry.contains_key(&pn) {
+                notes.push(format!("「{name}」の後処理が使うクエリ「{pn}」がこのPCにありません"));
+            }
+        }
+        let seat = spare.get_mut(&name).filter(|s| !s.is_empty()).map(|s| s.remove(0));
+        match seat {
+            Some(at) => {
+                let old = jobs[at].clone();
+                // 予定は別に持ち込むもの。対象だけを入れ替えるときに消さない
+                j.insert("id".into(), old.get("id").cloned().unwrap_or(Value::Null));
+                let sched = old.get("schedules").filter(|v| pyish::truthy(v)).cloned().unwrap_or(json!([]));
+                j.insert("schedules".into(), sched);
+                jobs[at] = Value::Object(j);
+                replaced.push(name);
+            }
+            None => {
+                j.insert("id".into(), json!(uuid::Uuid::new_v4().simple().to_string()));
+                if !j.contains_key("schedules") {
+                    j.insert("schedules".into(), json!([]));
+                }
+                jobs.push(Value::Object(j));
+                added.push(name);
+            }
+        }
+    }
+    Ok((added, replaced, notes))
+}
+
+/// 対象の名前で結び直して、予定を入れ替える（_merge_schedules）。→（入れ替えた名前, 読めなかった理由）
+fn merge_schedules(c: &mut Map<String, Value>, items: Vec<SchedulePart>) -> R<(Vec<String>, Vec<String>)> {
+    let Some(Value::Array(jobs)) = c.get_mut("jobs") else { return Err(Pass) };
+    let mut spare = seats_by_name(jobs);
+    let (mut applied, mut missing) = (Vec::new(), Vec::new());
+    for (name, rules) in items {
+        let Some(at) = spare.get_mut(&name).filter(|s| !s.is_empty()).map(|s| s.remove(0)) else {
+            missing.push(name);
+            continue;
+        };
+        let rules: Vec<Value> = rules
+            .into_iter()
+            .map(|r| {
+                let mut r = r.as_object().cloned().unwrap_or_default();
+                r.insert("id".into(), json!(uuid::Uuid::new_v4().simple().to_string()));
+                Value::Object(r)
+            })
+            .collect();
+        let Some(Value::Object(j)) = jobs.get_mut(at) else { return Err(Pass) };
+        j.insert("schedules".into(), json!(rules));
+        applied.push(name);
+    }
+    let skipped = missing.iter().map(|n| format!("「{n}」という対象がこのPCにありません（先に対象を持ち込んでください）")).collect();
+    Ok((applied, skipped))
+}
+
+/// summary_text（持ち込んだ結果を、画面へ出す 1 行に）。
+fn summary_text(result: &Map<String, Value>) -> String {
+    let mut out = Vec::new();
+    for p in PARTS {
+        let Some(r) = result.get(p) else { continue };
+        let n = |k: &str| r.get(k).and_then(Value::as_array).map_or(0, Vec::len);
+        let (a, b) = (n("added"), n("replaced"));
+        if a == 0 && b == 0 {
+            continue;
+        }
+        out.push(format!("{} 追加{a}・置き換え{b}", label(p)));
+    }
+    if out.is_empty() {
+        "取り込んだものはありません".to_string()
+    } else {
+        out.join(" / ")
+    }
+}
+
+/// POST /api/bundle/import … 一式の ZIP でも、部分の JSON でも受ける。同じ名前は置き換え、無いものは足す（ほかの登録は消さない）。
+pub(crate) fn post_import(core: &Core, ask: &Ask, _: &[String]) -> Reply {
+    answer_import(core, ask).unwrap_or_else(|_| Reply::pass())
+}
+
+fn error(code: u16, msg: &str) -> R<Reply> {
+    Ok(Reply::json(code, &json!({"ok": false, "error": msg})))
+}
+
+/// 読めた物と、読めなかった理由。
+type Read2<T> = (Vec<T>, Vec<String>);
+/// 読めた部分（その部分が入っていれば）。
+type Got<T> = Option<Read2<T>>;
+
+/// 読めた部分（書き込みの前に、読めるかどうかをすべて決める。途中で Pass して二重に書かないため）。
+struct Plan {
+    layouts: Got<Value>,
+    recipes: Got<Value>,
+    queries: Got<Value>,
+    jobs: Got<Map<String, Value>>,
+    schedules: Got<SchedulePart>,
+}
+
+fn answer_import(core: &Core, ask: &Ask) -> R<Reply> {
+    let (blob, _) = masters::upload(ask)?;
+    if blob.is_empty() {
+        return error(400, "ファイルが届いていません");
+    }
+    let want = wanted_parts(applog::query_arg(ask.query, "parts").as_deref());
+    let read = match read_zip(blob)? {
+        Some(r) => r,
+        None => {
+            // 部分の JSON が単体で来た。印を見て、どの部分かを決める（読めない文の例外は Python が答える）
+            let one = masters::parse_json(utf8_sig(blob)?)?;
+            let kind = one.as_object().map(|m| pyish::text_or_empty(m.get("kind"))).unwrap_or_default();
+            let Some(part) = PARTS.iter().find(|p| !kind.is_empty() && kind_of(p) == kind) else {
+                return error(400, "DataRelay の持ち出しファイルではありません");
+            };
+            Read { bodies: vec![(part, one)], manifest: Map::new(), bad: vec![] }
+        }
+    };
+    let Read { bodies, manifest, bad } = read;
+    let bodies: Vec<(&str, Value)> = bodies.into_iter().filter(|(p, _)| want.contains(p)).collect();
+    if bodies.is_empty() {
+        return error(400, &if bad.is_empty() { "取り込めるものが入っていません".to_string() } else { bad.join("／") });
+    }
+    let body = |p: &str| bodies.iter().find(|(q, _)| *q == p).map(|(_, v)| v);
+    let master = |p: &str, how: &masters::Import| body(p).map(|v| masters::read_import_value(v.clone(), how)).transpose();
+    let plan = Plan {
+        layouts: master("layouts", &masters::LAYOUT_IMPORT)?,
+        recipes: master("recipes", &masters::RECIPE_IMPORT)?,
+        queries: master("queries", &crate::mqueries::IMPORT)?,
+        jobs: body("jobs").map(jobs_import).transpose()?,
+        schedules: body("schedules").map(schedules_import).transpose()?,
+    };
+    let mut notes = bad;
+    let mut result = Map::new();
+    // 順番が要る。対象は読取マスタ・結合マスタ・クエリを名前で引き、予定は対象を名前で引く
+    for (key, how, got) in [
+        ("layouts", &masters::LAYOUT_IMPORT, plan.layouts),
+        ("recipes", &masters::RECIPE_IMPORT, plan.recipes),
+        ("queries", &crate::mqueries::IMPORT, plan.queries),
+    ] {
+        if let Some((items, skipped)) = got {
+            let (added, replaced) = masters::merge_items(core, items, how)?;
+            result.insert(key.into(), json!({"added": added, "replaced": replaced, "skipped": skipped}));
+        }
+    }
+    if plan.jobs.is_some() || plan.schedules.is_some() {
+        let (jobs, schedules) = (plan.jobs, plan.schedules);
+        let (job_part, schedule_part) = crate::writer::transact(core, |tx, lines| {
+            let mut c = config::load(core, tx)?;
+            let job_part = match jobs {
+                Some((items, skipped)) => {
+                    let (added, replaced, n) = merge_jobs(&mut c, items)?;
+                    notes.extend(n);
+                    Some(json!({"added": added, "replaced": replaced, "skipped": skipped}))
+                }
+                None => None,
+            };
+            let schedule_part = match schedules {
+                Some((items, skipped)) => {
+                    let (applied, missing) = merge_schedules(&mut c, items)?;
+                    let skipped = [missing, skipped].concat();
+                    Some(json!({"added": [], "replaced": applied, "skipped": skipped}))
+                }
+                None => None,
+            };
+            crate::writer::save_in(core, tx, &c, false, lines)?;
+            Ok((job_part, schedule_part))
+        })?;
+        crate::writer::flush_soon(core, "config-save");
+        if let Some(v) = job_part {
+            result.insert("jobs".into(), v);
+        }
+        if let Some(v) = schedule_part {
+            result.insert("schedules".into(), v);
+        }
+    }
+    let parts: Vec<&str> = bodies.iter().map(|(p, _)| *p).collect();
+    let count = |v: &Value, k: &str| v.get(k).and_then(Value::as_array).map_or(0, Vec::len);
+    let brief: Map<String, Value> =
+        result.iter().map(|(p, v)| (p.clone(), json!({"added": count(v, "added"), "replaced": count(v, "replaced")}))).collect();
+    core.log(&format!(
+        "BUNDLE_IMPORT parts={} 結果={} 覚書={}",
+        pyish::py_repr(&json!(parts)),
+        pyish::py_repr(&Value::Object(brief)),
+        notes.len()
+    ));
+    let summary = summary_text(&result);
+    let pick = |k: &str| manifest.get(k).cloned().unwrap_or(json!(""));
+    Ok(Reply::json(
+        200,
+        &json!({"ok": true, "parts": parts, "result": result, "notes": notes, "summary": summary,
+                "exported_at": pick("exported_at"), "app_version": pick("app_version")}),
+    ))
 }
 
 #[cfg(test)]

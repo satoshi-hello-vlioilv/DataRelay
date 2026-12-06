@@ -106,7 +106,12 @@ fn answer() -> ExitCode {
             .and_then(Value::as_object)
             .map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string())).collect())
             .unwrap_or_default();
-        let ask = Ask { method: &method, path: &path, query: &query, headers, body: body.as_bytes() };
+        // 文字でない本文（ZIP など）は body_b64 で受ける（試験だけ）
+        let raw: Vec<u8> = match q.get("body_b64").and_then(Value::as_str) {
+            Some(t) => unb64(t),
+            None => body.into_bytes(),
+        };
+        let ask = Ask { method: &method, path: &path, query: &query, headers, body: &raw };
         let reply = match core.handle(&ask) {
             Some(r) => {
                 json!({"status": r.status, "headers": r.headers, "body": String::from_utf8_lossy(&r.body), "body_b64": b64(&r.body)})
@@ -154,6 +159,28 @@ fn call() -> ExitCode {
 }
 
 /// 試験のために、本文のバイト列を base64 で添える（ZIP など、文字でない本文を比べるため）。
+fn unb64(text: &str) -> Vec<u8> {
+    let val = |c: u8| match c {
+        b'A'..=b'Z' => Some(c - b'A'),
+        b'a'..=b'z' => Some(c - b'a' + 26),
+        b'0'..=b'9' => Some(c - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    };
+    let (mut out, mut acc, mut bits) = (Vec::new(), 0u32, 0u32);
+    for v in text.bytes().filter_map(val) {
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    out
+}
+
 fn b64(data: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);

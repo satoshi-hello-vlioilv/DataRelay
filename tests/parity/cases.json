@@ -69,6 +69,7 @@
   "POST /api/m-query/preview": "tests/test_rust_mpreview.py（同じ問い合わせを Python と Rust に流して、答えの JSON を比べる。式の種類・列の型・200 行での切り詰め・複数のクエリ・書き方の誤りと評価の誤り・ファイルとブックを読む式〈下読みの上限 1000 行〉。かかった時間の値だけは 0 にして比べる）",
   "POST /api/post/preview": "tests/test_rust_mpostpreview.py（同じ問い合わせを Python と Rust に流して、答えの JSON を比べる。対象の見本の控えを置き、型を戻す文字・手順の種類と番号・クエリを選ぶ後処理・見本が無いとき・壊れた入力。かかった時間の値だけは 0 にして比べる）",
   "GET /api/bundle/info": "tests/test_rust_mbundle.py（Python と Rust の答えを比べる。件数・部分の名前とファイル名）",
+  "POST /api/bundle/import": "tests/test_rust_mbundle.py（同じ手順を Python と Rust の別々の写しへ流し、答えと写しの中身を比べる。一式の ZIP・部分の JSON・?parts=・覚書なしの ZIP・同じ名前が複数ある対象・件数の上限。Rust が決められない形は書かずに Python へ回す）",
   "GET /api/bundle/export": "tests/test_rust_mbundle.py（同じ問い合わせを Python と Rust に流して、ZIP の中の名前と、JSON として読んだ中身を比べる。部分の選び方・対象の絞り込み・予定の整え方・名前での結び直し・ファイル名・誤り。書いた日時は伏せる）"
  },
  "cases": [

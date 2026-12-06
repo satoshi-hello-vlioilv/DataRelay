@@ -65,6 +65,7 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/post/preview", postpreview::post_preview),
     ("GET", "/api/bundle/info", bundle::get_info),
     ("GET", "/api/bundle/export", bundle::get_export),
+    ("POST", "/api/bundle/import", bundle::post_import),
     ("POST", "/api/m-query/add-step", poststeps::post_add_step),
     ("POST", "/api/m-query/build", folderquery::post_build),
     ("POST", "/api/post/to-query", poststeps::post_to_query),

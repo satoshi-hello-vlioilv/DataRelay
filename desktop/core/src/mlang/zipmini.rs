@@ -111,6 +111,16 @@ impl<'a> Zip<'a> {
         self.entries.iter().any(|e| e.name == name)
     }
 
+    /// namelist（中央の名簿の並び）。
+    pub(super) fn names(&self) -> Vec<&str> {
+        self.entries.iter().map(|e| e.name.as_str()).collect()
+    }
+
+    /// 展開したあとの大きさ（ZipInfo.file_size）。無ければ None。
+    pub(super) fn size_of(&self, name: &str) -> Option<usize> {
+        self.entries.iter().find(|e| e.name == name).map(|e| e.size)
+    }
+
     /// zipfile.ZipFile.read(name)。無ければ None（Python は KeyError）。読めない形は Unsupported。
     pub(super) fn read(&self, name: &str) -> R<Option<Vec<u8>>> {
         let Some(e) = self.entries.iter().find(|e| e.name == name) else { return Ok(None) };

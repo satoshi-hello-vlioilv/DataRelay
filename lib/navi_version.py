@@ -4,5 +4,5 @@
 changelog.toml（navi_changelog.py が読む）にある ―― 3000行余りの読みものなので、それを必要としない経路
 （抽出ワーカー）が読み込まずに済むように分けてある。
 """
-APP_VERSION='2.90.0'; APP_VERSION_TITLE='登録内容の持ち出し（bundle/info・bundle/export）を Rust に用意した'; APP_RELEASED_AT='2026-12-06'
+APP_VERSION='2.91.0'; APP_VERSION_TITLE='登録内容の持ち込み（bundle/import）を Rust に用意した'; APP_RELEASED_AT='2026-12-06'
 BUILD_VERSION=f'{APP_VERSION}-web'
