@@ -338,8 +338,8 @@
   },
   "POST /api/m-query/folder": {
    "area": "クエリ（Power Query）",
-   "to": "python",
-   "note": "2.4.0"
+   "to": "core",
+   "note": "2.87.0（folderquery.rs）。フォルダーの中の Excel〈rglob の並び・~$ と拡張子の除外・先頭 200 件〉と、先頭 5 ブックのシート名〈ブックの中の XML から読む。読めないブック・相対の場所の整え方が決まらない形は Python〉"
   },
   "POST /api/m-query/preview": {
    "area": "クエリ（Power Query）",
@@ -363,8 +363,8 @@
   },
   "POST /api/m-query/samples": {
    "area": "クエリ（Power Query）",
-   "to": "python",
-   "note": "2.4.0"
+   "to": "core",
+   "note": "2.87.0（folderquery.rs）。サンプル ファイルのクエリの最後のステップ〈…{番号}[Content]〉を探し、元の表のファイルを並べる。式の評価は Rust の M〈下読みの行数の上限 1000・場所の読み替え〉。値の文字にする形が決まらない物・誤りのセルは Python"
   },
   "GET /api/machine-paths": {
    "area": "設定・対象の登録",

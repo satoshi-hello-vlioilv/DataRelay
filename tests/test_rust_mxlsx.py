@@ -74,7 +74,7 @@ def shared_xml(items,raw=False):
  return HEAD+f'<sst xmlns="{MAIN}" count="{len(items)}" uniqueCount="{len(items)}">{body}</sst>'
 
 
-def raw_book(path,sheets,styles=None,shared=None,date1904=False,defined='',tables=None,compress=zipfile.ZIP_DEFLATED,parts=None,states=None,comment=b'',wb_extra='',rels_extra='',sheet_prefix=None):
+def raw_book(path,sheets,styles=None,shared=None,date1904=False,defined='',tables=None,compress=zipfile.ZIP_DEFLATED,parts=None,states=None,comment=b'',wb_extra='',rels_extra='',sheet_prefix=None,package=False,ct_type=None):
  """sheets: {名前: シートの XML}。tables: {シート名: [(表の部品の名前, XML)]}。"""
  names=list(sheets)
  wb=HEAD+f'<workbook xmlns="{MAIN}" xmlns:r="{RELNS}"><workbookPr'+(' date1904="1"' if date1904 else '')+'/><sheets>'
@@ -89,7 +89,13 @@ def raw_book(path,sheets,styles=None,shared=None,date1904=False,defined='',table
  if shared is not None:rels+=f'<Relationship Id="rId{k}" Type="{RELNS}/sharedStrings" Target="sharedStrings.xml"/>';k+=1
  rels+=rels_extra+'</Relationships>'
  with zipfile.ZipFile(path,'w',compress) as z:
-  z.writestr('[Content_Types].xml',HEAD+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+  CT='http://schemas.openxmlformats.org/package/2006/content-types'
+  if package:
+   typ=ct_type or 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml'
+   z.writestr('[Content_Types].xml',HEAD+f'<Types xmlns="{CT}"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="{typ}"/></Types>')
+   z.writestr('_rels/.rels',HEAD+f'<Relationships xmlns="{PKG}"><Relationship Id="rId1" Type="{RELNS}/officeDocument" Target="xl/workbook.xml"/></Relationships>')
+  else:
+   z.writestr('[Content_Types].xml',HEAD+f'<Types xmlns="{CT}"/>')
   z.writestr('xl/workbook.xml',wb);z.writestr('xl/_rels/workbook.xml.rels',rels)
   for i,n in enumerate(names,1):
    z.writestr(f'xl/worksheets/sheet{i}.xml',sheets[n])

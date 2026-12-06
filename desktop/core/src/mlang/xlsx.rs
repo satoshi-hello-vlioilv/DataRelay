@@ -662,6 +662,8 @@ pub(super) struct Book {
     epoch1904: bool,
     /// (名前, 状態, 部品の場所)
     sheets: Vec<(String, String, String)>,
+    /// ブックに書いてある <sheet> の数（シートでない物を含む）
+    sheet_elements: usize,
     defined: Vec<(Option<String>, String)>,
     parts: HashMap<String, String>,
     strings: RefCell<Option<Rc<Vec<String>>>>,
@@ -697,6 +699,7 @@ impl Book {
         wb.descendants(&mut all);
         let rid = format!("{{{REL}}}id");
         let mut sheets = Vec::new();
+        let sheet_elements = all.iter().filter(|e| e.name == ns("sheet")).count();
         {
             let z = Zip::open(&data)?;
             for sh in all.iter().filter(|e| e.name == ns("sheet")) {
@@ -729,6 +732,7 @@ impl Book {
         }
         Ok(Book {
             data,
+            sheet_elements,
             epoch1904,
             sheets,
             defined,
@@ -1242,4 +1246,30 @@ pub(super) fn register(r: &mut Reg) {
     r.add(&["Excel.CurrentWorkbook"], 0, 0, |_| {
         merr("Excel.CurrentWorkbook() は、Excel の中で動くときだけ使えます。このアプリでは、ブックを Excel.Workbook(File.Contents(\"ファイルの場所\"), null, true) の形で読む式に書き換えてください。")
     });
+}
+
+/// 画面「フォルダーから作る」の、ブックのシート名（openpyxl の読み取り専用の worksheets と同じ並び）。
+/// 同じと言い切れない形（読めない・シートでない物がある・名前が重なる）は None。
+pub fn sheet_titles(data: Rc<Vec<u8>>) -> Option<Vec<String>> {
+    // openpyxl は、[Content_Types].xml の Override に書かれたブックの部品から読む（無ければ読めない）。
+    // 優先は テンプレート・マクロ付きテンプレート・マクロ付き・ふつうの順。先に見つかった物の PartName が /xl/workbook.xml のときだけ同じと言える
+    let ct = {
+        let z = Zip::open(&data).ok()?;
+        parse(&z.read("[Content_Types].xml").ok()??).ok()?
+    };
+    let types = [
+        "application/vnd.ms-excel.template.macroEnabled.main+xml",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.template.main+xml",
+        "application/vnd.ms-excel.sheet.macroEnabled.main+xml",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
+    ];
+    let override_tag = "{http://schemas.openxmlformats.org/package/2006/content-types}Override";
+    let found = types.iter().find_map(|t| ct.children.iter().find(|c| c.name == override_tag && c.get("ContentType") == Some(t)));
+    if found?.get("PartName") != Some("/xl/workbook.xml") {
+        return None;
+    }
+    let b = Book::open(data).ok()?;
+    let names: Vec<String> = b.sheets.iter().map(|(n, _, _)| n.clone()).collect();
+    let unique: HashSet<&String> = names.iter().collect();
+    (b.sheet_elements == names.len() && unique.len() == names.len()).then_some(names)
 }

@@ -34,6 +34,23 @@ mod xlsx;
 mod xmlmini;
 mod zipmini;
 
+pub use xlsx::sheet_titles;
+
+/// pathlib が整え直さない、きれいな場所か（Python の str(Path(p)) == p）。
+pub fn is_clean_path(p: &str) -> bool {
+    files::is_clean(p)
+}
+
+/// Path.suffix。
+pub fn path_suffix(name: &str) -> &str {
+    files::suffix_of(name)
+}
+
+/// os.path.join 相当。
+pub fn path_join(top: &str, name: &str) -> String {
+    files::join_path(top, name)
+}
+
 /// 日付・時刻の値の str（突き合わせの出力・誤りの文）。
 pub fn temporal_str(v: &value::Value) -> String {
     temporal::str_of(v).unwrap_or_default()
