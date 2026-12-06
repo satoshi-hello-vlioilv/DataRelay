@@ -223,6 +223,32 @@ fn input_table(s: &Sample) -> R<MV> {
     Ok(MV::Table(Rc::new(t)))
 }
 
+/// post_inputs_for: クエリの編集で「取り出した表」を下読みするための見本。→（取り出した表, 見本の説明）。
+/// 対象を指定されればその対象の見本、無ければこのクエリを後処理に使っている対象のうち、見本があるもの。見つからなければ None（Python も None）。
+pub(crate) fn inputs_for(core: &Core, job_id: &str, query_id: &str) -> R<Option<(MV, Value)>> {
+    let cfg = config::read(core)?;
+    let jobs = masters::jobs(&cfg);
+    let mut cands: Vec<&Value> =
+        if job_id.is_empty() { vec![] } else { jobs.iter().filter(|j| j.get("id").and_then(Value::as_str) == Some(job_id)).collect() };
+    if cands.is_empty() && !query_id.is_empty() {
+        for j in jobs {
+            if config::normalize_post(j.get("post").unwrap_or(&Value::Null))?["query_id"].as_str() == Some(query_id) {
+                cands.push(j);
+            }
+        }
+    }
+    for j in cands {
+        let Some(s) = post_sample(j)? else { continue };
+        let pick = |k: &str| s.raw.get(k).cloned().unwrap_or(Value::Null);
+        let value = s.raw.get("value").filter(|v| pyish::truthy(v)).cloned().unwrap_or(json!(""));
+        let info = json!({"job": j.get("name").cloned().unwrap_or(json!("")), "job_id": j.get("id").cloned().unwrap_or(Value::Null),
+                          "rows": s.rows.len(), "total_rows": pick("total_rows"), "source": pick("source"),
+                          "saved_at": pick("saved_at"), "value": value});
+        return Ok(Some((input_table(&s)?, info)));
+    }
+    Ok(None)
+}
+
 /// input_cell: 見本の 1 セルを、型を見積もるための値に（数に見える文字は数に）。
 fn input_cell(row: &[Value], i: usize) -> R<MV> {
     let v = cell_text(row, i)?;

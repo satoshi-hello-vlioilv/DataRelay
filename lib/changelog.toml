@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.92.0"
+date = "2026-12-06"
+title = "Power Query の下読みで、取り出した表を使う式も Rust で答える"
+notes = [
+  "【下読み】Power Query エディターの下読みで、「取り出した表」を使う式（対象の後処理に使うクエリ）も、Rust で答えるようにしました。使う見本は、これまでと同じ決め方です（対象を選んでいればその対象の見本、選んでいなければ、そのクエリを後処理に使っている対象のうち、見本があるもの）。",
+  "【これまでどおり】見本が見つからないとき（出力ファイルから読む場合など）は、これまでどおり Python が答えます。",
+]
+
+[[release]]
 version = "2.91.0"
 date = "2026-12-06"
 title = "登録内容の持ち込み（bundle/import）を Rust に用意した"
