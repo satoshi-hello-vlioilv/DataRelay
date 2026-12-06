@@ -108,7 +108,9 @@ fn answer() -> ExitCode {
             .unwrap_or_default();
         let ask = Ask { method: &method, path: &path, query: &query, headers, body: body.as_bytes() };
         let reply = match core.handle(&ask) {
-            Some(r) => json!({"status": r.status, "headers": r.headers, "body": String::from_utf8_lossy(&r.body)}),
+            Some(r) => {
+                json!({"status": r.status, "headers": r.headers, "body": String::from_utf8_lossy(&r.body), "body_b64": b64(&r.body)})
+            }
             None => json!({"status": 0, "headers": [], "body": ""}),
         };
         if writeln!(out, "{reply}").and_then(|_| out.flush()).is_err() {
@@ -149,4 +151,17 @@ fn call() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// 試験のために、本文のバイト列を base64 で添える（ZIP など、文字でない本文を比べるため）。
+fn b64(data: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for c in data.chunks(3) {
+        let n = c.iter().enumerate().fold(0u32, |acc, (i, &b)| acc | (u32::from(b) << (16 - 8 * i)));
+        for i in 0..4 {
+            out.push(if i <= c.len() { A[((n >> (18 - 6 * i)) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
 }

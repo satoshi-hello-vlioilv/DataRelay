@@ -36,6 +36,11 @@ mod zipmini;
 
 pub use xlsx::sheet_titles;
 
+/// ZIP を作る（deflate）。files は (名前〈ASCII〉, 中身)。dos は（時刻, 日付）の DOS 形式。
+pub fn zip_bytes(files: &[(&str, Vec<u8>)], dos: (u16, u16)) -> Vec<u8> {
+    zipmini::write(files, dos)
+}
+
 /// Python の int(s)。読めなければ None（ValueError）。非 ASCII は決まらないので Unsupported。
 pub fn py_int(s: &str) -> value::R<Option<i128>> {
     xlsx::py_int(s)

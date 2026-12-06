@@ -38,8 +38,8 @@
   },
   "GET /api/bundle/export": {
    "area": "持ち出し・持ち込み",
-   "to": "python",
-   "note": "中身は Python が作る。保存（Content-Disposition: attachment）は窓の保存ダイアログで受ける（試作で確認）"
+   "to": "core",
+   "note": "2.90.0（bundle.rs）。選んだ部分を ZIP〈manifest・README・部分ごとの JSON〉で持ち出す。ZIP は Rust が deflate で作る。対象の絞り込み・読取マスタ・結合マスタ・クエリの名前での結び直し"
   },
   "POST /api/bundle/import": {
    "area": "持ち出し・持ち込み",
@@ -48,8 +48,8 @@
   },
   "GET /api/bundle/info": {
    "area": "持ち出し・持ち込み",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.90.0（bundle.rs）。持ち出せる部分と件数"
   },
   "GET /api/calendar": {
    "area": "実行・キュー・予定",
