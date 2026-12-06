@@ -4,6 +4,7 @@
 //! （tests/test_route_plan.py と tests/test_rust_parity.py が、どれかを忘れると止める）。
 
 use crate::http::{Ask, Reply};
+use crate::mpreview;
 use crate::paths::{self, Bases};
 use crate::{
     applog, config, diag, edits, folderquery, joinplan, joinrun, login, masters, mqueries, period, places, post, poststeps, schedule,
@@ -60,6 +61,7 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/m-query/repeat", post::post_repeat),
     ("POST", "/api/m-query/folder", folderquery::post_folder),
     ("POST", "/api/m-query/samples", folderquery::post_samples),
+    ("POST", "/api/m-query/preview", mpreview::post_preview),
     ("POST", "/api/m-query/add-step", poststeps::post_add_step),
     ("POST", "/api/m-query/build", folderquery::post_build),
     ("POST", "/api/post/to-query", poststeps::post_to_query),

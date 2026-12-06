@@ -25,6 +25,7 @@ pub mod localcopy;
 mod login;
 pub mod masters;
 pub mod mlang;
+pub mod mpreview;
 pub mod mqueries;
 pub mod naming;
 pub mod paths;

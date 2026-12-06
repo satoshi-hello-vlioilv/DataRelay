@@ -36,6 +36,11 @@ mod zipmini;
 
 pub use xlsx::sheet_titles;
 
+/// Text.From（文化圏の指定なし）。日付・時刻・期間も含む。
+pub fn to_text_default(v: &value::Value) -> value::R<Option<String>> {
+    datefmt::to_text(v, &value::Value::Null)
+}
+
 /// pathlib が整え直さない、きれいな場所か（Python の str(Path(p)) == p）。
 pub fn is_clean_path(p: &str) -> bool {
     files::is_clean(p)
