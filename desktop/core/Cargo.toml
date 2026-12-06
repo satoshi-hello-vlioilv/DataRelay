@@ -32,6 +32,9 @@ fancy-regex = "0.14"
 # 文字の NFKC 正規化（数の読み取り〈mlang/conv.rs〉が、Python の unicodedata.normalize と同じにする）
 unicode-normalization = "0.1"
 
+# ブック（.xlsx）の ZIP を開く（deflate）。Python の zipfile と同じ中身を取る
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
 [target.'cfg(unix)'.dependencies]
 # ファイルに書き込めるか（Python の os.access(p, os.W_OK)。Folder.Files の ReadOnly の列。Windows ではファイルの属性を読む）
 libc = "0.2"

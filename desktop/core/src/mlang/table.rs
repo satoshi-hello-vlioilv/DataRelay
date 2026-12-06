@@ -1217,45 +1217,53 @@ fn unpivot(t: &MTable, piv: &[usize], attr: &Value, value: &Value) -> R<Value> {
     new_table(cols, rows, types)
 }
 
+/// Table.PromoteHeaders の本体（1 行目を列名にする。Excel.Workbook の見出しの行も同じ）。行が無ければそのまま。
+pub(super) fn promote_headers(t: &MTable, all_scalars: bool, cult: &Value) -> R<MTable> {
+    if t.rows.is_empty() {
+        return Ok(t.clone());
+    }
+    let mut ns: Vec<String> = Vec::new();
+    for (i, v) in t.rows[0].iter().enumerate() {
+        let v = if is_error_cell(v) { Value::Null } else { force(v)? };
+        let n = match &v {
+            Value::Text(s) if !s.is_empty() => s.clone(),
+            Value::Null | Value::Text(_) | Value::List(_) | Value::Record(_) | Value::Table(_) => format!("Column{}", i + 1),
+            _ if all_scalars => super::datefmt::to_text(&v, cult)?.unwrap_or_default(),
+            _ => format!("Column{}", i + 1),
+        };
+        let (base, mut k) = (n.clone(), 0);
+        let mut n = n;
+        while ns.contains(&n) {
+            k += 1;
+            n = format!("{base}_{k}");
+        }
+        ns.push(n);
+    }
+    let len = ns.len();
+    MTable::new(ns, t.rows[1..].to_vec(), Some(vec![None; len]))
+}
+
 fn register_shape(r: &mut Reg) {
     r.add(&["Table.PromoteHeaders"], 1, 2, |a| {
         let t = tbl(&a[0], "Table.PromoteHeaders")?;
         if t.rows.is_empty() {
             return Ok(Value::Table(t));
         }
-        let all_scalars = match force(&a[1])? {
-            Value::Record(o) => match o.position("PromoteAllScalars") {
-                None => false,
-                Some(i) => match force(&o.vals[i])? {
+        let (mut all_scalars, mut cult) = (false, Value::Null);
+        if let Value::Record(o) = force(&a[1])? {
+            if let Some(i) = o.position("PromoteAllScalars") {
+                all_scalars = match force(&o.vals[i])? {
                     Value::Null | Value::Bool(false) | Value::Int(0) => false,
                     Value::Bool(true) | Value::Int(_) => true,
                     Value::Text(s) => !s.is_empty(),
                     _ => return Err(EvalErr::Unsupported),
-                },
-            },
-            _ => false,
-        };
-        let mut ns: Vec<String> = Vec::new();
-        for (i, v) in t.rows[0].iter().enumerate() {
-            let v = if is_error_cell(v) { Value::Null } else { force(v)? };
-            let n = match &v {
-                Value::Text(s) if !s.is_empty() => s.clone(),
-                Value::Null => format!("Column{}", i + 1),
-                Value::Text(_) => format!("Column{}", i + 1),
-                Value::List(_) | Value::Record(_) | Value::Table(_) => format!("Column{}", i + 1),
-                _ if all_scalars => return Err(EvalErr::Unsupported), // 文化圏の書式で文字にする（Text.From）
-                _ => format!("Column{}", i + 1),
-            };
-            let (base, mut k) = (n.clone(), 0);
-            let mut n = n;
-            while ns.contains(&n) {
-                k += 1;
-                n = format!("{base}_{k}");
+                };
             }
-            ns.push(n);
+            if let Some(i) = o.position("Culture") {
+                cult = force(&o.vals[i])?;
+            }
         }
-        let len = ns.len();
-        new_table(ns, t.rows[1..].to_vec(), vec![None; len])
+        Ok(Value::Table(Rc::new(promote_headers(&t, all_scalars, &cult)?)))
     });
     r.add(&["Table.DemoteHeaders"], 1, 1, |a| {
         let t = tbl(&a[0], "Table.DemoteHeaders")?;

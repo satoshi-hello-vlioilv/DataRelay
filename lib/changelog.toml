@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.84.0"
+date = "2026-12-06"
+title = "M の Excel ブックを読む口（Excel.Workbook・Excel.CurrentWorkbook）を Rust に用意した（まだ使っていない）"
+notes = [
+  "【Excel ブック】Power Query の式で、Excel のブック（.xlsx・.xlsm）を読む部分（Excel.Workbook）を、Rust で動くようにしました。シート・テーブル・名前付き範囲の一覧と、それぞれの表（数・文字・真偽・日付・時刻・時間の長さ・誤りのセル）は、これまでの読み方と同じ結果になります。Excel.CurrentWorkbook の案内の文も同じです。",
+  "【まだ使っていません】画面の動きは変わりません。式で書かれた名前付き範囲・壊れたブック・読み方を決め切れない形など、Python と同じと言い切れない場合は、これまでどおり Python が処理します。",
+]
+
+[[release]]
 version = "2.83.0"
 date = "2026-12-06"
 title = "M のファイルを読む口（File.Contents・Folder.Files・Folder.Contents）を Rust に用意した（まだ使っていない）"
