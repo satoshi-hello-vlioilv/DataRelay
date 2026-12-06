@@ -32,7 +32,7 @@ class Fixed(_dt):
 for m in (app,navi_web,navi_textrun,navi_joinrun,navi_mrun):m.datetime=Fixed
 t=app.app.test_client();out=[]
 for q in json.loads(sys.stdin.read()):
- r=t.open(q['path'],method=q['method'],data=q.get('body','').encode('utf-8'),headers={'Content-Type':q.get('type','application/json')})
+ r=t.open(q['path'],method=q['method'],data=(__import__('base64').b64decode(q['body_b64']) if 'body_b64' in q else q.get('body','').encode('utf-8')),headers={'Content-Type':q.get('type','application/json')})
  out.append({'status':r.status_code,'body':r.get_data(as_text=True)})
 deadline=time.time()+60
 while app.settings_flush_pending() and time.time()<deadline:time.sleep(0.05)
@@ -207,7 +207,8 @@ class WritesParityTest(unittest.TestCase):
  def rust_q(self,name,reqs):
   """道と ?以降（query）を分けて Rust の答え口へ送る（取り込みは ?filename= を見る）。"""
   lines=''.join(json.dumps({'method':q['method'],'path':q['path'].split('?')[0],'query':q['path'].split('?',1)[1] if '?' in q['path'] else '',
-                            'body':q.get('body',''),'headers':{'Content-Type':q.get('type','application/json')}},ensure_ascii=False)+'\n' for q in reqs)
+                            'body':q.get('body',''),**({'body_b64':q['body_b64']} if 'body_b64' in q else {}),
+                            'headers':{'Content-Type':q.get('type','application/json')}},ensure_ascii=False)+'\n' for q in reqs)
   r=subprocess.run([str(self.exe),'answer','--base',str(ROOT)],input=lines,env=dict(self.env(name),DATARELAY_FIXED_NOW=NOW),cwd=str(ROOT),
                    capture_output=True,text=True,encoding='utf-8',timeout=120)
   if r.returncode:raise AssertionError(r.stderr[-3000:])

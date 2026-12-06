@@ -41,6 +41,27 @@ pub fn zip_bytes(files: &[(&str, Vec<u8>)], dos: (u16, u16)) -> Vec<u8> {
     zipmini::write(files, dos)
 }
 
+/// 持ち込まれた ZIP の中の名前と、1つずつ取り出す手だて（zipfile.ZipFile）。読めない形・大きすぎる部品（上限を超える展開）は Unsupported。
+pub struct ZipView<'a>(zipmini::Zip<'a>);
+
+impl<'a> ZipView<'a> {
+    pub fn open(blob: &'a [u8]) -> value::R<ZipView<'a>> {
+        zipmini::Zip::open(blob).map(ZipView)
+    }
+
+    pub fn names(&self) -> Vec<&str> {
+        self.0.names()
+    }
+
+    /// 部品を読む。max を超える展開は Unsupported（Python は ValueError の文を返すので、その文は作らない）。
+    pub fn read(&self, name: &str, max: usize) -> value::R<Option<Vec<u8>>> {
+        if self.0.size_of(name).is_some_and(|n| n > max) {
+            return Err(value::EvalErr::Unsupported);
+        }
+        self.0.read(name)
+    }
+}
+
 /// Python の int(s)。読めなければ None（ValueError）。非 ASCII は決まらないので Unsupported。
 pub fn py_int(s: &str) -> value::R<Option<i128>> {
     xlsx::py_int(s)

@@ -729,7 +729,7 @@ pub(crate) struct Import {
     pub(crate) unique_new: bool,
 }
 
-const LAYOUT_IMPORT: Import = Import {
+pub(crate) const LAYOUT_IMPORT: Import = Import {
     kind: "symfonavi-text-layouts",
     list: "layouts",
     table: "text_layouts",
@@ -744,7 +744,7 @@ const LAYOUT_IMPORT: Import = Import {
     unique_new: false,
 };
 
-const RECIPE_IMPORT: Import = Import {
+pub(crate) const RECIPE_IMPORT: Import = Import {
     kind: "symfonavi-join-recipes",
     list: "recipes",
     table: "join_recipes",
@@ -771,11 +771,19 @@ pub(crate) fn post_join_recipes_import(core: &Core, ask: &Ask, _: &[String]) -> 
 
 /// layouts_import・recipes_import（読めた物と、読めなかった理由）。
 pub(crate) fn read_import(text: &str, how: &Import) -> R<(Vec<Value>, Vec<String>)> {
-    // JSON として読めない文は Python の json の例外の文を作れないので回す。16 桁を超える数も（Rust は小数で読む）
+    read_import_value(parse_json(text)?, how)
+}
+
+/// json.loads。JSON として読めない文は Python の json の例外の文を作れないので回す。16 桁を超える数も（Rust は小数で読む）。
+pub(crate) fn parse_json(text: &str) -> R<Value> {
     if text.as_bytes().windows(16).any(|w| w.iter().all(u8::is_ascii_digit)) {
         return Err(Pass);
     }
-    let payload: Value = serde_json::from_str(text).map_err(|_| Pass)?;
+    serde_json::from_str(text).map_err(|_| Pass)
+}
+
+/// read_import の本体（JSON を読んだあと）。持ち出しの ZIP の部品のように、すでに読んだ値から使う。
+pub(crate) fn read_import_value(payload: Value, how: &Import) -> R<(Vec<Value>, Vec<String>)> {
     let payload = match payload {
         Value::Array(a) => Map::from_iter([("kind".to_string(), json!(how.kind)), (how.list.to_string(), Value::Array(a))]),
         Value::Object(m) => m,
@@ -843,7 +851,13 @@ pub(crate) fn apply_import(core: &Core, items: Vec<Value>, bad: Vec<String>, how
         let error = if bad.is_empty() { how.empty.to_string() } else { bad.join("／") };
         return Ok(Reply::json(400, &json!({"ok": false, "error": error})));
     }
-    // 同じ名前があれば置き換える（取り込みのたびに増え続けると、どれが最新か分からなくなる）
+    let (added, replaced) = merge_items(core, items, how)?;
+    core.log(&format!("{} 追加={} 置き換え={} 読めなかったもの={}", how.log, py_list(&added), py_list(&replaced), bad.len()));
+    Ok(Reply::json(200, &json!({"ok": true, "added": added, "replaced": replaced, "skipped": bad})))
+}
+
+/// 同じ名前があれば置き換え、無ければ足す（取り込みのたびに増え続けると、どれが最新か分からなくなる）。→（足した名前, 置き換えた名前）
+pub(crate) fn merge_items(core: &Core, items: Vec<Value>, how: &Import) -> R<(Vec<String>, Vec<String>)> {
     let cfg = config::read(core)?;
     let mut have: Vec<(String, String)> = Vec::new();
     for x in list(&cfg, how.table) {
@@ -874,8 +888,7 @@ pub(crate) fn apply_import(core: &Core, items: Vec<Value>, bad: Vec<String>, how
         }
         (how.save)(core, &l)?;
     }
-    core.log(&format!("{} 追加={} 置き換え={} 読めなかったもの={}", how.log, py_list(&added), py_list(&replaced), bad.len()));
-    Ok(Reply::json(200, &json!({"ok": true, "added": added, "replaced": replaced, "skipped": bad})))
+    Ok((added, replaced))
 }
 
 /// 名前を控え、すでにあれば true（重なり）。

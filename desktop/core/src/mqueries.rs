@@ -168,7 +168,7 @@ fn save_imported(core: &Core, q: &Value) -> R<(String, String)> {
     save(core, q, count)?.map_err(|_| Pass)
 }
 
-const IMPORT: Import = Import {
+pub(crate) const IMPORT: Import = Import {
     kind: EXPORT_KIND,
     list: "queries",
     table: "m_queries",

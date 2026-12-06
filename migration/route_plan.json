@@ -43,8 +43,8 @@
   },
   "POST /api/bundle/import": {
    "area": "持ち出し・持ち込み",
-   "to": "python",
-   "note": "ファイルの受け取り（multipart）はそのまま届く（検証1で確認）"
+   "to": "core",
+   "note": "2.91.0（bundle.rs）。画面は本文をそのまま送る。ZIP〈manifest・部分ごとの JSON〉でも部分の JSON でも受け、同じ名前は置き換え・無ければ足す。ZIP・JSON として読めない形・multipart・件数の型が決まらない形は Python へ回す"
   },
   "GET /api/bundle/info": {
    "area": "持ち出し・持ち込み",

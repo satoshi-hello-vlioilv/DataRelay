@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.91.0"
+date = "2026-12-06"
+title = "登録内容の持ち込み（bundle/import）を Rust に用意した"
+notes = [
+  "【持ち込み】「共通設定」の登録内容の持ち込みを、Rust で答えるようにしました。持ち出した ZIP でも、部分の JSON でも受けます。同じ名前のものは置き換え、無いものは足し、ほかの登録は消しません。",
+  "【名前での結び直し】対象が使う読取マスタ・結合マスタ・クエリは名前で結び直し、このPCに無ければ覚書に出します。同じ名前の対象が複数あるときは、登録順に 1 件ずつ当てます。予定は対象の名前で結び直します。",
+]
+
+[[release]]
 version = "2.90.0"
 date = "2026-12-06"
 title = "登録内容の持ち出し（bundle/info・bundle/export）を Rust に用意した"
