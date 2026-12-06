@@ -353,8 +353,8 @@
   },
   "POST /api/post/preview": {
    "area": "後処理（Power Query）",
-   "to": "python",
-   "note": "2.6.0"
+   "to": "core",
+   "note": "2.89.0（postpreview.rs）。後処理の下読み〈見本の控えを読んで型を戻す・手順を式に組む・手順の番号ごとの表の大きさ・クエリを選ぶ後処理〉。評価は Rust の M。見本の控えが無く後処理が掛かっていない対象〈出力ファイルから読む道〉・日付の書き方が広くて決められない文字・非 ASCII の数字は Python"
   },
   "POST /api/post/to-query": {
    "area": "後処理（Power Query）",

@@ -60,7 +60,7 @@ type Used = (Option<i64>, Option<i64>, Option<i64>, Option<i64>);
 // ---- Python の int()・文字の決まり ----------------------------------------------------
 
 /// Python の int(s)。読めなければ None（ValueError）。非 ASCII の数字・空白は決まらないので Unsupported。
-fn py_int(s: &str) -> R<Option<i128>> {
+pub(super) fn py_int(s: &str) -> R<Option<i128>> {
     if !s.is_ascii() {
         return unsupported();
     }

@@ -36,6 +36,76 @@ mod zipmini;
 
 pub use xlsx::sheet_titles;
 
+/// Python の int(s)。読めなければ None（ValueError）。非 ASCII は決まらないので Unsupported。
+pub fn py_int(s: &str) -> value::R<Option<i128>> {
+    xlsx::py_int(s)
+}
+
+/// Python の float(s)。読めなければ None（ValueError）。非 ASCII は決まらないので Unsupported。
+pub fn py_float(s: &str) -> value::R<Option<f64>> {
+    if !s.is_ascii() {
+        return Err(value::EvalErr::Unsupported);
+    }
+    let t = s.trim_matches(|c: char| matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r' | '\x1c'..='\x1f'));
+    let (neg, body) = match t.as_bytes().first() {
+        Some(b'-') => (true, &t[1..]),
+        Some(b'+') => (false, &t[1..]),
+        _ => (false, t),
+    };
+    let lower = body.to_ascii_lowercase();
+    if matches!(lower.as_str(), "inf" | "infinity") {
+        return Ok(Some(if neg { f64::NEG_INFINITY } else { f64::INFINITY }));
+    }
+    if lower == "nan" {
+        return Ok(Some(f64::NAN));
+    }
+    // 数字の間の 1 つの下線だけ許す
+    let b = body.as_bytes();
+    let mut clean = String::with_capacity(b.len());
+    for (i, &c) in b.iter().enumerate() {
+        if c == b'_' {
+            let ok = i > 0 && i + 1 < b.len() && b[i - 1].is_ascii_digit() && b[i + 1].is_ascii_digit();
+            if !ok {
+                return Ok(None);
+            }
+        } else {
+            clean.push(c as char);
+        }
+    }
+    // 符号・数字・小数点・指数だけ（先頭の符号はもう外した）
+    let cb = clean.as_bytes();
+    let mut i = 0;
+    let digits = |i: &mut usize| {
+        let s = *i;
+        while *i < cb.len() && cb[*i].is_ascii_digit() {
+            *i += 1;
+        }
+        *i - s
+    };
+    let mut n = digits(&mut i);
+    if i < cb.len() && cb[i] == b'.' {
+        i += 1;
+        n += digits(&mut i);
+    }
+    if n == 0 {
+        return Ok(None);
+    }
+    if i < cb.len() && (cb[i] == b'e' || cb[i] == b'E') {
+        i += 1;
+        if i < cb.len() && (cb[i] == b'+' || cb[i] == b'-') {
+            i += 1;
+        }
+        if digits(&mut i) == 0 {
+            return Ok(None);
+        }
+    }
+    if i != cb.len() {
+        return Ok(None);
+    }
+    let v: f64 = clean.parse().map_err(|_| value::EvalErr::Unsupported)?;
+    Ok(Some(if neg { -v } else { v }))
+}
+
 /// Text.From（文化圏の指定なし）。日付・時刻・期間も含む。
 pub fn to_text_default(v: &value::Value) -> value::R<Option<String>> {
     datefmt::to_text(v, &value::Value::Null)
@@ -64,4 +134,37 @@ pub fn temporal_str(v: &value::Value) -> String {
 /// 日時の isoformat（期間は合計のマイクロ秒）。
 pub fn temporal_iso(v: &value::Value) -> String {
     temporal::iso_of(v).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod pynum_tests {
+    use super::{py_float, py_int};
+
+    #[test]
+    fn py_float_follows_the_python_grammar() {
+        let f = |s: &str| py_float(s).ok().unwrap();
+        assert_eq!(f("1_000.5"), Some(1000.5));
+        assert_eq!(f(" -1.5e-2 "), Some(-0.015));
+        assert_eq!(f(".5"), Some(0.5));
+        assert_eq!(f("5."), Some(5.0));
+        assert_eq!(f("+7"), Some(7.0));
+        assert!(f("inf").is_some_and(f64::is_infinite));
+        assert!(f("-Infinity").is_some_and(|x| x == f64::NEG_INFINITY));
+        assert!(f("NaN").is_some_and(f64::is_nan));
+        for bad in ["_1", "1_", "1__0", "1_.5", "1._5", "e5", "1e", "1e+", ".", "", "abc", "0x10", "1 2", "--1", "1,5"] {
+            assert_eq!(f(bad), None, "{bad}");
+        }
+        assert!(py_float("１２").is_err());
+    }
+
+    #[test]
+    fn py_int_follows_the_python_grammar() {
+        let i = |s: &str| py_int(s).ok().unwrap();
+        assert_eq!(i("1_000"), Some(1000));
+        assert_eq!(i(" -5 "), Some(-5));
+        assert_eq!(i("007"), Some(7));
+        for bad in ["_1", "1_", "1__0", "1.5", "", "-", "1e3", "0x1"] {
+            assert_eq!(i(bad), None, "{bad}");
+        }
+    }
 }

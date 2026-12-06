@@ -151,7 +151,7 @@ fn step_problems(step: &Value, n: usize) -> Vec<String> {
 }
 
 /// 保存してよいか（駄目な理由の一覧）。手順で組む後処理だけを見る（入っていない取り決め・クエリを使う取り決めは問わない）。
-fn steps_problems(steps: &[Value]) -> R<Vec<String>> {
+pub(crate) fn steps_problems(steps: &[Value]) -> R<Vec<String>> {
     let post = config::normalize_post(&json!({"enabled": true, "mode": "steps", "steps": steps}))?;
     let steps = post["steps"].as_array().cloned().unwrap_or_default();
     if steps.is_empty() {
@@ -417,6 +417,27 @@ fn add_step(code: &str, name: &str, query: Option<&str>, step: &Value) -> R<Adde
     }
     let last = parts.last().ok_or(Pass)?.0.clone();
     Ok(Added::Ok { code: new, query: qn, step: last, added: parts.into_iter().map(|p| p.0).collect() })
+}
+
+/// navi_post.compile_steps: 手順の並び → (M の式, [(手順の番号 0〜, ステップ名)])。ステップ名は重なったら「 1」「 2」を付ける。
+pub(crate) fn compile_steps(steps: &[Value]) -> (String, Vec<(usize, String)>) {
+    let mut lines = vec![format!("    ソース = {INPUT_NAME}")];
+    let (mut made, mut used) = (Vec::new(), HashSet::from(["ソース".to_string()]));
+    let mut reference = "ソース".to_string();
+    for (i, st) in steps.iter().enumerate() {
+        for (base, build) in builders(st) {
+            let (mut name, mut k) = (base.clone(), 1);
+            while used.contains(&name) {
+                name = format!("{base} {k}");
+                k += 1;
+            }
+            used.insert(name.clone());
+            lines.push(format!("    {} = {}", m_name(&name), build(&reference)));
+            reference = m_name(&name);
+            made.push((i, name));
+        }
+    }
+    (format!("let\n{}\nin\n    {reference}", lines.join(",\n")), made)
 }
 
 /// 後処理のクエリの書き始め（取り出した表を「ソース」に受け取る）。steps を渡すと、その手順を足した式。
