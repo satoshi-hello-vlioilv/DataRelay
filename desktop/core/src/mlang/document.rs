@@ -5,7 +5,7 @@
 
 use super::libnames::LIBRARY_NAMES;
 use super::parse::{named_type, parse, ListItem, Node};
-use super::value::{EvalErr, R};
+use super::value::{force, merr, Env, EvalErr, MErr, MRecord, Thunk, Value, R};
 use crate::pychar;
 use fancy_regex::Regex;
 use std::collections::BTreeSet;
@@ -341,6 +341,73 @@ impl Document {
                 _ => "query",
             },
             _ => "query",
+        }
+    }
+
+    /// 評価する（Document.evaluate）。name が無ければ主のクエリ。step を渡すと、そのステップまでの値。
+    /// inputs は外から渡す値（後処理では「取り出した表」）。渡されていない外の名前は、使ったときに理由を言って止める。
+    pub fn evaluate(&self, name: Option<&str>, step: Option<&str>, inputs: Vec<(String, Value)>) -> R<Value> {
+        // `name or self.main_name()`（空の名前も主のクエリ）
+        let name = match name {
+            Some(n) if !n.is_empty() => n.to_string(),
+            _ => self.main_name()?,
+        };
+        let Some(q) = self.by_name(&name) else {
+            return merr(format!("クエリ「{name}」がありません（あるのは {}）。", self.names().join(", ")));
+        };
+        let outside = Env::new(Some(super::library::root_env()));
+        for n in EXTERNAL_NAMES {
+            let msg = format!(
+                "「{n}」は、対象の後処理として使うときに、取り出した表が入る名前です。ここでは表が渡されていません（下読みには、見本にする対象を選んでください）。"
+            );
+            let given = n.to_string();
+            outside.set(
+                n,
+                Value::Lazy(Thunk::new(
+                    move || {
+                        let e = MErr::new(msg.clone());
+                        e.0.borrow_mut().detail =
+                            Some(Box::new(Value::Record(MRecord::of(vec![("Name".to_string(), Value::Text(given.clone()))]))));
+                        Err(EvalErr::M(e))
+                    },
+                    Some(n),
+                    Some(n),
+                )),
+            );
+        }
+        for (n, v) in inputs {
+            outside.set(&n, v);
+        }
+        let env = Env::new(Some(outside));
+        for q in &self.queries {
+            let (node, qname, e2) = (q.node.clone(), q.name.clone(), env.clone());
+            env.set(
+                &q.name,
+                Value::Lazy(Thunk::new(move || super::eval::compile(&node, Some(&qname))?(&e2), Some(&q.name), Some(&q.name))),
+            );
+        }
+        if let (Some(step), Node::Let(binds, _)) = (step, &q.node) {
+            if binds.iter().any(|b| b.name == step) {
+                let e = Env::new(Some(env.clone()));
+                let compiled =
+                    binds.iter().map(|b| Ok((b.name.clone(), super::eval::compile(&b.expr, Some(&name))?))).collect::<R<Vec<_>>>()?;
+                for (n, f) in compiled {
+                    let e2 = e.clone();
+                    e.set(&n, Value::Lazy(Thunk::new(move || f(&e2), Some(&n), Some(&name))));
+                }
+                let v = e.vars.borrow().get(step).cloned().ok_or(EvalErr::Unsupported)?;
+                return force(&v);
+            }
+        }
+        let v = env.vars.borrow().get(&name).cloned().ok_or(EvalErr::Unsupported)?;
+        match force(&v) {
+            Err(EvalErr::M(e)) => {
+                if e.0.borrow().query.is_none() {
+                    e.0.borrow_mut().query = Some(name.clone());
+                }
+                Err(EvalErr::M(e))
+            }
+            other => other,
         }
     }
 
