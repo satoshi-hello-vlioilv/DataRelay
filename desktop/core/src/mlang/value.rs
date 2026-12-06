@@ -357,6 +357,8 @@ pub enum Value {
     Table(Rc<MTable>),
     /// テーブルのセルに入った誤り（触ったときに初めて誤りになる。navi_m.ErrorCell）
     ErrorCell(MErr),
+    /// バイナリ（navi_msource.MBinary）。中身のバイト列だけを持つ（ファイルの場所からの遅延読み込みは、ファイルを読む口の段で足す）
+    Binary(Rc<Vec<u8>>),
 }
 
 /// テーブル（navi_m.MTable）。値は求めずにそのまま持つ（誤りのセルも持てる）。
