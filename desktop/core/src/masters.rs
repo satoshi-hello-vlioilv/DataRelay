@@ -72,9 +72,9 @@ pub const TYPE_FORMATS: [(&str, bool); 5] = [("sqlite3", true), ("txt", false), 
 const MAX_SCALE: i64 = 9;
 const DATE_FORMAT_DEFAULT: &str = "YYYYMMDD";
 const DATETIME_FORMAT_DEFAULT: &str = "YYYYMMDDHHMMSS";
-const LAYOUT_EXPORT_KIND: &str = "symfonavi-text-layouts";
-const RECIPE_EXPORT_KIND: &str = "symfonavi-join-recipes";
-const QUERY_EXPORT_KIND: &str = "datarelay-m-queries";
+pub(crate) const LAYOUT_EXPORT_KIND: &str = "symfonavi-text-layouts";
+pub(crate) const RECIPE_EXPORT_KIND: &str = "symfonavi-join-recipes";
+pub(crate) const QUERY_EXPORT_KIND: &str = "datarelay-m-queries";
 const JOIN_MAX_SOURCES: i64 = 8;
 
 fn options(table: &[(&str, &str)]) -> Value {
@@ -243,7 +243,7 @@ pub(crate) fn get_join_recipes(core: &Core, _: &Ask, _: &[String]) -> Reply {
 // ==== 書き出し ==============================================================
 
 /// json.dumps(v, ensure_ascii=False, indent=1) と同じ字。
-fn dumps_indent1(v: &Value) -> Vec<u8> {
+pub(crate) fn dumps_indent1(v: &Value) -> Vec<u8> {
     let mut out = Vec::new();
     let mut ser = serde_json::Serializer::with_formatter(&mut out, serde_json::ser::PrettyFormatter::with_indent(b" "));
     let _ = serde::Serialize::serialize(v, &mut ser);
@@ -251,11 +251,11 @@ fn dumps_indent1(v: &Value) -> Vec<u8> {
 }
 
 /// ?ids=a,b（空でない物。前後の空白は落とさずに比べる。Python と同じ）。
-fn wanted(ask: &Ask) -> Vec<String> {
+pub(crate) fn wanted(ask: &Ask) -> Vec<String> {
     applog::query_arg(ask.query, "ids").unwrap_or_default().split(',').filter(|x| !pyish::strip(x).is_empty()).map(String::from).collect()
 }
 
-fn pick(items: &[Value], want: &[String]) -> Vec<Value> {
+pub(crate) fn pick(items: &[Value], want: &[String]) -> Vec<Value> {
     items
         .iter()
         .filter(|x| want.is_empty() || want.iter().any(|w| x.get("id").and_then(Value::as_str) == Some(w.as_str())))
@@ -269,7 +269,7 @@ fn format_arg(ask: &Ask) -> String {
 }
 
 /// 持ち出しの JSON（kind・version・exported_at・count と、id〈と drop の鍵〉を除いた中身）。
-fn export_doc(core: &Core, kind: &str, list_key: &str, items: &[Value], drop: &[&str]) -> Value {
+pub(crate) fn export_doc(core: &Core, kind: &str, list_key: &str, items: &[Value], drop: &[&str]) -> Value {
     let body: Vec<Value> = items
         .iter()
         .map(|x| {
@@ -289,12 +289,12 @@ fn export_doc(core: &Core, kind: &str, list_key: &str, items: &[Value], drop: &[
     Value::Object(doc)
 }
 
-fn file_reply(body: Vec<u8>, content_type: &str, disposition: String) -> Reply {
+pub(crate) fn file_reply(body: Vec<u8>, content_type: &str, disposition: String) -> Reply {
     Reply { status: 200, headers: vec![("Content-Type".into(), content_type.into()), ("Content-Disposition".into(), disposition)], body }
 }
 
 /// 持ち出しの JSON を、もう一度整えてから出す（Python も書き出す前に normalize を通す）。
-fn renormalize(items: &[Value], f: fn(&Map<String, Value>) -> R<Value>) -> R<Vec<Value>> {
+pub(crate) fn renormalize(items: &[Value], f: fn(&Map<String, Value>) -> R<Value>) -> R<Vec<Value>> {
     items.iter().map(|x| f(x.as_object().ok_or(Pass)?)).collect()
 }
 

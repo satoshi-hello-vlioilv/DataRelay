@@ -9,7 +9,7 @@ use crate::{
     applog, config, diag, edits, folderquery, joinplan, joinrun, login, masters, mqueries, period, places, post, poststeps, schedule,
     serve, textread, version, viewer, writer,
 };
-use crate::{mpreview, postpreview};
+use crate::{bundle, mpreview, postpreview};
 use chrono::{Datelike, Local, NaiveDateTime};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -63,6 +63,8 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/m-query/samples", folderquery::post_samples),
     ("POST", "/api/m-query/preview", mpreview::post_preview),
     ("POST", "/api/post/preview", postpreview::post_preview),
+    ("GET", "/api/bundle/info", bundle::get_info),
+    ("GET", "/api/bundle/export", bundle::get_export),
     ("POST", "/api/m-query/add-step", poststeps::post_add_step),
     ("POST", "/api/m-query/build", folderquery::post_build),
     ("POST", "/api/post/to-query", poststeps::post_to_query),

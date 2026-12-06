@@ -158,3 +158,58 @@ impl<'a> Zip<'a> {
         Ok(Some(out))
     }
 }
+
+/// ZIP を作る（保存の形ではなく deflate。Python の zipfile.ZIP_DEFLATED の writestr と同じ読み方ができる形）。
+/// files は (名前, 中身)。名前は ASCII だけ。dos は（時刻, 日付）の DOS 形式。
+pub(crate) fn write(files: &[(&str, Vec<u8>)], dos: (u16, u16)) -> Vec<u8> {
+    use flate2::{write::DeflateEncoder, Compression};
+    use std::io::Write;
+    let mut out: Vec<u8> = Vec::new();
+    let mut central: Vec<u8> = Vec::new();
+    for (name, data) in files {
+        let mut crc = Crc::new();
+        crc.update(data);
+        let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
+        let _ = enc.write_all(data);
+        let packed = enc.finish().unwrap_or_default();
+        let offset = out.len() as u32;
+        let (t, d) = dos;
+        // ローカルヘッダー
+        out.extend_from_slice(b"PK\x03\x04");
+        for v in [20u16, 0, 8, t, d] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&crc.sum().to_le_bytes());
+        out.extend_from_slice(&(packed.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(&packed);
+        // 中央の名簿
+        central.extend_from_slice(b"PK\x01\x02");
+        for v in [0x031eu16, 20, 0, 8, t, d] {
+            central.extend_from_slice(&v.to_le_bytes());
+        }
+        central.extend_from_slice(&crc.sum().to_le_bytes());
+        central.extend_from_slice(&(packed.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        for v in [0u16, 0, 0, 0] {
+            central.extend_from_slice(&v.to_le_bytes());
+        }
+        central.extend_from_slice(&(0o100600u32 << 16).to_le_bytes());
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let start = out.len() as u32;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(b"PK\x05\x06");
+    for v in [0u16, 0, files.len() as u16, files.len() as u16] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(&(central.len() as u32).to_le_bytes());
+    out.extend_from_slice(&start.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
