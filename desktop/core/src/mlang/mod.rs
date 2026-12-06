@@ -7,6 +7,7 @@ mod calendar;
 pub mod clock;
 pub mod conv;
 mod convert;
+mod csvjson;
 mod datefmt;
 mod datetext;
 pub mod document;

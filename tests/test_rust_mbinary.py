@@ -78,6 +78,15 @@ class MBinaryTest(unittest.TestCase):
   self.assertNotIn({'unsupported':True},rs)
   self.assertEqual(rs[0],{'ok':{'bin':'41'}})
 
+ def test_common_inputs_are_answered_by_rust(self):
+  """よくある形は Rust が自分で答える（Unsupported に逃げて Python と比べていない退行を見つける）。"""
+  must=['Text.FromBinary(#binary({65,66}))','Text.FromBinary(#binary({227,129,130}))','Text.FromBinary(#binary({130,160}),932)','Text.FromBinary(#binary({130,160}))','Text.FromBinary(#binary({65,0}),1200)',
+        'Text.FromBinary(#binary({0,65}),1201)','Text.FromBinary(#binary({65}),20127)','Text.FromBinary(#binary({233}),1252)','Text.FromBinary(#binary({239,187,191,65}))','Text.FromBinary(#binary({255,254,65,0}))',
+        'Lines.FromBinary(#binary({65,13,10,66}))','Text.ToBinary("abc")','Text.ToBinary("あ")','Text.ToBinary("あ",1200)','Text.ToBinary("a",20127)','Binary.Length(#binary({1,2,3}))','Binary.Length(Binary.FromText("QUJD"))',
+        '#binary("QUJD")','Text.From(#binary({65}))','#binary({1,2}) = #binary({1,2})']
+  rs,_=self.both(must)
+  self.assertEqual([must[i] for i,r in enumerate(rs) if r.get('unsupported')],[])
+
  def test_random_bytes_decode_like_python(self):
   """バイトの並びを乱数で作り、どの文字コードでも Python と同じに読めるか（読み替えの細部が決まらない場合は Rust が Unsupported）。"""
   rng=random.Random(20261206);cs=[]

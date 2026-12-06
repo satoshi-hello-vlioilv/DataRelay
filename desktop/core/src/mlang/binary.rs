@@ -85,7 +85,7 @@ fn decode_as(name: &str, data: &[u8]) -> R<String> {
 }
 
 /// navi_mlib._decode（文字コードの指定があればそれで。無ければ BOM を見て、UTF-8 で読めなければ cp932）。
-fn decode(data: &[u8], cp: &Value) -> R<String> {
+pub(super) fn decode(data: &[u8], cp: &Value) -> R<String> {
     if truthy(cp)? {
         let name = codec(cp)?;
         let data = if name == "utf-8" { data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data) } else { data };
