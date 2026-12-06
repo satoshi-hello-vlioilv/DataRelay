@@ -227,6 +227,36 @@ fn m_eval_inner(src: &str) -> Value {
     }
 }
 
+/// クエリの集まりを評価した答え（Document.evaluate。name・step・取り出した表の式〈input〉は省いてよい）。
+fn m_doc_eval(case: &Value) -> Value {
+    use crate::mlang::document::{DocErr, Document, INPUT_NAME};
+    use crate::mlang::value::EvalErr;
+    let doc = match Document::from_text(case["text"].as_str().unwrap_or(""), "クエリ1") {
+        Ok(d) => d,
+        Err(DocErr::Syntax(m)) => return json!({"syntax": m}),
+        Err(DocErr::Unsupported) => return json!({"unsupported": true}),
+    };
+    let mut inputs = Vec::new();
+    if let Some(src) = case["input"].as_str() {
+        let node = match crate::mlang::parse::parse(src) {
+            Ok(n) => n,
+            Err(_) => return json!({"unsupported": true}),
+        };
+        match crate::mlang::eval::evaluate_expression(&node) {
+            Ok(v) => inputs.push((INPUT_NAME.to_string(), v)),
+            Err(_) => return json!({"unsupported": true}),
+        }
+    }
+    match doc.evaluate(case["name"].as_str(), case["step"].as_str(), inputs).and_then(|v| m_json(&v)) {
+        Ok(v) => json!({"ok": v}),
+        Err(EvalErr::M(e)) => match m_err_json(&e) {
+            Ok(j) => json!({"error": j}),
+            Err(_) => json!({"unsupported": true}),
+        },
+        Err(EvalErr::Unsupported) => json!({"unsupported": true}),
+    }
+}
+
 /// クエリの集まりの答え（Python の navi_m.Document と同じ並びの JSON）。
 fn m_document(text: &str) -> Value {
     use crate::mlang::document::{DocErr, Document};
@@ -374,6 +404,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             crate::mlang::clock::set_now(None);
             out
         }
+        "m_doc_eval" => json!(a["cases"].as_array().map(|v| v.as_slice()).unwrap_or(&[]).iter().map(m_doc_eval).collect::<Vec<_>>()),
         "m_ops" => json!(a["cases"].as_array().map(|v| v.as_slice()).unwrap_or(&[]).iter().map(m_op).collect::<Vec<_>>()),
         "data_root" => {
             let place = opt(a, "place").map(PathBuf::from);
