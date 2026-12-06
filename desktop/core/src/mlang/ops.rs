@@ -138,7 +138,7 @@ pub fn equal(a: &Value, b: &Value) -> R<bool> {
         (Value::Type(x), Value::Type(y)) => x.kind == y.kind && x.facet == y.facet && x.nullable == y.nullable,
         (Value::Text(x), Value::Text(y)) => x == y,
         (Value::Function(x), Value::Function(y)) => std::rc::Rc::ptr_eq(x, y),
-        (Value::Binary(x), Value::Binary(y)) => x == y,
+        (Value::Binary(x), Value::Binary(y)) => *x.data()? == *y.data()?,
         _ if super::temporal::cmp(&a, &b).is_some() => super::temporal::cmp(&a, &b) == Some(Ordering::Equal),
         _ => false,
     })

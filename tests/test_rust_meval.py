@@ -34,7 +34,7 @@ def errj(e):
 def enc(v):
  v=force(v)
  if v is None or isinstance(v,(bool,str)):return v
- if getattr(v,'is_binary',False):return {'bin':v.data().hex()}
+ if getattr(v,'is_binary',False):return {'binfile':v.path} if v.path else {'bin':v.data().hex()}
  if isinstance(v,int):return {'i':str(v)}
  if isinstance(v,float):return {'f':struct.pack('>d',v).hex()}
  if isinstance(v,list):

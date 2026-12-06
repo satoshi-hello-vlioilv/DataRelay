@@ -274,7 +274,7 @@ pub(super) fn to_text(v: &Value, cult: &Value) -> R<Option<String>> {
         Value::Bool(b) => Ok(Some((if *b { "true" } else { "false" }).into())),
         Value::Int(_) | Value::Float(_) => Ok(Some(super::numfmt::number_text(v, cult)?)),
         Value::Duration(us) => Ok(Some(duration_text(*us))),
-        Value::Binary(b) => Ok(Some(super::binary::b64encode(b))),
+        Value::Binary(b) => Ok(Some(super::binary::b64encode(&b.data()?))),
         other => match temporal(other) {
             Some(t) => Ok(Some(format_temporal(t, &Value::Null, cult)?)),
             None => merr(format!("{} を文字に変換できません。", type_name(other))),

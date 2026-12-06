@@ -312,6 +312,7 @@ pub fn functions() -> Vec<(String, Value)> {
     super::unavailable::register(&mut r);
     super::binary::register(&mut r);
     super::csvjson::register(&mut r);
+    super::files::register(&mut r);
     super::mathfn::register(&mut r);
     super::values::register(&mut r);
     super::clock::register(&mut r);

@@ -12,6 +12,8 @@ mod datefmt;
 mod datetext;
 pub mod document;
 pub mod eval;
+mod files;
+pub mod host;
 pub mod lex;
 pub mod libnames;
 pub mod library;

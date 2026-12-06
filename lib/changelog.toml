@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.83.0"
+date = "2026-12-06"
+title = "M のファイルを読む口（File.Contents・Folder.Files・Folder.Contents）を Rust に用意した（まだ使っていない）"
+notes = [
+  "【ファイルを読む口】Power Query の式で、ファイル・フォルダーを読む部分（File.Contents・Folder.Files・Folder.Contents）を、Rust で動くようにしました。表の列（Content・Name・Extension・Date accessed・Date modified・Date created・Attributes・Folder Path）・並び（大文字小文字を無視した名前順・下のフォルダーは深さ優先）・拡張子・属性（隠し・読み取り専用など）・更新日時（この PC の現地時刻）は Python と同じです。中身は読むときに初めて読みます。",
+  "【まだ使っていません】画面の動きは変わりません。場所の書き方が Python の整え方で変わる物、1971 年より前・2038 年以降の時刻、大文字小文字だけが違う名前、読めないファイルなど、Python と同じと言い切れない場合は、これまでどおり Python が処理します。Excel のブックを読む口（Excel.Workbook）は、まだ Python です。",
+]
+
+[[release]]
 version = "2.82.0"
 date = "2026-12-06"
 title = "M の Csv.Document・Json.Document を Rust に用意した（まだ使っていない）"

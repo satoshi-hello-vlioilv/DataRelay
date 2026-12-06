@@ -42,6 +42,17 @@ impl MErr {
         })))
     }
 
+    /// MError(message, reason, detail) の、詳細が文字のとき。
+    pub fn with_reason(message: impl Into<String>, reason: &str, detail: &str) -> MErr {
+        let e = MErr::new(message);
+        {
+            let mut d = e.0.borrow_mut();
+            d.reason = reason.to_string();
+            d.detail = Some(Box::new(Value::Text(detail.to_string())));
+        }
+        e
+    }
+
     pub fn with_detail(message: impl Into<String>, key: &str, value: &str) -> MErr {
         let e = MErr::new(message);
         e.0.borrow_mut().detail = Some(Box::new(Value::Record(MRecord::of(vec![(key.to_string(), Value::Text(value.to_string()))]))));
@@ -357,8 +368,36 @@ pub enum Value {
     Table(Rc<MTable>),
     /// テーブルのセルに入った誤り（触ったときに初めて誤りになる。navi_m.ErrorCell）
     ErrorCell(MErr),
-    /// バイナリ（navi_msource.MBinary）。中身のバイト列だけを持つ（ファイルの場所からの遅延読み込みは、ファイルを読む口の段で足す）
-    Binary(Rc<Vec<u8>>),
+    /// バイナリ（navi_msource.MBinary）。中身のバイト列か、ファイルの場所（読むときに初めて読む）
+    Binary(Rc<MBinary>),
+}
+
+/// バイナリの値。ファイルの場所だけを持ち、中身は読むときに初めて読む（フォルダーの全ファイルを先に読まない）。
+#[derive(Debug)]
+pub struct MBinary {
+    pub path: Option<String>,
+    data: RefCell<Option<Rc<Vec<u8>>>>,
+}
+
+impl MBinary {
+    pub fn from_data(data: Vec<u8>) -> MBinary {
+        MBinary { path: None, data: RefCell::new(Some(Rc::new(data))) }
+    }
+
+    pub fn from_path(path: String) -> MBinary {
+        MBinary { path: Some(path), data: RefCell::new(None) }
+    }
+
+    /// 中身のバイト列。ファイルが読めなければ Unsupported（Python の誤りの文は OS の言葉〈strerror〉を含むので決まらない）。
+    pub fn data(&self) -> R<Rc<Vec<u8>>> {
+        if let Some(d) = self.data.borrow().as_ref() {
+            return Ok(d.clone());
+        }
+        let path = self.path.as_ref().ok_or(EvalErr::Unsupported)?;
+        let d = Rc::new(std::fs::read(path).map_err(|_| EvalErr::Unsupported)?);
+        *self.data.borrow_mut() = Some(d.clone());
+        Ok(d)
+    }
 }
 
 /// テーブル（navi_m.MTable）。値は求めずにそのまま持つ（誤りのセルも持てる）。

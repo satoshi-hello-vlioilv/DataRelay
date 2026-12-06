@@ -31,7 +31,7 @@ fn unsupported<T>() -> R<T> {
 }
 
 /// UTC の瞬間 → この PC の現地の時差（秒）。
-fn offset_at_utc(u: NaiveDateTime) -> i32 {
+pub(super) fn offset_at_utc(u: NaiveDateTime) -> i32 {
     Local.offset_from_utc_datetime(&u).local_minus_utc()
 }
 

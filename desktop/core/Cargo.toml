@@ -32,6 +32,10 @@ fancy-regex = "0.14"
 # 文字の NFKC 正規化（数の読み取り〈mlang/conv.rs〉が、Python の unicodedata.normalize と同じにする）
 unicode-normalization = "0.1"
 
+[target.'cfg(unix)'.dependencies]
+# ファイルに書き込めるか（Python の os.access(p, os.W_OK)。Folder.Files の ReadOnly の列。Windows ではファイルの属性を読む）
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 # Navigator の接続情報の置き場（Windows の資格情報マネージャー・汎用資格情報）
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_System_Diagnostics_Debug", "Win32_System_SystemInformation", "Win32_System_Threading"] }
