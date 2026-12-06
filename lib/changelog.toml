@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.82.0"
+date = "2026-12-06"
+title = "M の Csv.Document・Json.Document を Rust に用意した（まだ使っていない）"
+notes = [
+  "【CSV と JSON】Power Query の式で、CSV（Csv.Document）と JSON（Json.Document）を読む部分を、Rust で動くようにしました。CSV の区切りは Python の csv.reader と同じ字にしています（引用符・二重の引用符・欄の中の改行・区切りの種類・Columns・QuoteStyle・Encoding・欄の数の補い）。",
+  "【まだ使っていません】画面の動きは変わりません。崩れた JSON・NaN や Infinity・18 桁を超える整数・深すぎる入れ子・131072 字を超える欄など、Python と同じと言い切れない場合は、これまでどおり Python が処理します。",
+]
+
+[[release]]
 version = "2.81.0"
 date = "2026-12-06"
 title = "M のバイナリ値（#binary・Binary.FromText・Text.ToBinary など）を Rust に用意した（まだ使っていない）"
