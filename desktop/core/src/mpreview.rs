@@ -334,10 +334,15 @@ pub(crate) fn post_preview(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 fn answer(core: &Core, ask: &Ask) -> R<Reply> {
     let d = masters::body_dict(ask)?;
     let code = pyish::text_or_empty(d.get("code"));
-    // 後処理のクエリ（取り出した表を参照する式）は、使っている対象の見本が要るので Python
-    if code.contains(INPUT_NAME) {
-        return Err(Pass);
-    }
+    // 後処理のクエリ（取り出した表を参照する式）は、使っている対象の見本を「取り出した表」に入れて下読みする。
+    // 見本が見つからないとき（出力ファイルから読む道・見本なしの下読み）は Python
+    let (inputs, info) = if code.contains(INPUT_NAME) {
+        let (job, qid) = (pyish::text_or_empty(d.get("sample_job")), pyish::text_or_empty(d.get("query_id")));
+        let (table, info) = crate::postpreview::inputs_for(core, &job, &qid)?.ok_or(Pass)?;
+        (vec![(INPUT_NAME.to_string(), table)], info)
+    } else {
+        (vec![], Value::Null)
+    };
     let name = pyish::text_or_empty(d.get("name"));
     let opt = |k: &str| -> R<Option<String>> {
         match d.get(k) {
@@ -350,9 +355,9 @@ fn answer(core: &Core, ask: &Ask) -> R<Reply> {
     };
     let (query, step) = (opt("query")?, opt("step")?);
     let full = d.get("full").is_some_and(pyish::truthy);
-    let mut out = preview(core, &code, if name.is_empty() { "クエリ1" } else { &name }, query.as_deref(), step.as_deref(), full, &[])
+    let mut out = preview(core, &code, if name.is_empty() { "クエリ1" } else { &name }, query.as_deref(), step.as_deref(), full, &inputs)
         .map_err(|_| Pass)?;
-    out["input_sample"] = Value::Null;
+    out["input_sample"] = info;
     if out["ok"] != json!(true) {
         core.log(&format!(
             "M_QUERY_PREVIEW_ERROR query={} step={} error={}",

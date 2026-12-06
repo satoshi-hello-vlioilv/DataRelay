@@ -176,6 +176,13 @@ def full(**k):
               'join-recipes.json':R(RECIPE_ITEMS),'m-queries.json':Q(QUERY_ITEMS)},**k)
 
 
+def stable(d):
+ """写しの中身を、新しく振った id の大小（実行ごとに違う）に頼らない並びへ。予定は「対象の登録順 → 予定の順」に並べ直す。"""
+ at={j['id']:i for i,j in enumerate(d['jobs'])}
+ d=dict(d);d['schedules']=sorted(d['schedules'],key=lambda x:(at.get(x['job_id'],-1),x['display_order'],str(x['name'])))
+ return d
+
+
 class MBundleImportTest(unittest.TestCase):
  maxDiff=None
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
@@ -195,11 +202,11 @@ class MBundleImportTest(unittest.TestCase):
    what=f'{r["method"]} {r["path"]} {r.get("body","")[:100]}'
    if answered:self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {what}')
    self.assertEqual((x['status'],mr(json.loads(x['body']))),(p['status'],mp(json.loads(p['body']))),what)
-  a,b=mp(dump(self.paths(tag+'py')[0])),mr(dump(self.paths(tag+'rs')[0]))
+  a,b=mp(stable(dump(self.paths(tag+'py')[0]))),mr(stable(dump(self.paths(tag+'rs')[0])))
   for k in a:self.assertEqual(a[k],b[k],f'写しの {k} が違う')
   for n,m in ((tag+'py',mp),(tag+'rs',mr)):
    local,master=self.paths(n)
-   self.assertEqual(m(dump(master)),m(dump(local)),f'{n}: マスターが写しと同じでない')
+   self.assertEqual(m(stable(dump(master))),m(stable(dump(local))),f'{n}: マスターが写しと同じでない')
   return py,a
 
  def test_full_bundle(self):

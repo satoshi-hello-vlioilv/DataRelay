@@ -3,7 +3,8 @@
 同じ問い合わせを Python（Flask の試験用の窓口）と Rust の答え口へ送り、答えの JSON を比べる。かかった時間（elapsed・timing）の値だけは測った値なので 0 にして比べる。
 式の種類（数・文字・日付・リスト・レコード・表・関数・型・バイナリ・入れ子・誤りのセル）・列の型・先頭 200 行での切り詰め・複数のクエリと選び方・
 書き方の誤り・評価の誤り（どのクエリのどのステップか）・足りない名前の知らせ・ファイルとブックを読む式（下読みの行数の上限 1000 での切り詰めと知らせ）を比べる。
-後処理の式（取り出した表）と、Python と同じと言い切れない物は、Rust が答えず Python へ回る。
+後処理の式（取り出した表）は、使っている対象の見本（この PC の post_sample の JSON）を入れて下読みする（対象を指定した場合・クエリから対象を探す場合・見本が無い場合）。
+Python と同じと言い切れない物は、Rust が答えず Python へ回る。
 実行: python -m unittest tests.test_rust_mpreview -v
 """
 import json,os,shutil,sys,tempfile,unittest
@@ -13,6 +14,8 @@ sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_save,test_rust_writes  # noqa: E402
 from test_rust_writes import ASK,NOW,post  # noqa: E402
 import test_rust_mxlsx as xl  # noqa: E402
+from test_rust_mpostpreview import HEAD,ROWS,TYPES  # noqa: E402
+from test_rust_save import MAKE,full_cfg,layout_sql  # noqa: E402
 
 PREVIEW='/api/m-query/preview'
 # 試験用の窓口は navi_mrun.datetime を差し替える（isinstance(v, datetime) の判定が変わってしまう）。下読みは時刻を使わないので、差し替えない
@@ -107,9 +110,55 @@ class MPreviewParityTest(unittest.TestCase):
   trunc=[b for b in by if b.get('ok') and b.get('row_count',0)>200]
   self.assertTrue(any(len(b['rows'])==200 for b in trunc))
   self.assertTrue(any(b.get('notes') and 'Excel' not in str(b['notes']) and '1000' in str(b['notes']) for b in by),'下読みの上限の知らせ')
-  # 取り出した表を使う式は Python へ回す
+  # 取り出した表を使う式は、見本が見つからなければ Python へ回す（見本の置き場が無い）
   rq=self.rust_q('mprr',[post(PREVIEW,{'code':'let a = 取り出した表 in a'})])
   self.assertEqual(rq[0]['status'],0)
+
+ def test_inputs_from_post_sample(self):
+  """取り出した表（後処理の前の見本）を使う式の下読み。見本は対象を指定するか、クエリを後処理に使っている対象から探す。"""
+  def sample(**kw):
+   d={'headers':HEAD,'rows':ROWS,'total_rows':4321,'types':TYPES,'value':'東京','saved_at':'2026-11-01T09:00:00'};d.update(kw);return json.dumps(d,ensure_ascii=False)
+  # j3 は後処理（クエリ Q3）が掛かっていて見本の控えが無い。j5 も同じクエリ。j1 は後処理の手順が掛かっていて控えがある
+  samples={'j1':sample(types={},saved_at=None),'j2':sample(),'j5':sample(value=None,total_rows=None,rows=ROWS[:2]),'j4':sample(rows=[['x',5,None,'a','b','1','p','','','','x']])}
+  codes=['let a = 取り出した表 in a','取り出した表','let a = 取り出した表 in Table.Sort(a,{{"数量",Order.Descending}})',
+         'let a = 取り出した表 in Table.RowCount(a)','let a = 取り出した表 in Table.ColumnNames(a)','let a = 取り出した表 in Table.AddColumn(a,"z",each error "ぼん")',
+         '// 補助\nlet a = 取り出した表 in a\n// 本体\nlet b = Table.FirstN(補助, 2) in b','let a = 取り出した表 in zzz','let a = (取り出した表 in a',
+         'let a = 取り出した表, b = Table.SelectRows(a, each [数量] > 1) in b','let a = 取り出した表 in a // ' + 'x'*3000]
+  reqs=[]
+  for c in codes:
+   for job,qid in (('j2',''),('j5',''),('j3',''),('j4',''),('',''),('','Q3'),('nope','Q3'),('j2','Q3'),('j1',''),('j1','Q3'),('nope',''),('','nope'),('j2','nope')):
+    reqs.append(post(PREVIEW,{'code':c,'sample_job':job,'query_id':qid}))
+  reqs+=[post(PREVIEW,{'code':codes[8+1],'sample_job':'j2','query':q,'step':st}) for q,st in ((None,'a'),(None,'b'),('x',None))]
+  reqs+=[post(PREVIEW,{'code':codes[6],'sample_job':'j2','query':q,'step':st,'full':f}) for q,st,f in (('補助',None,False),('本体',None,True),('本体','b',False))]
+  reqs+=[post(PREVIEW,{'code':codes[0],'sample_job':5}),post(PREVIEW,{'code':codes[0],'sample_job':['j2']}),post(PREVIEW,{'code':codes[0],'sample_job':None,'query_id':'Q3'}),
+         post(PREVIEW,{'code':codes[0],'query_id':5})]
+  tag='mpi'
+  cfg=full_cfg('');cfg['jobs'][2]['post']={'enabled':True,'mode':'query','query_id':'Q3'};cfg['jobs'][4]['post']={'enabled':True,'mode':'query','query_id':'Q3'}
+  ins='INSERT INTO m_queries (id,display_order,name,description,code,output_query,updated_at) VALUES(?,?,?,?,?,?,?)'
+  self.py(MAKE,tag,json.dumps({'cfg':cfg,'sql':layout_sql()+[[ins,['Q2',1,'使わない','','let a=1 in a','','t']],[ins,['Q3',2,'後処理','','let a=1 in a','','t']]]},ensure_ascii=False))
+  self.twin(tag,tag+'py',tag+'rs')
+  for n in (tag+'py',tag+'rs'):
+   d=self.t/n/'local'/'runtime'/'post_sample';d.mkdir(parents=True,exist_ok=True)
+   for jid,txt in samples.items():(d/f'{jid}.json').write_text(txt,encoding='utf-8')
+  py=self.py(ASK,tag+'py',json.dumps(reqs,ensure_ascii=False),NOW)
+  rs=self.rust_q(tag+'rs',reqs);used=0
+  for r,p,x in zip(reqs,py,rs):
+   if x['status']==0:continue
+   self.assertEqual((x['status'],mask(json.loads(x['body']))),(p['status'],mask(json.loads(p['body']))),r.get('body','')[:300]);used+=1
+  by=[json.loads(p['body']) for p in py]
+  self.assertGreater(used,len(reqs)*0.5,f'{used}/{len(reqs)}')
+  hit=[b for b in by if isinstance(b.get('input_sample'),dict)]
+  self.assertGreater(len(hit),40)
+  self.assertTrue(any(b['input_sample'].get('job_id')=='j5' for b in hit),'クエリから対象を探した')
+  self.assertTrue(any(b['input_sample'].get('job_id')=='j2' and b['input_sample'].get('value')=='東京' for b in hit))
+  # クエリ Q3 を後処理に使う対象は j3（控えなし）と j5（控えあり）。先頭の j3 に見本が無くても、次の j5 の見本を使う（Rust が答えた）
+  q3=[(r,x) for r,x in zip(reqs,rs) if json.loads(r['body']).get('query_id')=='Q3' and json.loads(r['body']).get('sample_job') in ('',None,'nope') and 'let a = 取り出した表 in a'==json.loads(r['body'])['code']]
+  self.assertTrue(q3)
+  for r,x in q3:
+   self.assertEqual(x['status'],200,r['body']);self.assertEqual(json.loads(x['body'])['input_sample']['job_id'],'j5')
+  # 見本が見つからない・読めない物は、Rust は答えず Python へ回す
+  gone=[r for r,x in zip(reqs,rs) if x['status']==0]
+  self.assertTrue(gone)
 
 
 if __name__=='__main__':
