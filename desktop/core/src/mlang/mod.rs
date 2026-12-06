@@ -30,6 +30,9 @@ mod text;
 mod unavailable;
 pub mod value;
 mod values;
+mod xlsx;
+mod xmlmini;
+mod zipmini;
 
 /// 日付・時刻の値の str（突き合わせの出力・誤りの文）。
 pub fn temporal_str(v: &value::Value) -> String {
