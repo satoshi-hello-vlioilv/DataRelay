@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.89.0"
+date = "2026-12-06"
+title = "M の後処理の下読み（post/preview）を Rust に用意した"
+notes = [
+  "【後処理の下読み】対象の「後処理」の画面で、いま組んでいる後処理を見本（後処理の前の表）に当てて見せる処理（/api/post/preview）を、Rust で答えるようにしました。手順ごとの表の大きさ・止まった手順・クエリを選ぶ後処理も、これまでと同じ答えです。",
+  "【Python に回す場合】見本の控えが無く後処理が掛かっていない対象（出力ファイルから読む道）、日付の書き方が広くて決められない文字などは、これまでどおり Python が処理します。",
+]
+
+[[release]]
 version = "2.88.0"
 date = "2026-12-06"
 title = "M のクエリ画面の式の下読み（m-query/preview）を Rust に用意した"

@@ -67,7 +67,7 @@ fn syntax_position(m: &str) -> (i64, i64) {
 }
 
 /// column_type: M の列の型 → 出力の列の型（text・integer・numeric・date・datetime）。型を決めていない列は中身から決める。
-fn column_type(t: Option<&MType>, values: &[&MV]) -> &'static str {
+pub(crate) fn column_type(t: Option<&MType>, values: &[&MV]) -> &'static str {
     if let Some(t) = t.filter(|t| t.kind != "any") {
         return match t.kind.as_str() {
             "number" => {
@@ -158,7 +158,7 @@ fn show(v: &MV) -> Result<Value, EvalErr> {
 type Shape = (Vec<String>, Vec<Vec<MV>>, Vec<Option<MType>>);
 
 /// as_table: クエリの結果を表（列名・行・列の型）にする。
-fn as_table(v: MV) -> Result<Shape, EvalErr> {
+pub(crate) fn as_table(v: MV) -> Result<Shape, EvalErr> {
     Ok(match force(&v)? {
         MV::Table(t) => (t.columns.clone(), t.rows.clone(), t.types.clone()),
         MV::List(items) => (vec!["Column1".into()], items.into_iter().map(|x| vec![x]).collect(), vec![None]),
@@ -172,7 +172,15 @@ fn as_table(v: MV) -> Result<Shape, EvalErr> {
     })
 }
 
-fn preview(core: &Core, code: &str, name: &str, query: Option<&str>, step: Option<&str>, full: bool) -> Result<Value, EvalErr> {
+pub(crate) fn preview(
+    core: &Core,
+    code: &str,
+    name: &str,
+    query: Option<&str>,
+    step: Option<&str>,
+    full: bool,
+    inputs: &[(String, MV)],
+) -> Result<Value, EvalErr> {
     let started = Instant::now();
     let mut lap_at = started;
     let mut laps: Vec<(&'static str, f64)> = Vec::new();
@@ -210,7 +218,8 @@ fn preview(core: &Core, code: &str, name: &str, query: Option<&str>, step: Optio
                             "spans": spans.iter().map(|(_, a, b)| json!([a, b])).collect::<Vec<_>>(), "helper": helpers.contains(n)}));
     }
     out["queries"] = json!(queries);
-    let missing = doc.missing_names(&[]);
+    let input_names: Vec<String> = inputs.iter().map(|(n, _)| n.clone()).collect();
+    let missing = doc.missing_names(&input_names);
     out["missing"] = json!(missing);
     let mut notes: Vec<String> = Vec::new();
     if !missing.is_empty() {
@@ -236,13 +245,33 @@ fn preview(core: &Core, code: &str, name: &str, query: Option<&str>, step: Optio
         host::note(n.clone());
     }
     let mut host_notes = Vec::new();
-    build(&doc, &qn, st, &mut out, &mut lap, &mut host_notes)?;
+    build(&doc, &qn, st, inputs, &mut out, &mut lap, &mut host_notes)?;
     out["notes"] = json!(host_notes);
     out["elapsed"] = json!(secs(started.elapsed().as_secs_f64()));
     if out["ok"] == json!(true) {
         out["timing"] = Value::Object(laps.iter().map(|(k, v)| (k.to_string(), json!(secs(*v)))).collect::<Map<_, _>>());
     }
     Ok(out)
+}
+
+/// _forced_rows: セルの遅延の値を求めておく（誤りはセルの誤りのまま）。
+pub(crate) fn force_rows(rows: Vec<Vec<MV>>) -> Result<Vec<Vec<MV>>, EvalErr> {
+    let mut forced: Vec<Vec<MV>> = Vec::with_capacity(rows.len());
+    for r in rows {
+        let mut row = Vec::with_capacity(r.len());
+        for c in r {
+            row.push(match c {
+                MV::Lazy(t) => match t.get() {
+                    Ok(x) => x,
+                    Err(EvalErr::M(e)) => MV::ErrorCell(e),
+                    Err(e) => return Err(e),
+                },
+                other => other,
+            });
+        }
+        forced.push(row);
+    }
+    Ok(forced)
 }
 
 /// 評価して、表（先頭の行）か値を答えに書く。評価の誤りは答えの error に書いて返す（ok は false のまま）。
@@ -253,11 +282,12 @@ fn build(
     doc: &Document,
     qn: &str,
     st: Option<&str>,
+    inputs: &[(String, MV)],
     out: &mut Value,
     lap: &mut impl FnMut(&'static str),
     notes: &mut Vec<String>,
 ) -> Result<(), EvalErr> {
-    let evaluated = doc.evaluate(Some(qn), st, Vec::new());
+    let evaluated = doc.evaluate(Some(qn), st, inputs.to_vec());
     *notes = host::end().0;
     host::set_resolver(None);
     let v = match evaluated.and_then(|v| force(&v)) {
@@ -272,22 +302,7 @@ fn build(
     out["kind"] = json!(ops::type_name(&v));
     if matches!(v, MV::Table(_) | MV::List(_) | MV::Record(_)) {
         let (cols, rows, types) = as_table(v)?;
-        // セルの遅延の値を求めておく（誤りはセルの誤りのまま）
-        let mut forced: Vec<Vec<MV>> = Vec::with_capacity(rows.len());
-        for r in rows {
-            let mut row = Vec::with_capacity(r.len());
-            for c in r {
-                row.push(match c {
-                    MV::Lazy(t) => match t.get() {
-                        Ok(x) => x,
-                        Err(EvalErr::M(e)) => MV::ErrorCell(e),
-                        Err(e) => return Err(e),
-                    },
-                    other => other,
-                });
-            }
-            forced.push(row);
-        }
+        let forced = force_rows(rows)?;
         lap("cells");
         let mut columns = Vec::new();
         for (i, c) in cols.iter().enumerate() {
@@ -335,8 +350,8 @@ fn answer(core: &Core, ask: &Ask) -> R<Reply> {
     };
     let (query, step) = (opt("query")?, opt("step")?);
     let full = d.get("full").is_some_and(pyish::truthy);
-    let mut out =
-        preview(core, &code, if name.is_empty() { "クエリ1" } else { &name }, query.as_deref(), step.as_deref(), full).map_err(|_| Pass)?;
+    let mut out = preview(core, &code, if name.is_empty() { "クエリ1" } else { &name }, query.as_deref(), step.as_deref(), full, &[])
+        .map_err(|_| Pass)?;
     out["input_sample"] = Value::Null;
     if out["ok"] != json!(true) {
         core.log(&format!(
