@@ -189,7 +189,23 @@ fn m_err_json(e: &crate::mlang::value::MErr) -> Result<Value, crate::mlang::valu
 }
 
 /// 式を評価して、結果（または誤り）を突き合わせ用の形に。
-fn m_eval(src: &str) -> Value {
+fn m_eval(src: &str, row_cap: Option<usize>) -> Value {
+    // Python が Host を渡して評価するのに当たる。省いたこと・読んだフォルダーは、あれば答えに添える
+    crate::mlang::host::begin(row_cap);
+    let mut out = m_eval_inner(src);
+    let (notes, files) = crate::mlang::host::end();
+    if let Some(o) = out.as_object_mut() {
+        if !notes.is_empty() {
+            o.insert("notes".into(), json!(notes));
+        }
+        if !files.is_empty() {
+            o.insert("files".into(), json!(files));
+        }
+    }
+    out
+}
+
+fn m_eval_inner(src: &str) -> Value {
     use crate::mlang::lex::LexErr;
     use crate::mlang::value::EvalErr;
     let node = match crate::mlang::parse::parse(src) {
@@ -353,7 +369,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 .map(|v| v.as_slice())
                 .unwrap_or(&[])
                 .iter()
-                .map(|s| m_eval(s.as_str().unwrap_or("")))
+                .map(|s| m_eval(s.as_str().unwrap_or(""), a["row_cap"].as_u64().map(|n| n as usize)))
                 .collect::<Vec<_>>());
             crate::mlang::clock::set_now(None);
             out

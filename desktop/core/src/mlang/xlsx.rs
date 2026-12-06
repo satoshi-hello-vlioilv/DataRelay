@@ -9,6 +9,7 @@
 //! 下読みの行数の上限（Host.row_cap）は、まだ無い（Python の Host も、下読みの道具からしか渡さない）。
 
 use super::datefmt::py_truthy;
+use super::host;
 use super::library::Reg;
 use super::ops::type_name;
 use super::parse::MType;
@@ -980,12 +981,14 @@ impl Book {
 
     /// 範囲の表（行のリスト）。openpyxl の iter_rows と同じ行を返す（間の抜けた行は空で埋める）。
     fn grid(&self, name: &str, lo_r: i64, lo_c: i64, hi_r: i64, hi_c: i64) -> R<Vec<Vec<Cell>>> {
+        // 下読みの上限（Host.row_cap）。0 は上限なし
+        let cap = host::row_cap() as i64;
         let width = (hi_c - lo_c + 1).max(0);
         // 上端・下端の離れた範囲（作りかけの dimension など）で、行を埋めるだけで巨大になる形は Python と同じ重さになるので任せる
         if (hi_r - lo_r + 1).max(0).saturating_mul(width.max(1)) > 20_000_000 {
             return unsupported();
         }
-        let last = hi_r;
+        let last = if cap > 0 { hi_r.min(lo_r + cap - 1) } else { hi_r };
         let mut out: Vec<Vec<Cell>> = Vec::new();
         let mut n = lo_r;
         let mut broke = false;
@@ -1014,6 +1017,9 @@ impl Book {
                 out.push(vec![Cell::Null; width as usize]);
                 n += 1;
             }
+        }
+        if cap > 0 && out.len() as i64 >= cap {
+            host::note(format!("下読みのため、各シートの先頭 {cap} 行だけを読んでいます（実行ではすべて読みます）。"));
         }
         Ok(out)
     }

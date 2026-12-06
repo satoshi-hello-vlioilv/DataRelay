@@ -653,5 +653,19 @@ class MXlsxTest(unittest.TestCase):
    for k,v in items.items():z.writestr(k,v)
   books.append(p)
   self.compare(books,need=1.0)
+ def test_preview_row_cap(self):
+  """下読みの行数の上限（Host.row_cap）。シート・テーブル・名前付き範囲で、上限で止めること・書き留めた注意が同じ。"""
+  rows=[(i,[cell(f'A{i}',i),cell(f'B{i}',i*2.5)]) for i in range(1,21)]
+  sparse=[(1,[cell('A1',1)]),(4,[cell('A4',4)]),(9,[cell('A9',9)]),(15,[cell('B15',15)])]
+  books=[raw_book(self.path(),{'s':sheet_xml(rows,dim='A1:B20'),'t':sheet_xml(sparse,dim='A1:B15')},tables={'s':[('t.xml',table_xml('T','A2:B12'))]},
+                  defined='<definedName name="N">s!A3:B18</definedName><definedName name="M">t!A1:B15</definedName>'),
+         raw_book(self.path(),{'s':sheet_xml(rows)}),raw_book(self.path(),{'s':sheet_xml(sparse)})]
+  for cap in (1,2,3,5,9,10,14,15,19,20,21,100):
+   srcs=[]
+   for p in books:srcs+=self.forms(p)[:4]
+   used=self.check(srcs,row_cap=cap);self.assertEqual(used,len(srcs),cap)
+  rs,py=self.both(self.forms(books[0])[:1],row_cap=5)
+  self.assertTrue(rs[0].get('notes'),rs[0].keys())
+
 
 if __name__=='__main__':unittest.main()

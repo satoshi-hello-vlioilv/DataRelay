@@ -118,6 +118,16 @@ class MCsvJsonTest(unittest.TestCase):
   cs=[f'Json.Document({mt(val(0))})' for _ in range(400)]
   used=self.check(cs);self.assertGreater(used,len(cs)*0.9,f'{used}/{len(cs)}')
 
+ def test_preview_row_cap(self):
+  """下読みの行数の上限（Host.row_cap）と、書き留める注意。"""
+  text='a,b\n'+'\n'.join(f'{i},"x{i}"' for i in range(30))+'\n\n\n'
+  srcs=[f'Csv.Document({mt(text)})',f'Csv.Document({mt(text)},[Delimiter=","])',f'Csv.Document({mt(text)},[Delimiter=";;"])',f'Csv.Document({mt(text)},[QuoteStyle=QuoteStyle.None])',
+        f'Csv.Document({mt(text)},2)',f'Table.PromoteHeaders(Csv.Document({mt(text)}))',f'Csv.Document({mt("a,b")})',f'Csv.Document({mt("")})',f'Csv.Document({mt(chr(10)*5)})']
+  for cap in (1,2,3,5,31,32,33,100):
+   used=self.check(srcs,row_cap=cap);self.assertEqual(used,len(srcs),cap)
+  rs,_=self.both(srcs[:1],row_cap=5)
+  self.assertTrue(rs[0].get('notes'))
+
 
 if __name__=='__main__':
  unittest.main()

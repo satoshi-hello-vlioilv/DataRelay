@@ -211,6 +211,12 @@ fn csv_document(a: &[Value]) -> R<Value> {
         }
         _ => crate::applog::splitlines(&text).into_iter().map(|l| l.split(delim.as_str()).map(String::from).collect()).collect(),
     };
+    // 下読み: 上限の行で止める（Python は読みながら止めるので、その先の行の誤りは出ない）
+    let cap = super::host::row_cap();
+    if cap > 0 && rows.len() >= cap {
+        rows.truncate(cap);
+        super::host::note(format!("下読みのため、各ファイルの先頭 {cap} 行だけを読んでいます（実行ではすべて読みます）。"));
+    }
     while rows.last().is_some_and(Vec::is_empty) {
         rows.pop();
     }

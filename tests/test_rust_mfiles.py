@@ -171,6 +171,14 @@ class MFilesTest(unittest.TestCase):
   for tz in ('Asia/Tokyo','America/New_York','America/Los_Angeles','Europe/London','Australia/Lord_Howe','Asia/Kolkata','Pacific/Auckland','UTC'):
    used=self.check(cs,tz=tz);self.assertEqual(used,len(cs),tz)
 
+ def test_files_read_is_recorded(self):
+  """Folder.Files が読んだフォルダーの記録（Host.files_read）。Folder.Contents・File.Contents は記録しない。"""
+  m=self.m(self.main);sub=self.m(self.main/'sub')
+  cs=[f'Folder.Files({m})',f'Folder.Files({sub})',f'Folder.Contents({m})',f'File.Contents({self.m(self.main/"a.txt")})',f'{{Folder.Files({m}), Folder.Files({sub})}}',f'Folder.Files({self.m(self.main/"nowhere")})',f'Table.RowCount(Folder.Files({m}))']
+  rs,_=self.both(cs)
+  self.assertGreaterEqual(sum(1 for r in rs if r.get('files')),4)
+  self.assertEqual(self.check(cs),len(cs))
+
 
 if __name__=='__main__':
  unittest.main()

@@ -21,7 +21,6 @@ import json,os,struct,sys
 from datetime import date,datetime,time,timedelta
 sys.path[:0]=[sys.argv[1]+'/lib']
 import navi_m,navi_mlib
-if os.environ.get('M_NOW'):navi_m._HOST.set(navi_m.Host(now=datetime.fromisoformat(os.environ['M_NOW'])))
 from navi_m import Env,MError,MFunction,MRecord,MTable,MType,MSyntaxError,compile_node,force,parse
 LIB=navi_mlib.library()
 navi_m._namespaces()
@@ -71,7 +70,10 @@ def surrogate(x):
  if isinstance(x,dict):return any(surrogate(i) for i in x.values())
  return False
 out=[]
+_NOW=datetime.fromisoformat(os.environ['M_NOW']) if os.environ.get('M_NOW') else None
+_CAP=int(os.environ['M_ROW_CAP']) if os.environ.get('M_ROW_CAP') else None
 for src in json.loads(sys.stdin.read()):
+ host=navi_m.Host(now=_NOW,row_cap=_CAP);navi_m._HOST.set(host)
  try:
   node=parse(src)
   r=enc(compile_node(node)(Env(LIB)))
@@ -84,6 +86,8 @@ for src in json.loads(sys.stdin.read()):
   out.append({'unsupported':True})
  except Exception as e:
   out.append({'raises':type(e).__name__})
+ if host.notes:out[-1]['notes']=host.notes
+ if host.files_read:out[-1]['files']=host.files_read
 print(json.dumps(out,ensure_ascii=False))
 '''
 
@@ -155,13 +159,15 @@ class MEvalTest(unittest.TestCase):
   if not cls.exe:raise AssertionError(f'Rust の答え口（desktop/target/debug/{EXE}）がありません。先に `cd desktop && cargo build --locked` を流してください')
   cls.py=ref_python()
 
- def both(self,sources,now=None,tz=None):
+ def both(self,sources,now=None,tz=None,row_cap=None):
   """now: 「いま」を固定する時刻（'2026-03-15T10:20:30'。Python は Host(now=…)、Rust は m_eval の now）。tz: TZ の名前（現地時刻の時差の試験）。"""
   import os
   env=dict(os.environ)
   if tz:env['TZ']=tz
   if now:env['M_NOW']=now
+  if row_cap:env['M_ROW_CAP']=str(row_cap)
   args={'sources':sources}
+  if row_cap:args['row_cap']=row_cap
   if now:args['now']=now
   r=subprocess.run([str(self.exe),'call'],input=json.dumps({'fn':'m_eval','args':args},ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=900,env=env)
   self.assertEqual(r.returncode,0,r.stderr[-2000:])
@@ -170,8 +176,8 @@ class MEvalTest(unittest.TestCase):
   self.assertEqual(p.returncode,0,p.stderr[-2000:])
   return a['result'],json.loads(p.stdout.strip().split('\n')[-1])
 
- def check(self,sources,now=None,tz=None):
-  rs,py=self.both(sources,now,tz);self.assertEqual(len(rs),len(py));used=0
+ def check(self,sources,now=None,tz=None,row_cap=None):
+  rs,py=self.both(sources,now,tz,row_cap);self.assertEqual(len(rs),len(py));used=0
   for src,r,p in zip(sources,rs,py):
    if r.get('unsupported') or p.get('unsupported'):continue
    if 'raises' in p:self.fail(f'Python が落ちるのに Rust は答えた: {src!r} → {r} / {p}')
