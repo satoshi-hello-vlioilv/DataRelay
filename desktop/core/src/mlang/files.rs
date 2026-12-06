@@ -336,6 +336,7 @@ fn folder_files(a: &[Value]) -> R<Value> {
     }
     let mut rows = Vec::new();
     walk(&root, &root, &mut rows)?;
+    host::file_read(&root);
     table(rows, "binary")
 }
 
