@@ -47,6 +47,15 @@ def backend_pids(local):
  return out
 
 
+def leftover(local,wait=15):
+ """窓が終わったあとも生きている中身（Python）の pid。終わる途中のものを待つため、消えるまで最大 wait 秒待つ（残り続ければ残りとして返す）。"""
+ end=time.time()+wait
+ while True:
+  left=[x for x in backend_pids(local) if alive(x)]
+  if not left or time.time()>=end:return left
+  time.sleep(0.5)
+
+
 def place_locally(exe,work,checks):
  """exe だけを手元に置く（install_local.cmd と同じ形）。置いた exe の場所を返す。"""
  if os.name=='nt':
@@ -112,7 +121,7 @@ def run(exe,wrap,mode,work):
   time.sleep(2)
  took=time.time()-t
  time.sleep(1.5)
- left=[x for x in backend_pids(local) if alive(x)]
+ left=leftover(local)
  checks.append(('終わったあと Python が残っていない',not left,f'残り {left}'))
  if mode in ('full','restart','local','update','rust'):
   r=json.loads(result.read_text(encoding='utf-8')) if result.exists() else {'ok':False,'checks':[],'error':'結果のファイルがありません'}
@@ -213,7 +222,7 @@ def run_release(exe,wrap,work):
    n=result.with_suffix('.note.json')
    got=json.loads(n.read_text(encoding='utf-8')).get('release_note') if n.exists() else None
    checks.append((f'[{name}] そろえたことを画面が知っている（アプリ監視・通知）',got==note,repr(got)))
-  left=[x for x in backend_pids(local) if alive(x)]
+  left=leftover(local)
   checks.append((f'[{name}] 終わったあと Python が残っていない',not left,f'残り {left}'))
 
  # 2.0.0: 置き場に既定の設定を置く（見本＝配る版から外した雛形の対象6件と RNE）。写したPCはここから手元を作る
