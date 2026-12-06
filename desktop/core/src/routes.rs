@@ -58,6 +58,8 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/m-queries", mqueries::post_m_query),
     ("POST", "/api/m-queries/import", mqueries::post_m_queries_import),
     ("POST", "/api/m-query/repeat", post::post_repeat),
+    ("POST", "/api/m-query/folder", folderquery::post_folder),
+    ("POST", "/api/m-query/samples", folderquery::post_samples),
     ("POST", "/api/m-query/add-step", poststeps::post_add_step),
     ("POST", "/api/m-query/build", folderquery::post_build),
     ("POST", "/api/post/to-query", poststeps::post_to_query),

@@ -110,6 +110,18 @@ fn folder_path(d: &str) -> String {
     }
 }
 
+pub(super) fn is_clean(raw: &str) -> bool {
+    clean(raw)
+}
+
+pub(super) fn suffix_of(name: &str) -> &str {
+    suffix(name)
+}
+
+pub(super) fn join_path(top: &str, name: &str) -> String {
+    join(top, name)
+}
+
 /// Path.suffix（先頭以外の最後の「.」から。「.」で終わる名前は無し）。
 fn suffix(name: &str) -> &str {
     match name.rfind('.') {
