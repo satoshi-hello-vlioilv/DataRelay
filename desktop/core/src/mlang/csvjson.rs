@@ -191,7 +191,7 @@ fn csv_document(a: &[Value]) -> R<Value> {
     };
     let text = match &src {
         Value::Text(s) => s.clone(),
-        Value::Binary(b) => decode(b, &enc)?,
+        Value::Binary(b) => decode(&b.data()?, &enc)?,
         other => return merr(format!("Csv.Document にはファイルの中身か文字を渡します（{} が渡されました）。", type_name(other))),
     };
     if text.contains('\0') {
@@ -455,7 +455,7 @@ fn json_document(a: &[Value]) -> R<Value> {
     let src = force(&a[0])?;
     let text = match &src {
         Value::Text(s) => s.clone(),
-        Value::Binary(b) => decode(b, &force(&a[1])?)?,
+        Value::Binary(b) => decode(&b.data()?, &force(&a[1])?)?,
         _ => return unsupported(), // .data() が無くて Python が落ちる
     };
     let mut p = Json { s: text.as_bytes(), i: 0 };

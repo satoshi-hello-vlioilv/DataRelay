@@ -660,6 +660,7 @@ dependencies = [
  "chrono",
  "encoding_rs",
  "fancy-regex",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",
@@ -671,7 +672,7 @@ dependencies = [
 
 [[package]]
 name = "datarelay-desktop"
-version = "2.82.0"
+version = "2.83.0"
 dependencies = [
  "datarelay-core",
  "serde",

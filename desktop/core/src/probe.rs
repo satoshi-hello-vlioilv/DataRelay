@@ -153,7 +153,11 @@ fn m_json(v: &crate::mlang::value::Value) -> Result<Value, crate::mlang::value::
         V::Type(t) => json!({"type": t.to_json()}),
         V::Function(_) => json!({"fn": true}),
         V::ErrorCell(_) => return Err(EvalErr::Unsupported), // force が先に誤りにする
-        V::Binary(b) => json!({"bin": b.iter().map(|x| format!("{x:02x}")).collect::<String>()}),
+        V::Binary(b) => match &b.path {
+            // 場所を持つ物は、中身を読まずに場所で示す（読むとファイルの最終アクセス時刻が動く）
+            Some(p) => json!({"binfile": p}),
+            None => json!({"bin": b.data()?.iter().map(|x| format!("{x:02x}")).collect::<String>()}),
+        },
         V::Date(_) => json!({"d": crate::mlang::temporal_str(&v)}),
         V::Time(_) => json!({"t": crate::mlang::temporal_str(&v)}),
         V::DateTime(_) | V::DateTimeZone(..) => json!({"dt": crate::mlang::temporal_iso(&v)}),

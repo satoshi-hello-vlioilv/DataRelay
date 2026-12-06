@@ -8,7 +8,7 @@
 //! Python の例外になる引数（バイトの範囲外・数でない値）。
 
 use super::library::{txt, Reg};
-use super::value::{force, EvalErr, Value, R};
+use super::value::{force, EvalErr, MBinary, Value, R};
 use crate::textread::{self, Enc};
 use std::rc::Rc;
 
@@ -173,13 +173,13 @@ pub(super) fn b64encode(data: &[u8]) -> String {
 fn binary_arg(v: &Value) -> R<Option<Rc<Vec<u8>>>> {
     match v {
         Value::Null => Ok(None),
-        Value::Binary(b) => Ok(Some(b.clone())),
+        Value::Binary(b) => Ok(Some(b.data()?)),
         _ => unsupported(),
     }
 }
 
 fn binary(data: Vec<u8>) -> Value {
-    Value::Binary(Rc::new(data))
+    Value::Binary(Rc::new(MBinary::from_data(data)))
 }
 
 pub(super) fn register(r: &mut Reg) {
