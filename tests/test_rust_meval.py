@@ -34,6 +34,7 @@ def errj(e):
 def enc(v):
  v=force(v)
  if v is None or isinstance(v,(bool,str)):return v
+ if getattr(v,'is_binary',False):return {'bin':v.data().hex()}
  if isinstance(v,int):return {'i':str(v)}
  if isinstance(v,float):return {'f':struct.pack('>d',v).hex()}
  if isinstance(v,list):
@@ -164,10 +165,10 @@ class MEvalTest(unittest.TestCase):
   if now:args['now']=now
   r=subprocess.run([str(self.exe),'call'],input=json.dumps({'fn':'m_eval','args':args},ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=900,env=env)
   self.assertEqual(r.returncode,0,r.stderr[-2000:])
-  a=json.loads(r.stdout.strip().splitlines()[-1]);self.assertTrue(a['ok'],a)
+  a=json.loads(r.stdout.strip().split('\n')[-1]);self.assertTrue(a['ok'],a)
   p=subprocess.run([self.py,'-c',PY,str(ROOT)],input=json.dumps(sources,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=900,env=env)
   self.assertEqual(p.returncode,0,p.stderr[-2000:])
-  return a['result'],json.loads(p.stdout.strip().splitlines()[-1])
+  return a['result'],json.loads(p.stdout.strip().split('\n')[-1])
 
  def check(self,sources,now=None,tz=None):
   rs,py=self.both(sources,now,tz);self.assertEqual(len(rs),len(py));used=0

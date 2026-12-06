@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.81.0"
+date = "2026-12-06"
+title = "M のバイナリ値（#binary・Binary.FromText・Text.ToBinary など）を Rust に用意した（まだ使っていない）"
+notes = [
+  "【バイナリ値】Power Query の式で使うバイナリ（#binary・Binary.FromText・Binary.Length・Text.FromBinary・Text.ToBinary・Lines.FromBinary）と、バイナリを文字にする（Text.From は base64）部分を、Rust で動くようにしました。文字コード（UTF-8・UTF-16・ASCII・Windows-1252・Shift-JIS〈cp932〉）と BOM の扱いは Python と同じです。",
+  "【まだ使っていません】画面の動きは変わりません。euc_jp・iso2022_jp・utf-32 の細かい読み替え、cp932 への書き出しなど、Python と同じと言い切れない場合は、これまでどおり Python が処理します。",
+]
+
+[[release]]
 version = "2.80.0"
 date = "2026-12-05"
 title = "M の「このアプリでは使えない口」（Web・SQL など 29 の名前）を Rust に用意した（まだ使っていない）"
