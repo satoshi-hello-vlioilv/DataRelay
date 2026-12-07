@@ -1,0 +1,17 @@
+[package]
+name = "datarelay-fakenavi"
+version = "0.1.0"
+description = "SymNaviA.dll の代わりの偽の DLL（試験用）。同じ名前の関数を公開し、決まった答えを返して、呼ばれた順序と引数を記録する"
+edition = "2021"
+rust-version = "1.90"
+publish = false
+
+# 試験だけで使う。Navigator のサーバーへはつながない。Python（ctypes）と Rust（libloading）が同じ相手を呼んで、呼び出しの順序・引数・答えを比べる
+[lib]
+name = "fakenavi"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+# 受け取った ANSI（cp932）の文字を字に戻す（本物の DLL も ANSI のまま扱う）
+encoding_rs = "0.8"

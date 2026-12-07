@@ -662,6 +662,7 @@ dependencies = [
  "fancy-regex",
  "flate2",
  "libc",
+ "libloading",
  "rusqlite",
  "serde",
  "serde_json",
@@ -673,7 +674,7 @@ dependencies = [
 
 [[package]]
 name = "datarelay-desktop"
-version = "2.95.0"
+version = "2.96.0"
 dependencies = [
  "datarelay-core",
  "serde",
@@ -685,6 +686,13 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
+]
+
+[[package]]
+name = "datarelay-fakenavi"
+version = "0.1.0"
+dependencies = [
+ "encoding_rs",
 ]
 
 [[package]]
