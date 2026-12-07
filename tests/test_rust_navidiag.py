@@ -79,7 +79,7 @@ class NaviDiagParityTest(unittest.TestCase):
   self.assertEqual(r[3]['roots'],['C:\\NAVIAP','.\\Config\\NAVIAP','.\\NAVIAP'],'空にすると既定の範囲');self.assertEqual((r[4]['depth'],r[5]['depth'],r[6]['depth'],r[7]['depth'],r[8]['depth']),(6,3,3,2,1))
   self.assertEqual(r[8]['resolved'],[A,B],'同じ道の書き方違いはまとめる')
   self.assertEqual(len(r[11]['found']),8,'A（深さ 2 まで 6 件）と B（2 件）');self.assertTrue(r[11]['recommended'].endswith('SymNaviA.dll'));self.assertEqual([x['exists'] for x in r[11]['roots']],[True,True,False])
-  self.assertEqual(r[12]['found'],[],'roots を省くと保存した範囲（text/plain の本文は空と同じなので、既定へ戻っている。どれも無い）')
+  self.assertEqual(len(r[12]['roots']),3,'roots を省くと保存した範囲を探す（text/plain の本文は空と同じなので、既定の 3 か所へ戻っている。見つかる物は環境で違う: CI の作業フォルダーには実物の config/NAVIAP がある）')
   self.assertEqual((r[18]['ok'],r[18]['dll_bits'],r[18]['match'],r[18]['warning']),(True,64,True,''));self.assertEqual(r[19]['configured'],good,'選んだ DLL が設定に残る')
   self.assertEqual(r[20]['path'],good,'フォルダーを選ぶと、その中の SymNaviA.dll')
   self.assertEqual((r[21]['dll_bits'],r[21]['match']),(32,False));self.assertIn('32bit',r[21]['warning'])
