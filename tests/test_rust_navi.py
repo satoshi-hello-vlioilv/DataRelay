@@ -103,7 +103,8 @@ class NaviParityTest(unittest.TestCase):
   """同じ操作の並びを Python と Rust へ流す。→ (結果, 呼び出しの記録) の組を 2 つ。ops_for(side) は、その側に書き出すファイルの置き場を使った並び。"""
   dll=fake_dll();res={}
   for side,runner in (('py',run_python),('rs',run_rust)):
-   d=Path(tmp)/side;d.mkdir()
+   # Windows の一時フォルダーは短い名前（RUNNER~1）で来る。RNE を開くときの道は、両方とも長い名前へ正規化されるので、置き場を先に長い名前へそろえる
+   d=Path(tmp).resolve()/side;d.mkdir()
    trace=d/'trace.jsonl';os.environ['FAKENAVI_TRACE']=str(trace)
    try:res[side]=(runner(dll,ops_for(d)),read_trace(trace),d)
    finally:os.environ.pop('FAKENAVI_TRACE',None)
@@ -114,7 +115,11 @@ class NaviParityTest(unittest.TestCase):
    r=self.both(ops_for,tmp)
    (py_res,py_trace,py_dir),(rs_res,rs_trace,rs_dir)=r['py'],r['rs']
    # 保存先の道は、側ごとの置き場が違うので、置き場より下だけを残して比べる
-   norm=lambda v,d:json.loads(json.dumps(v,ensure_ascii=False).replace(str(d).replace('\\','\\\\'),'<D>'))
+   def norm(v,d):
+    # 置き場（長い名前に直した形・短い名前のままの形のどちらでも）を <D> に置き換える。Windows の道は \\ が JSON で 2 重になる
+    text=json.dumps(v,ensure_ascii=False)
+    for form in {str(d),str(Path(tmp)/d.name),str(d.resolve())}:text=text.replace(form.replace('\\','\\\\'),'<D>')
+    return json.loads(text)
    self.assertEqual(norm(rs_res,rs_dir),norm(py_res,py_dir),'操作ごとの結果と失敗の文')
    self.assertEqual(norm(rs_trace,rs_dir),norm(py_trace,py_dir),'呼び出しの順序と引数')
    files=lambda d:{p.name:p.read_text(encoding='utf-8') for p in sorted(d.iterdir()) if p.name!='trace.jsonl'}
