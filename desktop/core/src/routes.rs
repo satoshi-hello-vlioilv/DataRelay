@@ -150,6 +150,11 @@ impl Core {
     }
 
     /// アプリの場所を知っている中身。
+    /// 現在時刻を決め打ちにした中身（試験用。窓の側の試験が、時刻の入る答えを毎回同じにするため）。
+    pub fn with_fixed_now(year: i32, month: u32, day: u32) -> Self {
+        Core { fixed_now: chrono::NaiveDate::from_ymd_opt(year, month, day).and_then(|d| d.and_hms_opt(9, 0, 0)), ..Self::default() }
+    }
+
     pub fn with_program(program_root: &Path) -> Self {
         Core { program_root: Some(PathBuf::from(paths::resolve(&program_root.to_string_lossy()))), ..Self::default() }
     }

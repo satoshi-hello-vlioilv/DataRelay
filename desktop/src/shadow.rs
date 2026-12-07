@@ -140,7 +140,8 @@ mod tests {
 
     /// 期間の試算（窓の中身が場所なしでも答える、読み取りだけの道）へ、Python の答えの並びを当てて、記録に出た行と Python へ聞かれた回数を返す。
     fn run_one(python: impl FnOnce(&Reply) -> Vec<Reply>) -> (Vec<String>, usize) {
-        let core = Arc::new(Core::new());
+        // 答えに現在時刻（秒まで）が入るので、時計を固定する（聞き直しで秒が進むと、同じ答えにならず、試験が時間次第で落ちる）
+        let core = Arc::new(Core::with_fixed_now(2026, 12, 7));
         let ask = Ask { method: "POST", path: "/api/period-preview", query: "", headers: vec![], body: b"{}" };
         let rust = core.handle(&ask).expect("窓の中身は場所なしでも期間の試算に答える");
         let py = Arc::new(Seq(python(&rust), Mutex::new(0)));
