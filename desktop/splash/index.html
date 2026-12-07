@@ -6,7 +6,7 @@
 <!--
  起動画面（2.25.0。tests/ui-proposals/2026-11-brand.json の C を作った物）。
  窓（desktop/src/main.rs）が splash.step(id, state, detail) と splash.fail(title, detail) を呼ぶ。
- id は update・python・backend・open、state は now・ok・bad・wait・skip。読み込み前の分は窓がためておき、読み終わったら流す。
+ id は update・python・backend・open（python は「実行環境を探す」の駅。画面には Python の名前を出さない）、state は now・ok・bad・wait・skip。読み込み前の分は窓がためておき、読み終わったら流す。
  4つの駅を線で繋ぎ、済んだ区間を青緑で塗る（アイコンの「表から送り出す」と同じ紺〜青緑）。
 -->
 <style>
@@ -51,7 +51,7 @@ body{margin:0;display:grid;place-items:center;background:linear-gradient(180deg,
 <script>
 const STEPS = [
   { id: 'update', label: '配る版にそろえる', hint: '配布の置き場から写したアプリだけ、起動のたびに確かめます' },
-  { id: 'python', label: 'Python を探す', hint: 'ブラウザ版と同じ Python を使います' },
+  { id: 'python', label: '実行環境を探す', hint: '中身を動かすための部品を確かめます' },
   { id: 'backend', label: '中身を読み込む', hint: '' },
   { id: 'open', label: '画面を開く', hint: '' },
 ];

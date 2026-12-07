@@ -319,7 +319,12 @@ impl Runner {
                 if self.apply_join(core, &mut st, &item, plan) {
                     item.insert("joined".into(), json!(true));
                     item.insert("joined_to".into(), st.cmds.active.as_ref().and_then(|a| a.get("id").cloned()).unwrap_or(Value::Null));
-                    core.log(&format!("COMMAND_QUEUE_JOIN id={} jobs={:?} trigger={trigger}", item["id"], item["job_names"]));
+                    core.log(&format!(
+                        "COMMAND_QUEUE_JOIN id={} into={} jobs={} trigger={trigger}",
+                        pyish::py_str(&item["id"]),
+                        pyish::py_str(&item["joined_to"]),
+                        pyish::py_str(&item["job_names"])
+                    ));
                     drop(st);
                     self.publish_state(true);
                     return Ok((item, 0));
@@ -328,7 +333,12 @@ impl Runner {
         }
         let pos = self.lock().cmds.enqueue(item.clone());
         self.publish_state(true);
-        core.log(&format!("COMMAND_QUEUE_ENQUEUE id={} position={pos} jobs={:?} trigger={trigger}", item["id"], item["job_names"]));
+        core.log(&format!(
+            "COMMAND_QUEUE_ENQUEUE id={} position={pos} jobs={} lines={} trigger={trigger}",
+            pyish::py_str(&item["id"]),
+            pyish::py_str(&item["job_names"]),
+            pyish::py_str(&item["parallel_lines"])
+        ));
         Ok((item, pos))
     }
 
@@ -414,7 +424,13 @@ impl Runner {
             }
             st.cmds.queue.remove(0);
             n += 1;
-            core.log(&format!("COMMAND_QUEUE_JOIN_WAITING id={} jobs={:?}", head["id"], head["job_names"]));
+            core.log(&format!(
+                "COMMAND_QUEUE_JOIN_WAITING id={} into={} jobs={} trigger={}",
+                pyish::py_str(&head["id"]),
+                pyish::py_str(st.cmds.active.as_ref().and_then(|a| a.get("id")).unwrap_or(&Value::Null)),
+                pyish::py_str(&head["job_names"]),
+                pyish::py_str(&head["trigger"])
+            ));
             drop(st);
             self.publish_state(true);
         }
@@ -527,7 +543,7 @@ impl Runner {
 
     /// command_dispatcher の1回ぶん（流している指令が無く、待機キューに指令があれば、先頭を最後まで流して締める）。流したら true。
     pub fn dispatch_one(&self, core: &Core) -> bool {
-        let item = {
+        let (item, remaining) = {
             let mut st = self.lock();
             if st.cmds.active.is_some() || st.cmds.queue.is_empty() {
                 drop(st);
@@ -538,10 +554,15 @@ impl Runner {
             }
             let item = st.cmds.queue.remove(0);
             st.cmds.active = Some(item.clone());
-            item
+            (item, st.cmds.queue.len())
         };
         self.publish_state(true);
-        core.log(&format!("COMMAND_QUEUE_START id={} jobs={:?}", item["id"], item["job_names"]));
+        core.log(&format!(
+            "COMMAND_QUEUE_START id={} remaining={remaining} jobs={} lines={}",
+            pyish::py_str(&item["id"]),
+            pyish::py_str(&item["job_names"]),
+            pyish::py_str(&item["parallel_lines"])
+        ));
         let err = match self.process(core, &item) {
             Ok(()) => String::new(),
             Err(e) => e,
@@ -552,7 +573,7 @@ impl Runner {
         let status = st.status.clone();
         let cancelled = status.get("step").and_then(Value::as_str) == Some("cancelled");
         st.cmds.after_command(&done, &status, &err, cancelled, &cfg, core.now());
-        core.log(&format!("COMMAND_QUEUE_END id={} remaining={}", done["id"], st.cmds.queue.len()));
+        core.log(&format!("COMMAND_QUEUE_END id={} remaining={}", pyish::py_str(&done["id"]), st.cmds.queue.len()));
         drop(st);
         self.publish_state(true);
         true

@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.94.0"
+date = "2026-12-07"
+title = "実行の記録の書式を直し、起動画面から Python の名前を外した"
+notes = [
+  "【記録】実行の待機キューと取り直しの記録（ログ）が、Rust の内部の書式（jobs=Array [String(...)] など）で出ていたのを、これまでと同じ読みやすい書式（jobs=['A', 'B']）に直しました。実行の本数（lines=）や合流先（into=）も、これまでどおり出ます。",
+  "【起動画面】起動画面の駅の名前と詳細の文から「Python」「Flask」の名前を外しました（「実行環境を探す」「必要な部品を探しています」）。止まったときの説明は、いまも Python が必要なので、これまでどおりです。",
+]
+
+[[release]]
 version = "2.93.0"
 date = "2026-12-07"
 title = "Python へ回った問い合わせを記録に残す（片付けの根拠）"

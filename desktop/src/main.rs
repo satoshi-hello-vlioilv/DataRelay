@@ -574,11 +574,11 @@ fn find_python(app: &AppHandle, shell: &Shell, program: &Path, local: &Path) -> 
         Err(e) => e,
     };
     let (Some(target), Some(req)) = (e.candidate.clone().filter(|_| e.lacking), locate::requirements_file(program)) else {
-        shell.step(app, "python", "bad", if e.lacking { "Flask が入っていません" } else { "見つかりません" });
+        shell.step(app, "python", "bad", if e.lacking { "必要な部品が入っていません" } else { "見つかりません" });
         shell.fail(app, e.title(), &e.message);
         return None;
     };
-    shell.step(app, "python", "now", "Flask などの部品を入れています（初回だけ。数分かかることがあります）");
+    shell.step(app, "python", "now", "必要な部品を入れています（初回だけ。数分かかることがあります）");
     let log = local.join("logs").join("pip_install.log");
     rlog(&format!("INSTALL_REQUIREMENTS python={} requirements={}", target.exe.display(), req.display()));
     let t = std::time::Instant::now();
@@ -607,15 +607,16 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
     if align_release(&app, &shell) {
         return;
     }
-    shell.step(&app, "python", "now", "Flask を読める Python を探しています…");
+    shell.step(&app, "python", "now", "実行に必要な部品を探しています…");
     let (program, place) = match locate::program_dir() {
         Ok(p) => p,
         Err(e) => return shell.fail(&app, "アプリのフォルダが見つかりません", &e),
     };
     let local = locate::local_root();
     let Some(py) = find_python(&app, &shell, &program, &local) else { return };
-    shell.step(&app, "python", "ok", &py.exe.display().to_string());
-    shell.step(&app, "backend", "now", "Python でアプリの中身を読み込んでいます…");
+    rlog(&format!("BACKEND_RUNTIME exe={}", py.exe.display()));
+    shell.step(&app, "python", "ok", "見つかりました");
+    shell.step(&app, "backend", "now", "アプリの中身を読み込んでいます…");
     let pointer = match &place {
         locate::Place::Local { pointer } => pointer.display().to_string(),
         _ => String::new(),
