@@ -1,6 +1,6 @@
 [package]
 name = "datarelay-desktop"
-version = "2.95.0"
+version = "2.96.0"
 description = "DataRelay デスクトップ版（Tauri の窓＋Python の中身・ポートなし）"
 edition = "2021"
 rust-version = "1.90"
@@ -9,8 +9,8 @@ publish = false
 # 窓（この package）と中身（core: Tauri に依らない業務の処理）を同じ置き場で作る。
 # default-members に core も入れて、cargo build・test・clippy が両方を見るようにする（Rust を主にする移行・2.15.0）
 [workspace]
-members = ["core"]
-default-members = [".", "core"]
+members = ["core", "fakenavi"]
+default-members = [".", "core", "fakenavi"]
 
 [[bin]]
 name = "DataRelay"

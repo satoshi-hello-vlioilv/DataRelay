@@ -345,10 +345,54 @@ fn m_op(case: &Value) -> Value {
 }
 
 /// 問い（関数の名前と引数）に答える。
+/// Navigator API の操作の並びを、偽の DLL へ流す（tests/test_rust_navi.py が、Python の NavigatorApi と同じ並びを流して比べる）。
+/// 操作 {"op": 名前, …} の並び。結果は操作ごとの {"ok": …} か {"error": 文}。時間（秒）は測った値なので出さない。
+fn navi_run(a: &Value) -> Result<Value, String> {
+    use crate::navi::{cp932_decode, cp932_encode, Fail, Navi};
+    use std::path::Path;
+    let mut api = Navi::load(Path::new(s(a, "dll"))).map_err(|e| e.to_string())?.with_encoding(cp932_encode, cp932_decode);
+    let mut out = Vec::new();
+    for step in a.get("ops").and_then(Value::as_array).cloned().unwrap_or_default() {
+        let h = step.get("h").and_then(Value::as_i64).unwrap_or(api.catalog.into()) as i32;
+        let r: Result<Value, Fail> = match s(&step, "op") {
+            "open_session" => api.open_session(s(&step, "user"), s(&step, "password"), s(&step, "server")).map(|_| json!(null)),
+            "open_catalog" => api.open_catalog(Path::new(s(&step, "path"))).map(|(h, _)| json!(h)),
+            "execute" => api.execute(h).map(|(n, _)| json!(n)),
+            "execute_deferred" => api.execute_deferred(h).map(|(n, _)| json!(n)),
+            "execute_header_only" => api
+                .execute_header_only(h, Path::new(s(&step, "path")), step.get("rows").and_then(Value::as_i64).unwrap_or(1) as i32)
+                .map(|(_, got, n)| json!([got, n])),
+            "terminate_download" => Ok(json!(api.terminate_download(h))),
+            "dimensions" => api.dimensions(h).map(|(r, c)| json!([r, c])),
+            "save_csv" => api
+                .save_csv(h, Path::new(s(&step, "path")), step.get("repeat").and_then(Value::as_bool).unwrap_or(false))
+                .map(|_| json!(null)),
+            "save_txt" => api.save_txt(h, Path::new(s(&step, "path"))).map(|_| json!(null)),
+            "save_xlsx" => api.save_xlsx(h, Path::new(s(&step, "path"))).map(|_| json!(null)),
+            "save_xls" => api.save_xls(h, Path::new(s(&step, "path"))).map(|_| json!(null)),
+            "close_catalog" => {
+                api.close_catalog();
+                Ok(json!(null))
+            }
+            "close_session" => {
+                api.close_session();
+                Ok(json!(null))
+            }
+            other => return Err(format!("未対応の操作: {other}")),
+        };
+        out.push(match r {
+            Ok(v) => json!({"ok": v}),
+            Err(e) => json!({"error": e.to_string()}),
+        });
+    }
+    Ok(json!(out))
+}
+
 pub fn call(name: &str, a: &Value) -> Result<Value, String> {
     let env_map: Map<String, Value> = a.get("env").and_then(Value::as_object).cloned().unwrap_or_default();
     let env = move |k: &str| env_map.get(k).and_then(Value::as_str).map(String::from);
     Ok(match name {
+        "navi_run" => navi_run(a)?,
         // M 言語の字句解析（tests/test_rust_mlex.py）。字の仕分けの表は全コードポイントで、字句は式ごとに Python と比べる
         "pychar_ranges" => {
             use crate::pychar as pc;

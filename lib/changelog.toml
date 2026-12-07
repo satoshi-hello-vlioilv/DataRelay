@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.96.0"
+date = "2026-12-07"
+title = "Navigator API を呼ぶ Rust の層と、試験用の偽の DLL を足した"
+notes = [
+  "【内部】Navigator API（SymNaviA.dll）を呼ぶ層を、Rust でも持てるようにしました（セッションを開く・RNE を開く・実行・保存など。まだ使いません）。画面や動きは変わりません。",
+  "【確かめ方】本物の Navigator につながなくても、Python と Rust が同じ手順で同じ呼び方・同じ答えになることを、偽の DLL で確かめられるようにしました。実機での確かめは、並べて比べる仕組みで行います。",
+]
+
+[[release]]
 version = "2.95.0"
 date = "2026-12-07"
 title = "Rust と Python の答えを並べて比べる仕組みを足した（実機での確かめ用）"
