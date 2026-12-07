@@ -23,11 +23,11 @@ from navi_log import log
 REPLACE_DEADLINE_SECONDS=20.0
 REPLACE_BACKOFF=(0.25,0.5,1.0,1.5,2.0,3.0)
 # 目印（.<名前>.<番号>.incoming）を出してから置き換えるまで、少なくともこれだけ空ける（共有の写し方の約束 W2・
-# docs/SHARED_READ.md）。読み手（WaveLog・Quality-Analysis・このアプリのビュワー）は目印を見たら写し始めないので、
+# docs/SHARED_READ.md）。読み手（WaveLog・LotScope・このアプリのビュワー）は目印を見たら写し始めないので、
 # 目印を見る前に写し始めた読み手が写し終える間を取れば、置き換えとぶつからない。新しい版を目印へ写すのに
 # それ以上かかっていれば待ち足さない（ふだんはこちら）。保留の版を入れるときは写さないので、ここで待つ。
 MARK_GRACE_SECONDS=3.0
-# 従っている「共有の写し方の約束」の版（docs/SHARED_READ.md の題。WaveLog・Quality-Analysis と同じ文）。
+# 従っている「共有の写し方の約束」の版（docs/SHARED_READ.md の題。WaveLog・LotScope と同じ文）。
 CONTRACT_VERSION=1
 
 # 使用中を表すWindowsのエラー番号。5=アクセス拒否 32=別のプロセスが使用中 33=ロック中

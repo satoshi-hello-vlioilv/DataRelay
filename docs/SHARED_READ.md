@@ -5,7 +5,7 @@ DataRelay が共有の公開先へ出すファイルを、**WaveLog・LotScope�
 
 **3つのリポジトリに同じ文を置く**（DataRelay `docs/SHARED_READ.md`・LotScope `program/docs/SHARED_READ.md`・
 WaveLog `docs/SHARED_READ.md`）。変えるときは3つを同時に変える。決まり（R・W・場面）を変えたら題の版を上げる（名前の直しのように、決まりが変わらないときは上げない）。
-基準にしたのは LotScope（旧 Quality-Analysis）の写し方。
+基準にしたのは LotScope の写し方。
 
 ## なぜ要るか
 
