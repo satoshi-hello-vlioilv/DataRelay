@@ -80,20 +80,29 @@ def after(item,error='',cancelled=False):done.append({'item':item,'error':error}
 app.after_command=after
 threading.Thread(target=app.command_dispatcher,daemon=True).start()
 enq={}
+def settle():
+ # 先の実行（A）が実際に走り出したのを待ってから、あとの実行を入れる。固定の 1 秒では、流す係のスレッドが 1 秒以内に動き出せないほど
+ # 遅い環境（CI の runner が詰まったとき）で、A がまだ待機キューに居るうちに B を入れてしまい、合流しない（2.95.0 の CI で落ちた）
+ end=time.time()+30
+ while time.time()<end:
+  with app.command_queue_lock:started=app.active_command is not None
+  if started and ev.exists() and any(json.loads(x)['job']=='A' and json.loads(x)['kind']=='start' for x in ev.read_text(encoding='utf-8').splitlines()):break
+  time.sleep(0.05)
+ time.sleep(0.3)
 def put(ids,trigger='manual'):
  item,pos=app.enqueue_command(ids,trigger,cap);enq['+'.join(ids)+'@'+trigger]={'t':time.time(),'position':pos,'joined':bool(item.get('joined'))};return item
 if mode=='over_cap':
- put(['A','B']);time.sleep(1.0);put(['C'])
+ put(['A','B']);settle();put(['C'])
 elif mode=='same_job':
- put(['A']);time.sleep(1.0);put(['A'])
+ put(['A']);settle();put(['A'])
 elif mode=='schedule':
- put(['A']);time.sleep(1.0);put(['B'],'schedule:毎朝')
+ put(['A']);settle();put(['B'],'schedule:毎朝')
 elif mode=='into_schedule':
- put(['A'],'schedule:毎朝');time.sleep(1.0);put(['B'])
+ put(['A'],'schedule:毎朝');settle();put(['B'])
 elif mode=='cancel':
- put(['A']);time.sleep(1.0);app.cancel_requested.set();time.sleep(0.2);put(['B'])
+ put(['A']);settle();app.cancel_requested.set();time.sleep(0.2);put(['B'])
 else:
- put(['A']);time.sleep(1.0);put(['B'])
+ put(['A']);settle();put(['B'])
 mid=dict(app.status)
 deadline=time.time()+40
 while time.time()<deadline:

@@ -50,5 +50,33 @@ class FallbackReportTest(unittest.TestCase):
   self.assertIn(f'{n} 本のうち',text)
 
 
+class ShadowReportTest(unittest.TestCase):
+ def test_core_only_routes_are_not_compared(self):
+  """Python 側の受け口を消した（core-only）ルートは、比べる相手が無い。route_plan の core-only と、core の shadow.rs の CORE_ONLY が揃っていること。"""
+  import json,re
+  plan=json.loads((ROOT/'migration'/'route_plan.json').read_text(encoding='utf-8'));routes=plan.get('routes',plan)
+  only={k.split(' ',1)[1].split('/<')[0] for k,v in routes.items() if isinstance(v,dict) and v.get('to')=='core-only'}
+  src=(ROOT/'desktop'/'core'/'src'/'shadow.rs').read_text(encoding='utf-8')
+  listed=set(re.findall(r'"(/api/[^"]+)"',re.search(r'pub const CORE_ONLY: &\[&str\] = &\[(.*?)\];',src,re.S).group(1)))
+  self.assertEqual(listed,only)
+
+ def test_parse_shadow(self):
+  def m(pid,kind,route,count,detail=''):return f'2026-12-07 09:00:00,000 [INFO] [pid {pid}] SHADOW_{kind} route={route} count={count}'+(f' {detail}' if detail else '')
+  s=fr.parse_shadow([m(1,'MATCH','GET /api/config',1),m(1,'MATCH','GET /api/config',100),m(2,'MATCH','GET /api/config',1),
+                     m(1,'DIFF','POST /api/m-query/preview',1,'path=$.rows[2].a rust=1 python=2'),m(1,'DIFF','POST /api/m-query/preview',2,'path=other rust=1 python=2'),
+                     '[pid 1] SHADOW_MATCH 形が違う'])
+  self.assertEqual(s['GET /api/config'],{'match':101,'diff':0,'first':''})
+  self.assertEqual(s['POST /api/m-query/preview']['diff'],2)
+  self.assertEqual(s['POST /api/m-query/preview']['first'],'path=$.rows[2].a rust=1 python=2','最初の食い違いを残す')
+
+ def test_report_shows_shadow_section(self):
+  shadow={'GET /api/a':{'match':500,'diff':0,'first':''},'GET /api/b':{'match':3,'diff':2,'first':'path=$.x rust=1 python=2'}}
+  text='\n'.join(fr.report({},{'routes':{}},shadow))
+  self.assertIn('4. 並べて比べた結果（2 種）― 食い違った 1 種・食い違い無し 1 種',text)
+  self.assertIn('食い違い     2 回 / 一致     3 回  GET /api/b',text);self.assertIn('最初: path=$.x rust=1 python=2',text)
+  self.assertIn('食い違い無し  一致   500 回  GET /api/a',text)
+  self.assertNotIn('4. 並べて',"\n".join(fr.report({},{'routes':{}})),'比べていなければ、この節は出さない')
+
+
 if __name__=='__main__':
  unittest.main()

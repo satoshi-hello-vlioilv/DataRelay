@@ -79,6 +79,15 @@ def place_locally(exe,work,checks):
  return placed
 
 
+def show_shadow(local,mode):
+ """DATARELAY_SHADOW=1 で流したとき、並べて比べた記録（app.log の SHADOW_ の行）を出す。合否には入れない（見るためだけ）。"""
+ if os.environ.get('DATARELAY_SHADOW')!='1':return
+ log=local/'logs'/'app.log'
+ lines=[x for x in log.read_text(encoding='utf-8',errors='replace').splitlines() if 'SHADOW_' in x] if log.exists() else []
+ print(f'  [並べて比べる:{mode}] {len(lines)} 行')
+ for x in lines:print('    '+x.split('] ',2)[-1][:260])
+
+
 def run(exe,wrap,mode,work):
  rust_close=mode=='rust-close'
  if rust_close:mode='close'
@@ -123,6 +132,7 @@ def run(exe,wrap,mode,work):
  time.sleep(1.5)
  left=leftover(local)
  checks.append(('終わったあと Python が残っていない',not left,f'残り {left}'))
+ show_shadow(local,mode)
  if mode in ('full','restart','local','update','rust'):
   r=json.loads(result.read_text(encoding='utf-8')) if result.exists() else {'ok':False,'checks':[],'error':'結果のファイルがありません'}
   for c in r.get('checks',[]):checks.append((c['name'],c['ok'],c['detail']))

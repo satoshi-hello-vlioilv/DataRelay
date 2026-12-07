@@ -80,6 +80,8 @@ pub struct Router<B: Backend> {
     pub core: std::sync::Arc<datarelay_core::Core>,
     pub native: Native,
     pub saver: Saver,
+    /// 並べて比べる係（DATARELAY_SHADOW=1 のときだけ。Rust が答えた読み取りを Python にも聞いて、食い違いを記録に残す）
+    pub shadow: Option<crate::shadow::Shadow>,
 }
 
 impl<B: Backend> Router<B> {
@@ -98,7 +100,12 @@ impl<B: Backend> Router<B> {
             let headers = req.headers().iter().filter_map(|(k, v)| Some((k.as_str().to_string(), v.to_str().ok()?.to_string()))).collect();
             let ask = Ask { method, path, query, headers, body: req.body() };
             match self.core.handle_noted(&ask) {
-                Some(reply) => (self.save_if_attachment(reply), "core"),
+                Some(reply) => {
+                    if let Some(s) = &self.shadow {
+                        s.submit(&ask, &reply);
+                    }
+                    (self.save_if_attachment(reply), "core")
+                }
                 None => (self.save_if_attachment(self.backend.ask(&ask)), "python"),
             }
         };
@@ -267,6 +274,7 @@ mod tests {
             core: std::sync::Arc::new(datarelay_core::Core::new()),
             native: Box::new(|m, p, _| (m == "POST" && p == "/api/shutdown").then(|| error_reply(200, "stopping", "終了します"))),
             saver: Box::new(|name, body| Ok(Some(PathBuf::from(format!("/saved/{name}/{}", body.len()))))),
+            shadow: None,
         }
     }
 
@@ -368,6 +376,7 @@ mod tests {
             core: std::sync::Arc::new(datarelay_core::Core::new()),
             native: Box::new(|_, _, _| None),
             saver: Box::new(|name, body| Ok(Some(PathBuf::from(format!("/saved/{name}/{}", body.len()))))),
+            shadow: None,
         };
         let s = r.handle(&req("GET", "http://datarelay.localhost/api/bundle/export", b""));
         assert_eq!(s.status(), 204, "画面は移動しない");

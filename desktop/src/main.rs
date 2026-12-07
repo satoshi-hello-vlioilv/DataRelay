@@ -18,6 +18,7 @@ mod install;
 mod locate;
 mod release;
 mod router;
+mod shadow;
 mod sidecar;
 mod update;
 
@@ -706,6 +707,14 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
             }
         }
     }
+    // 並べて比べる（実機での確かめ）。DATARELAY_SHADOW=1 のときだけ、Rust が答えた読み取りを Python にも聞いて、食い違いを記録に残す
+    let shadow = std::env::var("DATARELAY_SHADOW").is_ok_and(|v| v == "1").then(|| {
+        rlog("SHADOW on");
+        shadow::Shadow::start(core.clone(), sup.clone(), {
+            let c = core.clone();
+            Arc::new(move |l: &str| c.note(l))
+        })
+    });
     let r = Router {
         static_dir: program.join("static"),
         index_file,
@@ -714,6 +723,7 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
         core,
         native: native(app.clone(), shell.clone(), info),
         saver: saver(app.clone(), shell.clone()),
+        shadow,
     };
     let _ = shell.router.set(r);
     shell.step(&app, "open", "now", "画面を開いています…");
