@@ -344,13 +344,97 @@ fn m_op(case: &Value) -> Value {
     }
 }
 
+fn cp_of(step: &Value) -> i32 {
+    step.get("cp").and_then(Value::as_i64).unwrap_or(0) as i32
+}
+
+fn int(step: &Value, key: &str) -> i32 {
+    step.get(key).and_then(Value::as_i64).unwrap_or(0) as i32
+}
+
+fn period_json(p: Option<crate::navi::Period>) -> Value {
+    match p {
+        Some(p) => json!({"condition": p.condition, "from": p.from, "to": p.to}),
+        None => json!(null),
+    }
+}
+
+fn unhex(s: &str) -> Vec<u8> {
+    (0..s.len() / 2).filter_map(|i| u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok()).collect()
+}
+
+/// 試験用の表のメモリ（番地・中身）。
+struct Table(Vec<(usize, Vec<u8>)>);
+
+impl crate::navi::Mem for Table {
+    fn span(&self, addr: usize, limit: usize) -> usize {
+        self.0.iter().find(|(a, d)| *a <= addr && addr < *a + d.len()).map_or(0, |(a, d)| limit.min(*a + d.len() - addr))
+    }
+    unsafe fn read(&self, addr: usize, n: usize) -> Vec<u8> {
+        self.0
+            .iter()
+            .find(|(a, d)| *a <= addr && addr < *a + d.len())
+            .map_or(Vec::new(), |(a, d)| d[addr - a..(addr - a + n).min(d.len())].to_vec())
+    }
+}
+
+/// 出力文字列の読み方の判定（decode_out）。cases … [{"raw": 16 進, "mem": [[番地, 16 進]…]}…] → [[文字列, 読み方]…]
+fn navi_decode_out(a: &Value) -> Value {
+    use crate::navi::{decode_out, Codec};
+    let cases = a.get("cases").and_then(Value::as_array).cloned().unwrap_or_default();
+    json!(cases
+        .iter()
+        .map(|c| {
+            let mem = Table(
+                c.get("mem")
+                    .and_then(Value::as_array)
+                    .map(|v| v.iter().map(|m| (m[0].as_u64().unwrap_or(0) as usize, unhex(m[1].as_str().unwrap_or("")))).collect())
+                    .unwrap_or_default(),
+            );
+            let (text, how) = decode_out(&unhex(s(c, "raw")), &Codec::CP932, &mem);
+            json!([text, how])
+        })
+        .collect::<Vec<_>>())
+}
+
+/// 時間型の管理ポイントの選び方（pick_time_point）。cases … [{"points": [{location,index,name}…], "unit": 数 or null}…] → [選んだ位置 or null …]
+fn navi_pick(a: &Value) -> Value {
+    use crate::navi::{pick_time_point, TimePoint};
+    let cases = a.get("cases").and_then(Value::as_array).cloned().unwrap_or_default();
+    json!(cases
+        .iter()
+        .map(|c| {
+            let points: Vec<TimePoint> = c["points"]
+                .as_array()
+                .map(|v| v.as_slice())
+                .unwrap_or(&[])
+                .iter()
+                .map(|p| TimePoint {
+                    location: match s(p, "location") {
+                        "条件" => "条件",
+                        "表側" => "表側",
+                        "表頭" => "表頭",
+                        _ => "?",
+                    },
+                    index: int(p, "index"),
+                    name: s(p, "name").to_string(),
+                    ctype: None,
+                    is_time: true,
+                })
+                .collect();
+            let unit = c.get("unit").and_then(Value::as_i64).map(|n| n as i32);
+            pick_time_point(&points, unit).and_then(|p| points.iter().position(|q| std::ptr::eq(q, p)))
+        })
+        .collect::<Vec<_>>())
+}
+
 /// 問い（関数の名前と引数）に答える。
 /// Navigator API の操作の並びを、偽の DLL へ流す（tests/test_rust_navi.py が、Python の NavigatorApi と同じ並びを流して比べる）。
 /// 操作 {"op": 名前, …} の並び。結果は操作ごとの {"ok": …} か {"error": 文}。時間（秒）は測った値なので出さない。
 fn navi_run(a: &Value) -> Result<Value, String> {
-    use crate::navi::{cp932_decode, cp932_encode, Fail, Navi};
+    use crate::navi::{Codec, Fail, Navi};
     use std::path::Path;
-    let mut api = Navi::load(Path::new(s(a, "dll"))).map_err(|e| e.to_string())?.with_encoding(cp932_encode, cp932_decode);
+    let mut api = Navi::load(Path::new(s(a, "dll"))).map_err(|e| e.to_string())?.with_encoding(Codec::CP932);
     let mut out = Vec::new();
     for step in a.get("ops").and_then(Value::as_array).cloned().unwrap_or_default() {
         let h = step.get("h").and_then(Value::as_i64).unwrap_or(api.catalog.into()) as i32;
@@ -370,6 +454,25 @@ fn navi_run(a: &Value) -> Result<Value, String> {
             "save_txt" => api.save_txt(h, Path::new(s(&step, "path"))).map(|_| json!(null)),
             "save_xlsx" => api.save_xlsx(h, Path::new(s(&step, "path"))).map(|_| json!(null)),
             "save_xls" => api.save_xls(h, Path::new(s(&step, "path"))).map(|_| json!(null)),
+            "supports_period_change" => Ok(json!(api.supports_period_change())),
+            "get_time_control_point" => api
+                .get_time_control_point(h, s(&step, "label"), step.get("order").and_then(Value::as_i64).unwrap_or(0) as i32, step.get("unit").and_then(Value::as_i64).map(|n| n as i32))
+                .map(|(cp, place)| json!([cp, place])),
+            "list_time_control_points" => api.list_time_control_points(h, true).map(|v| {
+                json!(v
+                    .iter()
+                    .map(|p| json!({"location": p.location, "index": p.index, "name": p.name, "type": p.ctype, "type_name": crate::navi::type_name(p.ctype), "is_time": p.is_time}))
+                    .collect::<Vec<_>>())
+            }),
+            "get_name_cp" => Ok(json!(api.get_name_cp(cp_of(&step)))),
+            "get_period" => Ok(period_json(api.get_period(cp_of(&step)))),
+            "change_period" => api
+                .change_period(cp_of(&step), int(&step, "condition"), s(&step, "from"), s(&step, "to"), s(&step, "beginning"))
+                .map(|_| json!(null)),
+            "apply_period" => api.apply_period(h, s(&step, "label"), int(&step, "condition"), s(&step, "from"), s(&step, "to")).map(|r| {
+                json!({"handle": r.handle, "locate": r.locate, "label": r.label, "before": period_json(r.before), "after": period_json(r.after)})
+            }),
+            "log" => Ok(json!(api.take_log())),
             "close_catalog" => {
                 api.close_catalog();
                 Ok(json!(null))
@@ -393,6 +496,8 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
     let env = move |k: &str| env_map.get(k).and_then(Value::as_str).map(String::from);
     Ok(match name {
         "navi_run" => navi_run(a)?,
+        "navi_decode_out" => navi_decode_out(a),
+        "navi_pick" => navi_pick(a),
         // M 言語の字句解析（tests/test_rust_mlex.py）。字の仕分けの表は全コードポイントで、字句は式ごとに Python と比べる
         "pychar_ranges" => {
             use crate::pychar as pc;

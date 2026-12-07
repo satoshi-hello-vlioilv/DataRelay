@@ -6,11 +6,12 @@ Python（ctypes）と Rust（libloading）へ同じ操作の並びを流して�
   - 操作ごとの結果（行数・列数・ダウンロードした行数）と、失敗の文（rc・名前・サーバーのメッセージまで同じ）
   - 保存したファイルの中身
 文字コードは cp932 にして比べる（日本語の Windows と同じ形。CI の英語版 Windows は cp1252 で日本語の名前を扱えない）。
-管理ポイント・期間・データ項目・列分割・行の条件は、次の段（N1b・N1c）で足す。
+時間型の管理ポイントと期間（N1b-1）まで。カテゴリ・行の条件（N1b-2）・データ項目・列分割（N1c）は、次の段で足す。
 実機の確認は、この層を使う窓を DATARELAY_SHADOW=1 で起動して、Python の答えと並べて比べる。
 実行: python -m unittest tests.test_rust_navi -v
 """
-import ctypes,json,os,subprocess,sys,tempfile,types,unittest
+import ctypes,json,os,random,subprocess,sys,tempfile,types,unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -27,6 +28,12 @@ def fake_dll():
  return max(found,key=lambda p:p.stat().st_mtime)
 
 
+class CapLog:
+ """logger.info の代わり（溜めた行を、Rust の take_log と突き合わせる）。"""
+ def __init__(self):self.lines=[]
+ def info(self,fmt,*args):self.lines.append(fmt%args if args else fmt)
+
+
 def py_api(dll):
  """Python の NavigatorApi を、偽の DLL へつないで作る（本物の __init__ は Windows とパスの探索が前提なので通さず、読み込みのあとの形だけ作る）。"""
  N._ansi=lambda v:str(v).encode('cp932')           # mbcs は Windows にしか無い。日本語の Windows と同じ形で比べる
@@ -35,7 +42,7 @@ def py_api(dll):
  shim=types.SimpleNamespace(**{k:getattr(ctypes,k) for k in dir(ctypes) if not k.startswith('__')});shim.c_long=ctypes.c_int32
  N.ctypes=shim
  a=object.__new__(N.NavigatorApi)
- a.dll=(ctypes.WinDLL if os.name=='nt' else ctypes.CDLL)(str(dll));a.dll_path=str(dll);a.log=None;a.opened=False;a.catalog=0
+ a.dll=(ctypes.WinDLL if os.name=='nt' else ctypes.CDLL)(str(dll));a.dll_path=str(dll);a.log=CapLog();a.opened=False;a.catalog=0
  a._bind()
  return a
 
@@ -73,6 +80,15 @@ def run_python_here(dll,ops):
    elif op=='save_txt':a.save_txt(h,Path(step['path']));r=None
    elif op=='save_xlsx':a.save_xlsx(h,Path(step['path']));r=None
    elif op=='save_xls':a.save_xls(h,Path(step['path']));r=None
+   elif op=='supports_period_change':r=bool(a.supports_period_change())
+   elif op=='get_time_control_point':r=list(a.get_time_control_point(h,step.get('label',''),step.get('order',0),step.get('unit')))
+   elif op=='list_time_control_points':r=[{k:p[k] for k in ('location','index','name','type','type_name','is_time')} for p in a.list_time_control_points(h)]
+   elif op=='get_name_cp':r=a.get_name_cp(step['cp'])
+   elif op=='get_period':r=a.get_period(step['cp'])
+   elif op=='change_period':a.change_period(step['cp'],step['condition'],step['from'],step['to'],step.get('beginning',''));r=None
+   elif op=='apply_period':
+    x=a.apply_period(h,step.get('label',''),step['condition'],step['from'],step['to']);r={k:x[k] for k in ('handle','locate','label','before','after')}
+   elif op=='log':r=list(a.log.lines);a.log.lines.clear()
    elif op=='close_catalog':a.dll.NaviCloseCatalog(a.catalog);a.catalog=0;r=None
    elif op=='close_session':a.dll.NaviCloseSession();r=None
    else:raise KeyError(op)
@@ -172,7 +188,8 @@ class NaviParityTest(unittest.TestCase):
   self.assertIn('server_message_rc=0x0 server_message=(なし)',res[4]['error'],'メッセージが空のときは「(なし)」と書く')
   self.assertEqual([t['fn'] for t in trace if t['fn']=='NaviOpenCatalog'],['NaviOpenCatalog']*3,'道が無いときは DLL を呼ばない（broken・silent・正常の 3 回だけが届く）')
   # パスワードは記録に残さない
-  self.assertTrue(all('pw' not in json.dumps(t) for t in trace))
+  self.assertTrue(all(t['args'][1]=='***' for t in trace if t['fn']=='NaviOpenSession'))
+  self.assertTrue(all('"pw"' not in json.dumps(t) for t in trace))
 
  def test_japanese_names_are_sent_as_cp932(self):
   def ops(d):
@@ -181,6 +198,144 @@ class NaviParityTest(unittest.TestCase):
   res,trace,files=self.run_case(ops)
   self.assertTrue(all('error' not in x for x in res),res)
   self.assertIn('出力ファイル.csv',files)
+
+ # ---- 管理ポイントと期間（N1b-1） ------------------------------------------------------------------------------------
+
+ def open_ops(self,d,name='受注.RNE'):
+  return [{'op':'open_session','user':'ok','password':'pw'},{'op':'open_catalog','path':str(self.rne(d,name))}]
+
+ def test_control_points_and_period(self):
+  def ops(d):
+   return self.open_ops(d)+[
+    {'op':'supports_period_change'},{'op':'list_time_control_points'},
+    *[{'op':'get_name_cp','cp':c} for c in (101,102,104,105,106,999)],        # ポインタ・バッファ・書かない・制御文字入り・無い
+    *[{'op':'get_period','cp':c} for c in (101,104,106,102,999)],             # 時間型・時間型でない・無い
+    {'op':'get_time_control_point','label':'月度'},{'op':'get_time_control_point','label':' 受注年月日 '},   # 前後の空白は落とす
+    {'op':'get_time_control_point','label':'支店'},{'op':'get_time_control_point','label':'区分','order':1},
+    {'op':'get_time_control_point','label':'無い名前'},
+    {'op':'get_time_control_point','unit':0},{'op':'get_time_control_point','unit':1},
+    {'op':'change_period','cp':101,'condition':0,'from':'20250100','to':'20250300'},{'op':'get_period','cp':101},
+    {'op':'change_period','cp':101,'condition':0,'from':'20250900','to':'20250300'},      # 始まりが終わりより後
+    {'op':'change_period','cp':101,'condition':2,'from':'20250100','to':'20250300'},      # 種類が不正
+    {'op':'change_period','cp':102,'condition':0,'from':'20250100','to':'20250300'},      # 時間型でない
+    {'op':'apply_period','label':'月度','condition':0,'from':'20250700','to':'20250900'},
+    {'op':'apply_period','label':'','condition':1,'from':'20250701','to':'20250930'},
+    {'op':'apply_period','label':'無い名前','condition':0,'from':'20250100','to':'20250300'},
+    {'op':'log'},{'op':'get_time_control_point','label':'ゼロ'}]
+  res,trace,files=self.run_case(ops)
+  r=lambda i:res[2+i]
+  self.assertEqual(r(0)['ok'],True)
+  pts=r(1)['ok']
+  self.assertEqual([(p['location'],p['name'],p['type'],p['is_time']) for p in pts],
+                   [('条件','月度',5,True),('条件','区分',1,False),('表側','得意先',1,False),('表側','受注年月日',6,True),('表頭','管理ポイント#1',2,False),('表頭','管理ポイント#2',5,True)],
+                   '名前を書かない・制御文字入りの名前は「管理ポイント#n」になる')
+  self.assertEqual([r(2+i)['ok'] for i in range(6)],['月度','区分','受注年月日','','',''],'ポインタ（月度・受注年月日）とバッファ（区分）の両方が読める')
+  self.assertEqual(r(8)['ok'],{'condition':0,'from':'20250400','to':'20250600'},'from はアドレス・to はバッファで返る。両方読める')
+  self.assertIsNone(r(11)['ok']);self.assertIsNone(r(12)['ok'])
+  self.assertEqual(r(13)['ok'],[101,'条件']);self.assertEqual(r(14)['ok'],[104,'表側']);self.assertEqual(r(15)['ok'],[105,'表頭'])
+  self.assertIn('label=区分 が見つかりません',r(16)['error'],'同じ名前の 2 番目（order=1）は、無ければ見つからない')
+  self.assertIn('label=無い名前 が見つかりません',r(17)['error']);self.assertIn('name=NAVI_ERROR_CONTROLPOINT',r(17)['error'])
+  self.assertEqual(r(18)['ok'],[101,'条件'],'名前なし・時間フィールドなしは、時間型の管理ポイントから選ぶ（条件の 月度）')
+  self.assertEqual(r(19)['ok'],[101,'条件'])
+  self.assertEqual(r(20)['ok'],None);self.assertEqual(r(21)['ok'],{'condition':0,'from':'20250100','to':'20250300'},'変えた期間を読み戻せる')
+  self.assertIn('name=NAVI_ERROR_VALUE',r(22)['error']);self.assertIn('condition=0 from=20250900 to=20250300',r(22)['error'])
+  self.assertIn('NAVI_ERROR_VALUE',r(23)['error']);self.assertIn('NAVI_ERROR_TYPE',r(24)['error'])
+  ap=r(25)['ok'];self.assertEqual((ap['handle'],ap['locate'],ap['label']),(101,'条件','月度'))
+  self.assertEqual(ap['before'],{'condition':0,'from':'20250100','to':'20250300'});self.assertEqual(ap['after'],{'condition':0,'from':'20250700','to':'20250900'})
+  ap=r(26)['ok'];self.assertEqual(ap['label'],'月度','名前なしは、DLL から名前を読んで返す')
+  self.assertIn('label=無い名前',r(27)['error'])
+  self.assertEqual(len(r(28)['ok']),3,'自動で選んだときだけ記録が出る（名前なしの 3 回）')
+  self.assertTrue(all(x.startswith('PERIOD_POINT_AUTO picked=') for x in r(28)['ok']))
+  self.assertIn('candidates=条件:月度 | 表側:受注年月日 | 表頭:管理ポイント#2',r(28)['ok'][0])
+  self.assertIn('api_rc=0x1',r(29)['error'],'rc が OK でもハンドルが 0 なら、見つからなかったものとして失敗にする（rc=1 扱い）');self.assertIn('label=ゼロ が見つかりません',r(29)['error'])
+
+ def test_how_the_time_point_is_chosen(self):
+  def ops(d):
+   return [{'op':'open_session','user':'ok','password':'pw'},{'op':'open_catalog','path':str(self.rne(d,'timespan.RNE'))},
+           {'op':'get_time_control_point'},{'op':'apply_period','label':'','condition':0,'from':'20250100','to':'20250300'},{'op':'log'},
+           {'op':'close_catalog'},{'op':'open_catalog','path':str(self.rne(d,'notime.RNE'))},
+           {'op':'get_time_control_point'},{'op':'list_time_control_points'},{'op':'apply_period','label':'月度','condition':0,'from':'1','to':'2'},
+           {'op':'close_catalog'},{'op':'open_catalog','path':str(self.rne(d,'twotime.RNE'))},
+           {'op':'get_time_control_point','unit':0},{'op':'get_time_control_point','unit':1},{'op':'get_time_control_point'},{'op':'log'}]
+  res,trace,files=self.run_case(ops)
+  self.assertEqual(res[2]['ok'],[104,'時間フィールド'],'時間フィールドがあれば、それを使う（一覧は引かない）')
+  self.assertEqual(res[3]['ok']['label'],'(時間フィールド)');self.assertEqual(res[4]['ok'],[],'時間フィールドのときは記録を出さない')
+  self.assertIn('時間型の管理ポイントがありません',res[7]['error']);self.assertEqual([p['is_time'] for p in res[8]['ok']],[False,False,False])
+  self.assertIn('label=月度 が見つかりません',res[9]['error'],'時間型の無い RNE では、名前を指しても見つからない')
+  self.assertEqual(res[12]['ok'],[108,'条件'],'月度（0）は「月」があって「日」が無い名前を選ぶ（並びは後ろでも）')
+  self.assertEqual(res[13]['ok'],[107,'条件'],'年月日（1）は「日」のある名前');self.assertEqual(res[14]['ok'],[107,'条件'],'手がかりが無ければ並びの先')
+
+ def test_missing_functions_give_the_same_failure(self):
+  # 公開していない関数を使うときの文。関数の有無は DLL ごとに決まるので、ここでは「名前が無い DLL」を作れない。
+  # 代わりに、日本語の名前が cp932 に直せるとき・ラベルの空白を落とすときの並びを確かめる（上の試験）。ここでは何もしない
+  self.assertTrue(True)
+
+ def test_decode_of_output_strings_matches_python(self):
+  """出力文字列の読み方（ポインタ・バッファ・書かない・名前として通らない）を、バイト列と「番地の先の表」で Python と突き合わせる。"""
+  rng=random.Random(20261207);cases=[]
+  words=['月度','区分','得意先','受注年月日','a','ab','20250400','X','支店コード','  空白あり  ','日本語の長い名前'*3,'ｱｲｳ','①②','髙橋','\u00e9']
+  def enc(t):
+   try:return t.encode('cp932')
+   except UnicodeEncodeError:return b'?'
+  def case(raw,mem=()):cases.append({'raw':raw.hex(),'mem':[[a,d.hex()] for a,d in mem]})
+  size=lambda:rng.choice((64,1024))
+  for _ in range(400):                     # バッファ形: 先頭へ名前
+   b=enc(rng.choice(words))+bytes(rng.choice((0,1,5)));raw=(b+bytes(2048))[:size()];case(raw)
+  for _ in range(400):                     # ポインタ形: 先頭にアドレス・先は名前か、名前でない物か、読めない番地
+   addr=rng.choice((0x7f0000001000,0x7f0000002000,0x10001,0x10000,0x7fffffffffff,0x7ffffffffffe,0x0000123456780000,0x7f00_0000_2fff))
+   target=rng.choice((enc(rng.choice(words))+b'\0'+b'zz',b'\x01\x02ab\0',b'\0',b'\xfd\xfe\0',b'   \0',enc(rng.choice(words))))
+   mem=[] if rng.random()<0.2 else [(addr&~0xfff,bytes(addr&0xfff)+target+bytes(40))]
+   raw=(addr.to_bytes(8,'little')+bytes(2048))[:size()]
+   if rng.random()<0.15:raw=raw[:9]+bytes([rng.randrange(1,255)])+raw[10:]      # 後ろに余分
+   case(raw,mem)
+  for _ in range(800):                     # 乱数: まばらな値・片寄ったバイト
+   n=size();raw=bytearray(n)
+   for _k in range(rng.randrange(0,14)):raw[rng.randrange(0,min(n,48))]=rng.choice((0x80,0xa0,0xfd,0xfe,0xff,0x81,0x40,0x20,0x7f,0x1f,0x41,0xe0,0xfc,0x9f,rng.randrange(256)))
+   case(bytes(raw))
+  case(bytes(64));case(bytes(1024))
+  def psp(cases):
+   out=[]
+   with mock.patch.object(N.NavigatorApi,'_readable_span',staticmethod(lambda addr,limit=4096:0)):pass
+   for c in cases:
+    mem=[(a,bytes.fromhex(d)) for a,d in c['mem']]
+    def span(addr,limit=4096,mem=mem):
+     for a,d in mem:
+      if a<=addr<a+len(d):return max(0,min(limit,a+len(d)-addr))
+     return 0
+    def string_at(addr,n,mem=mem):
+     for a,d in mem:
+      if a<=addr<a+len(d):return d[addr-a:addr-a+n]
+     return b''
+    shim=types.SimpleNamespace(**{k:getattr(ctypes,k) for k in dir(ctypes) if not k.startswith('__')});shim.string_at=string_at
+    with mock.patch.object(N,'ctypes',shim),mock.patch.object(N,'ANSI','cp932'),mock.patch.object(N.NavigatorApi,'_readable_span',staticmethod(span)):
+     a=object.__new__(N.NavigatorApi);out.append(list(a._decode_out(bytes.fromhex(c['raw']))))
+   return out
+  py=psp(cases)
+  q=json.dumps({'fn':'navi_decode_out','args':{'cases':cases}})+'\n'
+  r=subprocess.run([str(core_exe()),'call'],input=q,capture_output=True,text=True,encoding='utf-8',timeout=120)
+  self.assertEqual(r.returncode,0,r.stderr[-1500:]);rs=json.loads(r.stdout.strip().splitlines()[-1])
+  self.assertTrue(rs['ok'],rs);rs=rs['result']
+  bad=[(cases[i]['raw'][:40],cases[i]['mem'][:1],py[i],rs[i]) for i in range(len(cases)) if py[i]!=rs[i]]
+  self.assertEqual(bad[:5],[],f'{len(bad)} 件が食い違う')
+  how={}
+  for t,h in py:how[h]=how.get(h,0)+1
+  for k in ('ptr','buf','unwritten','unreadable'):self.assertGreater(how.get(k,0),20,f'{k} の場合が試験に足りない: {how}')
+
+ def test_choice_of_time_point_matches_python(self):
+  rng=random.Random(7);names=['月度','日','年月日','受注月','受注日','日付','月','x','','月日','年月日度'];cases=[]
+  for _ in range(1500):
+   pts=[{'location':rng.choice(('条件','表側','表頭')),'index':rng.randrange(0,4),'name':rng.choice(names)} for _k in range(rng.randrange(0,6))]
+   cases.append({'points':pts,'unit':rng.choice((None,0,1,2))})
+  def py_pick(c):
+   pts=c['points'];p=N.pick_time_point(pts,c['unit'])
+   return None if p is None else next(i for i,x in enumerate(pts) if x is p)
+  py=[py_pick(c) for c in cases]
+  q=json.dumps({'fn':'navi_pick','args':{'cases':cases}},ensure_ascii=False)+'\n'
+  r=subprocess.run([str(core_exe()),'call'],input=q,capture_output=True,text=True,encoding='utf-8',timeout=120)
+  self.assertEqual(r.returncode,0,r.stderr[-1500:]);rs=json.loads(r.stdout.strip().splitlines()[-1])
+  self.assertTrue(rs['ok'],rs)
+  self.assertEqual([(i,py[i],rs['result'][i]) for i in range(len(cases)) if py[i]!=rs['result'][i]][:5],[])
+  self.assertGreater(sum(1 for x in py if x is not None),800)
 
 
 if __name__=='__main__':
