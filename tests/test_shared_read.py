@@ -1,6 +1,6 @@
 """共有の写し方の約束（docs/SHARED_READ.md）——書き手（公開・lib/navi_publish.py）と読み手（ビュワー・lib/navi_localcopy.py）。
 
-WaveLog（tests/test_dbmirror.py）・Quality-Analysis（program/tests/test_mirror_writer.py）と同じ約束を、このアプリの側で確かめる。
+WaveLog（tests/test_dbmirror.py）・LotScope（desktop/tests/mirror_writer.rs）と同じ約束を、このアプリの側で確かめる。
 Windows の「開いているファイルは置き換えられない」は Linux では起きないので、ここで見るのは**作法**（いつ開くか・
 目印を出すか・何を使うか）。置き換えそのものの確かめは Windows の CI。
 
