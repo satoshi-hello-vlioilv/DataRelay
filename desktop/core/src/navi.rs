@@ -25,6 +25,13 @@ pub const NAVI_XLS: L = 9;
 pub const NAVI_NOCHANGE: L = 16;
 pub const NAVI_REPEAT: L = 4;
 pub const NAVI_DBMS_ANYDB: L = 8;
+pub const NAVI_SIDE: L = 1;
+pub const NAVI_HEAD: L = 2;
+pub const NAVI_COND: L = 3;
+pub const NAVI_IN_DISP: L = 0;
+pub const NAVI_LABEL: L = 0;
+pub const NAVI_CONTROLPOINT_TIME: L = 5;
+pub const NAVI_CONTROLPOINT_TEMPLATE: L = 6;
 
 /// SymNaviApi.bas（Navigator Visual Basic Interface API 9.6.0）の定数定義そのまま（navigator_api.ERROR_NAMES）。
 pub fn error_name(code: i64) -> &'static str {
@@ -137,6 +144,22 @@ fn other<T>(s: impl Into<String>) -> R<T> {
 pub type Encode = fn(&str) -> Result<Vec<u8>, String>;
 /// ANSI のバイト列から字へ（`errors='replace'`）。
 pub type Decode = fn(&[u8]) -> String;
+/// ANSI のバイト列から字へ（`errors='strict'`。読めない並びがあれば None）。
+pub type DecodeStrict = fn(&[u8]) -> Option<String>;
+
+/// 文字コードの 3 つの読み書き（試験は cp932 に差し替えて、日本語の Windows と同じ形で確かめる）。
+#[derive(Clone, Copy)]
+pub struct Codec {
+    pub encode: Encode,
+    pub decode: Decode,
+    pub strict: DecodeStrict,
+}
+
+impl Codec {
+    /// OS の ANSI コードページ（Windows は Python の mbcs・それ以外は cp932）。
+    pub const ANSI: Codec = Codec { encode: ansi_encode, decode: ansi_decode, strict: ansi_decode_strict };
+    pub const CP932: Codec = Codec { encode: cp932_encode, decode: cp932_decode, strict: cp932_decode_strict };
+}
 
 /// 既定の文字コード。Windows は OS の ANSI コードページ（Python の mbcs）、それ以外は cp932（日本語の Windows と同じ形で確かめる）。
 pub fn ansi_encode(s: &str) -> Result<Vec<u8>, String> {
@@ -158,9 +181,46 @@ pub fn cp932_encode(s: &str) -> Result<Vec<u8>, String> {
     Ok(bytes.into_owned())
 }
 
+/// cp932 で字へ（`errors='strict'`）。Python の cp932 は、単独の 0x80・0xA0・0xFD〜0xFF も読む（U+0080・U+F8F0・U+F8F1〜U+F8F3）。
+/// encoding_rs（WHATWG の Shift_JIS）はそこを失敗にするので、1 文字ずつ区切って、その 5 つだけ Python と同じに読む（Python 3.12 で確かめた対応）。
+pub fn cp932_decode_strict(bytes: &[u8]) -> Option<String> {
+    let mut out = String::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        let (chunk, special) = match b {
+            0x80 => (&bytes[i..i + 1], Some('\u{80}')),
+            0xA0 => (&bytes[i..i + 1], Some('\u{F8F0}')),
+            0xFD => (&bytes[i..i + 1], Some('\u{F8F1}')),
+            0xFE => (&bytes[i..i + 1], Some('\u{F8F2}')),
+            0xFF => (&bytes[i..i + 1], Some('\u{F8F3}')),
+            0x81..=0x9F | 0xE0..=0xFC => (bytes.get(i..i + 2)?, None),
+            _ => (&bytes[i..i + 1], None),
+        };
+        match special {
+            Some(c) => out.push(c),
+            None => out.push_str(&encoding_rs::SHIFT_JIS.decode_without_bom_handling_and_without_replacement(chunk)?),
+        }
+        i += chunk.len();
+    }
+    Some(out)
+}
+
 /// cp932 で字へ（`errors='replace'`）。
 pub fn cp932_decode(bytes: &[u8]) -> String {
     encoding_rs::SHIFT_JIS.decode_without_bom_handling(bytes).0.into_owned()
+}
+
+/// OS の ANSI で字へ（`errors='strict'`）。
+pub fn ansi_decode_strict(bytes: &[u8]) -> Option<String> {
+    #[cfg(windows)]
+    {
+        windows_ansi::decode_strict(bytes)
+    }
+    #[cfg(not(windows))]
+    {
+        cp932_decode_strict(bytes)
+    }
 }
 
 /// ANSI のバイト列を字へ（`errors='replace'`）。
@@ -178,7 +238,7 @@ pub fn ansi_decode(bytes: &[u8]) -> String {
 #[cfg(windows)]
 mod windows_ansi {
     //! Python の mbcs と同じ（OS の ANSI コードページ）。字を直せないとき（既定の字に置き換わったとき）は失敗にする（errors='strict'）。
-    use windows_sys::Win32::Globalization::{MultiByteToWideChar, WideCharToMultiByte, CP_ACP, WC_NO_BEST_FIT_CHARS};
+    use windows_sys::Win32::Globalization::{MultiByteToWideChar, WideCharToMultiByte, CP_ACP, MB_ERR_INVALID_CHARS, WC_NO_BEST_FIT_CHARS};
 
     pub fn encode(s: &str) -> Result<Vec<u8>, String> {
         let wide: Vec<u16> = s.encode_utf16().collect();
@@ -220,6 +280,25 @@ mod windows_ansi {
         }
     }
 
+    /// MB_ERR_INVALID_CHARS（Python の mbcs の strict と同じ）。
+    pub fn decode_strict(bytes: &[u8]) -> Option<String> {
+        if bytes.is_empty() {
+            return Some(String::new());
+        }
+        unsafe {
+            let n = MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, bytes.as_ptr(), bytes.len() as i32, std::ptr::null_mut(), 0);
+            if n <= 0 {
+                return None;
+            }
+            let mut wide = vec![0u16; n as usize];
+            let m = MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, bytes.as_ptr(), bytes.len() as i32, wide.as_mut_ptr(), n);
+            if m <= 0 {
+                return None;
+            }
+            String::from_utf16(&wide[..m as usize]).ok()
+        }
+    }
+
     pub fn decode(bytes: &[u8]) -> String {
         if bytes.is_empty() {
             return String::new();
@@ -253,8 +332,8 @@ type FnErrorMessage = unsafe extern "system" fn(*mut L, *mut *const c_char);
 pub struct Navi {
     lib: Library,
     pub dll_path: PathBuf,
-    encode: Encode,
-    decode: Decode,
+    codec: Codec,
+    log: std::cell::RefCell<Vec<String>>,
     pub opened: bool,
     pub catalog: L,
 }
@@ -273,18 +352,22 @@ impl Navi {
     /// DLL を読み込む（`ctypes.WinDLL(path)`）。道の選び方（候補・bit 数・共有上の拒否）は、呼ぶ側（診断の層）が決める。
     pub fn load(path: &Path) -> R<Navi> {
         let lib = unsafe { Library::new(path) }.map_err(|e| Fail::Other(format!("{}: {e}", path.display())))?;
-        Ok(Navi { lib, dll_path: path.to_path_buf(), encode: ansi_encode, decode: ansi_decode, opened: false, catalog: 0 })
+        Ok(Navi { lib, dll_path: path.to_path_buf(), codec: Codec::ANSI, log: Default::default(), opened: false, catalog: 0 })
     }
 
     /// 文字コードを差し替える（試験は cp932 にして、日本語の Windows と同じ形で確かめる）。
-    pub fn with_encoding(mut self, encode: Encode, decode: Decode) -> Navi {
-        self.encode = encode;
-        self.decode = decode;
+    pub fn with_encoding(mut self, codec: Codec) -> Navi {
+        self.codec = codec;
         self
     }
 
-    fn ansi(&self, s: &str) -> R<CString> {
-        let bytes = (self.encode)(s).map_err(Fail::Other)?;
+    /// 溜めた記録の行（Python の logger.info に当たる。取り出すと空になる）。
+    pub fn take_log(&self) -> Vec<String> {
+        std::mem::take(&mut self.log.borrow_mut())
+    }
+
+    pub(crate) fn ansi(&self, s: &str) -> R<CString> {
+        let bytes = (self.codec.encode)(s).map_err(Fail::Other)?;
         CString::new(bytes).map_err(|_| Fail::Other(format!("文字列に NUL が含まれています: {s:?}")))
     }
 
@@ -312,7 +395,7 @@ impl Navi {
             Ok(f) => {
                 unsafe { f(&mut rc, &mut ptr) };
                 let raw = if ptr.is_null() { &[][..] } else { unsafe { CStr::from_ptr(ptr) }.to_bytes() };
-                let message = if raw.is_empty() { String::new() } else { crate::pyish::strip(&(self.decode)(raw)).to_string() };
+                let message = if raw.is_empty() { String::new() } else { crate::pyish::strip(&(self.codec.decode)(raw)).to_string() };
                 (i64::from(rc), message)
             }
             Err(e) => (-1, format!("NaviGetErrorMessage取得失敗: {e}")),
@@ -516,6 +599,9 @@ fn resolve(p: &Path) -> PathBuf {
         _ => resolved,
     }
 }
+
+mod cp;
+pub use cp::*;
 
 #[cfg(test)]
 mod tests {

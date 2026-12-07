@@ -11,6 +11,9 @@
 //!     `silent` を含む物は、サーバーのメッセージが空のまま NAVI_ERROR_CATALOG（0xB）
 //!   - 実行: 3 行・2 列（見出し a,b）。NAVI_DOWNLOADLATER なら、結果は作るがまだ転送しない
 //!   - 保存: CSV・TXT などを、見出し＋行で書く。パスの先が書けなければ NAVI_ERROR_SAVEDATA（0x10）
+//!   - 管理ポイント: 名前に `timespan` を含む RNE は「時間フィールド」を持つ・`notime` は時間型が無い・`twotime` は条件欄に時間型が 2 つ。それ以外は
+//!     条件（月度・区分）・表側（得意先・受注年月日）・表頭（支店・月次）。名前の返し方は 4 通り（ポインタ・バッファ・書かない・制御文字入り）。
+//!   - 期間: 時間型だけが持ち、変えられる（from が to より後なら NAVI_ERROR_VALUE）。値の返し方は from がポインタ・to がバッファ
 //!   - エラー: 直前の失敗の詳細コードとメッセージを、NaviGetErrorCode・NaviGetErrorMessage で返す
 
 #![allow(non_snake_case, clippy::missing_safety_doc)]
@@ -36,6 +39,10 @@ struct World {
     error_message: Vec<u8>,
     downloaded: L,
     deferred: bool,
+    /// 開いた RNE の種類（0=通常・1=時間フィールドあり・2=時間型なし・3=条件欄に時間型が 2 つ）
+    kind: u8,
+    /// 変えた期間（ハンドル, 種類, from, to）
+    periods: Vec<(L, L, String, String)>,
 }
 
 static WORLD: Mutex<World> = Mutex::new(World {
@@ -47,6 +54,8 @@ static WORLD: Mutex<World> = Mutex::new(World {
     error_message: Vec::new(),
     downloaded: 0,
     deferred: false,
+    kind: 0,
+    periods: Vec::new(),
 });
 
 fn world() -> std::sync::MutexGuard<'static, World> {
@@ -182,6 +191,16 @@ pub unsafe extern "system" fn NaviOpenCatalog(rc: *mut L, path: *const c_char) -
         return 0;
     }
     let mut w = world();
+    w.kind = if p.contains("timespan") {
+        1
+    } else if p.contains("notime") {
+        2
+    } else if p.contains("twotime") {
+        3
+    } else {
+        0
+    };
+    w.periods.clear();
     w.catalog = 7;
     w.rows = 0;
     w.cols = 2;
@@ -286,4 +305,241 @@ pub unsafe extern "system" fn NaviGetErrorMessage(rc: *mut L, message: *mut *con
         *message = buf.as_ptr().cast();
     }
     set_rc(rc, NAVI_OK);
+}
+
+// ---- 管理ポイントと期間 ----------------------------------------------------------------------------------------------
+
+const SIDE: L = 1;
+const HEAD: L = 2;
+const COND: L = 3;
+
+/// 名前を呼び出し側へ返す形。
+#[derive(Clone, Copy)]
+enum Form {
+    /// 自前の領域のアドレスを書く
+    Ptr,
+    /// 渡された入れ物へ直接書く
+    Buf,
+    /// 何も書かない
+    Unwritten,
+    /// 制御文字の混じった並びを書く（名前として通らない）
+    Garbage,
+}
+
+struct Cp {
+    hcp: L,
+    locate: L,
+    name: &'static str,
+    ctype: L,
+    form: Form,
+}
+
+const CPS: &[Cp] = &[
+    Cp { hcp: 101, locate: COND, name: "月度", ctype: 5, form: Form::Ptr },
+    Cp { hcp: 102, locate: COND, name: "区分", ctype: 1, form: Form::Buf },
+    Cp { hcp: 103, locate: SIDE, name: "得意先", ctype: 1, form: Form::Buf },
+    Cp { hcp: 104, locate: SIDE, name: "受注年月日", ctype: 6, form: Form::Ptr },
+    Cp { hcp: 105, locate: HEAD, name: "支店", ctype: 2, form: Form::Unwritten },
+    Cp { hcp: 106, locate: HEAD, name: "月次", ctype: 5, form: Form::Garbage },
+    Cp { hcp: 107, locate: COND, name: "受注日", ctype: 5, form: Form::Ptr },
+    Cp { hcp: 108, locate: COND, name: "受注月度", ctype: 5, form: Form::Buf },
+];
+
+/// 開いている RNE の種類で見える管理ポイント（置き場ごとの並び）。
+fn visible(locate: L) -> Vec<&'static Cp> {
+    let kind = world().kind;
+    CPS.iter()
+        .filter(|c| c.locate == locate)
+        .filter(|c| match kind {
+            2 => c.ctype != 5 && c.ctype != 6,
+            3 => matches!(c.hcp, 102 | 103 | 107 | 108),
+            _ => c.hcp <= 106,
+        })
+        .collect()
+}
+
+fn find(hcp: L) -> Option<&'static Cp> {
+    CPS.iter().find(|c| c.hcp == hcp)
+}
+
+fn is_time(c: &Cp) -> bool {
+    c.ctype == 5 || c.ctype == 6
+}
+
+/// 入れ物の先頭へ、leak した領域のアドレスを書く（本物の DLL が自前の領域のアドレスを書く形）。
+unsafe fn write_ptr(buf: *mut c_char, bytes: &[u8]) {
+    let leaked: &'static [u8] = Box::leak([bytes, &[0]].concat().into_boxed_slice());
+    let addr = (leaked.as_ptr() as usize).to_le_bytes();
+    std::ptr::copy_nonoverlapping(addr.as_ptr(), buf.cast::<u8>(), addr.len());
+}
+
+/// 入れ物へ直接書く。
+unsafe fn write_buf(buf: *mut c_char, bytes: &[u8], cap: usize) {
+    let n = bytes.len().min(cap - 1);
+    std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf.cast::<u8>(), n);
+}
+
+unsafe fn write_form(buf: *mut c_char, form: Form, bytes: &[u8], cap: usize) {
+    match form {
+        Form::Ptr => write_ptr(buf, bytes),
+        Form::Buf => write_buf(buf, bytes, cap),
+        Form::Unwritten => {}
+        Form::Garbage => write_buf(buf, b"\x01\x02ab", cap),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn NaviGetControlPoint(h: L, rc: *mut L, label: *const c_char, locate: L, order: L) -> L {
+    let name = text(label);
+    trace("NaviGetControlPoint", &format!("[{h},{},{locate},{order}]", json(&name)));
+    // 成功なのにハンドルが 0（見つからなかったのに rc が OK のまま返す DLL がありうる）
+    if name == "ゼロ" {
+        set_rc(rc, NAVI_OK);
+        return 0;
+    }
+    let found = visible(locate).into_iter().filter(|c| c.name == name).nth(order.max(0) as usize);
+    match found {
+        Some(c) => {
+            set_rc(rc, NAVI_OK);
+            c.hcp
+        }
+        None => {
+            fail(rc, 0x11, "管理ポイントが見つかりません");
+            0
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn NaviGetControlPointForTimeSpan(h: L, rc: *mut L) -> L {
+    trace("NaviGetControlPointForTimeSpan", &format!("[{h}]"));
+    if world().kind == 1 {
+        set_rc(rc, NAVI_OK);
+        104
+    } else {
+        fail(rc, 0x11, "時間フィールドがありません");
+        0
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn NaviGetControlPointNumber(h: L, rc: *mut L, locate: L, num: *mut L) {
+    trace("NaviGetControlPointNumber", &format!("[{h},{locate}]"));
+    if !num.is_null() {
+        *num = visible(locate).len() as L;
+    }
+    set_rc(rc, NAVI_OK);
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn NaviGetControlPoint2(h: L, rc: *mut L, locate: L, idx: L) -> L {
+    trace("NaviGetControlPoint2", &format!("[{h},{locate},{idx}]"));
+    match visible(locate).get(idx.max(0) as usize) {
+        Some(c) if idx >= 0 => {
+            set_rc(rc, NAVI_OK);
+            c.hcp
+        }
+        _ => {
+            fail(rc, 0x11, "管理ポイントがありません");
+            0
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn NaviGetControlPointType(hcp: L, rc: *mut L, tp: *mut L) {
+    trace("NaviGetControlPointType", &format!("[{hcp}]"));
+    match find(hcp) {
+        Some(c) => {
+            if !tp.is_null() {
+                *tp = c.ctype;
+            }
+            set_rc(rc, NAVI_OK);
+        }
+        None => fail(rc, 0x11, "管理ポイントがありません"),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn NaviGetNameCP(hcp: L, rc: *mut L, locate: L, buf: *mut c_char) {
+    trace("NaviGetNameCP", &format!("[{hcp},{locate}]"));
+    match find(hcp) {
+        Some(c) => {
+            write_form(buf, c.form, &ansi(c.name), 1024);
+            set_rc(rc, NAVI_OK);
+        }
+        None => fail(rc, 0x11, "管理ポイントがありません"),
+    }
+}
+
+/// 時間型の初めの期間（種類, from, to）。
+fn default_period(hcp: L) -> (L, &'static str, &'static str) {
+    match hcp {
+        104 | 107 => (1, "20250401", "20250630"),
+        106 => (0, "20240100", "20241200"),
+        108 => (0, "20250100", "20250300"),
+        _ => (0, "20250400", "20250600"),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn NaviGetPeriod(
+    hcp: L,
+    rc: *mut L,
+    locate: L,
+    cond: *mut L,
+    from: *mut c_char,
+    to: *mut c_char,
+    _reserve: *mut c_char,
+) {
+    trace("NaviGetPeriod", &format!("[{hcp},{locate}]"));
+    match find(hcp) {
+        Some(c) if is_time(c) => {
+            let (kind, f, t) = match world().periods.iter().find(|p| p.0 == hcp) {
+                Some((_, k, f, t)) => (*k, f.clone(), t.clone()),
+                None => {
+                    let d = default_period(hcp);
+                    (d.0, d.1.to_string(), d.2.to_string())
+                }
+            };
+            if !cond.is_null() {
+                *cond = kind;
+            }
+            // from はアドレス・to は入れ物へ直接（両方の形を 1 回の呼び出しで通す）
+            write_ptr(from, f.as_bytes());
+            write_buf(to, t.as_bytes(), 64);
+            set_rc(rc, NAVI_OK);
+        }
+        Some(_) => fail(rc, 0x13, "時間型ではありません"),
+        None => fail(rc, 0x11, "管理ポイントがありません"),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn NaviChangePeriod(
+    hcp: L,
+    rc: *mut L,
+    condition: L,
+    from: *const c_char,
+    to: *const c_char,
+    beginning: *const c_char,
+) {
+    let (f, t, b) = (text(from), text(to), text(beginning));
+    trace("NaviChangePeriod", &format!("[{hcp},{condition},{},{},{}]", json(&f), json(&t), json(&b)));
+    match find(hcp) {
+        Some(c) if is_time(c) => {
+            if condition != 0 && condition != 1 {
+                fail(rc, 0x18, "期間の種類が不正です");
+            } else if f > t {
+                fail(rc, 0x18, "期間の始まりが終わりより後です");
+            } else {
+                let mut w = world();
+                w.periods.retain(|p| p.0 != hcp);
+                w.periods.push((hcp, condition, f, t));
+                set_rc(rc, NAVI_OK);
+            }
+        }
+        Some(_) => fail(rc, 0x13, "時間型ではありません"),
+        None => fail(rc, 0x11, "管理ポイントがありません"),
+    }
 }

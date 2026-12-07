@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.97.0"
+date = "2026-12-07"
+title = "時間型の管理ポイントと期間を、Navigator API の Rust の層へ足した"
+notes = [
+  "【内部】Navigator API を呼ぶ Rust の層に、時間型の管理ポイントの選択・列挙・名前の読み取りと、期間の読み取り・変更（抽出期間の差し替え）を足しました（まだ使いません）。画面や動きは変わりません。",
+  "【確かめ方】DLL が文字列を返す 2 つの形（アドレスを書く・渡した入れ物へ直接書く）の見分けを、約 1,600 件のバイト列で Python と突き合わせました。管理ポイントの選び方も約 1,500 件で突き合わせています。",
+]
+
+[[release]]
 version = "2.96.0"
 date = "2026-12-07"
 title = "Navigator API を呼ぶ Rust の層と、試験用の偽の DLL を足した"
