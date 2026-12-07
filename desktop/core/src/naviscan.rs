@@ -266,7 +266,8 @@ pub fn windows_is_absolute(s: &str) -> bool {
     };
     let drive_root = |r: &str| {
         let b: Vec<char> = r.chars().take(3).collect();
-        b.len() == 3 && b[0].is_alphabetic() && b[1] == ':' && b[2] == '\\'
+        // Python 3.12 の ntpath は、`:` の前が何の 1 字でもドライブとみなす（3.11 までは英字だけ）。アプリが使うのは 3.12
+        b.len() == 3 && b[0] != '\\' && b[1] == ':' && b[2] == '\\'
     };
     if let Some(r) = n.strip_prefix("\\\\?\\").or_else(|| n.strip_prefix("\\\\.\\")) {
         return match r.strip_prefix("UNC\\").or_else(|| r.strip_prefix("unc\\")) {
@@ -479,6 +480,12 @@ mod tests {
             assert_eq!(roots, [r"C:\NAVIAP", "/opt/app/Config/NAVIAP", "/opt/app/NAVIAP"]);
         }
         assert_eq!(path_text(Path::new("/tmp/a/./b//c")), if cfg!(windows) { r"\tmp\a\b\c" } else { "/tmp/a/b/c" });
+    }
+
+    #[test]
+    fn the_drive_is_any_one_character_like_python_312() {
+        assert!(windows_is_absolute(r"1:\x"));
+        assert!(!windows_is_absolute(r"1:x"));
     }
 
     #[test]

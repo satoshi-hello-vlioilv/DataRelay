@@ -119,8 +119,9 @@ class NaviScanTest(unittest.TestCase):
 
  def test_refusal_and_network_paths(self):
   paths=['C:\\NAVIAP\\x.dll','c:/NAVIAP/x.dll','\\\\srv\\share\\x.dll','//srv/share/a.dll','\\\\?\\C:\\a\\b.dll','\\\\?\\UNC\\s\\sh\\a.dll','\\\\.\\C:\\x','\\\\?\\c:x','SymNaviA.dll','.\\a.dll','..\\a.dll',
-         '/usr/lib/a.dll','C:a.dll','\\a.dll','/a','Z:\\x.dll','z:/x','1:\\x','\\\\srv','\\\\srv\\','\\\\srv\\share','','C:','C:\\','\\\\?\\','  C:\\x  ','a/b/c.dll','~/a.dll','C:\\NAVIAP',
+         '/usr/lib/a.dll','C:a.dll','\\a.dll','/a','Z:\\x.dll','z:/x','\\\\srv','\\\\srv\\','\\\\srv\\share','','C:','C:\\','\\\\?\\','  C:\\x  ','a/b/c.dll','~/a.dll','C:\\NAVIAP',
          '\\\\?\\UNC\\srv','\\\\?\\UNC\\srv\\','//?/C:/a','C:/']
+  # `1:\x`（英字でないドライブ文字）は、Python の版で答えが違う（3.11 までは絶対でない・3.12 は絶対）ので、ここには入れない（Rust は 3.12 に合わせ、単体試験で確かめる）
   ops=[{'op':'dll_refusal','path':p} for p in paths]+[{'op':'is_network_path','path':p} for p in paths]+[{'op':'windows_is_absolute','path':p} for p in paths if not N.is_network_path(p)]      # 共有上の形は先に断られるので、絶対かどうかの判定には届かない（Python の版で解釈が違いうる所でもある）
   py=self.both(ops)
   ref={p:py[i] for i,p in enumerate(paths)}                                   # 先頭の paths 件が dll_refusal
