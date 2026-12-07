@@ -97,7 +97,7 @@ impl<B: Backend> Router<B> {
         } else {
             let headers = req.headers().iter().filter_map(|(k, v)| Some((k.as_str().to_string(), v.to_str().ok()?.to_string()))).collect();
             let ask = Ask { method, path, query, headers, body: req.body() };
-            match self.core.handle(&ask) {
+            match self.core.handle_noted(&ask) {
                 Some(reply) => (self.save_if_attachment(reply), "core"),
                 None => (self.save_if_attachment(self.backend.ask(&ask)), "python"),
             }
