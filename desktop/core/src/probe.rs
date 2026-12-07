@@ -495,6 +495,30 @@ fn navi_scan(a: &Value) -> Value {
     json!(out)
 }
 
+/// 診断の結果の解釈（navistatus.rs）。tests/test_rust_navistatus.py が、Python の navi_diag と同じ答えかを比べる。
+/// cases … [{"kind": "issues"|"readiness", …}…] → 答えの並び
+fn navi_status(a: &Value) -> Value {
+    use crate::navistatus as st;
+    let out: Vec<Value> = a["cases"]
+        .as_array()
+        .map(|v| v.as_slice())
+        .unwrap_or(&[])
+        .iter()
+        .map(|c| match s(c, "kind") {
+            "issues" => {
+                // 条件が空なら、Python は自分で求める（試験では決まった値を渡して、同じ値を Rust にも渡す）
+                let fallback = c.get("default_requirement").cloned().unwrap_or(json!({}));
+                let req = c.get("requirement").filter(|r| crate::pyish::truthy(r)).cloned().unwrap_or(fallback);
+                let attempts = c.get("attempts").and_then(Value::as_array).cloned().unwrap_or_default();
+                json!(st::dll_diagnostic_issues(&attempts, c.get("python_bits"), c.get("exports"), c.get("bound"), &req, 64))
+            }
+            "readiness" => st::api_readiness(&c["info"]),
+            other => json!({"unknown": other}),
+        })
+        .collect();
+    json!(out)
+}
+
 /// 問い（関数の名前と引数）に答える。
 /// Navigator API の操作の並びを、偽の DLL へ流す（tests/test_rust_navi.py が、Python の NavigatorApi と同じ並びを流して比べる）。
 /// 操作 {"op": 名前, …} の並び。結果は操作ごとの {"ok": …} か {"error": 文}。時間（秒）は測った値なので出さない。
@@ -620,6 +644,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
         "navi_run" => navi_run(a)?,
         "navi_decode_out" => navi_decode_out(a),
         "navi_scan" => navi_scan(a),
+        "navi_status" => navi_status(a),
         "navi_hints" => json!(a["codes"]
             .as_array()
             .map(|v| v.as_slice())
