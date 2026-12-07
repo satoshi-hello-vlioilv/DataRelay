@@ -32,6 +32,7 @@ pub mod naming;
 pub mod navi;
 mod navidiag;
 pub mod naviscan;
+pub mod navistatus;
 pub mod paths;
 pub mod period;
 mod places;
