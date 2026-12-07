@@ -295,7 +295,7 @@ pub fn dll_refusal(path: &str) -> String {
 }
 
 /// `os.path.normcase(os.path.normpath(p))`。
-fn norm_key(p: &str) -> String {
+pub fn norm_key(p: &str) -> String {
     let n = paths::normpath(p);
     if cfg!(windows) {
         n.replace('/', "\\").to_lowercase()

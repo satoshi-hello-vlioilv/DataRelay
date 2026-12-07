@@ -723,7 +723,7 @@ const REMOVED_SETTINGS: [&str; 11] = [
 ];
 const REMOVED_TOP_KEYS: [&str; 3] = ["symnavi_exe", "symnavim_def", "work_folder"];
 pub const TEXT_FOLDER_DEFAULT: &str = r"\\nlmfanago02d\QPMS";
-const DEFAULT_DLL_SEARCH_ROOTS: [&str; 3] = [r"C:\NAVIAP", r".\Config\NAVIAP", r".\NAVIAP"];
+pub const DEFAULT_DLL_SEARCH_ROOTS: [&str; 3] = [r"C:\NAVIAP", r".\Config\NAVIAP", r".\NAVIAP"];
 const APP_LOCAL_NAMES: [&str; 3] = ["datarelay", "symfonavidatahub", "navitosqlite"];
 const PC_BACKUP: &str = r"<PC>\backup";
 
