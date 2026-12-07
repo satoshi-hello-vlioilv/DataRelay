@@ -4,5 +4,5 @@
 changelog.toml（navi_changelog.py が読む）にある ―― 3000行余りの読みものなので、それを必要としない経路
 （抽出ワーカー）が読み込まずに済むように分けてある。
 """
-APP_VERSION='2.93.0'; APP_VERSION_TITLE='Python へ回った問い合わせを記録に残す（片付けの根拠）'; APP_RELEASED_AT='2026-12-07'
+APP_VERSION='2.94.0'; APP_VERSION_TITLE='実行の記録の書式を直し、起動画面から Python の名前を外した'; APP_RELEASED_AT='2026-12-07'
 BUILD_VERSION=f'{APP_VERSION}-web'

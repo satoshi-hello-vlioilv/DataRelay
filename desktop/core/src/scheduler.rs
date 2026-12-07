@@ -164,13 +164,13 @@ pub fn tick(core: &Core, runner: &Runner, cfg: &Map<String, Value>, st: &mut Map
     for r in runner.lock_cmds(|c| c.due_retries(now)) {
         if paused {
             out["retries"] = json!(out["retries"].as_i64().unwrap_or(0) + 1);
-            core.log(&format!("RETRY_SKIPPED jobs={:?} attempt={} reason=自動実行の一時停止中", r.names, r.attempt));
+            core.log(&format!("RETRY_SKIPPED jobs={} attempt={} reason=自動実行の一時停止中", pyish::py_str(&json!(r.names)), r.attempt));
             continue;
         }
         let ids: Vec<String> = r.job_ids.iter().map(pyish::py_str).collect();
         match runner.enqueue(core, &ids, &format!("schedule-retry:{}", r.attempt), Some(&r.lines), r.attempt) {
-            Ok(_) => core.log(&format!("RETRY_ENQUEUED jobs={:?} attempt={}", r.names, r.attempt)),
-            Err(e) => core.log(&format!("RETRY_ENQUEUE_FAILED jobs={:?} error={e}", r.names)),
+            Ok(_) => core.log(&format!("RETRY_ENQUEUED jobs={} attempt={}", pyish::py_str(&json!(r.names)), r.attempt)),
+            Err(e) => core.log(&format!("RETRY_ENQUEUE_FAILED jobs={} error={e}", pyish::py_str(&json!(r.names)))),
         }
     }
     let s = cfg.get("settings").and_then(Value::as_object).cloned().unwrap_or_default();

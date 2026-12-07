@@ -236,6 +236,23 @@ r=app.app.test_client().post('/api/run',json={});print(json.dumps({'status':r.st
   finally:
    p.stdin.close();p.wait(timeout=60)
   self.assertEqual(p.returncode,0,p.stderr.read()[-1500:])
+  self.check_queue_log_format(d.parent/'srv'/'local'/'logs'/'app.log')
+
+ def check_queue_log_format(self,path):
+  """実行の記録の行が、Python（app.py）と同じ書式であること（jobs は ['A', 'B'] の形・id に引用符を付けない・lines と into を持つ）。
+  Rust の内部の書式（Array [String("A")]）や引用符つきの id が、画面の「ログ」や診断に出ないように。"""
+  text=path.read_text(encoding='utf-8')
+  self.assertNotIn('Array [',text);self.assertNotIn('String(',text);self.assertNotIn('id="',text)
+  ID=r'[0-9a-f]{32}';JOBS=r"\['名[A-D]'(?:, '名[A-D]')*\]"
+  lines=[x for x in text.splitlines() if 'COMMAND_QUEUE_' in x]
+  def has(pattern):return [x for x in lines if re.search(pattern,x)]
+  self.assertTrue(has(rf'COMMAND_QUEUE_ENQUEUE id={ID} position=\d+ jobs={JOBS} lines=\d+ trigger=manual(?:-single)?$'),lines)
+  self.assertTrue(has(rf'COMMAND_QUEUE_START id={ID} remaining=\d+ jobs={JOBS} lines=\d+$'),lines)
+  self.assertTrue(has(rf'COMMAND_QUEUE_JOIN id={ID} into={ID} jobs=\[\'名[A-D]\'\] trigger=manual(?:-single)?$'),lines)
+  self.assertTrue(has(rf'COMMAND_QUEUE_END id={ID} remaining=\d+$'),lines)
+  # START の remaining は、取り出したあとの待機キューの数（A と B を流す時点で C・D が待っている）
+  start=has(rf'COMMAND_QUEUE_START ')[0]
+  self.assertRegex(start,r'remaining=0 ')
 
  def test_exit_while_running_stops_the_run(self):
   """実行中にアプリを終わらせたとき（入力の終わり）、実行を中断してワーカーごと止める。20 秒かかる対象でも、すぐ終わる。"""
