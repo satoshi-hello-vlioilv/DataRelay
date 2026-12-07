@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.99.0"
+date = "2026-12-07"
+title = "データ項目・列分割・条件の差し替えを、Navigator API の Rust の層へ足した"
+notes = [
+  "【内部】Navigator API を呼ぶ Rust の層に、データ項目（列）の列挙・取得・削除と、列分割（担当外の列を外す）、集計条件の読み書き、条件欄の日付の差し替え、行の条件の適用、キーの絞り込みを外す処理を足しました（まだ使いません）。画面や動きは変わりません。これで Navigator API の呼び出しの層は、Python と同じ範囲がそろいました。",
+  "【確かめ方】偽の DLL に、データ項目と、条件の通り方が項目ごとに違う場面（日付の書き方・下限の扱い・条件の種類・どの形も通らない）を作り、Python と同じ呼び方・同じ答え・同じ失敗の文になることを確かめました。",
+]
+
+[[release]]
 version = "2.98.0"
 date = "2026-12-07"
 title = "管理ポイントのカテゴリと、行分割の絞り込みを、Navigator API の Rust の層へ足した"

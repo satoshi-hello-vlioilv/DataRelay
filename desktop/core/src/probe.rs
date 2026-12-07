@@ -344,6 +344,18 @@ fn m_op(case: &Value) -> Value {
     }
 }
 
+fn strings(step: &Value, key: &str) -> Vec<String> {
+    step.get(key).and_then(Value::as_array).map(|a| a.iter().map(|v| v.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default()
+}
+
+fn cond_of(v: &Value) -> crate::navi::Cond {
+    let mut c = crate::navi::Cond::new(int(v, "condition"));
+    let n = |k: &str, d: i32| v.get(k).and_then(Value::as_i64).map_or(d, |n| n as i32);
+    (c.search, c.nonmatch, c.rng, c.lcheck, c.rcheck) = (n("search", 0), n("nonmatch", 0), n("rng", 0), n("lcheck", 0), n("rcheck", 0));
+    (c.key, c.lvalue, c.rvalue, c.reserve) = (s(v, "key").into(), s(v, "lvalue").into(), s(v, "rvalue").into(), s(v, "reserve").into());
+    c
+}
+
 fn cp_of(step: &Value) -> i32 {
     step.get("cp").and_then(Value::as_i64).unwrap_or(0) as i32
 }
@@ -498,6 +510,37 @@ fn navi_run(a: &Value) -> Result<Value, String> {
             "apply_row_categories" => api.apply_row_categories(h, &crate::navi::Spec::from_json(&step["spec"])),
             "change_condition_cp" => api.change_condition_cp(cp_of(&step), s(&step, "category"), int(&step, "target")).map(|_| json!(true)),
             "apply_row_period" => api.apply_row_period(h, &crate::navi::Spec::from_json(&step["spec"])),
+            "supports_column_split" => Ok(json!(api.supports_column_split())),
+            "supports_data_item_enum" => Ok(json!(api.supports_data_item_enum())),
+            "supports_row_split" => Ok(json!(api.supports_row_split())),
+            "get_name_di" => {
+                let (name, why) = api.get_name_di(int(&step, "di"));
+                Ok(json!([name, why]))
+            }
+            "field_number" => {
+                let (n, why) = api.field_number(h);
+                Ok(json!([n, why]))
+            }
+            "get_data_item" => api.get_data_item(h, s(&step, "label"), step.get("locate").and_then(Value::as_i64).unwrap_or(4) as i32, int(&step, "order")).map(|v| json!(v)),
+            "remove_data_item" => api.remove_data_item(h, int(&step, "di")).map(|_| json!(null)),
+            "list_data_items" => api.list_data_items(h, true).map(|v| json!(v.iter().map(|d| d.to_json()).collect::<Vec<_>>())),
+            "di_diag" => Ok(json!(api.di_diag())),
+            "classify_columns" => Ok(json!(api.classify_columns(h, &strings(&step, "names")))),
+            "column_layout" => api.column_layout(h, &strings(&step, "columns"), true),
+            "apply_column_split" => api.apply_column_split(h, &strings(&step, "drop")).map(|v| json!(v)),
+            "change_condition_di" => api.change_condition_di(int(&step, "di"), &cond_of(&step["cond"])).map(|_| json!(true)),
+            "get_condition_di" => Ok(json!(api.get_condition_di(int(&step, "di")).map(|c| c.to_json()))),
+            "change_cond_period" => api.change_cond_period(int(&step, "di"), step["spec"].as_object().unwrap_or(&Default::default())).map(|_| json!(true)),
+            "cond_period_forms" => api
+                .cond_period_forms(step["spec"].as_object().unwrap_or(&Default::default()))
+                .map(|v| json!(v.into_iter().map(|(a, b, c, d)| json!([a, b, c, d])).collect::<Vec<_>>())),
+            "apply_cond_period" => {
+                let period = crate::period::normalize(step["period"].as_object().unwrap_or(&Default::default())).map_err(|_| "期間が正しくありません".to_string())?;
+                let today = crate::period::parse_date(s(&step, "today")).ok_or("today が読めません")?;
+                api.apply_cond_period(h, s(&step, "item"), &|sample| crate::period::compute(&period, today, sample).ok().flatten().unwrap_or_default())
+            }
+            "apply_row_condition" => api.apply_row_condition(h, step["spec"].as_object().unwrap_or(&Default::default())),
+            "relax_condition" => api.relax_condition(h, s(&step, "item"), s(&step, "hint")),
             "log" => Ok(json!(api.take_log())),
             "close_catalog" => {
                 api.close_catalog();
@@ -523,6 +566,13 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
     Ok(match name {
         "navi_run" => navi_run(a)?,
         "navi_decode_out" => navi_decode_out(a),
+        "navi_hints" => json!(a["codes"]
+            .as_array()
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
+            .iter()
+            .map(|c| crate::navi::error_hint(c.as_i64().unwrap_or(0)))
+            .collect::<Vec<_>>()),
         "navi_pick" => navi_pick(a),
         // M 言語の字句解析（tests/test_rust_mlex.py）。字の仕分けの表は全コードポイントで、字句は式ごとに Python と比べる
         "pychar_ranges" => {

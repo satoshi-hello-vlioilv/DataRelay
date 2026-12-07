@@ -16,6 +16,9 @@
 //!   - カテゴリ: 名前に `cats` を含む RNE は、条件（月度・区分）・表側（得意先・明細番号）・表頭（支店・備考）。全値型（支店・明細番号・備考）は読み込むまで 0 件。
 //!     明細番号は「すべて読み込む」が NAVI_ERROR_OVER8000・先頭一致なら読める。備考は「すべて読み込む」2 通りが NAVI_ERROR_ZERO・先頭一致なら読める。
 //!     状態はどの形でも読み込めない（件数は 0 のまま）。絞り込みは軸ごとに通る形が違う（支店=まとめて・得意先=区切りなしの 1 件ずつ・備考=条件指定だけ・区分=どれも通らない）
+//!   - データ項目: データ欄（売上・数量・単価）と条件欄（受注日・営業所・区分）。数量は項目間演算に使われていて削除できない。名前の返し方は 4 通り
+//!     条件の通り方は項目ごとに違う（受注日=範囲の日付が 0 埋めのときだけ・営業所=「一致＋キー」だけ・区分=下限を含める形だけ・単価=どれも通らない）
+//!     名前に `baddi` を含む RNE は、条件欄の項目の数が取れず、データ欄の 2 番目の項目が取れない
 //!   - 期間: 時間型だけが持ち、変えられる（from が to より後なら NAVI_ERROR_VALUE）。値の返し方は from がポインタ・to がバッファ
 //!   - エラー: 直前の失敗の詳細コードとメッセージを、NaviGetErrorCode・NaviGetErrorMessage で返す
 
@@ -48,6 +51,10 @@ struct World {
     periods: Vec<(L, L, String, String)>,
     /// 読み込んだ全値型のカテゴリ（ハンドル, 先頭一致の鍵）
     loaded: Vec<(L, String)>,
+    /// 削除したデータ項目
+    removed: Vec<L>,
+    /// 差し替えた集計条件（項目, 条件, 範囲の形, 下限の扱い, 上限の扱い, 下限, 上限）
+    conds: Vec<(L, L, L, L, L, String, String)>,
 }
 
 static WORLD: Mutex<World> = Mutex::new(World {
@@ -62,6 +69,8 @@ static WORLD: Mutex<World> = Mutex::new(World {
     kind: 0,
     periods: Vec::new(),
     loaded: Vec::new(),
+    removed: Vec::new(),
+    conds: Vec::new(),
 });
 
 fn world() -> std::sync::MutexGuard<'static, World> {
@@ -205,11 +214,15 @@ pub unsafe extern "system" fn NaviOpenCatalog(rc: *mut L, path: *const c_char) -
         3
     } else if p.contains("cats") {
         4
+    } else if p.contains("baddi") {
+        5
     } else {
         0
     };
     w.periods.clear();
     w.loaded.clear();
+    w.removed.clear();
+    w.conds.clear();
     w.catalog = 7;
     w.rows = 0;
     w.cols = 2;
@@ -707,4 +720,204 @@ pub unsafe extern "system" fn NaviChangeConditionCP(hcp: L, rc: *mut L, category
         103 | 105 | 110 => fail(rc, 0x17, "カテゴリがありません"),
         _ => fail(rc, 0x15, "指定できません"),
     }
+}
+
+// ---- データ項目と集計条件 ------------------------------------------------------------------------------------------
+
+const DATA: L = 4;
+
+struct Di {
+    hdi: L,
+    locate: L,
+    name: &'static str,
+    form: Form,
+}
+
+const DIS: &[Di] = &[
+    Di { hdi: 201, locate: DATA, name: "売上", form: Form::Ptr },
+    Di { hdi: 202, locate: DATA, name: "数量", form: Form::Buf },
+    Di { hdi: 203, locate: DATA, name: "単価", form: Form::Unwritten },
+    Di { hdi: 301, locate: COND, name: "受注日", form: Form::Ptr },
+    Di { hdi: 302, locate: COND, name: "営業所", form: Form::Buf },
+    Di { hdi: 303, locate: COND, name: "区分", form: Form::Garbage },
+];
+
+fn dis(locate: L) -> Vec<&'static Di> {
+    let removed = world().removed.clone();
+    DIS.iter().filter(|d| d.locate == locate && !removed.contains(&d.hdi)).collect()
+}
+
+fn di(hdi: L) -> Option<&'static Di> {
+    let removed = world().removed.clone();
+    DIS.iter().find(|d| d.hdi == hdi && !removed.contains(&d.hdi))
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn NaviGetDataItemNumber(h: L, rc: *mut L, locate: L, num: *mut L) {
+    trace("NaviGetDataItemNumber", &format!("[{h},{locate}]"));
+    if world().kind == 5 && locate == COND {
+        return fail(rc, 0x12, "項目の数を取れません");
+    }
+    if !num.is_null() {
+        *num = dis(locate).len() as L;
+    }
+    set_rc(rc, NAVI_OK);
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn NaviGetDataItem2(h: L, rc: *mut L, locate: L, idx: L) -> L {
+    trace("NaviGetDataItem2", &format!("[{h},{locate},{idx}]"));
+    if world().kind == 5 && locate == DATA && idx == 1 {
+        fail(rc, 0x12, "項目を取れません");
+        return 0;
+    }
+    match dis(locate).get(idx.max(0) as usize) {
+        Some(d) if idx >= 0 => {
+            set_rc(rc, NAVI_OK);
+            d.hdi
+        }
+        _ => {
+            fail(rc, 0x12, "データ項目がありません");
+            0
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn NaviGetNameDI(hdi: L, rc: *mut L, buf: *mut c_char) {
+    trace("NaviGetNameDI", &format!("[{hdi}]"));
+    match di(hdi) {
+        Some(d) => {
+            write_form(buf, d.form, &ansi(d.name), 1024);
+            set_rc(rc, NAVI_OK);
+        }
+        None => fail(rc, 0x12, "データ項目がありません"),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn NaviGetDataItem(h: L, rc: *mut L, locate: L, label: *const c_char, order: L, reserve: L) -> L {
+    let name = text(label);
+    trace("NaviGetDataItem", &format!("[{h},{locate},{},{order},{reserve}]", json(&name)));
+    // 成功なのにハンドルが 0（見つからなかったのに rc が OK のまま返す DLL がありうる）
+    if name == "ゼロ" {
+        set_rc(rc, NAVI_OK);
+        return 0;
+    }
+    match dis(locate).into_iter().filter(|d| d.name == name).nth(order.max(0) as usize) {
+        Some(d) => {
+            set_rc(rc, NAVI_OK);
+            d.hdi
+        }
+        None => {
+            fail(rc, 0x12, "データ項目がありません");
+            0
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn NaviRemoveDataItem(h: L, hdi: L, rc: *mut L) {
+    trace("NaviRemoveDataItem", &format!("[{h},{hdi}]"));
+    match di(hdi) {
+        Some(_) if hdi == 202 => fail(rc, 0x68, "項目間演算に使われています"),
+        Some(_) => {
+            world().removed.push(hdi);
+            set_rc(rc, NAVI_OK);
+        }
+        None => fail(rc, 0x12, "データ項目がありません"),
+    }
+}
+
+/// 日付が 0 埋めの形か（`YYYY/MM/DD`・`YYYY-MM-DD`・`YYYYMMDD`）。0 埋めでない `2026/7/1` は断る（実機で断られた形）。
+fn padded_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    let digits = |r: std::ops::Range<usize>| b[r].iter().all(|c| c.is_ascii_digit());
+    match b.len() {
+        8 => digits(0..8),
+        10 => matches!(b[4], b'/' | b'-') && b[4] == b[7] && digits(0..4) && digits(5..7) && digits(8..10),
+        _ => false,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn NaviChangeConditionDI(
+    hdi: L,
+    rc: *mut L,
+    condition: L,
+    key: *const c_char,
+    search: L,
+    nonmatch: L,
+    range: L,
+    lcheck: L,
+    lvalue: *const c_char,
+    rcheck: L,
+    rvalue: *const c_char,
+    reserve: *const c_char,
+) {
+    let (k, lv, rv, res) = (text(key), text(lvalue), text(rvalue), text(reserve));
+    trace(
+        "NaviChangeConditionDI",
+        &format!(
+            "[{hdi},{condition},{},{search},{nonmatch},{range},{lcheck},{},{rcheck},{},{}]",
+            json(&k),
+            json(&lv),
+            json(&rv),
+            json(&res)
+        ),
+    );
+    let ok = match hdi {
+        301 => condition != 2 || ((lv.is_empty() || padded_date(&lv)) && (rv.is_empty() || padded_date(&rv))),
+        302 => condition == 1,
+        303 => condition == 2 && range == 2 && lcheck == 0,
+        201 | 202 => true,
+        203 => false,
+        _ => return fail(rc, 0x12, "データ項目がありません"),
+    };
+    if !ok {
+        return fail(rc, 0x18, "条件の値が正しくありません");
+    }
+    let mut w = world();
+    w.conds.retain(|c| c.0 != hdi);
+    w.conds.push((hdi, condition, range, lcheck, rcheck, lv, rv));
+    set_rc(rc, NAVI_OK);
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn NaviGetConditionDI(
+    hdi: L,
+    rc: *mut L,
+    cond: *mut L,
+    key: *mut c_char,
+    search: *mut L,
+    nonmatch: *mut L,
+    range: *mut L,
+    lcheck: *mut L,
+    lvalue: *mut c_char,
+    rcheck: *mut L,
+    rvalue: *mut c_char,
+    _reserve: *mut c_char,
+) {
+    trace("NaviGetConditionDI", &format!("[{hdi}]"));
+    if !matches!(hdi, 301..=303) {
+        return fail(rc, 0x12, "条件欄の項目ではありません");
+    }
+    let (c, r, lc, rcn, lv, rv) = match world().conds.iter().find(|c| c.0 == hdi) {
+        Some((_, c, r, lc, rc2, lv, rv)) => (*c, *r, *lc, *rc2, lv.clone(), rv.clone()),
+        None if hdi == 301 => (2, 2, 0, 0, "2026/7/1".to_string(), "2026/7/31".to_string()),
+        None => (1, 0, 0, 0, String::new(), String::new()),
+    };
+    *cond = c;
+    *search = 0;
+    *nonmatch = 0;
+    *range = r;
+    *lcheck = lc;
+    *rcheck = rcn;
+    write_buf(key, b"", 256);
+    // 下限はアドレス・上限は入れ物へ直接（両方の形を 1 回の呼び出しで通す）
+    if !lv.is_empty() {
+        write_ptr(lvalue, lv.as_bytes());
+    }
+    write_buf(rvalue, rv.as_bytes(), 64);
+    set_rc(rc, NAVI_OK);
 }

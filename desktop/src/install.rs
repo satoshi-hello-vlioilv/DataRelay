@@ -308,7 +308,15 @@ mod tests {
         let b = fs::OpenOptions::new().write(true).open(&p).unwrap();
         assert!(b.try_lock().is_err(), "持っている間はほかから取れない（前の窓が動いている）");
         drop(a);
-        assert!(b.try_lock().is_ok(), "持ち主が終われば取れる");
+        // 閉じた直後は、同じ実行の中で別の試験が子プロセスを起こした一瞬（fork から exec まで）だけ、子が複製を持っていて解けない。短く待って確かめる
+        let freed = (0..100).any(|_| {
+            let ok = b.try_lock().is_ok();
+            if !ok {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            ok
+        });
+        assert!(freed, "持ち主が終われば取れる（2 秒待っても取れない）");
         fs::remove_dir_all(&t).ok();
     }
 }

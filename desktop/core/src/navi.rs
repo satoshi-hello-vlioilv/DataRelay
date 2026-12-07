@@ -31,6 +31,14 @@ pub const NAVI_COND: L = 3;
 pub const NAVI_IN_DISP: L = 0;
 pub const NAVI_LABEL: L = 0;
 pub const NAVI_ERROR: L = 1;
+pub const NAVI_DATA: L = 4;
+pub const NAVI_RANGE: L = 2;
+pub const NAVI_MATCH: L = 1;
+pub const NAVI_EXCEPTNULL: L = 8;
+pub const NAVI_UNDER: L = 1;
+pub const NAVI_BETWEEN: L = 2;
+pub const NAVI_OVER: L = 4;
+pub const NAVI_INCLUDE: L = 0;
 pub const NAVI_MONTH: L = 0;
 pub const NAVI_YMD: L = 1;
 pub const NAVI_IN_NONDISP: L = 1;
@@ -343,6 +351,8 @@ pub struct Navi {
     pub dll_path: PathBuf,
     codec: Codec,
     log: std::cell::RefCell<Vec<String>>,
+    /// 直近の list_data_items の記録（Python の di_diag）
+    di_diag: std::cell::RefCell<String>,
     pub opened: bool,
     pub catalog: L,
 }
@@ -361,13 +371,26 @@ impl Navi {
     /// DLL を読み込む（`ctypes.WinDLL(path)`）。道の選び方（候補・bit 数・共有上の拒否）は、呼ぶ側（診断の層）が決める。
     pub fn load(path: &Path) -> R<Navi> {
         let lib = unsafe { Library::new(path) }.map_err(|e| Fail::Other(format!("{}: {e}", path.display())))?;
-        Ok(Navi { lib, dll_path: path.to_path_buf(), codec: Codec::ANSI, log: Default::default(), opened: false, catalog: 0 })
+        Ok(Navi {
+            lib,
+            dll_path: path.to_path_buf(),
+            codec: Codec::ANSI,
+            log: Default::default(),
+            di_diag: Default::default(),
+            opened: false,
+            catalog: 0,
+        })
     }
 
     /// 文字コードを差し替える（試験は cp932 にして、日本語の Windows と同じ形で確かめる）。
     pub fn with_encoding(mut self, codec: Codec) -> Navi {
         self.codec = codec;
         self
+    }
+
+    /// 直近のデータ項目の列挙の記録。
+    pub fn di_diag(&self) -> String {
+        self.di_diag.borrow().clone()
     }
 
     /// 溜めた記録の行（Python の logger.info に当たる。取り出すと空になる）。
@@ -611,8 +634,10 @@ fn resolve(p: &Path) -> PathBuf {
 
 mod cat;
 mod cp;
+mod di;
 pub use cat::*;
 pub use cp::*;
+pub use di::*;
 
 #[cfg(test)]
 mod tests {
