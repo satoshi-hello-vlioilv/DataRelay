@@ -373,8 +373,8 @@
   },
   "GET /api/navigator-api-status": {
    "area": "Navigator APIの診断",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.103.0（navidiag.rs）。覚えの読み書き・失敗の組み立て・問題の一覧・準備状況を Rust が受け持つ。DLL を読み込む作業は、いまは Python のワーカー（lib/api_worker.py）に任せる（Python 撤去の段で Rust の読み込みへ置き換える）"
   },
   "GET /api/navigator-api/requirement": {
    "area": "Navigator APIの診断",
