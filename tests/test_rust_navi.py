@@ -6,7 +6,7 @@ Python（ctypes）と Rust（libloading）へ同じ操作の並びを流して�
   - 操作ごとの結果（行数・列数・ダウンロードした行数）と、失敗の文（rc・名前・サーバーのメッセージまで同じ）
   - 保存したファイルの中身
 文字コードは cp932 にして比べる（日本語の Windows と同じ形。CI の英語版 Windows は cp1252 で日本語の名前を扱えない）。
-時間型の管理ポイントと期間（N1b-1）・カテゴリと行の絞り込み（N1b-2）まで。データ項目・列分割・行の条件（N1c）は、次の段で足す。
+時間型の管理ポイントと期間（N1b-1）・カテゴリと行の絞り込み（N1b-2）・データ項目と列分割と条件（N1c）まで。この層を使う側（実行・診断・候補探し）は、次の段で足す。
 実機の確認は、この層を使う窓を DATARELAY_SHADOW=1 で起動して、Python の答えと並べて比べる。
 実行: python -m unittest tests.test_rust_navi -v
 """
@@ -98,6 +98,27 @@ def run_python_here(dll,ops):
    elif op=='apply_row_categories':r=a.apply_row_categories(h,step['spec'])
    elif op=='change_condition_cp':r=a.change_condition_cp(step['cp'],step['category'],step['target'])
    elif op=='apply_row_period':r=a.apply_row_period(h,step['spec'])
+   elif op=='supports_column_split':r=bool(a.supports_column_split())
+   elif op=='supports_data_item_enum':r=bool(a.supports_data_item_enum())
+   elif op=='supports_row_split':r=bool(a.supports_row_split())
+   elif op=='get_name_di':r=list(a.get_name_di(step['di']))
+   elif op=='field_number':r=list(a.field_number(h))
+   elif op=='get_data_item':r=a.get_data_item(h,step['label'],step.get('locate',4),step.get('order',0))
+   elif op=='remove_data_item':a.remove_data_item(h,step['di']);r=None
+   elif op=='list_data_items':r=a.list_data_items(h)
+   elif op=='di_diag':r=a.di_diag
+   elif op=='classify_columns':r=a.classify_columns(h,step['names'])
+   elif op=='column_layout':r=a.column_layout(h,step.get('columns') or None)
+   elif op=='apply_column_split':r=a.apply_column_split(h,step['drop'])
+   elif op=='change_condition_di':r=a.change_condition_di(step['di'],**step['cond'])
+   elif op=='get_condition_di':r=a.get_condition_di(step['di'])
+   elif op=='change_cond_period':r=a.change_cond_period(step['di'],dict(step['spec']))
+   elif op=='cond_period_forms':r=[list(x) for x in a.cond_period_forms(step['spec'])]
+   elif op=='apply_cond_period':
+    import navi_period as NP;from datetime import datetime as _dt
+    now=_dt.fromisoformat(step['today']+'T09:00:00');r=a.apply_cond_period(h,step['item'],lambda sample:NP.compute(step['period'],now,sample))
+   elif op=='apply_row_condition':r=a.apply_row_condition(h,dict(step['spec']))
+   elif op=='relax_condition':r=a.relax_condition(h,step['item'],step.get('hint',''))
    elif op=='log':r=list(a.log.lines);a.log.lines.clear()
    elif op=='close_catalog':a.dll.NaviCloseCatalog(a.catalog);a.catalog=0;r=None
    elif op=='close_session':a.dll.NaviCloseSession();r=None
@@ -412,6 +433,130 @@ class NaviParityTest(unittest.TestCase):
   self.assertEqual(r(25)['ok'],True);self.assertIn('NAVI_ERROR_ZERO',r(26)['error']);self.assertIn("category='無い無い",r(27)['error'])
   self.assertEqual(r(28)['ok']['kind'],0,'月度（末尾が 00）');self.assertEqual(r(29)['ok']['kind'],1,'年月日')
   self.assertIn('NAVI_ERROR_VALUE',r(30)['error']);self.assertIn('期間の両端がありません',r(31)['error'])
+
+ # ---- データ項目・列分割・条件（N1c） --------------------------------------------------------------------------------
+
+ def test_data_items_and_column_split(self):
+  def ops(d):
+   return self.open_ops(d)+[
+    {'op':'supports_column_split'},{'op':'supports_data_item_enum'},{'op':'supports_row_split'},
+    {'op':'list_data_items'},{'op':'di_diag'},
+    *[{'op':'get_name_di','di':x} for x in (201,202,203,301,303,999)],               # ポインタ・バッファ・書かない・制御文字入り・無い
+    {'op':'field_number'},
+    {'op':'get_data_item','label':'売上'},{'op':'get_data_item','label':'受注日','locate':3},{'op':'get_data_item','label':'無い'},
+    {'op':'get_data_item','label':'売上','order':1},{'op':'get_data_item','label':'ゼロ'},
+    {'op':'classify_columns','names':['売上','数量','得意先','無い']},
+    {'op':'column_layout'},{'op':'column_layout','columns':['売上','得意先','単価']},
+    {'op':'apply_column_split','drop':['売上','単価']},{'op':'list_data_items'},{'op':'di_diag'},
+    {'op':'apply_column_split','drop':['数量']},                                      # 項目間演算に使われている
+    {'op':'apply_column_split','drop':['売上']},                                      # もう無い
+    {'op':'apply_column_split','drop':['ゼロ']},                                      # ハンドルが 0
+    {'op':'apply_column_split','drop':[]},
+    {'op':'remove_data_item','di':999},
+    {'op':'close_catalog'},{'op':'open_catalog','path':str(self.rne(d,'second.RNE'))},
+    {'op':'apply_column_split','drop':['売上','売上']},                                # 同名の 2 番目（order=1）が無い
+    {'op':'list_data_items'}]
+  res,trace,files=self.run_case(ops)
+  r=lambda i:res[2+i]
+  self.assertEqual([r(i)['ok'] for i in range(3)],[True,True,True])
+  items=r(3)['ok'];self.assertEqual([(x['location'],x['name'],x['named']) for x in items],
+                                    [('データ','売上',True),('データ','数量',True),('データ','データ項目#3',False),('条件','受注日',True),('条件','営業所',True),('条件','データ項目#3',False)])
+  self.assertEqual(r(4)['ok'],'データ:num=3 handle=3 named=2 [name_unwrittenx1]; 条件:num=3 handle=3 named=2 [name_unreadablex1]','名前が読めなかった理由を数えて残す')
+  self.assertEqual([r(5+i)['ok'] for i in range(5)],[['売上','ptr'],['数量','buf'],['','unwritten'],['受注日','ptr'],['','unreadable']])
+  self.assertEqual(r(10)['ok'],['','rc=1'],'失敗の rc も残す');self.assertEqual(r(11)['ok'],[2,'ok'])
+  self.assertEqual([r(12)['ok'],r(13)['ok']],[201,301]);self.assertIn('NAVI_ERROR_DATAITEM',r(14)['error']);self.assertIn('NAVI_ERROR_DATAITEM',r(15)['error']);self.assertEqual(r(16)['ok'],0)
+  cls=r(17)['ok'];self.assertEqual([(c['name'],c['removable']) for c in cls],[('売上',True),('数量',True),('得意先',False),('無い',False)],'条件欄の項目は列に数えない・見つからなければ必ず残る列')
+  lay=r(18)['ok'];self.assertEqual([x['name'] for x in lay['removable']],['売上','数量','データ項目#3']);self.assertEqual([x['name'] for x in lay['fixed']],['得意先','受注年月日','管理ポイント#1','管理ポイント#2'])
+  self.assertEqual(len(lay['condition_items']),3)
+  lay=r(19)['ok'];self.assertEqual(lay['removable'],[{'name':'売上','location':'データ'},{'name':'単価','location':'データ'}]);self.assertEqual(lay['fixed'],[{'name':'得意先','location':'表側など'}])
+  self.assertEqual(r(20)['ok'],['売上','単価']);self.assertEqual([x['name'] for x in r(21)['ok'] if x['location']=='データ'],['数量'],'外した列は一覧から消える')
+  self.assertEqual(r(22)['ok'],'データ:num=1 handle=1 named=1; 条件:num=3 handle=3 named=2 [name_unreadablex1]')
+  self.assertIn('項目間演算に使われているため削除できません',r(23)['error']);self.assertIn('name=NAVI_ERROR_USEDDATAITEM',r(23)['error'])
+  self.assertIn('を取得できません',r(24)['error']);self.assertIn('(order=0)',r(24)['error']);self.assertIn('ハンドルが0です',r(25)['error'])
+  self.assertEqual(r(26)['ok'],[]);self.assertIn('NAVI_ERROR_DATAITEM',r(27)['error'])
+  self.assertIn('(order=1)',r(30)['error'],'同名の列は、何番目かを数えて指す')
+  self.assertEqual([x['name'] for x in r(31)['ok'] if x['location']=='データ'],['数量','データ項目#2'],'1 件目（売上）は外れ、2 件目で止まる（途中まで外れた状態は、呼び出し側が捨てる）')
+
+ def test_conditions_and_row_filters(self):
+  per=lambda **kw:dict({'enabled':True,'target':'cond','cond_item':'受注日','unit':'month','from_offset':-1,'to_offset':0,'range':'between'},**kw)
+  def ops(d):
+   return self.open_ops(d)+[
+    {'op':'get_condition_di','di':301},{'op':'get_condition_di','di':302},{'op':'get_condition_di','di':201},{'op':'get_condition_di','di':999},
+    {'op':'change_condition_di','di':301,'cond':{'condition':2,'rng':2,'lvalue':'2026/07/01','rvalue':'2026/07/31'}},{'op':'get_condition_di','di':301},
+    {'op':'change_condition_di','di':301,'cond':{'condition':2,'rng':2,'lvalue':'2026/7/1','rvalue':'2026/7/31'}},   # 0 埋めでないので断られる
+    {'op':'change_condition_di','di':999,'cond':{'condition':2}},
+    {'op':'cond_period_forms','spec':{'range':'between','from_date':'2026-11-01','to_date':'2026-12-31','sample':'2026/7/1'}},
+    {'op':'cond_period_forms','spec':{'range':'from','from_date':'2026-11-01','sample':'2026-07-01'}},
+    {'op':'cond_period_forms','spec':{'range':'to','to_date':'2026-12-31','lvalue':'20260701'}},
+    {'op':'cond_period_forms','spec':{'range':'between','from_date':'読めない','to_date':'2026-12-31'}},
+    {'op':'change_cond_period','di':301,'spec':{'range':'between','lvalue':'2026/05/01','rvalue':'2026/05/31'}},
+    {'op':'change_cond_period','di':301,'spec':{'range':'between','_form':[2,'2026/06/01','2026/06/30']}},
+    {'op':'change_cond_period','di':301,'spec':{'range':'to','rvalue':'2026/7/31'}},
+    {'op':'close_catalog'},{'op':'open_catalog','path':str(self.rne(d,'reopened.RNE'))},                      # 開き直すと、条件は RNE の値へ戻る
+    {'op':'apply_cond_period','item':'受注日','period':per(),'today':'2026-12-07'},                       # RNE と同じ書き方（0 埋めなし）は断られ、0 埋めが通る
+    {'op':'apply_cond_period','item':'受注日','period':per(range='from'),'today':'2026-12-07'},
+    {'op':'apply_cond_period','item':'受注日','period':per(range='to',unit='day',from_offset=-3,to_offset=2),'today':'2026-12-07'},
+    {'op':'apply_cond_period','item':'営業所','period':per(cond_item='営業所'),'today':'2026-12-07'},          # どの形も通らない
+    {'op':'apply_cond_period','item':'無い','period':per(),'today':'2026-12-07'},
+    {'op':'apply_cond_period','item':'ゼロ','period':per(),'today':'2026-12-07'},
+    {'op':'apply_row_condition','spec':{'column':'区分','lcheck':1,'lvalue':'1','rvalue':'5'}},              # 下限を含めない形は断られ、2 番目が通る
+    {'op':'apply_row_condition','spec':{'column':'区分','lvalue':'1','rvalue':'5'}},
+    {'op':'apply_row_condition','spec':{'column':'売上','lvalue':'1','rvalue':'5'}},                       # 条件欄に無く、データ欄にある
+    {'op':'apply_row_condition','spec':{'column':'単価','lvalue':'1','rvalue':'5'}},                       # どの形も通らない
+    {'op':'apply_row_condition','spec':{'column':'営業所','lvalue':'1','rvalue':'5'}},
+    {'op':'apply_row_condition','spec':{'column':'ゼロ'}},{'op':'apply_row_condition','spec':{'column':'無い'}},
+    {'op':'relax_condition','item':'営業所','hint':'LS4'},{'op':'relax_condition','item':'受注日'},{'op':'relax_condition','item':'区分','hint':'x'},
+    {'op':'relax_condition','item':'売上'},{'op':'relax_condition','item':'ゼロ'},
+    {'op':'change_condition_di','di':203,'cond':{'condition':11,'rng':10}},                                    # 16 進で書く（小文字）
+    {'op':'apply_cond_period','item':'区分','period':per(range='from',cond_item='区分'),'today':'2026-12-07'},   # 「以上」は通らず、遠い先までの期間なら通る
+    {'op':'close_catalog'},{'op':'open_catalog','path':str(self.rne(d,'third.RNE'))},
+    {'op':'change_condition_di','di':301,'cond':{'condition':2,'rng':2,'lvalue':'2026/07/01','rvalue':'2026-07-31'}},   # 下限と上限で書き方が違う
+    {'op':'apply_cond_period','item':'受注日','period':per(range='from'),'today':'2026-12-07'},
+    {'op':'apply_row_condition','spec':{'column':'区分','condition':12,'lvalue':'1','rvalue':'5'}}]                  # 条件の種類が合わない → 範囲だけの形が通る
+  res,trace,files=self.run_case(ops)
+  r=lambda i:res[2+i]
+  self.assertEqual(r(0)['ok'],{'condition':2,'range':2,'lcheck':0,'rcheck':0,'lvalue':'2026/7/1','rvalue':'2026/7/31'},'下限はアドレス・上限はバッファで返る。両方読める')
+  self.assertEqual(r(1)['ok']['condition'],1);self.assertEqual(r(1)['ok']['lvalue'],'');self.assertIsNone(r(2)['ok']);self.assertIsNone(r(3)['ok'])
+  self.assertEqual(r(4)['ok'],True);self.assertEqual(r(5)['ok']['lvalue'],'2026/07/01')
+  self.assertIn('name=NAVI_ERROR_VALUE',r(6)['error']);self.assertIn("l='2026/7/1' r='2026/7/31'",r(6)['error'],'値は repr で書く');self.assertIn('NAVI_ERROR_DATAITEM',r(7)['error'])
+  f=r(8)['ok'];self.assertEqual(len(f),4,'同じ形は 1 回だけ（0埋めなしは RNE と同じ書き方と同じなので省く）')
+  self.assertEqual(f[0],['期間・RNE と同じ書き方',2,'2026/11/1','2026/12/31']);self.assertEqual(f[1][1:],[2,'2026/11/01','2026/12/31'])
+  self.assertEqual([x[0] for x in r(9)['ok']][:2],['以上・RNE と同じ書き方','以上・0埋め']);self.assertEqual(r(9)['ok'][0][1:],[4,'2026-11-01',''])
+  self.assertTrue(any('期間（終わりを遠い先に）' in x[0] and x[3]=='9999-12-31' for x in r(9)['ok']),'以降は、終わりを遠い先にした期間でも渡せる')
+  self.assertTrue(any('期間（始まりを遠い昔に）' in x[0] and x[2]=='19000101' for x in r(10)['ok']) or any(x[2]=='1900-01-01' for x in r(10)['ok']))
+  self.assertEqual(r(11)['ok'][0][2],'','読めない日付は空');self.assertEqual((r(12)['ok'],r(13)['ok']),(True,True))
+  self.assertIn('name=NAVI_ERROR_VALUE',r(14)['error'],'上限だけ・0 埋めでない値は断られる')
+  a=r(17)['ok'];self.assertEqual(len(a['tried']),1,'1 番目（RNE と同じ書き方）が断られ、2 番目で通る');self.assertTrue(a['form'].startswith('期間・0埋め'))
+  self.assertEqual(a['spec']['_form'],[2,'2026/11/01','2026/12/31']);self.assertEqual(a['before']['lvalue'],'2026/7/1');self.assertEqual(a['after']['lvalue'],'2026/11/01')
+  self.assertEqual((a['spec']['lvalue'],a['spec']['sample']),('2026/11/01','2026/7/1'),'通った書き方を、読み戻しと比べる値にする')
+  self.assertTrue(r(18)['ok']['form'].startswith('以上・RNE と同じ書き方'),'前の差し替えで 0 埋めになったので、その書き方（RNE と同じ）がそのまま通る');self.assertEqual(r(18)['ok']['tried'],[]);self.assertEqual(r(19)['ok']['spec']['unit'],'day')
+  self.assertIn('を当てられませんでした',r(20)['error']);self.assertIn('いまの条件: condition=0x1 range=0x0',r(20)['error']);self.assertIn('試した形:',r(20)['error'])
+  self.assertIn('条件欄に「無い」がありません',r(21)['error']);self.assertIn('ハンドルが0',r(22)['error'])
+  x=r(23)['ok'];self.assertEqual((x['form'],x['locate'],len(x['tried'])),('両端で挟む(境界を両方含む)','条件欄',1),'1 番目（下限を含めない）が断られ、境界を両方含める形が通る')
+  self.assertEqual(r(24)['ok']['form'],'両端で挟む');x=r(25)['ok'];self.assertEqual((x['locate'],len(x['tried'])),('データ欄',1),'条件欄に無ければデータ欄')
+  self.assertIn('試した形:',r(26)['error']);self.assertEqual(r(26)['error'].count('detail_name=NAVI_ERROR_VALUE'),4,'4 通りの形が、どれも断られた')
+  self.assertIn('条件を設定できませんでした',r(27)['error']);self.assertIn('ハンドルが0です',r(28)['error']);self.assertIn('ハンドルが0です',r(29)['error'])
+  self.assertEqual(r(30)['ok']['form'],'一致＋キー1つ（実機でほぼ全件が返った形）');self.assertEqual(len(r(30)['ok']['tried']),1)
+  self.assertEqual(r(31)['ok']['form'],'NULL以外（キーの絞り込みを外す）');self.assertIn('絞り込みを外せませんでした',r(32)['error'])
+  self.assertIn('条件欄に「売上」がありません',r(33)['error']);self.assertIn('ハンドルが0',r(34)['error'])
+  self.assertIn('condition=0xb range=0xa',r(35)['error'],'条件・範囲は小文字の 16 進')
+  x=r(36)['ok'];self.assertTrue(x['form'].startswith('期間（終わりを遠い先に）'));self.assertEqual(x['spec']['rvalue'],'','以降の形で通らなかったので、頼んだ範囲の値は書き換えない');self.assertGreaterEqual(len(x['tried']),4)
+  self.assertEqual(r(40)['ok']['before']['rvalue'],'2026-07-31');self.assertEqual(r(40)['ok']['tried'],[]);self.assertIn('2026/11/01',r(40)['ok']['form'],'日付の書き方は、下限（左）から決める')
+  self.assertEqual((r(41)['ok']['form'],len(r(41)['ok']['tried'])),('範囲のみ(condition=RANGE単独)',2),'条件の種類が合わなければ、種類を範囲だけにした形で通る')
+
+ def test_error_hints_match_python(self):
+  codes=[0x68,0x1B,0x12,0x11,0x3,0x0,0x99]
+  q=json.dumps({'fn':'navi_hints','args':{'codes':codes}})+'\n'
+  r=subprocess.run([str(core_exe()),'call'],input=q,capture_output=True,text=True,encoding='utf-8',timeout=60)
+  self.assertEqual(r.returncode,0,r.stderr[-800:]);a=json.loads(r.stdout.strip().splitlines()[-1]);self.assertTrue(a['ok'],a)
+  self.assertEqual(a['result'],[N.ERROR_HINTS.get(c,'') for c in codes]);self.assertEqual(sum(1 for x in a['result'] if x),4)
+
+ def test_data_item_listing_survives_failures(self):
+  def ops(d):
+   return [{'op':'open_session','user':'ok','password':'pw'},{'op':'open_catalog','path':str(self.rne(d,'baddi.RNE'))},{'op':'list_data_items'},{'op':'di_diag'}]
+  res,trace,files=self.run_case(ops)
+  self.assertEqual([(x['index'],x['name']) for x in res[2]['ok']],[(0,'売上'),(2,'データ項目#3')],'取れなかった項目（2 番目）は飛ばし、並びの番号は元のまま')
+  self.assertEqual(res[3]['ok'],'データ:num=3 handle=2 named=1 [item_rc=1x1,name_unwrittenx1]; 条件:num_rc=1','件数が取れなかった欄・取れなかった項目・名前が読めなかった理由を、数えて残す')
 
 
 if __name__=='__main__':
