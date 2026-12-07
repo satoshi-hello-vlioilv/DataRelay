@@ -6,7 +6,7 @@ Python（ctypes）と Rust（libloading）へ同じ操作の並びを流して�
   - 操作ごとの結果（行数・列数・ダウンロードした行数）と、失敗の文（rc・名前・サーバーのメッセージまで同じ）
   - 保存したファイルの中身
 文字コードは cp932 にして比べる（日本語の Windows と同じ形。CI の英語版 Windows は cp1252 で日本語の名前を扱えない）。
-時間型の管理ポイントと期間（N1b-1）まで。カテゴリ・行の条件（N1b-2）・データ項目・列分割（N1c）は、次の段で足す。
+時間型の管理ポイントと期間（N1b-1）・カテゴリと行の絞り込み（N1b-2）まで。データ項目・列分割・行の条件（N1c）は、次の段で足す。
 実機の確認は、この層を使う窓を DATARELAY_SHADOW=1 で起動して、Python の答えと並べて比べる。
 実行: python -m unittest tests.test_rust_navi -v
 """
@@ -88,6 +88,16 @@ def run_python_here(dll,ops):
    elif op=='change_period':a.change_period(step['cp'],step['condition'],step['from'],step['to'],step.get('beginning',''));r=None
    elif op=='apply_period':
     x=a.apply_period(h,step.get('label',''),step['condition'],step['from'],step['to']);r={k:x[k] for k in ('handle','locate','label','before','after')}
+   elif op=='list_control_points':r=a.list_control_points(h,with_categories=step.get('with_categories',0))
+   elif op=='reload_categories':r=list(a.reload_categories(step['cp'],step.get('key',''),step.get('search',0)))
+   elif op=='category_number':r=list(a.category_number(step['cp'],step.get('locate',0)))
+   elif op=='list_categories':r=list(a.list_categories(step['cp'],step.get('limit',2000),step.get('locate',0),step.get('reload',True),step.get('key','')))
+   elif op=='axis_categories':r=a.axis_categories(h,step['spec'],step.get('limit',8000))
+   elif op=='probe_category_prefix':r=a.probe_category_prefix(step['cp'],step['key'])
+   elif op=='control_point_handle':r=list(a.control_point_handle(h,step['spec']))
+   elif op=='apply_row_categories':r=a.apply_row_categories(h,step['spec'])
+   elif op=='change_condition_cp':r=a.change_condition_cp(step['cp'],step['category'],step['target'])
+   elif op=='apply_row_period':r=a.apply_row_period(h,step['spec'])
    elif op=='log':r=list(a.log.lines);a.log.lines.clear()
    elif op=='close_catalog':a.dll.NaviCloseCatalog(a.catalog);a.catalog=0;r=None
    elif op=='close_session':a.dll.NaviCloseSession();r=None
@@ -336,6 +346,72 @@ class NaviParityTest(unittest.TestCase):
   self.assertTrue(rs['ok'],rs)
   self.assertEqual([(i,py[i],rs['result'][i]) for i in range(len(cases)) if py[i]!=rs['result'][i]][:5],[])
   self.assertGreater(sum(1 for x in py if x is not None),800)
+
+ # ---- カテゴリと行の絞り込み（N1b-2） --------------------------------------------------------------------------------
+
+ def test_categories_and_row_split(self):
+  def sp(locate,index,column,location,**kw):return dict({'locate':locate,'index':index,'column':column,'location':location},**kw)
+  def ops(d):
+   return self.open_ops(d,'cats.RNE')+[
+    {'op':'list_control_points'},{'op':'list_control_points','with_categories':3},
+    {'op':'reload_categories','cp':105},{'op':'category_number','cp':105},{'op':'list_categories','cp':105,'limit':2},
+    {'op':'list_categories','cp':109},{'op':'list_categories','cp':110},{'op':'list_categories','cp':102,'reload':False},
+    {'op':'list_categories','cp':999},{'op':'category_number','cp':999},
+    {'op':'axis_categories','spec':sp(2,0,'支店','表頭')},{'op':'axis_categories','spec':sp(1,1,'明細番号','表側')},
+    {'op':'probe_category_prefix','cp':109,'key':'1'},{'op':'probe_category_prefix','cp':110,'key':'x'},
+    {'op':'control_point_handle','spec':{'index':0,'column':'得意先','location':'表側'}},         # locate を省くと表側
+    {'op':'control_point_handle','spec':sp(3,0,'区分','条件')},                                      # 名前が食い違う → 名前引き
+    {'op':'control_point_handle','spec':sp(3,5,'無い','条件')},                                      # どちらでも見つからない
+    {'op':'apply_row_categories','spec':sp(2,0,'支店','表頭',values=['支店A','支店B'],others=['本店'],part=1,parts=3)},   # まとめて外す形
+    {'op':'apply_row_categories','spec':sp(2,0,'支店','表頭',values=['支店A','支店B'],others=['本店'],part=3,parts=3)},   # 最後の片が、調べたときに無かった値を引き取る
+    {'op':'apply_row_categories','spec':sp(1,0,'得意先','表側',values=['東京','大阪'],others=['名古屋','福岡'],part=1,parts=2)},  # 区切りが通らない → 1 件ずつ
+    {'op':'apply_row_categories','spec':sp(2,1,'備考','表頭',values=['晴'],others=['曇','雨','雪'],part=1,parts=2)},    # 条件指定だけが通る
+    {'op':'apply_row_categories','spec':sp(3,1,'区分','条件',values=['A'],others=['B'],part=1,parts=2)},               # どれも通らない
+    {'op':'apply_row_categories','spec':sp(2,0,'支店','表頭',values=[],others=[])},
+    {'op':'apply_row_categories','spec':sp(2,0,'支店','表頭',values=['無い値'],others=[])},
+    {'op':'apply_row_categories','spec':sp(1,1,'明細番号','表側',values=['0001'],others=[])},                          # 一覧にできない軸
+    {'op':'change_condition_cp','cp':105,'category':'本店','target':3},{'op':'change_condition_cp','cp':102,'category':'A','target':3},
+    {'op':'change_condition_cp','cp':105,'category':'無い'*30,'target':3},
+    {'op':'apply_row_period','spec':sp(3,0,'月度','条件',**{'from':'20250100','to':'20250300'})},
+    {'op':'apply_row_period','spec':sp(3,0,'月度','条件',**{'from':'20250401','to':'20250430'})},
+    {'op':'apply_row_period','spec':sp(3,0,'月度','条件',**{'from':'20250900','to':'20250300'})},
+    {'op':'apply_row_period','spec':sp(3,0,'月度','条件',**{'from':'','to':'20250300'})},
+    {'op':'close_catalog'},{'op':'open_catalog','path':str(self.rne(d,'cats.RNE'))},                              # 開き直すと、読み込んだ値は消える
+    {'op':'apply_row_categories','spec':sp(1,1,'明細番号','表側',values=['0001'],others=[])},
+    {'op':'apply_row_categories','spec':sp(2,0,'支店','表頭',values=['支店A'],others=[])},
+    {'op':'list_categories','cp':111},                                                                                    # どの形でも読み込めない
+    {'op':'apply_row_period','spec':sp(3,0,'月度','条件',**{'from':'20250410','to':'20250430'})}]                          # 末尾が 0 でも 00 ではない                          # 片の番号が無い（最後の片ではない）
+  res,trace,files=self.run_case(ops)
+  r=lambda i:res[2+i]
+  pts=r(0)['ok'];self.assertEqual([(p['location'],p['name']) for p in pts],[('表側','得意先'),('表側','明細番号'),('表頭','管理ポイント#1'),('表頭','備考'),('表頭','状態'),('条件','月度'),('条件','区分')],'支店は名前を書かない軸')
+  self.assertEqual(pts[5]['period'],{'condition':0,'from':'20250400','to':'20250600'},'時間型は期間を読む')
+  wc=r(1)['ok'];by={p['name']:p for p in wc}
+  self.assertEqual(by['区分']['categories'],['A','B'],'名前として通らない値（3 番目）は飛ばす');self.assertEqual(by['区分']['category_count'],3)
+  self.assertTrue(by['明細番号']['over8000']);self.assertEqual(by['明細番号']['prefix']['count'],3,'一覧にできない軸は、先頭一致で読めるかを確かめる')
+  self.assertEqual(by['備考']['load_form'],'前方一致で読み込む');self.assertEqual(len(by['備考']['load_tried']),2,'通らなかった 2 通りを記録する')
+  self.assertEqual(by['管理ポイント#1']['category_count'],5);self.assertEqual(by['管理ポイント#1']['prefix']['form'],'すべて読み込む','件数が上限を超えたら、先頭一致の確かめも付く')
+  self.assertEqual(r(2)['ok'],[True,'すべて読み込む',[]]);self.assertEqual(r(3)['ok'],[5,''])
+  self.assertEqual(r(4)['ok'],[5,['本店','支店A'],''],'limit の件数まで')
+  self.assertIsNone(r(5)['ok'][0]);self.assertIn('8000件を超える',r(5)['ok'][2])
+  self.assertEqual(r(6)['ok'][1],['晴','曇','雨','雪']);self.assertEqual(r(7)['ok'],[3,['A','B'],''])
+  self.assertIsNone(r(8)['ok'][0]);self.assertIn('NAVI_ERROR_CONTROLPOINT',r(8)['ok'][2]);self.assertIn('読み込み:',r(8)['ok'][2])
+  ax=r(10)['ok'];self.assertEqual((ax['count'],ax['complete'],ax['how']),(5,True,'表頭#1'));self.assertFalse(r(11)['ok']['complete'])
+  self.assertEqual(r(12)['ok']['count'],2);self.assertFalse(r(13)['ok']['ok'] and False)
+  self.assertEqual(r(14)['ok'],[103,'表側#1']);self.assertEqual(r(15)['ok'],[102,'名前引き']);self.assertIn('をつかめませんでした',r(16)['error'])
+  self.assertEqual(r(17)['ok']['form'],'まとめて外して担当ぶんを戻す');self.assertEqual((r(17)['ok']['values'],r(17)['ok']['others'],r(17)['ok']['unknown']),(2,3,2))
+  self.assertTrue(r(18)['ok']['took_unknown']);self.assertEqual((r(18)['ok']['values'],r(18)['ok']['others']),(4,1))
+  self.assertEqual(r(19)['ok']['form'],'担当外を1件ずつ外す');self.assertEqual(len(r(19)['ok']['tried']),1)
+  self.assertEqual(r(20)['ok']['form'],'担当ぶんを対象に指定する');self.assertEqual(len(r(20)['ok']['tried']),3)
+  self.assertIn('カテゴリを絞れませんでした',r(21)['error']);self.assertIn('担当ぶんを対象に指定する:',r(21)['error'])
+  self.assertIn('この片が担当する値がありません',r(22)['error']);self.assertIn('1つもありません',r(23)['error'])
+  self.assertIn('1つもありません',r(24)['error'],'先に先頭一致で読んだ値が残っている（同じ RNE を開いている間）')
+  self.assertFalse(r(35)['ok']['took_unknown']);self.assertEqual((r(35)['ok']['unknown'],r(35)['ok']['values'],r(35)['ok']['others']),(4,1,4),'片の番号が無ければ、調べたときに無かった値は引き取らない')
+  self.assertEqual(r(36)['ok'][:2],[0,[]]);self.assertIn('読み込めませんでした（すべて読み込む: rc=0x1 detail=0x15 NAVI_ERROR_ZERO / ',r(36)['ok'][2],'0 件のときは、試した形を知らせる')
+  self.assertEqual(r(37)['ok']['kind'],1)
+  self.assertIn('値をこのプロセスへ読み込めませんでした',r(34)['error']);self.assertIn('件数=0',r(34)['error']);self.assertIn('NAVI_ERROR_OVER8000',r(34)['error'])
+  self.assertEqual(r(25)['ok'],True);self.assertIn('NAVI_ERROR_ZERO',r(26)['error']);self.assertIn("category='無い無い",r(27)['error'])
+  self.assertEqual(r(28)['ok']['kind'],0,'月度（末尾が 00）');self.assertEqual(r(29)['ok']['kind'],1,'年月日')
+  self.assertIn('NAVI_ERROR_VALUE',r(30)['error']);self.assertIn('期間の両端がありません',r(31)['error'])
 
 
 if __name__=='__main__':
