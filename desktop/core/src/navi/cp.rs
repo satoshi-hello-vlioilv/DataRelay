@@ -12,14 +12,14 @@ use crate::pyish;
 /// 時間型の管理ポイントを探すときの、置き場の並び（条件→表側→表頭）。
 const PLACES: [(L, &str); 3] = [(NAVI_COND, "条件"), (NAVI_SIDE, "表側"), (NAVI_HEAD, "表頭")];
 
-type FnGetCp = unsafe extern "system" fn(L, *mut L, *const c_char, L, L) -> L;
-type FnGetCpSpan = unsafe extern "system" fn(L, *mut L) -> L;
-type FnChangePeriod = unsafe extern "system" fn(L, *mut L, L, *const c_char, *const c_char, *const c_char);
-type FnCpNumber = unsafe extern "system" fn(L, *mut L, L, *mut L);
-type FnGetCp2 = unsafe extern "system" fn(L, *mut L, L, L) -> L;
-type FnCpType = unsafe extern "system" fn(L, *mut L, *mut L);
-type FnNameCp = unsafe extern "system" fn(L, *mut L, L, *mut c_char);
-type FnGetPeriod = unsafe extern "system" fn(L, *mut L, L, *mut L, *mut c_char, *mut c_char, *mut c_char);
+pub(super) type FnGetCp = unsafe extern "system" fn(L, *mut L, *const c_char, L, L) -> L;
+pub(super) type FnGetCpSpan = unsafe extern "system" fn(L, *mut L) -> L;
+pub(super) type FnChangePeriod = unsafe extern "system" fn(L, *mut L, L, *const c_char, *const c_char, *const c_char);
+pub(super) type FnCpNumber = unsafe extern "system" fn(L, *mut L, L, *mut L);
+pub(super) type FnGetCp2 = unsafe extern "system" fn(L, *mut L, L, L) -> L;
+pub(super) type FnCpType = unsafe extern "system" fn(L, *mut L, *mut L);
+pub(super) type FnNameCp = unsafe extern "system" fn(L, *mut L, L, *mut c_char);
+pub(super) type FnGetPeriod = unsafe extern "system" fn(L, *mut L, L, *mut L, *mut c_char, *mut c_char, *mut c_char);
 
 /// 管理ポイントの型の名前（CONTROLPOINT_TYPE_NAMES）。
 pub fn type_name(t: Option<L>) -> &'static str {
@@ -85,7 +85,8 @@ pub struct Applied {
 pub trait Mem {
     /// addr から安全に読める最大のバイト数（limit まで）。読めなければ 0。
     fn span(&self, addr: usize, limit: usize) -> usize;
-    /// 読む。span で確かめた範囲だけを渡すこと。
+    /// 最初の NUL の手前まで（最大 n バイト）を読む。span で確かめた範囲だけを渡すこと。
+    /// 範囲を一括で写さないのは、読む先が自分のヒープのとき、写し先に新しく確保した領域が写し元の範囲と重なりうるため。
     ///
     /// # Safety
     /// addr から n バイトが読めること。
@@ -100,7 +101,15 @@ impl Mem for Process {
         readable_span(addr, limit)
     }
     unsafe fn read(&self, addr: usize, n: usize) -> Vec<u8> {
-        std::slice::from_raw_parts(addr as *const u8, n).to_vec()
+        let mut out = Vec::new();
+        for i in 0..n {
+            let b = std::ptr::read_volatile((addr + i) as *const u8);
+            if b == 0 {
+                break;
+            }
+            out.push(b);
+        }
+        out
     }
 }
 
@@ -265,7 +274,7 @@ impl Navi {
     }
 
     /// 関数を名前で引いて呼ぶ。無ければ Err（呼ばない）。
-    unsafe fn call_opt<T: Copy>(&self, name: &[u8], body: impl FnOnce(T)) -> Result<(), ()> {
+    pub(super) unsafe fn call_opt<T: Copy>(&self, name: &[u8], body: impl FnOnce(T)) -> Result<(), ()> {
         match self.lib.get::<T>(name) {
             Ok(f) => {
                 body(*f);

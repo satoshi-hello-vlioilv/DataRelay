@@ -13,6 +13,9 @@
 //!   - 保存: CSV・TXT などを、見出し＋行で書く。パスの先が書けなければ NAVI_ERROR_SAVEDATA（0x10）
 //!   - 管理ポイント: 名前に `timespan` を含む RNE は「時間フィールド」を持つ・`notime` は時間型が無い・`twotime` は条件欄に時間型が 2 つ。それ以外は
 //!     条件（月度・区分）・表側（得意先・受注年月日）・表頭（支店・月次）。名前の返し方は 4 通り（ポインタ・バッファ・書かない・制御文字入り）。
+//!   - カテゴリ: 名前に `cats` を含む RNE は、条件（月度・区分）・表側（得意先・明細番号）・表頭（支店・備考）。全値型（支店・明細番号・備考）は読み込むまで 0 件。
+//!     明細番号は「すべて読み込む」が NAVI_ERROR_OVER8000・先頭一致なら読める。備考は「すべて読み込む」2 通りが NAVI_ERROR_ZERO・先頭一致なら読める。
+//!     状態はどの形でも読み込めない（件数は 0 のまま）。絞り込みは軸ごとに通る形が違う（支店=まとめて・得意先=区切りなしの 1 件ずつ・備考=条件指定だけ・区分=どれも通らない）
 //!   - 期間: 時間型だけが持ち、変えられる（from が to より後なら NAVI_ERROR_VALUE）。値の返し方は from がポインタ・to がバッファ
 //!   - エラー: 直前の失敗の詳細コードとメッセージを、NaviGetErrorCode・NaviGetErrorMessage で返す
 
@@ -43,6 +46,8 @@ struct World {
     kind: u8,
     /// 変えた期間（ハンドル, 種類, from, to）
     periods: Vec<(L, L, String, String)>,
+    /// 読み込んだ全値型のカテゴリ（ハンドル, 先頭一致の鍵）
+    loaded: Vec<(L, String)>,
 }
 
 static WORLD: Mutex<World> = Mutex::new(World {
@@ -56,6 +61,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     deferred: false,
     kind: 0,
     periods: Vec::new(),
+    loaded: Vec::new(),
 });
 
 fn world() -> std::sync::MutexGuard<'static, World> {
@@ -197,10 +203,13 @@ pub unsafe extern "system" fn NaviOpenCatalog(rc: *mut L, path: *const c_char) -
         2
     } else if p.contains("twotime") {
         3
+    } else if p.contains("cats") {
+        4
     } else {
         0
     };
     w.periods.clear();
+    w.loaded.clear();
     w.catalog = 7;
     w.rows = 0;
     w.cols = 2;
@@ -343,6 +352,9 @@ const CPS: &[Cp] = &[
     Cp { hcp: 106, locate: HEAD, name: "月次", ctype: 5, form: Form::Garbage },
     Cp { hcp: 107, locate: COND, name: "受注日", ctype: 5, form: Form::Ptr },
     Cp { hcp: 108, locate: COND, name: "受注月度", ctype: 5, form: Form::Buf },
+    Cp { hcp: 109, locate: SIDE, name: "明細番号", ctype: 2, form: Form::Buf },
+    Cp { hcp: 110, locate: HEAD, name: "備考", ctype: 2, form: Form::Ptr },
+    Cp { hcp: 111, locate: HEAD, name: "状態", ctype: 2, form: Form::Buf },
 ];
 
 /// 開いている RNE の種類で見える管理ポイント（置き場ごとの並び）。
@@ -351,8 +363,9 @@ fn visible(locate: L) -> Vec<&'static Cp> {
     CPS.iter()
         .filter(|c| c.locate == locate)
         .filter(|c| match kind {
-            2 => c.ctype != 5 && c.ctype != 6,
+            2 => c.hcp <= 106 && c.ctype != 5 && c.ctype != 6,
             3 => matches!(c.hcp, 102 | 103 | 107 | 108),
+            4 => matches!(c.hcp, 101 | 102 | 103 | 105 | 109 | 110 | 111),
             _ => c.hcp <= 106,
         })
         .collect()
@@ -541,5 +554,157 @@ pub unsafe extern "system" fn NaviChangePeriod(
         }
         Some(_) => fail(rc, 0x13, "時間型ではありません"),
         None => fail(rc, 0x11, "管理ポイントがありません"),
+    }
+}
+
+// ---- カテゴリ ------------------------------------------------------------------------------------------------------
+
+/// 管理ポイントの値（カテゴリ）。
+fn values(hcp: L) -> &'static [&'static str] {
+    match hcp {
+        102 => &["A", "B", "C"],
+        103 => &["東京", "大阪", "名古屋", "福岡"],
+        105 => &["本店", "支店A", "支店B", "支店C", "支店D"],
+        109 => &["0001", "0002", "0003", "1001", "1002"],
+        110 => &["晴", "曇", "雨", "雪"],
+        _ => &[],
+    }
+}
+
+/// いま見える値（全値型は、読み込むまで 0 件。先頭一致で読んだなら、その鍵で始まる値だけ）。
+fn shown(hcp: L) -> Vec<&'static str> {
+    let all = values(hcp);
+    match find(hcp) {
+        Some(c) if c.ctype == 2 => match world().loaded.iter().find(|l| l.0 == hcp) {
+            Some((_, key)) => all.iter().copied().filter(|v| v.starts_with(key.as_str())).collect(),
+            None => Vec::new(),
+        },
+        _ => all.to_vec(),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn NaviReloadCategory(
+    hcp: L,
+    rc: *mut L,
+    master: L,
+    key: *const c_char,
+    search: L,
+    nonmatch: L,
+    separator: *const c_char,
+) {
+    let (k, sep) = (text(key), text(separator));
+    trace("NaviReloadCategory", &format!("[{hcp},{master},{},{search},{nonmatch},{}]", json(&k), json(&sep)));
+    let Some(c) = find(hcp) else { return fail(rc, 0x11, "管理ポイントがありません") };
+    if c.ctype != 2 {
+        return set_rc(rc, NAVI_OK);
+    }
+    let load = |key: &str| {
+        let mut w = world();
+        w.loaded.retain(|l| l.0 != hcp);
+        w.loaded.push((hcp, key.to_string()));
+    };
+    match hcp {
+        111 => fail(rc, 0x15, "読み込めません"),
+        109 => match search {
+            0 => fail(rc, 0x16, "値が8000件を超えます"),
+            1 => {
+                load(&k);
+                set_rc(rc, NAVI_OK)
+            }
+            _ => fail(rc, 0x15, "読み込めません"),
+        },
+        110 => {
+            if (search == 1 || search == 2) && nonmatch == 0 {
+                load("");
+                set_rc(rc, NAVI_OK)
+            } else {
+                fail(rc, 0x15, "読み込めません")
+            }
+        }
+        _ => {
+            load("");
+            set_rc(rc, NAVI_OK)
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn NaviGetCategoryNumber(hcp: L, rc: *mut L, locate: L, num: *mut L) {
+    trace("NaviGetCategoryNumber", &format!("[{hcp},{locate}]"));
+    if find(hcp).is_none() {
+        return fail(rc, 0x11, "管理ポイントがありません");
+    }
+    if !num.is_null() {
+        *num = shown(hcp).len() as L;
+    }
+    set_rc(rc, NAVI_OK);
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn NaviGetCategory(
+    hcp: L,
+    rc: *mut L,
+    locate: L,
+    order: L,
+    master: L,
+    separator: *const c_char,
+    category: *mut c_char,
+) {
+    trace("NaviGetCategory", &format!("[{hcp},{locate},{order},{master},{}]", json(&text(separator))));
+    let list = shown(hcp);
+    match list.get(order.max(0) as usize) {
+        Some(v) if order >= 0 => {
+            // 偶数番はアドレス・奇数番は入れ物へ直接。区分の 3 番目は名前として通らない並び
+            let form = if hcp == 102 && order == 2 {
+                Form::Garbage
+            } else if order % 2 == 0 {
+                Form::Ptr
+            } else {
+                Form::Buf
+            };
+            write_form(category, form, &ansi(v), 1024);
+            set_rc(rc, NAVI_OK);
+        }
+        _ => fail(rc, 0x14, "カテゴリがありません"),
+    }
+}
+
+/// 値の名前（区切りがあれば分ける）がすべて実在するか。
+fn all_exist(hcp: L, names: &str, sep: &str) -> bool {
+    let list = values(hcp);
+    let parts: Vec<&str> = if sep.is_empty() { vec![names] } else { names.split(sep).collect() };
+    parts.iter().all(|p| list.contains(p))
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn NaviChangeCategory(
+    hcp: L,
+    rc: *mut L,
+    category: *const c_char,
+    master: L,
+    disp: L,
+    order: L,
+    separator: *const c_char,
+) {
+    let (cat, sep) = (text(category), text(separator));
+    trace("NaviChangeCategory", &format!("[{hcp},{},{master},{disp},{order},{}]", json(&cat), json(&sep)));
+    match hcp {
+        105 if all_exist(hcp, &cat, &sep) => set_rc(rc, NAVI_OK),
+        103 if sep.is_empty() && all_exist(hcp, &cat, "") => set_rc(rc, NAVI_OK),
+        103 if !sep.is_empty() => fail(rc, 0x18, "区切りは使えません"),
+        105 | 103 => fail(rc, 0x17, "カテゴリがありません"),
+        _ => fail(rc, 0x18, "変更できません"),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn NaviChangeConditionCP(hcp: L, rc: *mut L, category: *const c_char, master: L, target: L) {
+    let cat = text(category);
+    trace("NaviChangeConditionCP", &format!("[{hcp},{},{master},{target}]", json(&cat)));
+    match hcp {
+        103 | 105 | 110 if all_exist(hcp, &cat, "") => set_rc(rc, NAVI_OK),
+        103 | 105 | 110 => fail(rc, 0x17, "カテゴリがありません"),
+        _ => fail(rc, 0x15, "指定できません"),
     }
 }

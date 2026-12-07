@@ -371,10 +371,12 @@ impl crate::navi::Mem for Table {
         self.0.iter().find(|(a, d)| *a <= addr && addr < *a + d.len()).map_or(0, |(a, d)| limit.min(*a + d.len() - addr))
     }
     unsafe fn read(&self, addr: usize, n: usize) -> Vec<u8> {
-        self.0
+        let bytes = self
+            .0
             .iter()
             .find(|(a, d)| *a <= addr && addr < *a + d.len())
-            .map_or(Vec::new(), |(a, d)| d[addr - a..(addr - a + n).min(d.len())].to_vec())
+            .map_or(Vec::new(), |(a, d)| d[addr - a..(addr - a + n).min(d.len())].to_vec());
+        bytes.split(|&b| b == 0).next().unwrap_or(&[]).to_vec()
     }
 }
 
@@ -472,6 +474,30 @@ fn navi_run(a: &Value) -> Result<Value, String> {
             "apply_period" => api.apply_period(h, s(&step, "label"), int(&step, "condition"), s(&step, "from"), s(&step, "to")).map(|r| {
                 json!({"handle": r.handle, "locate": r.locate, "label": r.label, "before": period_json(r.before), "after": period_json(r.after)})
             }),
+            "list_control_points" => api
+                .list_control_points(h, true, step.get("with_categories").and_then(Value::as_i64).unwrap_or(0))
+                .map(|v| json!(v.iter().map(|p| p.to_json()).collect::<Vec<_>>())),
+            "reload_categories" => api
+                .reload_categories(cp_of(&step), s(&step, "key"), step.get("search").and_then(Value::as_i64).unwrap_or(0) as i32)
+                .map(|l| json!([l.loaded, l.form, l.tried])),
+            "category_number" => api.category_number(cp_of(&step), int(&step, "locate")).map(|(n, e)| json!([n, e])),
+            "list_categories" => api
+                .list_categories(
+                    cp_of(&step),
+                    step.get("limit").and_then(Value::as_i64).unwrap_or(2000),
+                    int(&step, "locate"),
+                    step.get("reload").and_then(Value::as_bool).unwrap_or(true),
+                    s(&step, "key"),
+                )
+                .map(|c| json!([c.count, c.values, c.error])),
+            "axis_categories" => {
+                api.axis_categories(h, &crate::navi::Spec::from_json(&step["spec"]), step.get("limit").and_then(Value::as_i64).unwrap_or(8000))
+            }
+            "probe_category_prefix" => api.probe_category_prefix(cp_of(&step), s(&step, "key")).map(|p| p.to_json()),
+            "control_point_handle" => api.control_point_handle(h, &crate::navi::Spec::from_json(&step["spec"])).map(|(cp, how)| json!([cp, how])),
+            "apply_row_categories" => api.apply_row_categories(h, &crate::navi::Spec::from_json(&step["spec"])),
+            "change_condition_cp" => api.change_condition_cp(cp_of(&step), s(&step, "category"), int(&step, "target")).map(|_| json!(true)),
+            "apply_row_period" => api.apply_row_period(h, &crate::navi::Spec::from_json(&step["spec"])),
             "log" => Ok(json!(api.take_log())),
             "close_catalog" => {
                 api.close_catalog();

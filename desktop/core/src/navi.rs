@@ -30,6 +30,15 @@ pub const NAVI_HEAD: L = 2;
 pub const NAVI_COND: L = 3;
 pub const NAVI_IN_DISP: L = 0;
 pub const NAVI_LABEL: L = 0;
+pub const NAVI_ERROR: L = 1;
+pub const NAVI_MONTH: L = 0;
+pub const NAVI_YMD: L = 1;
+pub const NAVI_IN_NONDISP: L = 1;
+pub const NAVI_IN_TARGET: L = 3;
+pub const NAVI_COMPLETE: L = 0;
+pub const NAVI_FROMSTART: L = 1;
+pub const NAVI_PARTIAL: L = 2;
+pub const NAVI_NONMATCH: L = 2;
 pub const NAVI_CONTROLPOINT_TIME: L = 5;
 pub const NAVI_CONTROLPOINT_TEMPLATE: L = 6;
 
@@ -600,7 +609,9 @@ fn resolve(p: &Path) -> PathBuf {
     }
 }
 
+mod cat;
 mod cp;
+pub use cat::*;
 pub use cp::*;
 
 #[cfg(test)]
