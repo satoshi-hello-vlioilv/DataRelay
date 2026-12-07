@@ -442,6 +442,58 @@ fn navi_pick(a: &Value) -> Value {
         .collect::<Vec<_>>())
 }
 
+/// DLL を読み込まない探索・判定（naviscan.rs）。tests/test_rust_naviscan.py が、Python の navigator_api と同じ答えかを比べる。
+/// ops … [{"op": 名前, …}…] → 操作ごとの答え
+fn navi_scan(a: &Value) -> Value {
+    use crate::naviscan as ns;
+    use std::path::{Path, PathBuf};
+    let list = |v: &Value, k: &str| -> Vec<PathBuf> {
+        v.get(k).and_then(Value::as_array).map(|x| x.iter().map(|p| PathBuf::from(p.as_str().unwrap_or(""))).collect()).unwrap_or_default()
+    };
+    let out: Vec<Value> = a["ops"]
+        .as_array()
+        .map(|v| v.as_slice())
+        .unwrap_or(&[])
+        .iter()
+        .map(|o| match s(o, "op") {
+            "pe_bits" => json!(ns::pe_bits(Path::new(s(o, "path")))),
+            "pe_exports" => json!(ns::pe_exports(Path::new(s(o, "path")))),
+            "describe_dll_folder" => ns::describe_dll_folder(s(o, "name")).unwrap_or(Value::Null),
+            "requirement" => {
+                let roots: Option<Vec<String>> =
+                    o.get("roots").and_then(Value::as_array).map(|x| x.iter().map(|p| p.as_str().unwrap_or("").to_string()).collect());
+                ns::dll_requirement(o.get("base").and_then(Value::as_str).map(Path::new), roots.as_deref())
+            }
+            "is_network_path" => json!(ns::is_network_path(s(o, "path"))),
+            "dll_refusal" => json!(ns::dll_refusal(s(o, "path"))),
+            "default_roots" => json!(ns::default_search_roots(o.get("base").and_then(Value::as_str).map(Path::new))
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()),
+            "scan" => ns::scan_dll_roots(
+                &list(o, "roots"),
+                o.get("depth").and_then(Value::as_u64).unwrap_or(3) as usize,
+                o.get("limit").and_then(Value::as_u64).unwrap_or(200) as usize,
+            ),
+            "candidates" => {
+                let search = o.get("search_roots").map(|_| list(o, "search_roots"));
+                json!(ns::candidate_dlls(
+                    o.get("configured").and_then(Value::as_str),
+                    &list(o, "extra"),
+                    o.get("local_only").and_then(Value::as_bool).unwrap_or(false),
+                    o.get("local_root").and_then(Value::as_str).map(Path::new),
+                    search.as_deref()
+                )
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect::<Vec<_>>())
+            }
+            other => json!({"unknown": other}),
+        })
+        .collect();
+    json!(out)
+}
+
 /// 問い（関数の名前と引数）に答える。
 /// Navigator API の操作の並びを、偽の DLL へ流す（tests/test_rust_navi.py が、Python の NavigatorApi と同じ並びを流して比べる）。
 /// 操作 {"op": 名前, …} の並び。結果は操作ごとの {"ok": …} か {"error": 文}。時間（秒）は測った値なので出さない。
@@ -566,6 +618,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
     Ok(match name {
         "navi_run" => navi_run(a)?,
         "navi_decode_out" => navi_decode_out(a),
+        "navi_scan" => navi_scan(a),
         "navi_hints" => json!(a["codes"]
             .as_array()
             .map(|v| v.as_slice())
