@@ -51,6 +51,9 @@ def py_one(o):
  if op=='requirement':return N.dll_requirement(o.get('base'),o.get('roots'))
  if op=='is_network_path':return N.is_network_path(o['path'])
  if op=='dll_refusal':return N.dll_refusal(o['path'])
+ if op=='windows_is_absolute':
+  from pathlib import PureWindowsPath
+  return PureWindowsPath(o['path']).is_absolute()
  if op=='default_roots':return [str(x) for x in N.default_search_roots(o.get('base'))]
  if op=='scan':return N.scan_dll_roots([Path(x) for x in o['roots']],max_depth=o.get('depth',3),limit=o.get('limit',200))
  if op=='candidates':
@@ -118,11 +121,12 @@ class NaviScanTest(unittest.TestCase):
   paths=['C:\\NAVIAP\\x.dll','c:/NAVIAP/x.dll','\\\\srv\\share\\x.dll','//srv/share/a.dll','\\\\?\\C:\\a\\b.dll','\\\\?\\UNC\\s\\sh\\a.dll','\\\\.\\C:\\x','\\\\?\\c:x','SymNaviA.dll','.\\a.dll','..\\a.dll',
          '/usr/lib/a.dll','C:a.dll','\\a.dll','/a','Z:\\x.dll','z:/x','1:\\x','\\\\srv','\\\\srv\\','\\\\srv\\share','','C:','C:\\','\\\\?\\','  C:\\x  ','a/b/c.dll','~/a.dll','C:\\NAVIAP',
          '\\\\?\\UNC\\srv','\\\\?\\UNC\\srv\\','//?/C:/a','C:/']
-  ops=[{'op':'dll_refusal','path':p} for p in paths]+[{'op':'is_network_path','path':p} for p in paths]
+  ops=[{'op':'dll_refusal','path':p} for p in paths]+[{'op':'is_network_path','path':p} for p in paths]+[{'op':'windows_is_absolute','path':p} for p in paths if not N.is_network_path(p)]      # 共有上の形は先に断られるので、絶対かどうかの判定には届かない（Python の版で解釈が違いうる所でもある）
   py=self.both(ops)
-  ref={p:py[i] for i,p in enumerate(paths)}
+  ref={p:py[i] for i,p in enumerate(paths)}                                   # 先頭の paths 件が dll_refusal
   self.assertIn('共有（ネットワーク）上',ref['\\\\srv\\share\\x.dll']);self.assertIn('名前だけの指定',ref['SymNaviA.dll']);self.assertEqual(ref['C:\\NAVIAP\\x.dll'],'');self.assertEqual(ref['/usr/lib/a.dll'],'')
   self.assertIn('名前だけの指定',ref['C:a.dll']);self.assertIn('名前だけの指定',ref['.\\a.dll'])
+  self.assertIn('名前だけの指定',ref['\\\\?\\c:x'],'Windows では、根の無い \\\\?\\c:x は絶対ではない（Rust の Path::is_absolute は絶対とみなす）')
 
  def tree(self,t):
   """DLL のある木を作る（64bit・32bit・壊れた物・深い所・大文字小文字違い・同じ場所の別の DLL）。"""

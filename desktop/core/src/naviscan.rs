@@ -170,7 +170,7 @@ pub fn missing_vc_runtime() -> Vec<String> {
 /// DLL を探す既定の範囲。製品側の配置を先に見て、無ければアプリ同梱側を見る。
 pub fn default_search_roots(base_dir: Option<&Path>) -> Vec<PathBuf> {
     let mut roots = vec![PathBuf::from(NAVIAP_LOCAL_ROOT)];
-    if let Some(b) = base_dir {
+    if let Some(b) = base_dir.map(pypath) {
         roots.push(b.join("Config").join("NAVIAP"));
         roots.push(b.join("NAVIAP"));
     }
@@ -179,11 +179,17 @@ pub fn default_search_roots(base_dir: Option<&Path>) -> Vec<PathBuf> {
 
 /// Python の `Path(p)` と同じ書き方に（`.` の部分と、重なった区切りを畳む。`..` は畳まない）。
 fn pypath(p: &Path) -> PathBuf {
-    PathBuf::from(paths::py_path(&text(p)))
+    PathBuf::from(text(p))
 }
 
+/// 道を、Python の `str(Path)` と同じ書き方の文字にする（外から使うとき用）。
+pub fn path_text(p: &Path) -> String {
+    text(p)
+}
+
+/// Python の `str(Path)` と同じ書き方（Windows は区切りを `\` にそろえる）。
 fn text(p: &Path) -> String {
-    p.to_string_lossy().into_owned()
+    paths::py_path(&p.to_string_lossy())
 }
 
 /// このPCで必要なDLLの条件を、そのまま画面に出せる形で（dll_requirement）。
@@ -251,7 +257,7 @@ pub fn is_network_path(path: &str) -> bool {
 }
 
 /// PureWindowsPath(s).is_absolute()（ドライブと根の両方がある。UNC は `\\サーバー\共有` まで）。
-fn windows_is_absolute(s: &str) -> bool {
+pub fn windows_is_absolute(s: &str) -> bool {
     let n = s.replace('/', "\\");
     // `\\?\` `\\.\` の中は、`C:\…` か `UNC\サーバー\共有`
     let unc_ok = |r: &str| {
@@ -280,7 +286,8 @@ pub fn dll_refusal(path: &str) -> String {
     if is_network_path(path) {
         return "共有（ネットワーク）上の DLL は読み込みません（書ける人が置き換えられる場所のため）。この PC の C:\\NAVIAP など、手元のフォルダーに置いてください".into();
     }
-    if !(windows_is_absolute(path) || Path::new(path).is_absolute()) {
+    // Path(s).is_absolute() は、Windows ではドライブと根の両方（PureWindowsPath と同じ）・それ以外は先頭が `/`
+    if !(windows_is_absolute(path) || (!cfg!(windows) && path.starts_with('/'))) {
         return "名前だけの指定は読み込みません（作業フォルダーや PATH の、別の DLL を読みうるため）".into();
     }
     String::new()
@@ -456,4 +463,29 @@ pub fn candidate_dlls(
         }
     }
     [local, dedupe(fallback)].concat()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Python の `str(Path)` と同じ書き方（Windows は区切りを `\` にそろえる）で出す。
+    #[test]
+    fn paths_are_written_like_python() {
+        let roots: Vec<String> = default_search_roots(Some(Path::new("/opt/app"))).iter().map(|p| path_text(p)).collect();
+        if cfg!(windows) {
+            assert_eq!(roots, [r"C:\NAVIAP", r"\opt\app\Config\NAVIAP", r"\opt\app\NAVIAP"]);
+        } else {
+            assert_eq!(roots, [r"C:\NAVIAP", "/opt/app/Config/NAVIAP", "/opt/app/NAVIAP"]);
+        }
+        assert_eq!(path_text(Path::new("/tmp/a/./b//c")), if cfg!(windows) { r"\tmp\a\b\c" } else { "/tmp/a/b/c" });
+    }
+
+    #[test]
+    fn a_rootless_verbatim_drive_is_not_absolute() {
+        assert!(!windows_is_absolute(r"\\?\c:x"));
+        assert!(windows_is_absolute(r"\\?\C:\a\b.dll"));
+        assert!(!dll_refusal(r"\\?\C:\a\b.dll").contains("名前だけ"));
+        assert!(dll_refusal(r"\\?\c:x").contains("名前だけ"), "根の無い形は、どの OS でも名前だけの指定と同じに断る");
+    }
 }

@@ -466,6 +466,7 @@ fn navi_scan(a: &Value) -> Value {
             }
             "is_network_path" => json!(ns::is_network_path(s(o, "path"))),
             "dll_refusal" => json!(ns::dll_refusal(s(o, "path"))),
+            "windows_is_absolute" => json!(ns::windows_is_absolute(s(o, "path"))),
             "default_roots" => json!(ns::default_search_roots(o.get("base").and_then(Value::as_str).map(Path::new))
                 .iter()
                 .map(|p| p.to_string_lossy().into_owned())
@@ -485,7 +486,7 @@ fn navi_scan(a: &Value) -> Value {
                     search.as_deref()
                 )
                 .iter()
-                .map(|p| p.to_string_lossy().into_owned())
+                .map(|p| ns::path_text(p))
                 .collect::<Vec<_>>())
             }
             other => json!({"unknown": other}),
