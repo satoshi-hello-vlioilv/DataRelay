@@ -117,7 +117,21 @@ pub struct Core {
     pub(crate) writes: writer::Writes,
     /// 実行役（実行役が Rust のとき、窓が起動のときに1度だけ載せる）。無ければ、実行まわりの受け口は Python へ回す
     runner: OnceLock<std::sync::Arc<crate::runner::Runner>>,
+    /// Python へ回した問い合わせの数（行き先ごと。片付けの根拠にするための記録）
+    fallbacks: Mutex<std::collections::HashMap<String, u64>>,
 }
+
+/// Rust が答えなかった理由。
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Reason {
+    /// 表に無いルート（まだ Rust へ移していない）
+    Unported,
+    /// 表にあるルートが、Rust では決められないと判断して回した（中身の形・環境による）
+    Passed(&'static str),
+}
+
+/// 数える行き先の上限（変わりやすい道が増え続けても、数える物が膨らまないように）。
+const FALLBACK_KEYS_MAX: usize = 500;
 
 impl Core {
     pub fn new() -> Self {
@@ -181,17 +195,53 @@ impl Core {
     /// 答えられる問い合わせなら答える。None は Python へ回す。HEAD は GET と同じ係が答える。
     /// アプリの場所を知らない中身（試験）は、場所を使うルートを答えない。
     pub fn handle(&self, ask: &Ask) -> Option<Reply> {
+        self.route(ask).ok()
+    }
+
+    /// handle に、Python へ回した理由をつけたもの。
+    pub fn route(&self, ask: &Ask) -> Result<Reply, Reason> {
         let method = if ask.method == "HEAD" { "GET" } else { ask.method };
         // 最初に当たったルートだけが答える（Flask と同じ）。そのルートが Python へ回すと決めたら、表の残りは見ない
         // （/api/data-viewer/jobs を回したあとに /api/data-viewer/<job_id> が「jobs」という対象として受けないように）
         let (pattern, f, params) = ROUTES
             .iter()
             .filter(|(m, _, _)| *m == method)
-            .find_map(|(_, pattern, f)| Some((*pattern, f, match_path(pattern, ask.path)?)))?;
+            .find_map(|(_, pattern, f)| Some((*pattern, f, match_path(pattern, ask.path)?)))
+            .ok_or(Reason::Unported)?;
         if self.program_root.is_none() && !matches!(pattern, "/api/version" | "/api/period-preview") {
+            return Err(Reason::Passed(pattern));
+        }
+        Some(f(self, ask, &params)).filter(|r| r.status != 0).ok_or(Reason::Passed(pattern))
+    }
+
+    /// handle と同じ。Python へ回すときは、その行き先を数えて記録に残す（どのルートが実際に Python へ回っているかを、あとで見るため）。
+    pub fn handle_noted(&self, ask: &Ask) -> Option<Reply> {
+        match self.route(ask) {
+            Ok(reply) => Some(reply),
+            Err(why) => {
+                if let Some((key, n)) = self.count_fallback(ask, why) {
+                    self.log(&format!("FALLBACK_TO_PYTHON {key} count={n}"));
+                }
+                None
+            }
+        }
+    }
+
+    /// 行き先を数え、記録に残す回なら（最初の 1 回と、その後は 100 回ごと）その行き先と数を返す。画面の部品・窓の中の問い合わせは数えない。
+    pub(crate) fn count_fallback(&self, ask: &Ask, why: Reason) -> Option<(String, u64)> {
+        if !ask.path.starts_with("/api/") {
             return None;
         }
-        Some(f(self, ask, &params)).filter(|r| r.status != 0)
+        let route = match why {
+            Reason::Unported => format!("method={} route={} kind=unported", ask.method, ask.path),
+            Reason::Passed(pattern) => format!("method={} route={pattern} kind=passed", ask.method),
+        };
+        let mut seen = self.fallbacks.lock().unwrap_or_else(|e| e.into_inner());
+        let key =
+            if seen.contains_key(&route) || seen.len() < FALLBACK_KEYS_MAX { route } else { "method=* route=(他) kind=other".to_string() };
+        let n = seen.entry(key.clone()).or_insert(0);
+        *n += 1;
+        (*n == 1 || n.is_multiple_of(100)).then_some((key, *n))
     }
 
     /// 設定のマスターの版。前に読んだときから更新時刻も大きさも変わっていなければ、控えを返す。
@@ -334,5 +384,44 @@ mod tests {
         assert_eq!(c.handle(&ask("POST", "/api/period-preview", b"null")).unwrap().status, 200, "偽の値は空の辞書");
         assert_eq!(c.handle(&ask("POST", "/api/period-preview", b"[1]")).unwrap().status, 500);
         assert_eq!(c.handle(&ask("POST", "/api/period-preview", br#"{"target":"cond","from_offset":-200000}"#)).unwrap().status, 500);
+    }
+    #[test]
+    fn python_fallbacks_are_told_apart_and_counted() {
+        let c = Core::new();
+        // 表に無いルート → 未移植。場所を知らない中身（試験）は、場所を使うルートを答えず、表にあるルートが回したことになる
+        assert_eq!(c.route(&ask("GET", "/api/no-such-route", b"")).unwrap_err(), Reason::Unported);
+        assert_eq!(c.route(&ask("GET", "/api/text-layouts", b"")).unwrap_err(), Reason::Passed("/api/text-layouts"));
+        assert!(c.route(&ask("GET", "/api/version", b"")).is_ok());
+        assert!(c.handle(&ask("GET", "/api/no-such-route", b"")).is_none());
+        // 数える: 最初の 1 回と、その後は 100 回ごとだけ記録に残す。画面の部品・/api/ でない問い合わせは数えない
+        let a = ask("GET", "/api/no-such-route", b"");
+        let first = c.count_fallback(&a, Reason::Unported).unwrap();
+        assert_eq!(first, ("method=GET route=/api/no-such-route kind=unported".to_string(), 1));
+        for _ in 2..100 {
+            assert!(c.count_fallback(&a, Reason::Unported).is_none());
+        }
+        assert_eq!(c.count_fallback(&a, Reason::Unported).unwrap().1, 100);
+        assert!(c.count_fallback(&a, Reason::Unported).is_none());
+        // 行き先ごと・理由ごとに別に数える
+        let p = c.count_fallback(&ask("POST", "/api/x/7", b""), Reason::Passed("/api/x/<id>")).unwrap();
+        assert_eq!(p, ("method=POST route=/api/x/<id> kind=passed".to_string(), 1));
+        assert!(c.count_fallback(&ask("GET", "/static/app.js", b""), Reason::Unported).is_none());
+        assert!(c.count_fallback(&ask("GET", "/", b""), Reason::Unported).is_none());
+    }
+
+    #[test]
+    fn fallback_keys_are_bounded() {
+        let c = Core::new();
+        for i in 0..FALLBACK_KEYS_MAX {
+            assert!(c.count_fallback(&ask("GET", &format!("/api/p{i}"), b""), Reason::Unported).is_some());
+        }
+        // 上限を超えた新しい道は、1 つの「他」へまとめる
+        let over = c.count_fallback(&ask("GET", "/api/new-one", b""), Reason::Unported).unwrap();
+        assert_eq!(over, ("method=* route=(他) kind=other".to_string(), 1));
+        assert_eq!(
+            c.count_fallback(&ask("GET", "/api/p0", b""), Reason::Unported),
+            None,
+            "すでに数えている道は、そのまま数える（2 回目は記録に残さない）"
+        );
     }
 }
