@@ -348,9 +348,9 @@ fn m_op(case: &Value) -> Value {
 /// Navigator API の操作の並びを、偽の DLL へ流す（tests/test_rust_navi.py が、Python の NavigatorApi と同じ並びを流して比べる）。
 /// 操作 {"op": 名前, …} の並び。結果は操作ごとの {"ok": …} か {"error": 文}。時間（秒）は測った値なので出さない。
 fn navi_run(a: &Value) -> Result<Value, String> {
-    use crate::navi::{cp932_encode, Fail, Navi};
+    use crate::navi::{cp932_decode, cp932_encode, Fail, Navi};
     use std::path::Path;
-    let mut api = Navi::load(Path::new(s(a, "dll"))).map_err(|e| e.to_string())?.with_encoding(cp932_encode);
+    let mut api = Navi::load(Path::new(s(a, "dll"))).map_err(|e| e.to_string())?.with_encoding(cp932_encode, cp932_decode);
     let mut out = Vec::new();
     for step in a.get("ops").and_then(Value::as_array).cloned().unwrap_or_default() {
         let h = step.get("h").and_then(Value::as_i64).unwrap_or(api.catalog.into()) as i32;

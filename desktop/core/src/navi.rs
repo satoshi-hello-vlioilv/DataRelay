@@ -135,6 +135,8 @@ fn other<T>(s: impl Into<String>) -> R<T> {
 
 /// 文字を ANSI のバイト列へ（`_ansi`。直せない字があれば失敗）。
 pub type Encode = fn(&str) -> Result<Vec<u8>, String>;
+/// ANSI のバイト列から字へ（`errors='replace'`）。
+pub type Decode = fn(&[u8]) -> String;
 
 /// 既定の文字コード。Windows は OS の ANSI コードページ（Python の mbcs）、それ以外は cp932（日本語の Windows と同じ形で確かめる）。
 pub fn ansi_encode(s: &str) -> Result<Vec<u8>, String> {
@@ -154,6 +156,11 @@ pub fn cp932_encode(s: &str) -> Result<Vec<u8>, String> {
         return Err(format!("'cp932' codec can't encode characters in {s:?}"));
     }
     Ok(bytes.into_owned())
+}
+
+/// cp932 で字へ（`errors='replace'`）。
+pub fn cp932_decode(bytes: &[u8]) -> String {
+    encoding_rs::SHIFT_JIS.decode_without_bom_handling(bytes).0.into_owned()
 }
 
 /// ANSI のバイト列を字へ（`errors='replace'`）。
@@ -247,6 +254,7 @@ pub struct Navi {
     lib: Library,
     pub dll_path: PathBuf,
     encode: Encode,
+    decode: Decode,
     pub opened: bool,
     pub catalog: L,
 }
@@ -265,12 +273,13 @@ impl Navi {
     /// DLL を読み込む（`ctypes.WinDLL(path)`）。道の選び方（候補・bit 数・共有上の拒否）は、呼ぶ側（診断の層）が決める。
     pub fn load(path: &Path) -> R<Navi> {
         let lib = unsafe { Library::new(path) }.map_err(|e| Fail::Other(format!("{}: {e}", path.display())))?;
-        Ok(Navi { lib, dll_path: path.to_path_buf(), encode: ansi_encode, opened: false, catalog: 0 })
+        Ok(Navi { lib, dll_path: path.to_path_buf(), encode: ansi_encode, decode: ansi_decode, opened: false, catalog: 0 })
     }
 
     /// 文字コードを差し替える（試験は cp932 にして、日本語の Windows と同じ形で確かめる）。
-    pub fn with_encoding(mut self, encode: Encode) -> Navi {
+    pub fn with_encoding(mut self, encode: Encode, decode: Decode) -> Navi {
         self.encode = encode;
+        self.decode = decode;
         self
     }
 
@@ -303,7 +312,7 @@ impl Navi {
             Ok(f) => {
                 unsafe { f(&mut rc, &mut ptr) };
                 let raw = if ptr.is_null() { &[][..] } else { unsafe { CStr::from_ptr(ptr) }.to_bytes() };
-                let message = if raw.is_empty() { String::new() } else { crate::pyish::strip(&ansi_decode(raw)).to_string() };
+                let message = if raw.is_empty() { String::new() } else { crate::pyish::strip(&(self.decode)(raw)).to_string() };
                 (i64::from(rc), message)
             }
             Err(e) => (-1, format!("NaviGetErrorMessage取得失敗: {e}")),
