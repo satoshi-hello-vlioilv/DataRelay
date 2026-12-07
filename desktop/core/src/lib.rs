@@ -30,6 +30,7 @@ pub mod mpreview;
 pub mod mqueries;
 pub mod naming;
 pub mod navi;
+mod navidiag;
 pub mod naviscan;
 pub mod paths;
 pub mod period;

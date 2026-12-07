@@ -378,23 +378,23 @@
   },
   "GET /api/navigator-api/requirement": {
    "area": "Navigator APIの診断",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.101.0（navidiag.rs）。どの DLL を持ってくればよいか（bit 数・フォルダー名・ランタイム）と探す範囲を返す。DLL は読み込まない"
   },
   "POST /api/navigator-api/scan": {
    "area": "Navigator APIの診断",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.101.0（navidiag.rs）。範囲を歩いて SymNaviA.dll を集める（DLL は読み込まない）。並びでない roots・辞書でない本文は Python へ回す"
   },
   "POST /api/navigator-api/search-roots": {
    "area": "Navigator APIの診断",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.101.0（navidiag.rs）。DLL を探す範囲と深さを保存する。並びでない roots・巨大な深さ・辞書でない本文は Python へ回す"
   },
   "POST /api/navigator-api/select": {
    "area": "Navigator APIの診断",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.101.0（navidiag.rs）。選んだ DLL の道を設定へ保存し、診断の覚えを消す（DLL は読み込まない）。辞書でない本文・道が字でない本文は Python へ回す"
   },
   "POST /api/open-path": {
    "area": "OS連携",
