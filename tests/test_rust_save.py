@@ -89,7 +89,7 @@ class SaveParityTest(unittest.TestCase):
   return json.loads(r.stdout.strip().split('\n')[-1])
 
  def rust(self,name,reqs):
-  lines=''.join(json.dumps({'method':q['method'],'path':q['path'],'query':'','body':q.get('body',''),
+  lines=''.join(json.dumps({'method':q['method'],'path':q['path'].partition('?')[0],'query':q['path'].partition('?')[2],'body':q.get('body',''),
                             'headers':{'Content-Type':q.get('type','application/json')}},ensure_ascii=False)+'\n' for q in reqs)
   r=subprocess.run([str(self.exe),'answer','--base',str(ROOT)],input=lines,env=dict(self.env(name),DATARELAY_FIXED_NOW=NOW),cwd=str(ROOT),
                    capture_output=True,text=True,encoding='utf-8',timeout=120)

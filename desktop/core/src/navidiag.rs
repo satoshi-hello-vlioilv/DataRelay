@@ -1,14 +1,17 @@
 //! Navigator API の診断のうち、DLL を読み込まない 4 つのルート（GET /api/navigator-api/requirement・POST /api/navigator-api/search-roots・
 //! POST /api/navigator-api/scan・POST /api/navigator-api/select）。lib/navi_web.py の受け口と同じ答えを返す。
 //!
-//! DLL を読み込む診断（GET /api/navigator-api-status）は、落ちたときに中身ごと消えないよう別のプロセスで読む仕組みが要るので、まだ Python が答える。
+//! DLL を読み込む診断（GET /api/navigator-api-status）は、落ちたときに中身ごと消えないよう別のプロセスで読む。読み込みそのものは、いまの Python のワーカー（lib/api_worker.py）に任せ、
+//! 受け口の全体（診断の覚え・失敗の組み立て・問題の一覧・準備状況・記録）を Rust が受け持つ。
 
 use crate::config::{self, Pass, DEFAULT_DLL_SEARCH_ROOTS};
 use crate::http::{Ask, Reply};
 use crate::naviscan as ns;
-use crate::{paths, pyish, routes::Core, writer};
+use crate::navistatus as st;
+use crate::{applog, paths, pyish, routes::Core, writer};
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
+use std::time::Duration;
 
 type R<T> = Result<T, Pass>;
 
@@ -64,7 +67,7 @@ fn config_depth(cfg: &Map<String, Value>) -> R<i64> {
 }
 
 /// DLL を探す範囲を、設定どおりの順番で絶対の道にして返す（app.dll_search_roots）。空にはしない。
-fn search_roots(core: &Core, cfg: &Map<String, Value>) -> R<Vec<String>> {
+pub(crate) fn search_roots(core: &Core, cfg: &Map<String, Value>) -> R<Vec<String>> {
     let bases = core.bases().ok_or(Pass)?;
     let values: Vec<String> = match cfg.get("navigator_api_search_roots") {
         Some(Value::Array(a)) if !a.is_empty() => {
@@ -87,7 +90,7 @@ fn search_roots(core: &Core, cfg: &Map<String, Value>) -> R<Vec<String>> {
     Ok(out)
 }
 
-fn requirement_of(core: &Core, cfg: &Map<String, Value>) -> R<Value> {
+pub(crate) fn requirement_of(core: &Core, cfg: &Map<String, Value>) -> R<Value> {
     let roots = search_roots(core, cfg)?;
     Ok(ns::dll_requirement(core.program_root(), Some(&roots)))
 }
@@ -257,4 +260,318 @@ fn answer_select(core: &Core, ask: &Ask) -> R<Reply> {
         )
     };
     Ok(Reply::json(200, &json!({"ok": true, "path": shown, "dll_bits": bits, "python_bits": pybits, "match": matched, "warning": warning})))
+}
+
+// ==== GET /api/navigator-api-status ===================================================================================
+
+/// 失敗の診断を覚えておく間（秒）。探し方を変えれば無効になる。
+const FAILED_DIAG_TTL_SECONDS: f64 = 30.0;
+
+fn cache_path() -> PathBuf {
+    paths::local_root().join("runtime").join("api_diagnostic_cache.json")
+}
+
+/// DLL の署名（場所・大きさ・更新時刻）。読めなければ None（`_dll_signature`。道が空なら Path('') = '.' の署名になる）。
+fn dll_signature(path: &str) -> Option<Value> {
+    let shown = if path.is_empty() { ".".to_string() } else { ns::path_text(std::path::Path::new(path)) };
+    let meta = std::fs::metadata(if path.is_empty() { "." } else { path }).ok()?;
+    let ns_since = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos() as i64;
+    Some(json!({"path": shown, "size": meta.len(), "mtime_ns": ns_since}))
+}
+
+/// `json.dumps(s, ensure_ascii=False)` の字の書き方（Python 版の覚えと同じ鍵を作るため）。
+fn py_json_str(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// 「どう探すか」を 1 つの値にまとめた物。探し方を変えたら前の結果は使わない（`json.dumps(…, sort_keys=True)` と同じ字）。
+fn search_key(core: &Core, cfg: &Map<String, Value>) -> R<String> {
+    let roots = search_roots(core, cfg)?;
+    let manual = pyish::text_or_empty(cfg.get("navigator_api_dll"));
+    Ok(format!(
+        "{{\"manual\": {}, \"roots\": [{}]}}",
+        py_json_str(&manual),
+        roots.iter().map(|r| py_json_str(r)).collect::<Vec<_>>().join(", ")
+    ))
+}
+
+/// 前回の診断結果を使い回せるか（`_read_api_diag_cache`）。成功は DLL の署名が変わらないかぎり有効・失敗は短い間だけ。
+fn read_cache(core: &Core, cfg: &Map<String, Value>) -> R<Option<Map<String, Value>>> {
+    let Ok(text) = std::fs::read_to_string(cache_path()) else { return Ok(None) };
+    let Ok(Value::Object(d)) = serde_json::from_str::<Value>(&text) else { return Ok(None) };
+    if d.get("python_bits").and_then(Value::as_u64) != Some(u64::from(ns::process_bits())) {
+        return Ok(None);
+    }
+    if d.get("ok").is_some_and(pyish::truthy) {
+        let sig = dll_signature(&pyish::text_or_empty(d.get("dll")));
+        return Ok(match (sig, d.get("signature")) {
+            (Some(s), Some(have)) if &s == have => Some(d),
+            _ => None,
+        });
+    }
+    if d.get("search_key").and_then(Value::as_str) != Some(search_key(core, cfg)?.as_str()) {
+        return Ok(None);
+    }
+    let at = pyish::text_or_empty(d.get("cached_at"));
+    let Ok(then) = chrono::NaiveDateTime::parse_from_str(&at, "%Y-%m-%dT%H:%M:%S%.f") else { return Ok(None) };
+    let age = (core.now() - then).num_milliseconds() as f64 / 1000.0;
+    if (0.0..FAILED_DIAG_TTL_SECONDS).contains(&age) {
+        let mut d = d;
+        d.insert("cache_age_seconds".into(), json!((age * 10.0).round() / 10.0));
+        return Ok(Some(d));
+    }
+    Ok(None)
+}
+
+/// 診断結果を覚える（`_write_api_diag_cache`）。書けなくても受け口は失敗にしない。
+fn write_cache(core: &Core, info: &Map<String, Value>, cfg: &Map<String, Value>) {
+    let mut payload = info.clone();
+    payload.insert("signature".into(), dll_signature(&pyish::text_or_empty(info.get("dll"))).unwrap_or(Value::Null));
+    payload.insert("cached_at".into(), json!(core.now().format("%Y-%m-%dT%H:%M:%S").to_string()));
+    payload.insert("search_key".into(), json!(search_key(core, cfg).unwrap_or_default()));
+    let path = cache_path();
+    let tmp = path.with_extension("tmp");
+    let done = std::fs::create_dir_all(path.parent().unwrap_or(&path))
+        .and_then(|_| std::fs::write(&tmp, serde_json::to_vec(&Value::Object(payload)).unwrap_or_default()))
+        .and_then(|_| std::fs::rename(&tmp, &path));
+    if let Err(e) = done {
+        applog::write(&paths::local_root(), "ERROR", &format!("API診断キャッシュ保存失敗 {e}"));
+    }
+}
+
+/// DLL が公開している Navigator API 関数を記録へ残す（`_log_api_exports`）。
+fn log_exports(core: &Core, dll: Option<&Value>, exports: Option<&Value>, bound: Option<&Value>) {
+    let ex: Vec<String> = exports.and_then(Value::as_array).map(|a| a.iter().map(pyish::py_str).collect()).unwrap_or_default();
+    if ex.is_empty() {
+        return;
+    }
+    let used: std::collections::HashSet<String> =
+        bound.and_then(Value::as_array).map(|a| a.iter().map(pyish::py_str).collect()).unwrap_or_default();
+    let unused: Vec<&String> = ex.iter().filter(|x| !used.contains(*x)).collect();
+    core.log(&format!(
+        "API_DIAG_EXPORTS dll={} count={} used={} unused={}",
+        dll.map_or("None".to_string(), pyish::py_str),
+        ex.len(),
+        used.len(),
+        unused.len()
+    ));
+    core.log(&format!("API_DIAG_EXPORTS_ALL {}", ex.join(",")));
+    if !unused.is_empty() {
+        core.log(&format!("API_DIAG_EXPORTS_UNUSED {}", unused.iter().map(|x| x.as_str()).collect::<Vec<_>>().join(",")));
+    }
+}
+
+/// DLL の診断を独立のプロセスで行う（`run_api_diag_worker`）。DLL の読み込みで落ちても本体は生き残る。
+fn run_worker(core: &Core, cfg: &Map<String, Value>) -> R<Map<String, Value>> {
+    let runner = core.runner().ok_or(Pass)?;
+    let (python, program_root) = (runner.env.python.clone(), runner.env.program_root.clone());
+    let dir = paths::local_root().join("runtime").join(format!(
+        "apidiag_{:08x}",
+        std::process::id() ^ (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos()))
+    ));
+    let payload = json!({"diag": true, "cfg": Value::Object(cfg.clone())});
+    let started = std::time::Instant::now();
+    let spawn = crate::worker::Spawn { python: &python, program_root: &program_root, dir: &dir, payload: &payload, line: "API診断" };
+    let mut worker = match crate::worker::Worker::spawn(&spawn) {
+        Ok(w) => w,
+        Err(e) => {
+            core.log(&format!("API_DIAG_WORKER_SPAWN_FAILED error={e}"));
+            let _ = std::fs::remove_dir_all(&dir);
+            return Ok(json!({"ok": false, "error": format!("診断プロセスを起動できませんでした: {e}")})
+                .as_object()
+                .cloned()
+                .unwrap_or_default());
+        }
+    };
+    let timeout = 90u64;
+    let end = loop {
+        if let Some(e) = worker.poll(Some(Duration::from_secs(timeout))) {
+            break e;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let _ = std::fs::remove_dir_all(&dir);
+    if end.timed_out {
+        applog::write(&paths::local_root(), "WARNING", &format!("API_DIAG_WORKER_TIMEOUT timeout={timeout}s"));
+        return Ok(json!({"ok": false, "error": format!("DLLの診断が{timeout}秒を超えたため中止しました")})
+            .as_object()
+            .cloned()
+            .unwrap_or_default());
+    }
+    let code = end.code.map_or("None".to_string(), |c| c.to_string());
+    core.log(&format!(
+        "API_DIAG_WORKER returncode={code} ok={} elapsed={:.2}s",
+        if end.result.get("ok").is_some_and(pyish::truthy) { "True" } else { "False" },
+        started.elapsed().as_secs_f64()
+    ));
+    // 結果が書かれていない（worker.rs が「Worker終了コード」で埋めた）＝DLL 側での異常終了。本体はここで生き残る
+    let crashed =
+        end.result.get("job").is_some() && end.result.get("error").is_some_and(|e| pyish::py_str(e).starts_with("Worker終了コード"));
+    if crashed {
+        applog::write(
+            &paths::local_root(),
+            "WARNING",
+            &format!("API_DIAG_WORKER_CRASHED returncode={code} note=DLLの読み込みでプロセスが落ちました"),
+        );
+        return Ok(json!({
+            "ok": false, "crashed": true, "returncode": end.code,
+            "error": format!("SymNaviA.dllの読み込み中に診断プロセスが異常終了しました（終了コード {code}）。DLL本体か、同じフォルダーの依存DLL／Visual C++ ランタイムが壊れている可能性があります。アプリの動作には影響しません。"),
+        }).as_object().cloned().unwrap_or_default());
+    }
+    Ok(end.result)
+}
+
+/// GET /api/navigator-api-status … いまの設定で、Navigator API の DLL を使えるか。DLL の読み込みは、落ちても本体を巻き込まないよう別のプロセスで行う。
+pub(crate) fn get_status(core: &Core, ask: &Ask, _: &[String]) -> Reply {
+    answer_status(core, ask).unwrap_or_else(|_| Reply::pass())
+}
+
+fn answer_status(core: &Core, ask: &Ask) -> R<Reply> {
+    let cfg = config::read(core)?;
+    let force = ask.arg("full").map_err(|_| Pass)?.as_deref() == Some("1");
+    let bits = i64::from(ns::process_bits());
+    if !force {
+        if let Some(cached) = read_cache(core, &cfg)? {
+            core.log(&format!(
+                "API_DIAG cache_hit=1 ok={} age={}s dll={} dll_bits={}",
+                py_bool(cached.get("ok")),
+                cached.get("cache_age_seconds").map_or("-".to_string(), pyish::py_str),
+                cached.get("dll").map_or("None".to_string(), pyish::py_str),
+                cached.get("dll_bits").map_or("None".to_string(), pyish::py_str)
+            ));
+            log_exports(core, cached.get("dll"), cached.get("exports"), cached.get("exports_bound"));
+            let mut c = cached;
+            let req = requirement_of(core, &cfg)?;
+            c.insert("cached".into(), json!(true));
+            c.insert("requirement".into(), req.clone());
+            c.insert("search_roots".into(), json!(search_roots(core, &cfg)?));
+            let issues = st::dll_diagnostic_issues(
+                list_of(c.get("attempts")),
+                c.get("python_bits"),
+                c.get("exports"),
+                c.get("exports_bound"),
+                &req,
+                bits,
+            );
+            c.insert("issues".into(), json!(issues));
+            let ready = st::api_readiness(&Value::Object(c.clone()));
+            c.insert("readiness".into(), ready);
+            return Ok(Reply::json(200, &Value::Object(c)));
+        }
+    }
+    let info = run_worker(core, &cfg)?;
+    if info.get("ok").is_some_and(pyish::truthy) {
+        let mut info = info;
+        info.insert("cached".into(), json!(false));
+        let req = match info.get("requirement") {
+            Some(r) if pyish::truthy(r) => r.clone(),
+            _ => requirement_of(core, &cfg)?,
+        };
+        let issues = st::dll_diagnostic_issues(
+            list_of(info.get("attempts")),
+            info.get("python_bits"),
+            info.get("exports"),
+            info.get("exports_bound"),
+            &req,
+            bits,
+        );
+        info.insert("issues".into(), json!(issues));
+        let ready = st::api_readiness(&Value::Object(info.clone()));
+        info.insert("readiness".into(), ready);
+        core.log(&format!(
+            "API_DIAG cache_hit=0 elapsed={:.3}s dll={} dll_bits={} attempts={} selection={}",
+            info.get("elapsed").and_then(Value::as_f64).unwrap_or(0.0),
+            info.get("dll").map_or("None".to_string(), pyish::py_str),
+            info.get("dll_bits").map_or("None".to_string(), pyish::py_str),
+            list_of(info.get("attempts")).len(),
+            info.get("selection_reason").map_or("None".to_string(), pyish::py_str)
+        ));
+        log_exports(core, info.get("dll"), info.get("exports"), info.get("exports_bound"));
+        write_cache(core, &info, &cfg);
+        return Ok(Reply::json(200, &Value::Object(info)));
+    }
+    // 読み込めなかった。どこを探して何が見つかったかは、ファイルを読むだけで分かる
+    let error = match info.get("error") {
+        Some(e) if pyish::truthy(e) => pyish::py_str(e),
+        _ => "SymNaviA.dllを読み込めません".to_string(),
+    };
+    let bases = core.bases().ok_or(Pass)?;
+    let configured = pyish::text_or_empty(cfg.get("navigator_api_dll"));
+    let configured = (!configured.is_empty()).then(|| bases.resolve_path(Some(&configured), None));
+    let config_dir = core.config_dir().ok_or(Pass)?;
+    let program = core.program_root().ok_or(Pass)?.to_path_buf();
+    let extra = [
+        PathBuf::from(paths::join(&config_dir, "NAVIAP")),
+        program.join("config").join("NAVIAP"),
+        PathBuf::from(paths::join(&bases.data_root, "NAVIAP")),
+    ];
+    let roots: Vec<PathBuf> = search_roots(core, &cfg)?.into_iter().map(PathBuf::from).collect();
+    let (mut attempts, mut exports, mut exports_dll) = (Vec::new(), Vec::<String>::new(), String::new());
+    for p in ns::candidate_dlls(configured.as_deref(), &extra, false, None, Some(&roots)) {
+        let exists = p.is_file();
+        let b = if exists { ns::pe_bits(&p) } else { None };
+        let result = if exists && b.is_some_and(|x| x != ns::process_bits()) { "bit_mismatch" } else { "not_found" };
+        attempts.push(json!({"path": ns::path_text(&p), "exists": exists, "dll_bits": b, "python_bits": bits, "result": result}));
+        // DLL を読み込めなくても、エクスポート表はファイルを読むだけで分かる
+        if exists && exports.is_empty() {
+            let found: Vec<String> = ns::pe_exports(&p).into_iter().filter(|x| x.to_lowercase().starts_with("navi")).collect();
+            if !found.is_empty() {
+                exports = found;
+                exports_dll = ns::path_text(&p);
+            }
+        }
+    }
+    applog::write(
+        &paths::local_root(),
+        "WARNING",
+        &format!("API_DIAG cache_hit=0 result=failed attempts={} error={error}", attempts.len()),
+    );
+    log_exports(core, Some(&json!(exports_dll)), Some(&json!(exports)), Some(&json!([])));
+    let req = requirement_of(core, &cfg)?;
+    let issues = st::dll_diagnostic_issues(&attempts, Some(&json!(bits)), Some(&json!(exports)), Some(&json!([])), &req, bits);
+    let mut payload = Map::new();
+    payload.insert("ok".into(), json!(false));
+    payload.insert("error".into(), json!(error));
+    payload.insert("mode".into(), json!("Navigator API"));
+    payload.insert("cached".into(), json!(false));
+    payload.insert("attempts".into(), json!(attempts));
+    payload.insert("exports".into(), json!(exports));
+    payload.insert("exports_bound".into(), json!([]));
+    payload.insert("requirement".into(), req.clone());
+    payload.insert("python_bits".into(), json!(bits));
+    payload.insert("search_roots".into(), req.get("search_roots").cloned().unwrap_or(json!([])));
+    payload.insert("issues".into(), json!(issues));
+    let ready = st::api_readiness(&Value::Object(payload.clone()));
+    payload.insert("readiness".into(), ready);
+    // 失敗も短い間だけ覚えておく。探し方を変えれば無効になる
+    write_cache(core, &payload, &cfg);
+    Ok(Reply::json(200, &Value::Object(payload)))
+}
+
+fn list_of(v: Option<&Value>) -> &[Value] {
+    v.and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
+}
+
+/// `%s` で書いた真偽（True・False・None）。
+fn py_bool(v: Option<&Value>) -> String {
+    match v {
+        Some(Value::Bool(b)) => (if *b { "True" } else { "False" }).into(),
+        Some(v) => pyish::py_str(v),
+        None => "None".into(),
+    }
 }

@@ -25,6 +25,7 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/docs/<doc_id>", version::get_doc),
     ("POST", "/api/path-convert", places::post_path_convert),
     ("GET", "/api/users-root", places::get_users_root),
+    ("GET", "/api/navigator-api-status", navidiag::get_status),
     ("GET", "/api/navigator-api/requirement", navidiag::get_requirement),
     ("POST", "/api/navigator-api/search-roots", navidiag::post_search_roots),
     ("POST", "/api/navigator-api/scan", navidiag::post_scan),
