@@ -55,7 +55,9 @@ class NaviStatusRouteTest(unittest.TestCase):
 
  def mask(self,v,name,side):
   text=json.dumps(v,ensure_ascii=False)
-  for form in {str(self.t/(name+side)),str((self.t/(name+side)).resolve())}:text=text.replace(form.replace('\\','\\\\'),'<E>')
+  # 道は JSON の中で \\ が 2 重になる。覚えの search_key は JSON を文字として持つので、もう 1 段（4 重）になる
+  for form in {str(self.t/(name+side)),str((self.t/(name+side)).resolve())}:
+   for n in (2,4):text=text.replace(form.replace('\\','\\'*n),'<E>')
   return json.loads(text)
 
  def norm(self,x,name,side):
@@ -89,6 +91,12 @@ class NaviStatusRouteTest(unittest.TestCase):
   finally:os.environ.pop('CANNED',None);self.extra={}
   return py,rs
 
+ @staticmethod
+ def keydiff(a,b):
+  """違った項目だけを（Rust・Python の順で、長い物は切って）返す。失敗の知らせで、どこが違うかをすぐ読めるように。"""
+  if not (isinstance(a,dict) and isinstance(b,dict)):return {} if a==b else {'<値>':(str(a)[:300],str(b)[:300])}
+  return {k:(json.dumps(a.get(k,'<無し>'),ensure_ascii=False)[:400],json.dumps(b.get(k,'<無し>'),ensure_ascii=False)[:400]) for k in sorted(set(a)|set(b)) if a.get(k,'<無し>')!=b.get(k,'<無し>')}
+
  def more(self,reqs,name,canned,ask):
   """同じ写しで続きの問い合わせを流す（途中で DLL を書き換えたあとなど）。"""
   self.extra={'CANNED':str(canned)};os.environ['CANNED']=str(canned)
@@ -99,8 +107,10 @@ class NaviStatusRouteTest(unittest.TestCase):
   for q,p,x in zip(reqs,py,rs):
    what=f'{q["method"]} {q["path"]} {q.get("body","")[:100]}'
    self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {what}')
-   self.assertEqual(self.norm(x,name,'rs'),self.norm(p,name,'py'),what)
-  self.assertEqual(self.cache(name,'rs'),self.cache(name,'py'),'覚えの中身が違う')
+   a,b=self.norm(x,name,'rs'),self.norm(p,name,'py')
+   self.assertEqual(a[0],b[0],what)
+   self.assertEqual(self.keydiff(a[1],b[1]),{},what)
+  self.assertEqual(self.keydiff(self.cache(name,'rs'),self.cache(name,'py')),{},'覚えの中身が違う')
   self.assertEqual(self.diag_log(name,'rs'),self.diag_log(name,'py'),'記録の API_DIAG の行が違う')
   self.assertTrue(self.diag_log(name,'py'),'見本が記録を持っていること')
 
