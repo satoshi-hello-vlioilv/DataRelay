@@ -119,6 +119,8 @@ pub struct Core {
     runner: OnceLock<std::sync::Arc<crate::runner::Runner>>,
     /// Python へ回した問い合わせの数（行き先ごと。片付けの根拠にするための記録）
     fallbacks: Mutex<std::collections::HashMap<String, u64>>,
+    /// 並べて比べた結果の数（shadow.rs）
+    pub(crate) shadow: crate::shadow::Tally,
 }
 
 /// Rust が答えなかった理由。
@@ -196,6 +198,12 @@ impl Core {
     /// アプリの場所を知らない中身（試験）は、場所を使うルートを答えない。
     pub fn handle(&self, ask: &Ask) -> Option<Reply> {
         self.route(ask).ok()
+    }
+
+    /// この問い合わせに当たる表のルート（`/api/docs/<doc_id>` の形）。無ければ None。
+    pub fn pattern_of(&self, ask: &Ask) -> Option<&'static str> {
+        let method = if ask.method == "HEAD" { "GET" } else { ask.method };
+        ROUTES.iter().filter(|(m, _, _)| *m == method).find_map(|(_, pattern, _)| match_path(pattern, ask.path).map(|_| *pattern))
     }
 
     /// handle に、Python へ回した理由をつけたもの。

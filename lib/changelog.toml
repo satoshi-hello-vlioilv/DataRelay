@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.95.0"
+date = "2026-12-07"
+title = "Rust と Python の答えを並べて比べる仕組みを足した（実機での確かめ用）"
+notes = [
+  "【並べて比べる】Rust が答えた読み取りだけの問い合わせを、Python にも聞いて、答えが食い違ったところを記録（app.log）に残せるようにしました。ふだんは動きません。desktop\\tools\\shadow_on.cmd を実行して DataRelay を開き直したときだけ動き、画面は遅くなりません。shadow_off.cmd で止めます。",
+  "【使い道】実機で数日使った記録を集計すると、Rust と Python の答えが食い違う所だけが分かります。食い違いが無いと確かめられたものから、Python を外していきます（集計は desktop/tools/fallback_report.py）。",
+]
+
+[[release]]
 version = "2.94.0"
 date = "2026-12-07"
 title = "実行の記録の書式を直し、起動画面から Python の名前を外した"
