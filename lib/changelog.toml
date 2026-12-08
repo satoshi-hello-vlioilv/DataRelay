@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.105.0"
+date = "2026-12-08"
+title = "ユーザーの置き場を変える POST /api/users-root を Rust へ移した"
+notes = [
+  "【内部】配布と更新の画面の「ユーザーごとのデータの置き場」を変える操作（POST /api/users-root）を、Rust が答えるようにしました（見る側の GET は前から Rust）。置き場に届くかの確かめ（置き場を読み書きする部分の共通の道具）も Rust へ足しました。画面や答えは変わりません。",
+  "【確かめ方】リポジトリそのものを書き換えないよう、試験ごとに小さなアプリの場所と配布の置き場を作り、同じ問い合わせを Python と Rust に流して、答えと、置き場に残った物（install.json・写されたユーザーのフォルダー）を比べました。ユーザーごとのデータを使っている写し（置き場を変えると開き直しが要る）と、並び・辞書の値を Python へ回すことも確かめています。",
+  "【未確認】Windows の実機での、プロファイルの下の道を %USERPROFILE% に直す書き方と、置き場の書き込みに失敗したときの文面（Rust と Python で OS の言い方が違う）。",
+]
+
+[[release]]
 version = "2.104.0"
 date = "2026-12-07"
 title = "RNE の配置を読む 2 ルート（rne-shape・period-targets）を Rust へ移した"

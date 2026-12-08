@@ -71,6 +71,7 @@
   "GET /api/bundle/info": "tests/test_rust_mbundle.py（Python と Rust の答えを比べる。件数・部分の名前とファイル名）",
   "POST /api/bundle/import": "tests/test_rust_mbundle.py（同じ手順を Python と Rust の別々の写しへ流し、答えと写しの中身を比べる。一式の ZIP・部分の JSON・?parts=・覚書なしの ZIP・同じ名前が複数ある対象・件数の上限。Rust が決められない形は書かずに Python へ回す）",
   "GET /api/bundle/export": "tests/test_rust_mbundle.py（同じ問い合わせを Python と Rust に流して、ZIP の中の名前と、JSON として読んだ中身を比べる。部分の選び方・対象の絞り込み・予定の整え方・名前での結び直し・ファイル名・誤り。書いた日時は伏せる）",
+  "POST /api/users-root": "tests/test_rust_usersroot.py（試験ごとに小さなアプリの場所と配布の置き場を作り、同じ問い合わせを Python と Rust に流して、答えと置き場に残った物を比べる。ユーザーごとのデータを使う写し・届かない置き場・dry・並びや辞書の値を Python へ回すことも確かめる）",
   "POST /api/rne-shape": "tests/test_rust_rnelayout.py（見本の RNE と、行を削る・足す・入れ替える・別の字に替える変異 300 通りを Python と Rust に流して、答えを比べる。境目（負の数・同じ番号・探す範囲の端・付帯情報の混在・区切りの余り）と、job_id で対象の RNE を引くことも確かめる。Unicode の数字など Rust が同じに決められない字は Python へ回す）",
   "POST /api/period-targets": "tests/test_rust_rnelayout.py（見本の RNE と、行を削る・足す・入れ替える・別の字に替える変異 300 通りを Python と Rust に流して、答えを比べる。境目（負の数・同じ番号・探す範囲の端・付帯情報の混在・区切りの余り）と、job_id で対象の RNE を引くことも確かめる。Unicode の数字など Rust が同じに決められない字は Python へ回す）",
   "GET /api/navigator-api-status": "tests/test_rust_navistatus_route.py（同じ設定の写しを 2 つ用意し、本物のワーカー（失敗）と決まった結果のワーカー（成功・異常終了）で、答え・覚えの中身・記録の行を Python と比べる。覚えの期限・探し方の変更・DLL の署名・?full=1 も確かめる）",

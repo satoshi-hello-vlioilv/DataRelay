@@ -673,8 +673,8 @@
   },
   "POST /api/users-root": {
    "area": "配布と更新",
-   "to": "python",
-   "note": "ユーザーの置き場を変える（全員のフォルダーを写し、置き場の config\\install.json に書く。2.3.0）"
+   "to": "core",
+   "note": "2.105.0（usersroot.rs）。見る側の GET は places.rs。書き込みに失敗したときの文面の後ろ（OS の言い方）は Python と違う。並び・辞書の値は Python へ回す"
   },
   "POST /api/validate": {
    "area": "設定・対象の登録",
