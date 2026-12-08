@@ -463,18 +463,18 @@
   },
   "POST /api/release/inspect": {
    "area": "配布と更新",
-   "to": "python",
-   "note": "1.99.1 で足した。ZIP を置く前に、置く先（<置き場>\\versions\\<版>）と警告（入れ子・置き場の物）を見せる。書かない"
+   "to": "core",
+   "note": "2.110.0（releasepub.rs）。通常の ZIP（保存・deflate）だけ読む。読めない形・壊れた ZIP は Python へ回す"
   },
   "GET /api/release/progress": {
    "area": "配布と更新",
-   "to": "python",
-   "note": "1.98.0 で足した。版を置く進み具合"
+   "to": "core",
+   "note": "2.110.0（releasepub.rs）。Rust で置いた物があればその進み具合、無ければ Python が答える"
   },
   "POST /api/release/publish": {
    "area": "配布と更新",
-   "to": "python",
-   "note": "1.98.0 で足した。ZIP から版を置く。ZIP は窓のダイアログで選んだ道で受け取る"
+   "to": "core",
+   "note": "2.110.0（releasepub.rs）。置く作業は裏の糸。置いている最中の状態は Rust 側。読めない形は始める前に Python へ回す"
   },
   "POST /api/release/remove-version": {
    "area": "配布と更新",

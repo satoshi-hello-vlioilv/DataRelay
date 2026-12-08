@@ -30,10 +30,11 @@ pub(crate) fn block_reason(core: &Core) -> Result<String, Pass> {
     if trying {
         return Ok("分け方を試しています".into());
     }
-    let publishing = core
-        .ask_peer("GET", "/api/release/progress")
-        .and_then(|v| v.get("state").and_then(Value::as_str).map(|s| s == "running"))
-        .unwrap_or(false);
+    let publishing = crate::releasepub::publishing()
+        || core
+            .ask_peer("GET", "/api/release/progress")
+            .and_then(|v| v.get("state").and_then(Value::as_str).map(|s| s == "running"))
+            .unwrap_or(false);
     if publishing {
         return Ok("版を置いている最中です".into());
     }

@@ -53,6 +53,11 @@ impl<'a> ZipView<'a> {
         self.0.names()
     }
 
+    /// 展開したあとの大きさ（ZipInfo.file_size）。無ければ None。
+    pub fn size(&self, name: &str) -> Option<usize> {
+        self.0.size_of(name)
+    }
+
     /// 部品を読む。max を超える展開は Unsupported（Python は ValueError の文を返すので、その文は作らない）。
     pub fn read(&self, name: &str, max: usize) -> value::R<Option<Vec<u8>>> {
         if self.0.size_of(name).is_some_and(|n| n > max) {

@@ -15,6 +15,17 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.110.0"
+date = "2026-12-08"
+title = "配布の ZIP を検めて版として置く 3 ルート（inspect・publish・progress）を Rust へ移した"
+notes = [
+  "【内部】画面「配布と更新」の、ZIP を置く前の確かめ（POST /api/release/inspect）・ZIP から版を置く操作（POST /api/release/publish）・置いている最中の進み具合（GET /api/release/progress）を、Rust が答えるようにしました。ZIP の形（欠かせない物・置かない物・危ない道・入れ子）を検め、versions\\<版>\\ へ途中のフォルダー経由で置きます。画面や答えは変わりません。",
+  "【内部】読めない形の ZIP・壊れた ZIP・辞書でない本文は、これまでどおり Python が答えます。Python が置いている最中の進み具合も、Python が答えます。開き直してよいかの判定は、Rust が置いている最中も見ます。",
+  "【確かめ方】本物の形の ZIP（頭に DataRelay/・置かない物・危ない道・入れ子・頭が複数・保存だけの ZIP・頭なし）を作り、同じ問い合わせを Python と Rust に流して、答えと、置き場に残った versions の中身と目録を比べました。置く作業は裏の糸なので、問い合わせの間に待ちを挟んでいます。1 時間より古い書きかけだけを片付けること、進み具合を 2 回読んだときの印も確かめています。",
+  "【未確認】Windows の CI。Linux で作った ZIP の実行できる印（exe）は、Rust の側では写しません（Windows の ZIP には付かない印です）。",
+]
+
+[[release]]
 version = "2.109.0"
 date = "2026-12-08"
 title = "既定の設定を手元へ当てる POST /api/defaults/apply を Rust へ移した"
