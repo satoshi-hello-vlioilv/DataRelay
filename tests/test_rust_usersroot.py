@@ -64,6 +64,8 @@ class UsersRootParityTest(unittest.TestCase):
   text=json.dumps(v,ensure_ascii=False)
   for form in {str(self.t/(name+side)),str((self.t/(name+side)).resolve())}:
    for n in (2,4):text=text.replace(form.replace('\\','\\'*n),'<E>')
+  # Windows では値が %USERPROFILE%\\… の形に直るので、側ごとのフォルダーの名前だけが残る。名前そのものも印にする
+  text=text.replace(name+side,'<S>')
   return json.loads(text)
 
  def tree(self,place):
