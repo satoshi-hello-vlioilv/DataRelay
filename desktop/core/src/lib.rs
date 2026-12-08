@@ -20,6 +20,7 @@ mod defaultsapply;
 mod defaultswrite;
 pub mod diag;
 pub mod edits;
+mod favicon;
 mod folderquery;
 pub mod http;
 pub mod joinplan;

@@ -71,6 +71,7 @@
   "GET /api/bundle/info": "tests/test_rust_mbundle.py（Python と Rust の答えを比べる。件数・部分の名前とファイル名）",
   "POST /api/bundle/import": "tests/test_rust_mbundle.py（同じ手順を Python と Rust の別々の写しへ流し、答えと写しの中身を比べる。一式の ZIP・部分の JSON・?parts=・覚書なしの ZIP・同じ名前が複数ある対象・件数の上限。Rust が決められない形は書かずに Python へ回す）",
   "GET /api/bundle/export": "tests/test_rust_mbundle.py（同じ問い合わせを Python と Rust に流して、ZIP の中の名前と、JSON として読んだ中身を比べる。部分の選び方・対象の絞り込み・予定の整え方・名前での結び直し・ファイル名・誤り。書いた日時は伏せる）",
+  "GET /favicon.ico": "tests/test_rust_favicon.py（static の ICO・SVG・アプリ直下の ICO の組み合わせで、同じ問い合わせを Python と Rust に流して比べる）",
   "GET /api/release/status": "tests/test_rust_releasestatus.py（版・名乗り・入口・渡す設定・書きかけ・紛れた版を置いた置き場で、同じ問い合わせを Python と Rust に流して、答えと残った物を比べる。名乗りの age は印にする）",
   "GET /api/shortcut": "tests/test_rust_shortcut.py（.lnk の中身が行き先の字だけの偽のシェルを Python と Rust に同じように渡し、同じ問い合わせの答えと残った物を比べる。本物の .lnk の相互の読み書きは Windows の CI だけで流す）",
   "POST /api/shortcut/make": "tests/test_rust_shortcut.py（.lnk の中身が行き先の字だけの偽のシェルを Python と Rust に同じように渡し、同じ問い合わせの答えと残った物を比べる。本物の .lnk の相互の読み書きは Windows の CI だけで流す）",

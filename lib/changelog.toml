@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.114.0"
+date = "2026-12-08"
+title = "GET /favicon.ico を Rust へ移した"
+notes = [
+  "【内部】ブラウザーのタブに出すアイコン GET /favicon.ico を、Rust が答えるようにしました。static\\favicon.ico を先に、無ければ static\\favicon.svg、それも無ければアプリの直下の favicon.ico を返し、どれも無ければ 404 です（Python と同じ）。画面や答えは変わりません。",
+  "【確かめ方】3 つの置き場所の組み合わせ（全部あり・ICO なし・直下だけ・どれもなし）で、同じ問い合わせを Python と Rust に流して比べました。Content-Type（image/x-icon・image/svg+xml）と Cache-Control は単体の試験で確かめています。",
+]
+
+[[release]]
 version = "2.113.0"
 date = "2026-12-08"
 title = "配布と更新の画面の全部を返す GET /api/release/status を Rust へ移した"
