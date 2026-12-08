@@ -583,18 +583,18 @@
   },
   "GET /api/shortcut": {
    "area": "配布と更新",
-   "to": "python",
-   "note": "1.99.2 で足した。起動アイコンの状態（デスクトップ・スタートメニューごと・古い場所を指す物・指す exe）。消した・断ったあとも作り直せる"
+   "to": "core",
+   "note": "2.112.0（shortcut.rs）。本物の .lnk は Windows の IShellLinkW を直に呼ぶ（shortcut_win.rs）"
   },
   "POST /api/shortcut/decline": {
    "area": "配布と更新",
-   "to": "python",
-   "note": "1.98.0 で足した。起動アイコンを作らないと答えたことを覚える"
+   "to": "core",
+   "note": "2.112.0（shortcut.rs）"
   },
   "POST /api/shortcut/make": {
    "area": "配布と更新",
-   "to": "python",
-   "note": "1.98.0 で足した。起動アイコンをこのPCの写しへ向ける（pywin32 の COM）"
+   "to": "core",
+   "note": "2.112.0（shortcut.rs）。並びにできない where・retarget は Python へ回す"
   },
   "POST /api/shutdown-app": {
    "area": "起動・常駐・終了",

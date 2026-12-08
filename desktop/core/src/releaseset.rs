@@ -56,7 +56,7 @@ fn placed_versions(base: &Path) -> Vec<String> {
 
 /// OSError の文（Python の str(e)）。Linux は `[Errno N] <strerror>: '道'`、Windows は `[WinError N] <システムの文>: '道'`。
 /// システムの文は Rust の Display から「 (os error N)」を外し、終わりの空白と点を落として取る（Python も FormatMessage の終わりの改行と点を落とす）。
-fn os_text(e: &std::io::Error, path: &Path) -> String {
+pub(crate) fn os_text(e: &std::io::Error, path: &Path) -> String {
     let shown = pyish::repr_str(&path.to_string_lossy());
     let Some(code) = e.raw_os_error() else { return e.to_string() };
     let full = e.to_string();
