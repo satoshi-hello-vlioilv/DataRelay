@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.107.0"
+date = "2026-12-08"
+title = "置き場の既定の設定を書く 3 ルート（save・remove-items・delete）を Rust へ移した"
+notes = [
+  "【内部】画面「既定の設定」の「いまの設定から既定を作る」（POST /api/defaults/save）・項目の取り外し（POST /api/defaults/remove-items）・既定の削除（POST /api/defaults/delete）を、Rust が答えるようにしました。置き場へは、途中のフォルダーへ書いてから名前を替えるので、書いている最中に止まっても半端な既定は残りません（Python と同じ手順）。画面や答えは変わりません。",
+  "【確かめ方】試験ごとに小さなアプリの場所と配布の置き場を作り、同じ問い合わせを Python と Rust に流して、答えと、置き場に残った defaults フォルダー（JSON の中身・置いた RNE）と、手元の印を比べました。同じ名前の別の RNE は _2、同じファイルは 1 つ、見つからない RNE の知らせ、対象を外すと予定と使われなくなった RNE も外れること、作る途中の木・置き場に届かない場合に書かないことも確かめています。",
+  "【未確認】Windows の CI。置き場へ書けなかったときの文面の後ろ（OS の言い方）は Python と違います。",
+]
+
+[[release]]
 version = "2.106.0"
 date = "2026-12-08"
 title = "置き場の既定の設定を読む 2 ルート（defaults・defaults/offer）を Rust へ移した"

@@ -37,7 +37,7 @@ pub(crate) fn file_of(p: &str) -> &'static str {
     }
 }
 
-fn kind_of(p: &str) -> &'static str {
+pub(crate) fn kind_of(p: &str) -> &'static str {
     match p {
         "jobs" => "datarelay-jobs",
         "schedules" => "datarelay-schedules",

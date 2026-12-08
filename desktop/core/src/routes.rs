@@ -9,7 +9,7 @@ use crate::{
     applog, config, diag, edits, folderquery, joinplan, joinrun, login, masters, mqueries, period, places, post, poststeps, schedule,
     serve, textread, version, viewer, writer,
 };
-use crate::{bundle, defaults, mpreview, navidiag, postpreview, rnelayout, usersroot};
+use crate::{bundle, defaults, defaultswrite, mpreview, navidiag, postpreview, rnelayout, usersroot};
 use chrono::{Datelike, Local, NaiveDateTime};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -28,6 +28,9 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/navigator-api-status", navidiag::get_status),
     ("GET", "/api/defaults", defaults::get_state),
     ("GET", "/api/defaults/offer", defaults::get_offer),
+    ("POST", "/api/defaults/save", defaultswrite::post_save),
+    ("POST", "/api/defaults/remove-items", defaultswrite::post_remove_items),
+    ("POST", "/api/defaults/delete", defaultswrite::post_delete),
     ("POST", "/api/rne-shape", rnelayout::post_shape),
     ("POST", "/api/users-root", usersroot::post_set),
     ("POST", "/api/period-targets", rnelayout::post_period_targets),

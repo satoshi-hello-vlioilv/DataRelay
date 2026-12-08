@@ -16,6 +16,7 @@ mod casefold_tables;
 pub mod commands;
 pub mod config;
 mod defaults;
+mod defaultswrite;
 pub mod diag;
 pub mod edits;
 mod folderquery;
