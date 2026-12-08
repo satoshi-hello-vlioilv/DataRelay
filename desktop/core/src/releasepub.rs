@@ -52,7 +52,7 @@ fn set_progress(kw: &[(&str, Value)]) {
 }
 
 /// いま置いている版の進み具合（Rust の側で始めた物がなければ None）。経過秒も添える。
-fn progress() -> Option<Map<String, Value>> {
+pub(crate) fn progress() -> Option<Map<String, Value>> {
     let g = PROGRESS.lock().unwrap_or_else(|e| e.into_inner());
     let mut out = g.clone()?;
     if let Some(started) = out.get("startedAt").and_then(Value::as_f64) {
@@ -268,7 +268,7 @@ fn inspect(core: &Core, ask: &Ask) -> R<Reply> {
 }
 
 /// 置いている最中に終わった書きかけ（versions/.<版>.<pid>.tmp）を片付ける。`older` 秒より古い物だけ。
-fn sweep_partial(base: &str) {
+pub(crate) fn sweep_partial(base: &str) {
     let root = Path::new(base).join(VERSIONS);
     let Ok(rd) = std::fs::read_dir(&root) else { return };
     for e in rd.flatten() {
@@ -410,7 +410,7 @@ fn publish(core: &Core, ask: &Ask) -> R<Reply> {
 }
 
 /// Python が置いている最中か（口があれば聞く）。
-fn python_publishing(core: &Core) -> bool {
+pub(crate) fn python_publishing(core: &Core) -> bool {
     core.ask_peer("GET", "/api/release/progress")
         .and_then(|v| v.get("state").and_then(Value::as_str).map(|s| s == "running"))
         .unwrap_or(false)

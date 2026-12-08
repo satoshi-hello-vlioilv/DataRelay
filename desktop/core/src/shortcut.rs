@@ -195,6 +195,24 @@ struct Core2 {
     local_root: String,
 }
 
+/// 画面が「作りますか」と聞くか（navi_shortcut.offer。`_shortcut_offer`）。聞くのは: 配布から写したアプリ・デスクトップに写しを指すアイコンが無い・断っていない。
+/// シェルが読めないとき（Python は答えに error を足して返す）は Pass。
+pub(crate) fn offer(core: &Core) -> R<Value> {
+    let prog = core.program_root().ok_or(Pass)?;
+    let bases = core.bases().ok_or(Pass)?;
+    let installed = release::place_kind(prog) == "installed";
+    let shell = make_shell();
+    let Some(shell) = shell.filter(|_| installed) else {
+        return Ok(json!({"show": false, "available": make_shell().is_some(), "ours": [], "old": []}));
+    };
+    let exe = paths::py_path(&prog.join(EXE_NAME).to_string_lossy());
+    let found = scan(shell.as_ref(), &exe)?;
+    let have = found.ours.iter().any(|x| x.place == "desktop");
+    Ok(json!({"show": !have && !declined(&bases.local_root, &exe), "available": true,
+              "ours": found.ours.iter().map(|x| x.path.as_str()).collect::<Vec<_>>(),
+              "old": found.old.iter().map(|x| x.path.as_str()).collect::<Vec<_>>()}))
+}
+
 /// GET /api/shortcut
 pub(crate) fn get_state(core: &Core, _: &Ask, _: &[String]) -> Reply {
     state(core).unwrap_or_else(|_| Reply::pass())

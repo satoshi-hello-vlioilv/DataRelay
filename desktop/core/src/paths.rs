@@ -675,26 +675,55 @@ pub fn release_root(p: &Path) -> PathBuf {
     p.to_path_buf()
 }
 
+/// `release_root` が道を直したときの理由（直さなければ空）（navi_release.release_root の第 2 の値）。
+pub fn release_root_note(p: &Path) -> String {
+    let parent = |q: &Path| q.parent().map(|u| if u.as_os_str().is_empty() { PathBuf::from(".") } else { u.to_path_buf() });
+    let name_of = |q: &Path| q.file_name().map(|n| n.to_string_lossy().into_owned());
+    let named = |q: &Path, s: &str| name_of(q).is_some_and(|n| n.eq_ignore_ascii_case(s));
+    if named(p, VERSIONS) {
+        if let (Some(n), Some(up)) = (name_of(p), parent(p)) {
+            return format!("「{n}」フォルダーそのものではなく、その親（{}）を置き場にします", py_path(&up.to_string_lossy()));
+        }
+    }
+    if let (Some(name), Some(up)) = (name_of(p), parent(p)) {
+        if safe_version(&name) && named(&up, VERSIONS) {
+            if let (Some(root), Some(vn)) = (parent(&up), name_of(&up)) {
+                return format!(
+                    "版のフォルダー（{vn}\\{name}）の中ではなく、2つ上（{}）を置き場にします",
+                    py_path(&root.to_string_lossy())
+                );
+            }
+        }
+    }
+    String::new()
+}
+
 /// 置き場と出どころ。`config\local.json`（この PC だけの上書き）→ 共有の設定（`shared`。None なら控えの `config\update.json`）→
 /// `config\install.json` の `from`（この PC を入れた元）→ アプリのフォルダー（navi_release.dir_choice・place_root）。
 pub fn update_dir_with(app_root: &Path, shared: Option<&str>) -> (PathBuf, &'static str) {
+    let (raw, source) = raw_update_dir_with(app_root, shared);
+    (release_root(&raw), source)
+}
+
+/// `update_dir_with` の、置き場の根へ直す前の道（navi_release._raw_dir_choice）。直した理由を出すのに使う。
+pub fn raw_update_dir_with(app_root: &Path, shared: Option<&str>) -> (PathBuf, &'static str) {
     let conf = app_root.join("config");
     let local = json_text(&conf.join(LOCAL), CONFIG_KEY);
     if !local.is_empty() {
-        return (release_root(&PathBuf::from(py_path(&expand(&local)))), "local");
+        return (PathBuf::from(py_path(&expand(&local))), "local");
     }
     let shared = match shared {
         Some(s) => pyish::strip(s).to_string(),
         None => json_text(&conf.join(MIRROR), CONFIG_KEY),
     };
     if !shared.is_empty() {
-        return (release_root(&PathBuf::from(py_path(&expand(&shared)))), "shared");
+        return (PathBuf::from(py_path(&expand(&shared))), "shared");
     }
     let origin = json_text(&conf.join(SEED), FROM_KEY);
     if !origin.is_empty() {
-        return (release_root(&PathBuf::from(py_path(&expand(&origin)))), "install");
+        return (PathBuf::from(py_path(&expand(&origin))), "install");
     }
-    (release_root(app_root), "app")
+    (app_root.to_path_buf(), "app")
 }
 
 /// 置き場と出どころ（共有の設定は控えの `config\update.json` から）。窓が Python を起こす前にも使う。
