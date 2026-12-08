@@ -54,12 +54,17 @@ fn placed_versions(base: &Path) -> Vec<String> {
     out
 }
 
-/// OSError の文（Python の str(e)）。文が決まるのは「無い」だけ。ほかの失敗は Rust の文になる。
+/// OSError の文（Python の str(e)）。Linux は `[Errno N] <strerror>: '道'`、Windows は `[WinError N] <システムの文>: '道'`。
+/// システムの文は Rust の Display から「 (os error N)」を外し、終わりの空白と点を落として取る（Python も FormatMessage の終わりの改行と点を落とす）。
 fn os_text(e: &std::io::Error, path: &Path) -> String {
-    match e.kind() {
-        std::io::ErrorKind::NotFound => format!("[Errno 2] No such file or directory: {}", pyish::repr_str(&path.to_string_lossy())),
-        std::io::ErrorKind::PermissionDenied => format!("[Errno 13] Permission denied: {}", pyish::repr_str(&path.to_string_lossy())),
-        _ => e.to_string(),
+    let shown = pyish::repr_str(&path.to_string_lossy());
+    let Some(code) = e.raw_os_error() else { return e.to_string() };
+    let full = e.to_string();
+    let msg = full.rsplit_once(" (os error ").map_or(full.as_str(), |(m, _)| m).trim_end_matches(|c: char| c.is_whitespace() || c == '.');
+    if cfg!(windows) {
+        format!("[WinError {code}] {msg}: {shown}")
+    } else {
+        format!("[Errno {code}] {msg}: {shown}")
     }
 }
 
@@ -269,6 +274,16 @@ mod tests {
         let r = finish(&core, "1.0.0", &json!({"ok": true, "version": "1.0.0", "notes": []}));
         assert_eq!(r.status, 200);
         assert_eq!(*calls.lock().unwrap(), vec![("POST".to_string(), "/api/release/check".to_string())]);
+    }
+
+    #[test]
+    fn os_error_text_reads_like_pythons() {
+        let e = std::io::Error::from_raw_os_error(if cfg!(windows) { 2 } else { 13 });
+        let t = os_text(&e, Path::new("a'b"));
+        assert!(t.starts_with(if cfg!(windows) { "[WinError 2] " } else { "[Errno 13] Permission denied: " }), "{t}");
+        assert!(t.ends_with(": \"a'b\""), "道は repr（引用符を含むときは二重引用符）: {t}");
+        assert!(!t.contains("os error"), "{t}");
+        assert_eq!(os_text(&std::io::Error::other("x"), Path::new("p")), "x");
     }
 
     #[test]
