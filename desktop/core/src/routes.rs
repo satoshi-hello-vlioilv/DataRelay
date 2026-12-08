@@ -9,7 +9,7 @@ use crate::{
     applog, config, diag, edits, folderquery, joinplan, joinrun, login, masters, mqueries, period, places, post, poststeps, schedule,
     serve, textread, version, viewer, writer,
 };
-use crate::{bundle, mpreview, navidiag, postpreview};
+use crate::{bundle, mpreview, navidiag, postpreview, rnelayout};
 use chrono::{Datelike, Local, NaiveDateTime};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -26,6 +26,8 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/path-convert", places::post_path_convert),
     ("GET", "/api/users-root", places::get_users_root),
     ("GET", "/api/navigator-api-status", navidiag::get_status),
+    ("POST", "/api/rne-shape", rnelayout::post_shape),
+    ("POST", "/api/period-targets", rnelayout::post_period_targets),
     ("GET", "/api/navigator-api/requirement", navidiag::get_requirement),
     ("POST", "/api/navigator-api/search-roots", navidiag::post_search_roots),
     ("POST", "/api/navigator-api/scan", navidiag::post_scan),

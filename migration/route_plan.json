@@ -423,8 +423,8 @@
   },
   "POST /api/period-targets": {
    "area": "設定・対象の登録",
-   "to": "python",
-   "note": "抽出期間を当てられる条件欄の日付の項目（2.14.0）。RNE を読むだけ"
+   "to": "core",
+   "note": "2.104.0（rnelayout.rs）。RNE の条件欄を読むだけ（read_conditions）。job_id の対象の rne_path を既定にする"
   },
   "POST /api/period-preview": {
    "area": "設定・対象の登録",
@@ -523,8 +523,8 @@
   },
   "POST /api/rne-shape": {
    "area": "設定・対象の登録",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.104.0（rnelayout.rs）。RNE を読むだけ（lib/navi_crosstab.py の read_rne_layout）。Python の isdigit・int が受ける Unicode の数字は Python へ回す"
   },
   "POST /api/row-split-plan": {
    "area": "RNEの調査・分割",

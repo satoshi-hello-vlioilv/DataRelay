@@ -43,6 +43,7 @@ pub mod probe;
 pub mod pychar;
 mod pychar_tables;
 mod pyish;
+pub mod rnelayout;
 pub mod routes;
 pub mod runner;
 pub mod runs;

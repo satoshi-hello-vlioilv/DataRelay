@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.104.0"
+date = "2026-12-07"
+title = "RNE の配置を読む 2 ルート（rne-shape・period-targets）を Rust へ移した"
+notes = [
+  "【内部】編集画面の「集計表（表頭あり）かどうか」の表示（POST /api/rne-shape）と、期間の設定の「日付の条件の項目」の一覧（POST /api/period-targets）を、Rust が答えるようにしました。どちらも RNE ファイルを読むだけで、Navigator にもサーバーにも触りません。画面や答えは変わりません。",
+  "【確かめ方】見本の RNE（明細・集計表・付帯情報・条件の種類・cp932 の日本語・NUL 区切り）と、そこから行を削る・足す・入れ替える・別の字に替える変異を 300 通り作り、Python と答えを突き合わせました。Rust が同じに決められない字（全角・丸数字など数の欄に入った Unicode の数字）の場合は、これまでどおり Python が答えます。",
+]
+
+[[release]]
 version = "2.103.0"
 date = "2026-12-07"
 title = "Navigator API の状態の診断ルート（GET /api/navigator-api-status）を Rust へ移した"

@@ -71,6 +71,8 @@
   "GET /api/bundle/info": "tests/test_rust_mbundle.py（Python と Rust の答えを比べる。件数・部分の名前とファイル名）",
   "POST /api/bundle/import": "tests/test_rust_mbundle.py（同じ手順を Python と Rust の別々の写しへ流し、答えと写しの中身を比べる。一式の ZIP・部分の JSON・?parts=・覚書なしの ZIP・同じ名前が複数ある対象・件数の上限。Rust が決められない形は書かずに Python へ回す）",
   "GET /api/bundle/export": "tests/test_rust_mbundle.py（同じ問い合わせを Python と Rust に流して、ZIP の中の名前と、JSON として読んだ中身を比べる。部分の選び方・対象の絞り込み・予定の整え方・名前での結び直し・ファイル名・誤り。書いた日時は伏せる）",
+  "POST /api/rne-shape": "tests/test_rust_rnelayout.py（見本の RNE と、行を削る・足す・入れ替える・別の字に替える変異 300 通りを Python と Rust に流して、答えを比べる。境目（負の数・同じ番号・探す範囲の端・付帯情報の混在・区切りの余り）と、job_id で対象の RNE を引くことも確かめる。Unicode の数字など Rust が同じに決められない字は Python へ回す）",
+  "POST /api/period-targets": "tests/test_rust_rnelayout.py（見本の RNE と、行を削る・足す・入れ替える・別の字に替える変異 300 通りを Python と Rust に流して、答えを比べる。境目（負の数・同じ番号・探す範囲の端・付帯情報の混在・区切りの余り）と、job_id で対象の RNE を引くことも確かめる。Unicode の数字など Rust が同じに決められない字は Python へ回す）",
   "GET /api/navigator-api-status": "tests/test_rust_navistatus_route.py（同じ設定の写しを 2 つ用意し、本物のワーカー（失敗）と決まった結果のワーカー（成功・異常終了）で、答え・覚えの中身・記録の行を Python と比べる。覚えの期限・探し方の変更・DLL の署名・?full=1 も確かめる）",
   "GET /api/navigator-api/requirement": "tests/test_rust_navidiag.py（同じ設定の写しを 2 つ用意し、同じ問い合わせを Python と Rust に流して、答えと設定の中身を比べる。DLL を置いた木は両方が同じ物を読む。測った値（elapsed）は比べない。並びでない値・巨大な数・辞書でない本文は Python へ回すことも確かめる）",
   "POST /api/navigator-api/search-roots": "tests/test_rust_navidiag.py（同じ設定の写しを 2 つ用意し、同じ問い合わせを Python と Rust に流して、答えと設定の中身を比べる。DLL を置いた木は両方が同じ物を読む。測った値（elapsed）は比べない。並びでない値・巨大な数・辞書でない本文は Python へ回すことも確かめる）",
