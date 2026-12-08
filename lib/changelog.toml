@@ -15,6 +15,17 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.106.0"
+date = "2026-12-08"
+title = "置き場の既定の設定を読む 2 ルート（defaults・defaults/offer）を Rust へ移した"
+notes = [
+  "【内部】画面「既定の設定」の中身（GET /api/defaults）と、起動時の「3択を聞くか」の判定（GET /api/defaults/offer）を、Rust が答えるようにしました。置き場の defaults フォルダーを読むだけで、書き換えません。3択を出す場面（手元との違いと「開き直してよいか」を添える）は、これまでどおり Python が答えます。画面や答えは変わりません。",
+  "【内部】登録内容の持ち出しの、部分ごとの中身を作る処理を共通の関数に切り出しました（持ち出しと既定の設定が同じ物を使います）。持ち出しの試験は、そのまま通ります。",
+  "【確かめ方】試験ごとに小さなアプリの場所と配布の置き場を作り、既定が全部ある・無い・壊れている・BOM つき・形が違う、置き場に届かない、作る途中の木、配布から写したアプリ（ユーザーごとのデータ・写しの data）の 3 択の判定を、Python と Rust に流して比べました。",
+  "【未確認】Windows の CI（道の書き方・大文字小文字の並び）。",
+]
+
+[[release]]
 version = "2.105.0"
 date = "2026-12-08"
 title = "ユーザーの置き場を変える POST /api/users-root を Rust へ移した"

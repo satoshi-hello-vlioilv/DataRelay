@@ -14,10 +14,10 @@ use serde_json::{json, Map, Value};
 
 type R<T> = Result<T, Pass>;
 
-const PARTS: [&str; 5] = ["jobs", "schedules", "layouts", "recipes", "queries"];
+pub(crate) const PARTS: [&str; 5] = ["jobs", "schedules", "layouts", "recipes", "queries"];
 const SCHEDULE_TYPES: [&str; 5] = ["daily", "weekdays", "monthly", "specific_dates", "interval"];
 
-fn label(p: &str) -> &'static str {
+pub(crate) fn label(p: &str) -> &'static str {
     match p {
         "jobs" => "対象の登録",
         "schedules" => "自動実行の予定",
@@ -27,7 +27,7 @@ fn label(p: &str) -> &'static str {
     }
 }
 
-fn file_of(p: &str) -> &'static str {
+pub(crate) fn file_of(p: &str) -> &'static str {
     match p {
         "jobs" => "jobs.json",
         "schedules" => "schedules.json",
@@ -385,6 +385,51 @@ pub(crate) fn get_export(core: &Core, ask: &Ask, _: &[String]) -> Reply {
     answer_export(core, ask).unwrap_or_else(|_| Reply::pass())
 }
 
+/// 持ち出しの 1 部分ぶんの中身（_bundle_payloads の 1 部分）。持ち出しと、既定の設定（手元の中身との比べ・名前の一覧）が使う。
+/// want は「選んだ対象だけに絞る」とき。読取マスタ・結合マスタ・クエリは、その対象が使う物だけにする。
+pub(crate) fn part_payload(core: &Core, cfg: &Map<String, Value>, part: &str, jobs: &[&Value], want: bool) -> R<Value> {
+    Ok(match part {
+        "jobs" => jobs_export(core, jobs, cfg)?,
+        "schedules" => schedules_export(core, jobs)?,
+        "layouts" => {
+            let mut lays = masters::list(cfg, "text_layouts").to_vec();
+            if want {
+                // 選んだ対象が使う読取マスタ（対象の直接の指定と、結合マスタの取り込み元）だけに絞る
+                let recipes: Vec<&Value> = masters::list(cfg, "join_recipes").iter().collect();
+                let job_recipes: Vec<Option<&str>> = jobs.iter().map(|j| j.get("recipe_id").and_then(Value::as_str)).collect();
+                let mut used: Vec<Option<String>> =
+                    jobs.iter().map(|j| j.get("layout_id").and_then(Value::as_str).map(String::from)).collect();
+                for r in recipes.iter().filter(|r| job_recipes.contains(&r["id"].as_str())) {
+                    for s in r.get("sources").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]) {
+                        used.push(s.get("layout_id").and_then(Value::as_str).map(String::from));
+                    }
+                }
+                lays.retain(|x| used.contains(&x.get("id").and_then(Value::as_str).map(String::from)));
+            }
+            let items = renormalize(&pick(&lays, &[]), config::normalize_layout)?;
+            export_doc(core, LAYOUT_EXPORT_KIND, "layouts", &items, &["id"])
+        }
+        "recipes" => {
+            let mut recs = masters::list(cfg, "join_recipes").to_vec();
+            if want {
+                let ids: Vec<Option<&str>> = jobs.iter().map(|j| j.get("recipe_id").and_then(Value::as_str)).collect();
+                recs.retain(|x| ids.contains(&x.get("id").and_then(Value::as_str)));
+            }
+            let items = renormalize(&pick(&recs, &[]), config::normalize_recipe)?;
+            export_doc(core, RECIPE_EXPORT_KIND, "recipes", &items, &["id"])
+        }
+        _ => {
+            let mut qs = masters::list(cfg, "m_queries").to_vec();
+            if want {
+                let ids: Vec<Option<&str>> = jobs.iter().map(|j| j.get("query_id").and_then(Value::as_str)).collect();
+                qs.retain(|x| ids.contains(&x.get("id").and_then(Value::as_str)));
+            }
+            let items: Vec<Value> = qs.iter().filter_map(|x| x.as_object().map(config::normalize_query)).collect();
+            export_doc(core, QUERY_EXPORT_KIND, "queries", &items, &["id", "updated_at"])
+        }
+    })
+}
+
 fn answer_export(core: &Core, ask: &Ask) -> R<Reply> {
     let parts = wanted_parts(applog::query_arg(ask.query, "parts").as_deref());
     if parts.is_empty() {
@@ -409,47 +454,7 @@ fn answer_export(core: &Core, ask: &Ask) -> R<Reply> {
         if !parts.contains(&p) {
             continue;
         }
-        let v = match p {
-            "jobs" => jobs_export(core, &jobs, &cfg)?,
-            "schedules" => schedules_export(core, &jobs)?,
-            "layouts" => {
-                let mut lays = masters::list(&cfg, "text_layouts").to_vec();
-                if want {
-                    // 選んだ対象が使う読取マスタ（対象の直接の指定と、結合マスタの取り込み元）だけに絞る
-                    let recipes: Vec<&Value> = masters::list(&cfg, "join_recipes").iter().collect();
-                    let job_recipes: Vec<Option<&str>> = jobs.iter().map(|j| j.get("recipe_id").and_then(Value::as_str)).collect();
-                    let mut used: Vec<Option<String>> =
-                        jobs.iter().map(|j| j.get("layout_id").and_then(Value::as_str).map(String::from)).collect();
-                    for r in recipes.iter().filter(|r| job_recipes.contains(&r["id"].as_str())) {
-                        for s in r.get("sources").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]) {
-                            used.push(s.get("layout_id").and_then(Value::as_str).map(String::from));
-                        }
-                    }
-                    lays.retain(|x| used.contains(&x.get("id").and_then(Value::as_str).map(String::from)));
-                }
-                let items = renormalize(&pick(&lays, &[]), config::normalize_layout)?;
-                export_doc(core, LAYOUT_EXPORT_KIND, "layouts", &items, &["id"])
-            }
-            "recipes" => {
-                let mut recs = masters::list(&cfg, "join_recipes").to_vec();
-                if want {
-                    let ids: Vec<Option<&str>> = jobs.iter().map(|j| j.get("recipe_id").and_then(Value::as_str)).collect();
-                    recs.retain(|x| ids.contains(&x.get("id").and_then(Value::as_str)));
-                }
-                let items = renormalize(&pick(&recs, &[]), config::normalize_recipe)?;
-                export_doc(core, RECIPE_EXPORT_KIND, "recipes", &items, &["id"])
-            }
-            _ => {
-                let mut qs = masters::list(&cfg, "m_queries").to_vec();
-                if want {
-                    let ids: Vec<Option<&str>> = jobs.iter().map(|j| j.get("query_id").and_then(Value::as_str)).collect();
-                    qs.retain(|x| ids.contains(&x.get("id").and_then(Value::as_str)));
-                }
-                let items: Vec<Value> = qs.iter().filter_map(|x| x.as_object().map(config::normalize_query)).collect();
-                export_doc(core, QUERY_EXPORT_KIND, "queries", &items, &["id", "updated_at"])
-            }
-        };
-        payloads.push((p, v));
+        payloads.push((p, part_payload(core, &cfg, p, &jobs, want)?));
     }
     let mut counts = Map::new();
     for (p, v) in &payloads {
