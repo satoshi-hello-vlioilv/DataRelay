@@ -9,7 +9,9 @@ use crate::{
     applog, config, diag, edits, folderquery, joinplan, joinrun, login, masters, mqueries, period, places, post, poststeps, schedule,
     serve, textread, version, viewer, writer,
 };
-use crate::{bundle, defaults, defaultsapply, defaultswrite, mpreview, navidiag, postpreview, releasepub, restart, rnelayout, usersroot};
+use crate::{
+    bundle, defaults, defaultsapply, defaultswrite, mpreview, navidiag, postpreview, releasepub, releaseset, restart, rnelayout, usersroot,
+};
 use chrono::{Datelike, Local, NaiveDateTime};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -30,6 +32,8 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/release/inspect", releasepub::post_inspect),
     ("POST", "/api/release/publish", releasepub::post_publish),
     ("GET", "/api/release/progress", releasepub::get_progress),
+    ("POST", "/api/release/set", releaseset::post_set),
+    ("POST", "/api/release/remove-version", releaseset::post_remove),
     ("GET", "/api/defaults", defaults::get_state),
     ("GET", "/api/defaults/offer", defaults::get_offer),
     ("POST", "/api/defaults/save", defaultswrite::post_save),

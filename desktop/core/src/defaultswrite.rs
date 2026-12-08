@@ -52,7 +52,7 @@ pub(crate) fn who() -> (String, String) {
     let pc = std::env::var("COMPUTERNAME")
         .ok()
         .filter(|x| !x.is_empty())
-        .or_else(|| std::fs::read_to_string("/proc/sys/kernel/hostname").ok().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()))
+        .or_else(|| crate::paths::host_name().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()))
         .unwrap_or_else(|| "?".into());
     let user = std::env::var("USERNAME")
         .ok()

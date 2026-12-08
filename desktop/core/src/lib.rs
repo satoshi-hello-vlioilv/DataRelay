@@ -48,6 +48,7 @@ mod pychar_tables;
 mod pyish;
 pub mod release;
 mod releasepub;
+mod releaseset;
 mod restart;
 pub mod rnelayout;
 pub mod routes;

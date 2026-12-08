@@ -213,13 +213,13 @@ fn read_blob(path: &str) -> R<Vec<u8>> {
     std::fs::read(path).map_err(|_| Pass)
 }
 
-fn base_dir(core: &Core) -> R<String> {
+pub(crate) fn base_dir(core: &Core) -> R<String> {
     let cfg = config::read(core)?;
     let (base, _) = defaults::where_of(core, &cfg)?;
     Ok(crate::paths::py_path(&crate::paths::release_root(Path::new(&base)).to_string_lossy()))
 }
 
-fn body_object(ask: &Ask) -> R<Map<String, Value>> {
+pub(crate) fn body_object(ask: &Ask) -> R<Map<String, Value>> {
     match writer::body_json(ask, false)? {
         Some(Value::Object(m)) => Ok(m),
         Some(v) if pyish::truthy(&v) => Err(Pass),
