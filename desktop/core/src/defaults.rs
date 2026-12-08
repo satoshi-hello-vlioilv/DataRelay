@@ -216,7 +216,7 @@ fn answer_state(core: &Core) -> R<Reply> {
 }
 
 /// いま聞くこと。'migrate'＝共有の設定を使ってきた写し、'update'＝手元の写しで既定が新しくなった、''＝聞かない。
-fn offer_kind(core: &Core, data_source: &str) -> R<&'static str> {
+pub(crate) fn offer_kind(core: &Core, data_source: &str) -> R<&'static str> {
     let program = core.program_root().ok_or(Pass)?;
     if release::place_kind(program) != "installed" {
         return Ok("");

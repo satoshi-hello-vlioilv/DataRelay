@@ -32,7 +32,7 @@ fn empty(core: &Core, cfg: &Map<String, Value>, part: &str) -> R<Value> {
 }
 
 /// `navi_defaults._write_json`: 途中のファイルへ書いてから名前を替える。
-fn write_json(path: &Path, v: &Value) -> std::io::Result<()> {
+pub(crate) fn write_json(path: &Path, v: &Value) -> std::io::Result<()> {
     if let Some(up) = path.parent() {
         std::fs::create_dir_all(up)?;
     }
@@ -118,14 +118,16 @@ fn write_defaults(
 }
 
 /// `navi_defaults.write_mark`: 手元の印を書く（前の値に重ねる）。
-fn write_mark(core: &Core, data_root: &str, ack: &Value) -> R<()> {
+pub(crate) fn write_mark(core: &Core, data_root: &str, kw: &[(&str, Value)]) -> R<()> {
     let now = core.now().format("%Y-%m-%dT%H:%M:%S").to_string();
     let mut m = defaults::read_mark(data_root)?.unwrap_or_else(|| {
         let mut n = Map::new();
         n.insert("createdAt".into(), json!(now));
         n
     });
-    m.insert("ack".into(), ack.clone());
+    for (k, v) in kw {
+        m.insert((*k).to_string(), v.clone());
+    }
     m.insert("updatedAt".into(), json!(now));
     write_json(&Path::new(data_root).join("data.json"), &Value::Object(m)).map_err(|_| Pass)
 }
@@ -285,7 +287,7 @@ fn save(core: &Core, ask: &Ask) -> R<Reply> {
     core.log(&format!("DEFAULTS_SAVED id={} counts={} notes={}", pyish::py_str(&man["id"]), pyish::py_str(&man["counts"]), notes.len()));
     // 作ったPCは、この既定をもう聞かない（自分の今の設定そのものなので）
     if HAND_SOURCES.contains(&bases.data_source.as_str()) {
-        write_mark(core, &bases.data_root, &man["id"])?;
+        write_mark(core, &bases.data_root, &[("ack", man["id"].clone())])?;
     }
     Ok(Reply::json(200, &json!({"ok": true, "manifest": man, "notes": notes, "defaults": reread(&base)?})))
 }

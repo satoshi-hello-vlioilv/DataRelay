@@ -589,7 +589,7 @@ fn first_items(payload: &Value) -> R<Vec<Value>> {
 }
 
 /// jobs_import（読めた対象と、読めなかった理由）。
-fn jobs_import(payload: &Value) -> R<Read2<Map<String, Value>>> {
+pub(crate) fn jobs_import(payload: &Value) -> R<Read2<Map<String, Value>>> {
     let (mut out, mut bad) = (Vec::new(), Vec::new());
     for (i, x) in first_items(payload)?.iter().enumerate() {
         let i = i + 1;
@@ -616,7 +616,7 @@ fn jobs_import(payload: &Value) -> R<Read2<Map<String, Value>>> {
 }
 
 /// 予定: (対象の名前, 予定の並び)。
-type SchedulePart = (String, Vec<Value>);
+pub(crate) type SchedulePart = (String, Vec<Value>);
 
 /// validate_rule（整えたあとの予定）。
 fn validate_rule(rule: &Value) -> Vec<String> {
@@ -635,7 +635,7 @@ fn validate_rule(rule: &Value) -> Vec<String> {
 }
 
 /// schedules_import（読めた予定と、読めなかった理由）。
-fn schedules_import(payload: &Value) -> R<Read2<SchedulePart>> {
+pub(crate) fn schedules_import(payload: &Value) -> R<Read2<SchedulePart>> {
     let (mut out, mut bad) = (Vec::new(), Vec::new());
     for (i, x) in first_items(payload)?.iter().enumerate() {
         let i = i + 1;
@@ -686,7 +686,7 @@ fn seats_by_name(jobs: &[Value]) -> std::collections::HashMap<String, Vec<usize>
 }
 
 /// 名前で突き合わせて、対象を足す・置き換える（_merge_jobs）。→（足した名前, 置き換えた名前, 覚書）
-fn merge_jobs(c: &mut Map<String, Value>, items: Vec<Map<String, Value>>) -> R<(Vec<String>, Vec<String>, Vec<String>)> {
+pub(crate) fn merge_jobs(c: &mut Map<String, Value>, items: Vec<Map<String, Value>>) -> R<(Vec<String>, Vec<String>, Vec<String>)> {
     let (lay, rec, qry) = (id_of_name(c, "text_layouts"), id_of_name(c, "join_recipes"), id_of_name(c, "m_queries"));
     let Some(Value::Array(jobs)) = c.get_mut("jobs") else { return Err(Pass) };
     let mut spare = seats_by_name(jobs);
@@ -754,7 +754,7 @@ fn merge_jobs(c: &mut Map<String, Value>, items: Vec<Map<String, Value>>) -> R<(
 }
 
 /// 対象の名前で結び直して、予定を入れ替える（_merge_schedules）。→（入れ替えた名前, 読めなかった理由）
-fn merge_schedules(c: &mut Map<String, Value>, items: Vec<SchedulePart>) -> R<(Vec<String>, Vec<String>)> {
+pub(crate) fn merge_schedules(c: &mut Map<String, Value>, items: Vec<SchedulePart>) -> R<(Vec<String>, Vec<String>)> {
     let Some(Value::Array(jobs)) = c.get_mut("jobs") else { return Err(Pass) };
     let mut spare = seats_by_name(jobs);
     let (mut applied, mut missing) = (Vec::new(), Vec::new());
@@ -808,7 +808,7 @@ fn error(code: u16, msg: &str) -> R<Reply> {
 }
 
 /// 読めた物と、読めなかった理由。
-type Read2<T> = (Vec<T>, Vec<String>);
+pub(crate) type Read2<T> = (Vec<T>, Vec<String>);
 /// 読めた部分（その部分が入っていれば）。
 type Got<T> = Option<Read2<T>>;
 

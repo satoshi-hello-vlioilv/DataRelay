@@ -71,6 +71,7 @@
   "GET /api/bundle/info": "tests/test_rust_mbundle.py（Python と Rust の答えを比べる。件数・部分の名前とファイル名）",
   "POST /api/bundle/import": "tests/test_rust_mbundle.py（同じ手順を Python と Rust の別々の写しへ流し、答えと写しの中身を比べる。一式の ZIP・部分の JSON・?parts=・覚書なしの ZIP・同じ名前が複数ある対象・件数の上限。Rust が決められない形は書かずに Python へ回す）",
   "GET /api/bundle/export": "tests/test_rust_mbundle.py（同じ問い合わせを Python と Rust に流して、ZIP の中の名前と、JSON として読んだ中身を比べる。部分の選び方・対象の絞り込み・予定の整え方・名前での結び直し・ファイル名・誤り。書いた日時は伏せる）",
+  "POST /api/defaults/apply": "tests/test_rust_defaultsapply.py（既定を手元の持ち出しを元に作って一部を変え、3 つの当て方ごとに Python と Rust に流し、答えと設定の中身・控え・置いた RNE・手元の印を比べる。当て方が分からない・配布から写したアプリではない・既定が無い場合も確かめる）",
   "POST /api/defaults/save": "tests/test_rust_defaultswrite.py（試験ごとに小さなアプリの場所と配布の置き場を作り、同じ問い合わせを Python と Rust に流して、答えと置き場に残った defaults フォルダー・手元の印を比べる。全部・選んで作る・取り外し・削除・書けない場合・形が違う選び方は Python へ回すことを確かめる）",
   "POST /api/defaults/remove-items": "tests/test_rust_defaultswrite.py（試験ごとに小さなアプリの場所と配布の置き場を作り、同じ問い合わせを Python と Rust に流して、答えと置き場に残った defaults フォルダー・手元の印を比べる。全部・選んで作る・取り外し・削除・書けない場合・形が違う選び方は Python へ回すことを確かめる）",
   "POST /api/defaults/delete": "tests/test_rust_defaultswrite.py（試験ごとに小さなアプリの場所と配布の置き場を作り、同じ問い合わせを Python と Rust に流して、答えと置き場に残った defaults フォルダー・手元の印を比べる。全部・選んで作る・取り外し・削除・書けない場合・形が違う選び方は Python へ回すことを確かめる）",
