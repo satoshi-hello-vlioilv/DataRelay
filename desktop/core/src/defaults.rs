@@ -267,6 +267,129 @@ fn answer_offer(core: &Core) -> R<Reply> {
             return Ok(said(json!({"show": false, "kind": kind, "auto": true})));
         }
     }
-    // 3 択を出す（既定の中身・手元との差・開き直してよいか）は、まだ Python が答える
-    Err(Pass)
+    // 3 択を出す: 既定の中身・手元との差・開き直してよいか
+    let local = local_payloads(core, &cfg)?;
+    let dif = diff(&d, &local, &base, &bases.data_root)?;
+    let mut counts = Map::new();
+    for (p, payload) in &local {
+        counts.insert((*p).to_string(), json!(names_of(p, payload)?.len()));
+    }
+    Ok(said(json!({"show": true, "kind": kind, "defaults": summary(Some(&d))?, "diff": dif, "localCounts": counts,
+        "restartBlock": crate::restart::block_reason(core)?})))
+}
+
+/// 比べるときに落とす項目（id・書き出した時刻など。中身の違いではない）。
+const VOLATILE: [&str; 4] = ["id", "exported_at", "updated_at", "created_at"];
+
+fn strip_volatile(v: &Value) -> Value {
+    match v {
+        Value::Object(m) => {
+            Value::Object(m.iter().filter(|(k, _)| !VOLATILE.contains(&k.as_str())).map(|(k, x)| (k.clone(), strip_volatile(x))).collect())
+        }
+        Value::Array(a) => Value::Array(a.iter().map(strip_volatile).collect()),
+        other => other.clone(),
+    }
+}
+
+/// 比べるための形（`navi_defaults._canon`。鍵の順・id・書き出した時刻に左右されない。対象の抽出期間は保存の形にそろえてから比べる）。
+fn canon(item: &Value) -> R<Value> {
+    let mut v = item.clone();
+    if let Some(m) = v.as_object_mut() {
+        if let Some(p) = m.get("period").cloned() {
+            m.insert("period".into(), config::period_value(&p)?);
+        }
+    }
+    Ok(strip_volatile(&v))
+}
+
+/// 部分の中身を「名前 → 項目」に（`navi_defaults._items`。同じ名前は後の物）。予定は「対象の名前 → 規則の並び」。
+fn items_of(part: &str, payload: &Value) -> R<Vec<(String, Value)>> {
+    let Some(obj) = payload.as_object() else { return Ok(vec![]) };
+    let (key, field) =
+        if part == "schedules" { ("jobs", "job_name") } else { (if part == "jobs" { "jobs" } else { list_key(part) }, "name") };
+    let list = match obj.get(key) {
+        None | Some(Value::Null) => return Ok(vec![]),
+        Some(Value::Array(a)) => a,
+        Some(v) if !pyish::truthy(v) => return Ok(vec![]),
+        Some(_) => return Err(Pass),
+    };
+    let mut out: Vec<(String, Value)> = Vec::new();
+    for x in list {
+        let m = x.as_object().ok_or(Pass)?;
+        let name = text_of(m.get(field))?;
+        let item = if part == "schedules" {
+            match m.get("schedules") {
+                Some(v) if pyish::truthy(v) => v.clone(),
+                _ => json!([]),
+            }
+        } else {
+            x.clone()
+        };
+        match out.iter_mut().find(|(n, _)| *n == name) {
+            Some(slot) => slot.1 = item,
+            None => out.push((name, item)),
+        }
+    }
+    Ok(out)
+}
+
+fn sha256_of(p: &Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut f = std::fs::File::open(p)?;
+    let mut h = Sha256::new();
+    std::io::copy(&mut f, &mut h)?;
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// 既定 d と手元（持ち出しと同じ形の部分ごとの中身）の違い。部分ごとに add（既定にあって手元に無い）・change（同じ名前で中身が違う）・
+/// same・local（手元だけ）の名前（`navi_defaults.diff`）。
+pub(crate) fn diff(d: &Defaults, local: &[(&'static str, Value)], base: &str, data_root: &str) -> R<Value> {
+    let mut out = Map::new();
+    let find =
+        |part: &str, list: &[(&'static str, Value)]| list.iter().find(|(p, _)| *p == part).map(|(_, v)| v.clone()).unwrap_or(Value::Null);
+    for p in bundle::PARTS {
+        let a = items_of(p, &find(p, &d.parts.iter().map(|(k, v)| (*k, v.clone())).collect::<Vec<_>>()))?;
+        let b = items_of(p, &find(p, local))?;
+        let (mut add, mut change, mut same, mut only) = (vec![], vec![], vec![], vec![]);
+        for (n, x) in &a {
+            match b.iter().find(|(m, _)| m == n) {
+                None => add.push(n.clone()),
+                Some((_, y)) => {
+                    if canon(x)? == canon(y)? {
+                        same.push(n.clone());
+                    } else {
+                        change.push(n.clone());
+                    }
+                }
+            }
+        }
+        for (n, _) in &b {
+            if !a.iter().any(|(m, _)| m == n) {
+                only.push(n.clone());
+            }
+        }
+        for v in [&mut add, &mut change, &mut same, &mut only] {
+            v.sort();
+        }
+        out.insert(p.to_string(), json!({"add": add, "change": change, "same": same, "local": only}));
+    }
+    let have = Path::new(data_root).join("rne");
+    let src_dir = Path::new(base).join(DIR).join("rne");
+    let (mut add, mut change, mut same) = (vec![], vec![], vec![]);
+    for name in &d.rne {
+        let dst = have.join(name);
+        if !dst.is_file() {
+            add.push(name.clone());
+        } else if sha256_of(&dst).map_err(|_| Pass)? != sha256_of(&src_dir.join(name)).map_err(|_| Pass)? {
+            change.push(name.clone());
+        } else {
+            same.push(name.clone());
+        }
+    }
+    out.insert("rne".into(), json!({"add": add, "change": change, "same": same, "local": []}));
+    out.insert(
+        "settings".into(),
+        json!({"add": [], "change": if d.settings.is_some() { vec!["共通設定"] } else { vec![] }, "same": [], "local": []}),
+    );
+    Ok(Value::Object(out))
 }

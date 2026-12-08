@@ -666,6 +666,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "toml 0.8.2",
  "unicode-normalization",
  "uuid",
@@ -674,7 +675,7 @@ dependencies = [
 
 [[package]]
 name = "datarelay-desktop"
-version = "2.107.0"
+version = "2.108.0"
 dependencies = [
  "datarelay-core",
  "serde",

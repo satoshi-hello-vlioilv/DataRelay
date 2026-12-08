@@ -41,9 +41,34 @@ def write_defaults(place,**over):
  (d/'rne'/'sub').mkdir(parents=True,exist_ok=True)
 
 
+EXPORT=r'''
+import base64,io,json,sys,zipfile
+sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib']
+import app,navi_web
+r=app.app.test_client().get('/api/bundle/export?parts=all')
+z=zipfile.ZipFile(io.BytesIO(r.data))
+print(json.dumps({n:z.read(n).decode('utf-8') for n in z.namelist() if n.endswith('.json') and n!='manifest.json'}))
+'''
+
+
 class DefaultsParityTest(U.UsersRootParityTest):
  # 継いだ試験は、この群では流さない
  test_users_root=test_in_use_and_restart=test_python_only_bodies=None
+
+ def env(self,name):
+  """実行役を載せる（開き直してよいかの判定は、実行役の状態を見る）。"""
+  e=super().env(name)
+  e.update(DATARELAY_RUNNER='rust',DATARELAY_PYTHON=sys.executable,DATARELAY_WORKER_ROOT=str(U.ROOT))
+  return e
+
+ def local_export(self,name,cfg=None,sql=()):
+  """この設定を持ち出しの形にしたもの（部分ごとの JSON の字）。既定を「手元と同じ」にするための材料。"""
+  import subprocess
+  (self.t/name).mkdir(exist_ok=True)
+  self.py_make(name,cfg,sql)
+  r=subprocess.run([U.ref_python(),'-c',EXPORT,str(U.ROOT)],env=self.env(name),cwd=str(U.ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
+  if r.returncode:raise AssertionError(r.stderr[-3000:])
+  return json.loads(r.stdout.strip().split('\n')[-1])
 
  def both(self,name,reqs,setup=None,installed=False,me='tester',cfg=None,expect_pass=(),local=True,git=False,sql=()):
   for s in ('py','rs'):(self.t/(name+s)).mkdir()
@@ -126,8 +151,10 @@ class DefaultsParityTest(U.UsersRootParityTest):
   r=self.both('di1',[get('/api/defaults/offer'),get('/api/defaults')],installed=True,me='alice',setup=self.hand_setup(mark={'ack':'abc123','note':'x'}))
   self.assertEqual(r[0],{'ok':True,'show':False,'kind':'update'});self.assertEqual((r[1]['dataRootSource'],r[1]['mark']['ack']),('user','abc123'),'手元の形の印は画面へ返す')
   # 答えていない＋手元に登録がある → 3 択を出す（Python が答える）
-  r=self.both('di2',[get('/api/defaults/offer')],installed=True,me='alice',setup=self.hand_setup(mark={}),expect_pass=(0,))
-  self.assertTrue(r[0]['show']);self.assertEqual(r[0]['kind'],'update')
+  r=self.both('di2',[get('/api/defaults/offer')],installed=True,me='alice',setup=self.hand_setup(mark={}))
+  self.assertTrue(r[0]['show']);self.assertEqual(r[0]['kind'],'update');self.assertEqual(r[0]['restartBlock'],'')
+  self.assertEqual(r[0]['diff']['jobs']['add'],['日次','月次']);self.assertEqual(len(r[0]['diff']['jobs']['local']),5,'手元だけの対象');self.assertEqual(r[0]['diff']['settings']['change'],['共通設定'])
+  self.assertEqual(r[0]['diff']['rne']['add'],['B.RNE','a.RNE']);self.assertEqual(r[0]['localCounts']['jobs'],5)
   # 手元が空 → 聞かずに入れる（auto）
   empty=full_cfg('');empty['jobs']=[]
   r=self.both('di3',[get('/api/defaults/offer')],installed=True,me='alice',setup=self.hand_setup(mark={}),cfg=empty)
@@ -143,11 +170,40 @@ class DefaultsParityTest(U.UsersRootParityTest):
   # 登録がクエリだけでも、手元に登録があるとみなす（Python が答える 3 択へ回る）
   only_q=full_cfg('');only_q['jobs']=[]
   q_sql=[['INSERT INTO m_queries (id,display_order,name,description,code,output_query,updated_at) VALUES(?,?,?,?,?,?,?)',['Q1',0,'クエリ','','let a=1 in a','','2026-11-01T00:00:00']]]
-  r=self.both('di7',[get('/api/defaults/offer')],installed=True,me='alice',setup=self.hand_setup(mark={}),cfg=only_q,sql=q_sql,expect_pass=(0,))
-  self.assertTrue(r[0]['show'])
+  r=self.both('di7',[get('/api/defaults/offer')],installed=True,me='alice',setup=self.hand_setup(mark={}),cfg=only_q,sql=q_sql)
+  self.assertTrue(r[0]['show']);self.assertEqual(r[0]['localCounts']['queries'],1)
   # 答えの印が無く、既定にも id が無い（None どうしは同じ）→ 聞かない
   r=self.both('di5',[get('/api/defaults/offer')],installed=True,me='alice',setup=self.hand_setup(mark={},defaults={'manifest.json':{'kind':'datarelay-defaults'}}))
   self.assertEqual(r[0],{'ok':True,'show':False,'kind':'update'})
+
+ def test_offer_diff_buckets(self):
+  """手元と同じ・違う・既定だけ・手元だけ、の仕分け（対象・予定・マスタ・RNE）。既定は、手元の持ち出しを元に作る。"""
+  ex=self.local_export('dxx')
+  jobs=json.loads(ex['jobs.json']);items=jobs['jobs']
+  names=[x['name'] for x in items]
+  changed=next(x for x in items if x['name']=='固定名');changed['comment']='違うメモ'
+  # 中身は同じで、id と古い書き方の抽出期間だけが違う対象は「同じ」（比べる前に保存の形へそろえる）
+  first=next(x for x in items if x['name']=='日次 仕掛');first['id']='別の番号'
+  for k in ('control_point','to_offset'):first['period'].pop(k,None)
+  # 同じ名前が 2 つあれば、あとの物で比べる（先の物は手元と同じでも、あとの物が違えば「違う」）
+  twin=next(x for x in items if x['name']=='型だけ')
+  jobs['jobs']=[x for x in items if x['name']!='値ごと']+[dict(items[0],name='既定だけの対象'),dict(twin,comment='あとの物')]
+  sch=json.loads(ex['schedules.json']);sch['jobs'].append({'job_name':'既定だけの対象','schedules':[SCHEDULE]})
+  def setup(app,place,n):
+   write_defaults(place,**{'jobs.json':jobs,'schedules.json':sch,'text-layouts.json':ex['text-layouts.json'],'join-recipes.json':ex['join-recipes.json'],'m-queries.json':ex['m-queries.json'],'settings.json':None})
+   mine=place/'users'/'alice'
+   put(mine/'data.json',{});put(mine/'rne'/'a.RNE','x');put(mine/'rne'/'B.RNE','違う中身')
+  r=self.both('dxd',[get('/api/defaults/offer')],installed=True,me='alice',setup=setup)
+  d=r[0]['diff']
+  self.assertEqual(d['jobs']['add'],['既定だけの対象']);self.assertEqual(d['jobs']['change'],['固定名','型だけ']);self.assertEqual(d['jobs']['local'],['値ごと'])
+  self.assertEqual(sorted(d['jobs']['same']),sorted(n for n in names if n not in ('固定名','値ごと','型だけ')),'手元と同じ（id・書き出した時刻・古い書き方の抽出期間の違いは見ない）')
+  self.assertEqual(d['settings']['change'],[],'共通設定が既定に無ければ、変えない')
+  self.assertEqual(d['schedules']['add'],['既定だけの対象']);self.assertEqual(d['schedules']['same'],['日次 仕掛'])
+  self.assertEqual((d['rne']['same'],d['rne']['change'],d['rne']['add']),(['a.RNE'],['B.RNE'],[]))
+
+ def test_restart_check_when_idle(self):
+  r=self.both('rc',[get('/api/release/restart-check')])
+  self.assertEqual(r[0],{'ok':True,'reason':''})
 
 
 if __name__=='__main__':

@@ -15,6 +15,17 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.108.0"
+date = "2026-12-08"
+title = "開き直してよいかの判定と、既定の 3 択の判定を Rust へ移した"
+notes = [
+  "【内部】窓が開き直す前に聞く「いま開き直してよいか」（GET /api/release/restart-check）と、起動時の「既定の設定を当てるか聞く」画面の材料（GET /api/defaults/offer の 3 択を出す場面）を、Rust が答えるようにしました。実行中・実行キューの待ち・分け方を試している最中・版を置いている最中、のどれかなら断ります。画面や答えは変わりません。",
+  "【内部】分け方を試している最中・版を置いている最中は、まだ Python が持つ状態なので、窓が Rust から中身（Python）へ聞ける口を足し、Python 自身の「裏で走っている物」の答えで知るようにしました。Python を外す段で、Rust 自身の状態に替えます。",
+  "【確かめ方】既定を手元の持ち出しを元に作り、手元と同じ・中身が違う・既定だけ・手元だけの仕分け（対象・予定・マスタ・RNE）を Python と Rust に流して比べました。id・書き出した時刻・古い書き方の抽出期間の違いは「同じ」とみなすこと、同じ名前が 2 つあればあとの物で比べることも確かめています。開き直してよいかの判定は、実行中・待機・分け方を試している・版を置いている最中の順を、単体の試験で確かめました。",
+  "【未確認】Windows の CI。",
+]
+
+[[release]]
 version = "2.107.0"
 date = "2026-12-08"
 title = "置き場の既定の設定を書く 3 ルート（save・remove-items・delete）を Rust へ移した"

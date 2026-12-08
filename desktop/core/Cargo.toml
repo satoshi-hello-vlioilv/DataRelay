@@ -31,6 +31,8 @@ encoding_rs = "0.8"
 fancy-regex = "0.14"
 # 文字の NFKC 正規化（数の読み取り〈mlang/conv.rs〉が、Python の unicodedata.normalize と同じにする）
 unicode-normalization = "0.1"
+# 既定の設定の RNE が手元と同じ中身かを比べる（sha256）
+sha2 = "0.10"
 
 # Navigator API（SymNaviA.dll）を名前で引いて呼ぶ（navi.rs。Tauri が使っているのと同じ版）
 libloading = "0.7"

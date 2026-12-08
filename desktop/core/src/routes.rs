@@ -9,7 +9,7 @@ use crate::{
     applog, config, diag, edits, folderquery, joinplan, joinrun, login, masters, mqueries, period, places, post, poststeps, schedule,
     serve, textread, version, viewer, writer,
 };
-use crate::{bundle, defaults, defaultswrite, mpreview, navidiag, postpreview, rnelayout, usersroot};
+use crate::{bundle, defaults, defaultswrite, mpreview, navidiag, postpreview, restart, rnelayout, usersroot};
 use chrono::{Datelike, Local, NaiveDateTime};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -26,6 +26,7 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/path-convert", places::post_path_convert),
     ("GET", "/api/users-root", places::get_users_root),
     ("GET", "/api/navigator-api-status", navidiag::get_status),
+    ("GET", "/api/release/restart-check", restart::get_check),
     ("GET", "/api/defaults", defaults::get_state),
     ("GET", "/api/defaults/offer", defaults::get_offer),
     ("POST", "/api/defaults/save", defaultswrite::post_save),
@@ -115,9 +116,15 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/data-viewer/<job_id>", viewer::get_viewer),
 ];
 
+/// 中身（Python）へ聞く口（窓が、中身を起こしたあとに 1 度だけ渡す）。Rust へ移していない状態（分け方を試している最中・版を置いている最中）を、
+/// 開き直してよいかの判定が知るために使う。→ 答えの JSON（200 でなければ None）。
+pub type Peer = Box<dyn Fn(&str, &str) -> Option<Value> + Send + Sync>;
+
 /// 中身（Rust の側）。アプリの場所から、置き場・データの基準を Python と同じ決まりで知る。
 #[derive(Default)]
 pub struct Core {
+    /// 中身（Python）へ聞く口。窓が渡す。無ければ（試験・中身なし）、Python だけが持つ状態は「無い」とみなす
+    peer: OnceLock<Peer>,
     /// いまの日時を決め打ちにする（試験用）。None なら PC の時刻
     pub fixed_now: Option<NaiveDateTime>,
     /// アプリの場所（Python の BASE。app.py のあるフォルダー）。None なら場所を使うルートは答えない（Python へ回す）
@@ -151,6 +158,16 @@ const FALLBACK_KEYS_MAX: usize = 500;
 impl Core {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 中身（Python）へ聞く口を渡す（1度だけ）。
+    pub fn set_peer(&self, p: Peer) {
+        let _ = self.peer.set(p);
+    }
+
+    /// 中身（Python）へ聞く。口が無い・答えが読めなければ None。
+    pub(crate) fn ask_peer(&self, method: &str, path: &str) -> Option<Value> {
+        self.peer.get().and_then(|f| f(method, path))
     }
 
     /// 実行役を載せる（1度だけ）。載せたあと、実行・待機キュー・状態・知らせの受け口を Rust が答える。

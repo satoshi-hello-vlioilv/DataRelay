@@ -697,6 +697,19 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
     let index_file = program.join("templates").join("index.html");
     // 実行役（既定は窓の Rust が持つ。DATARELAY_RUNNER=python のときだけ Python。中身（Python）へは起こすときに同じ値を渡し、実行を流す係と予定の巡回を止める）
     let core = Arc::new(datarelay_core::Core::with_program(&program));
+    // 中身（Python）へ聞く口。分け方を試している最中・版を置いている最中は、まだ Python が持つ状態なので、開き直してよいかの判定が聞く
+    {
+        let sup = sup.clone();
+        core.set_peer(Box::new(move |method, path| {
+            let ask = Ask { method, path, query: "", headers: vec![], body: b"" };
+            let r = Backend::ask(&sup, &ask);
+            if r.status == 200 {
+                serde_json::from_slice(&r.body).ok()
+            } else {
+                None
+            }
+        }));
+    }
     let runner_on = runner_wanted();
     if runner_on {
         match start_runner(&core, &py, &program) {
