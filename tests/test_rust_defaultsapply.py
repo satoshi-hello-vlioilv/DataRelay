@@ -24,7 +24,8 @@ class DefaultsApplyParityTest(D.DefaultsParityTest):
  def mask(self,v,name,side):
   """控えの名前の時刻（Python は実時刻・Rust は決めた時刻）も印にする。"""
   import re
-  return json.loads(re.sub(r'/backup/\d{8}-\d{6}-','/backup/<時刻>-',json.dumps(super().mask(v,name,side),ensure_ascii=False)))
+  # Windows では道の区切りが \\（JSON の中では \\\\）。区切りはそのまま残して、時刻だけ印にする
+  return json.loads(re.sub(r'(backup(?:/|\\+))\d{8}-\d{6}-',r'\1<時刻>-',json.dumps(super().mask(v,name,side),ensure_ascii=False)))
 
  def made(self,name):
   """手元の持ち出しを元に、一部を変えた既定。"""
