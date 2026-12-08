@@ -450,6 +450,12 @@ impl Runner {
         (running, cleared, workers)
     }
 
+    /// 待っている実行の数（待機キュー＋いま動かしている 1 本）。
+    pub fn pending_count(&self) -> usize {
+        let st = self.lock();
+        st.cmds.queue.len() + usize::from(st.cmds.active.is_some())
+    }
+
     /// いま実行が走っているか。
     pub fn is_running(&self) -> bool {
         self.lock().status.get("running").is_some_and(pyish::truthy)

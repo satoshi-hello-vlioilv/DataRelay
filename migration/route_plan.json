@@ -109,7 +109,7 @@
   "GET /api/defaults/offer": {
    "area": "配布と更新",
    "to": "core",
-   "note": "2.106.0（defaults.rs）。聞かない場合（種類なし・既定なし・答え済み・手元が空）は Rust、3択を出す場合（手元との差・開き直してよいか）は Python へ回す"
+   "note": "2.106.0・2.108.0（defaults.rs）。聞かない場合は 2.106.0、3択を出す場合（手元との差・開き直してよいか）は 2.108.0 から Rust。実行役が載っていなければ Python へ回す"
   },
   "POST /api/defaults/remove-items": {
    "area": "配布と更新",
@@ -483,8 +483,8 @@
   },
   "GET /api/release/restart-check": {
    "area": "配布と更新",
-   "to": "python",
-   "note": "1.98.0 で足した。窓が開き直す前に、いま開き直してよいかを聞く"
+   "to": "core",
+   "note": "2.108.0（restart.rs）。実行役が載っているときだけ答える（載っていなければ Python が決める）。分け方を試している最中・版を置いている最中は、Python へ聞く口で知る"
   },
   "POST /api/release/set": {
    "area": "配布と更新",
