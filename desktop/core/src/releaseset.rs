@@ -1,0 +1,281 @@
+//! 配る版を決める・置いた版を消す 2 つのルート（lib/navi_web.py の release_set・release_remove_version。lib/navi_release.py の set_release・remove_version）。
+//!   POST /api/release/set            … 配る版を決める（前の版へ戻すのも同じ）。配る入口と新しい PC へ渡す設定も置く
+//!   POST /api/release/remove-version … 置いた版を消す（配る版は消せない）
+//!
+//! `POST /api/release/dir`（置き場を変える）は、Python の側だけが持つ「相対パスの基準」（navi_paths.set_place）を書き換えるので、まだ Python が答える。
+//! 配る版を決めたあとの「配る版を読み直す」（Python の Watch）は、中身（Python）へ口を通して頼む。
+
+use crate::config::Pass;
+use crate::http::{Ask, Reply};
+use crate::releasepub::{base_dir, body_object};
+use crate::routes::Core;
+use crate::{defaults, defaultswrite, masters, paths, pyish};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
+type R<T> = Result<T, Pass>;
+
+const RELEASE: &str = "release.json";
+const MANIFEST: &str = "manifest.json";
+const VERSIONS: &str = "versions";
+const FLEET: &str = "fleet";
+const ENTRY_EXE: &str = "DataRelay.exe";
+const SEED: &str = "install.json";
+
+/// `str(data.get('version') or '').strip()`。
+fn version_of(data: &Map<String, Value>) -> R<String> {
+    Ok(pyish::strip(&defaults::text_of(data.get("version"))?).to_string())
+}
+
+/// 配る版（release.json）。決めていなければ None（navi_release.release）。
+fn release(base: &Path) -> Option<Map<String, Value>> {
+    match paths::read_json(&base.join(RELEASE)) {
+        Value::Object(m) if m.get("version").is_some_and(pyish::truthy) => Some(m),
+        _ => None,
+    }
+}
+
+/// 置いてある版の名前（manifest の無いフォルダー・書きかけは数えない）（navi_release.versions）。
+fn placed_versions(base: &Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(base.join(VERSIONS)) else { return Vec::new() };
+    let mut out = Vec::new();
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || !e.path().is_dir() {
+            continue;
+        }
+        if let Value::Object(m) = paths::read_json(&e.path().join(MANIFEST)) {
+            if m.get("version").and_then(Value::as_str) == Some(name.as_str()) {
+                out.push(name);
+            }
+        }
+    }
+    out
+}
+
+/// OSError の文（Python の str(e)）。文が決まるのは「無い」だけ。ほかの失敗は Rust の文になる。
+fn os_text(e: &std::io::Error, path: &Path) -> String {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => format!("[Errno 2] No such file or directory: {}", pyish::repr_str(&path.to_string_lossy())),
+        std::io::ErrorKind::PermissionDenied => format!("[Errno 13] Permission denied: {}", pyish::repr_str(&path.to_string_lossy())),
+        _ => e.to_string(),
+    }
+}
+
+fn sha256_of(p: &Path) -> std::io::Result<String> {
+    Ok(format!("{:x}", Sha256::digest(std::fs::read(p)?)))
+}
+
+/// 途中のファイルへ書いてから名前を替える（navi_release._write_text）。
+fn write_text(target: &Path, text: &[u8]) -> std::io::Result<()> {
+    if let Some(up) = target.parent() {
+        std::fs::create_dir_all(up)?;
+    }
+    let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = target.with_file_name(format!("{name}.{}.tmp", std::process::id()));
+    let r = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, target));
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    r
+}
+
+/// 配る入口（置き場の直下の DataRelay.exe）をその版の exe にする。→ 置けなかった理由（置けたら空）（navi_release.place_entry）。
+fn place_entry(version: &str, base: &Path) -> String {
+    let src = base.join(VERSIONS).join(version).join(ENTRY_EXE);
+    let dst = base.join(ENTRY_EXE);
+    let attempt = || -> Result<(), (std::io::Error, PathBuf)> {
+        if let Ok(dm) = std::fs::metadata(&dst) {
+            if dm.is_file() {
+                let sm = std::fs::metadata(&src).map_err(|e| (e, src.clone()))?;
+                if dm.len() == sm.len() && sha256_of(&dst).ok() == sha256_of(&src).ok() && sha256_of(&dst).is_ok() {
+                    return Ok(());
+                }
+            }
+        }
+        let tmp = dst.with_file_name(format!("{ENTRY_EXE}.{}.tmp", std::process::id()));
+        std::fs::copy(&src, &tmp).map_err(|e| (e, src.clone()))?;
+        std::fs::rename(&tmp, &dst).map_err(|e| (e, dst.clone()))
+    };
+    match attempt() {
+        Ok(()) => String::new(),
+        Err((e, at)) => format!(
+            "配る入口（{}）を置き換えられませんでした: {}。どこかのPCが入口から開いている最中かもしれません。少しおいて、もう一度「この版を配る」を押してください。",
+            paths::py_path(&dst.to_string_lossy()),
+            os_text(&e, &at)
+        ),
+    }
+}
+
+/// 新しい PC へ渡す最初の設定（置き場の install.json）を書く。データの基準は渡さない（空の設定）。→ 書けなかった理由（navi_release.place_seed）。
+fn place_seed(base: &Path) -> String {
+    let target = base.join(SEED);
+    match write_text(&target, &masters::dumps_indent1(&json!({}))) {
+        Ok(()) => String::new(),
+        Err(e) => {
+            format!("新しいPCへ渡す設定を書けませんでした（{}）: {}", paths::py_path(&target.to_string_lossy()), os_text(&e, &target))
+        }
+    }
+}
+
+/// POST /api/release/set
+pub(crate) fn post_set(core: &Core, ask: &Ask, _: &[String]) -> Reply {
+    set(core, ask).unwrap_or_else(|_| Reply::pass())
+}
+
+fn set(core: &Core, ask: &Ask) -> R<Reply> {
+    let data = body_object(ask)?;
+    let version = version_of(&data)?;
+    if !paths::safe_version(&version) {
+        return Ok(Reply::json(400, &json!({"ok": false, "error": format!("版の字が正しくありません: {}", pyish::repr_str(&version))})));
+    }
+    let base_s = base_dir(core)?;
+    let base = Path::new(&base_s);
+    let out = if !placed_versions(base).contains(&version) {
+        json!({"ok": false, "error": format!("版 {version} は置き場にありません。先に ZIP から置いてください。")})
+    } else {
+        let previous = release(base).and_then(|m| m.get("version").cloned()).unwrap_or_else(|| json!(""));
+        let doc = json!({"version": version, "setAt": core.now().format("%Y-%m-%d %H:%M").to_string(),
+                         "setBy": defaultswrite::who().0, "previous": previous});
+        if let Err(e) = write_text(&base.join(RELEASE), &masters::dumps_indent1(&doc)) {
+            let target = base.join(RELEASE);
+            let msg = format!("配る版を書けません（{}）: {}", paths::py_path(&base_s), os_text(&e, &target));
+            return Ok(finish(core, &version, &json!({"ok": false, "error": msg})));
+        }
+        let notes: Vec<Value> =
+            [place_entry(&version, base), place_seed(base)].into_iter().filter(|x| !x.is_empty()).map(Value::from).collect();
+        let mut m = Map::new();
+        m.insert("ok".into(), json!(true));
+        if let Value::Object(d) = doc {
+            m.extend(d);
+        }
+        m.insert("notes".into(), Value::Array(notes));
+        Value::Object(m)
+    };
+    Ok(finish(core, &version, &out))
+}
+
+/// 記録・読み直し・答え（release_set の後ろ半分）。
+fn finish(core: &Core, version: &str, out: &Value) -> Reply {
+    let ok = out.get("ok").is_some_and(pyish::truthy);
+    let tail = match out.get("notes") {
+        Some(n) if pyish::truthy(n) => pyish::py_str(n),
+        _ => out.get("error").map_or("None".to_string(), pyish::py_str),
+    };
+    core.log(&format!(
+        "RELEASE_SET version={version} previous={} ok={} notes={tail}",
+        out.get("previous").map_or("None".to_string(), pyish::py_str),
+        pyish::py_str(&json!(ok))
+    ));
+    if ok {
+        // 配る版を読み直す（Python の Watch が覚えている「最後に読んだ配る版」を新しくする）
+        let _ = core.ask_peer("POST", "/api/release/check");
+    }
+    Reply::json(if ok { 200 } else { 400 }, out)
+}
+
+/// 版の名乗り（fleet\*.json）のうち、この版で動いている PC。名乗りの新しい順（navi_release.fleet の pc）。
+fn pcs_on(base: &Path, version: &str) -> R<Vec<Value>> {
+    let Ok(rd) = std::fs::read_dir(base.join(FLEET)) else { return Ok(Vec::new()) };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    let mut names: Vec<PathBuf> =
+        rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json") && p.is_file()).collect();
+    names.sort();
+    let mut rows: Vec<(i64, Value)> = Vec::new();
+    for p in names {
+        let Value::Object(d) = paths::read_json(&p) else { continue };
+        if !d.get("version").is_some_and(pyish::truthy) {
+            continue;
+        }
+        // epoch が整数・無い・空のとき以外は、Python の読み方（int(...)）が決まらないので回す
+        let epoch = match d.get("epoch") {
+            None | Some(Value::Null) | Some(Value::Bool(false)) => 0,
+            Some(Value::Number(n)) if n.is_i64() => n.as_i64().unwrap_or(0),
+            _ => return Err(Pass),
+        };
+        let age = ((now as i64) - epoch).max(0);
+        if d.get("version").and_then(Value::as_str) == Some(version) {
+            rows.push((age, d.get("pc").cloned().unwrap_or_else(|| json!(""))));
+        }
+    }
+    rows.sort_by_key(|r| r.0);
+    Ok(rows.into_iter().map(|r| r.1).collect())
+}
+
+/// POST /api/release/remove-version
+pub(crate) fn post_remove(core: &Core, ask: &Ask, _: &[String]) -> Reply {
+    remove(core, ask).unwrap_or_else(|_| Reply::pass())
+}
+
+fn remove(core: &Core, ask: &Ask) -> R<Reply> {
+    let data = body_object(ask)?;
+    let version = version_of(&data)?;
+    let base_s = base_dir(core)?;
+    let base = Path::new(&base_s);
+    let out = remove_version(&version, base)?;
+    let ok = out.get("ok").is_some_and(pyish::truthy);
+    core.log(&format!(
+        "RELEASE_REMOVE version={version} ok={} pcs={} error={}",
+        pyish::py_str(&json!(ok)),
+        out.get("pcs").map_or("None".to_string(), pyish::py_str),
+        out.get("error").map(pyish::py_str).unwrap_or_default()
+    ));
+    Ok(Reply::json(if ok { 200 } else { 400 }, &out))
+}
+
+fn remove_version(version: &str, base: &Path) -> R<Value> {
+    let fail = |m: String| Ok(json!({"ok": false, "error": m}));
+    if !paths::safe_version(version) {
+        return fail(format!("版の字が正しくありません: {}", pyish::repr_str(version)));
+    }
+    if release(base).and_then(|m| m.get("version").and_then(Value::as_str).map(str::to_string)).as_deref() == Some(version) {
+        return fail(format!("版 {version} はいま配っている版なので消せません。先に別の版を配ってください。"));
+    }
+    let dest = base.join(VERSIONS).join(version);
+    if !dest.is_dir() {
+        return fail(format!("版 {version} は置き場にありません。"));
+    }
+    let pcs = pcs_on(base, version)?;
+    let trash = base.join(VERSIONS).join(format!(".{version}.{}.del", std::process::id()));
+    let gone = std::fs::rename(&dest, &trash).and_then(|_| std::fs::remove_dir_all(&trash));
+    if let Err(e) = gone {
+        return fail(format!("版 {version} を消せません（どこかのPCが開いているかもしれません）: {}", os_text(&e, &dest)));
+    }
+    Ok(json!({"ok": true, "version": version, "pcs": pcs}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    type Calls = Arc<Mutex<Vec<(String, String)>>>;
+
+    fn core_with_calls() -> (Core, Calls) {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let c2 = calls.clone();
+        let core = Core::new();
+        core.set_peer(Box::new(move |m, p| {
+            c2.lock().unwrap().push((m.to_string(), p.to_string()));
+            None
+        }));
+        (core, calls)
+    }
+
+    #[test]
+    fn a_successful_set_asks_python_to_read_the_release_again() {
+        let (core, calls) = core_with_calls();
+        let r = finish(&core, "1.0.0", &json!({"ok": true, "version": "1.0.0", "notes": []}));
+        assert_eq!(r.status, 200);
+        assert_eq!(*calls.lock().unwrap(), vec![("POST".to_string(), "/api/release/check".to_string())]);
+    }
+
+    #[test]
+    fn a_failed_set_does_not_ask() {
+        let (core, calls) = core_with_calls();
+        let r = finish(&core, "1.0.0", &json!({"ok": false, "error": "x"}));
+        assert_eq!(r.status, 400);
+        assert!(calls.lock().unwrap().is_empty());
+    }
+}

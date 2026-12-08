@@ -15,6 +15,17 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.111.0"
+date = "2026-12-08"
+title = "配る版を決める POST /api/release/set と、置いた版を消す POST /api/release/remove-version を Rust へ移した"
+notes = [
+  "【内部】画面「配布と更新」の、配る版を決める操作（POST /api/release/set）と、置いた版を消す操作（POST /api/release/remove-version）を、Rust が答えるようにしました。配る版（release.json）・配る入口（DataRelay.exe）・新しい PC へ渡す設定（install.json）を、Python と同じ形で書きます。画面や答えは変わりません。",
+  "【内部】配る版を決めたあとの「配る版を読み直す」は、これまでどおり中身（Python）が受け持ちます。Rust は決めたあとに、中身へ頼みます。置き場を変える POST /api/release/dir は、中身（Python）だけが持つ相対パスの基準を書き換えるので、まだ Python が答えます。",
+  "【確かめ方】版を数個置いた置き場（名乗りのある PC・目録の無いフォルダー・名前と目録が合わない版を含む）を作り、同じ問い合わせを Python と Rust に流して、答えと置き場に残った物（release.json・入口・install.json・versions）を比べました。名乗りの読み方が決まらない形（epoch が文字など）は Python へ回します。",
+  "【未確認】Windows の CI。入口の exe を置き換えられなかったときの知らせの中の OS の文（「アクセスが拒否されました」など）は、Python の文と違う書き方になることがあります（Linux では「無い」「許されない」だけ同じ文にしています）。",
+]
+
+[[release]]
 version = "2.110.0"
 date = "2026-12-08"
 title = "配布の ZIP を検めて版として置く 3 ルート（inspect・publish・progress）を Rust へ移した"

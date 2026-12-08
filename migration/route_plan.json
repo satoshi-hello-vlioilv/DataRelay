@@ -478,8 +478,8 @@
   },
   "POST /api/release/remove-version": {
    "area": "配布と更新",
-   "to": "python",
-   "note": "2.0.0 で足した。置いた版を消す（配る版は消せない）"
+   "to": "core",
+   "note": "2.111.0（releaseset.rs）。名乗りの読み方が決まらない形は Python へ回す"
   },
   "GET /api/release/restart-check": {
    "area": "配布と更新",
@@ -488,8 +488,8 @@
   },
   "POST /api/release/set": {
    "area": "配布と更新",
-   "to": "python",
-   "note": "1.98.0 で足した。配る版を決める（前の版へ戻すのも同じ）"
+   "to": "core",
+   "note": "2.111.0（releaseset.rs）。決めたあとの読み直しは中身（Python）へ頼む"
   },
   "GET /api/release/status": {
    "area": "配布と更新",
