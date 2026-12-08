@@ -670,12 +670,13 @@ dependencies = [
  "toml 0.8.2",
  "unicode-normalization",
  "uuid",
+ "windows",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "datarelay-desktop"
-version = "2.111.0"
+version = "2.112.0"
 dependencies = [
  "datarelay-core",
  "serde",

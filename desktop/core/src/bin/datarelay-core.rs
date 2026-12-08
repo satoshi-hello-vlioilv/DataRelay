@@ -10,6 +10,8 @@
 //!                             （ワーカーを動かす Python は DATARELAY_PYTHON、無ければ python3。ワーカーの置き場は DATARELAY_WORKER_ROOT、無ければ --base）
 //!   datarelay-core init-settings [--base <アプリの場所>]
 //!                           … 設定の手元の写しを使える形にそろえる（settings_init.rs。突き合わせの試験が Python の init_settings_db と比べる）
+//!   datarelay-core shortcut-make <.lnk> <行き先> <作業フォルダー> / shortcut-target <.lnk>
+//!                           … （Windows だけ）本物の .lnk を作る・行き先を読む。Python の WindowsShell との相互の読み書きの試験が使う
 //!   datarelay-core call     … 標準入力の1行1件の問い {"fn","args"} に、{"ok","result"|"error"} で返す（関数ごとの突き合わせ。probe.rs）
 
 use datarelay_core::{Ask, Core, ROUTES};
@@ -27,6 +29,22 @@ fn main() -> ExitCode {
         Some("answer") => answer(),
         Some("call") => call(),
         Some("init-settings") => init_settings(),
+        #[cfg(windows)]
+        Some("shortcut-make") => {
+            let a: Vec<String> = std::env::args().collect();
+            match datarelay_core::shortcut::probe_make(a[2].as_ref(), a[3].as_ref(), a[4].as_ref()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("{e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        #[cfg(windows)]
+        Some("shortcut-target") => {
+            println!("{}", datarelay_core::shortcut::probe_target(std::env::args().nth(2).unwrap_or_default().as_ref()));
+            ExitCode::SUCCESS
+        }
         _ => {
             eprintln!("使い方: datarelay-core routes | answer | call");
             ExitCode::from(2)

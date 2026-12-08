@@ -61,6 +61,9 @@ mod serve;
 pub mod settings;
 pub mod settings_init;
 pub mod shadow;
+pub mod shortcut;
+#[cfg(windows)]
+mod shortcut_win;
 pub mod textread;
 mod usersroot;
 pub mod variants;

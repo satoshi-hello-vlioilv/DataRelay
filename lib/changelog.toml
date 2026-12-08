@@ -15,6 +15,17 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.112.0"
+date = "2026-12-08"
+title = "起動アイコンの 3 ルート（GET /api/shortcut・POST make・POST decline）を Rust へ移した"
+notes = [
+  "【内部】画面「起動アイコン」の、いまの状態を見る GET /api/shortcut・アイコンを作る・向け直す POST /api/shortcut/make・「今はしない」を覚える POST /api/shortcut/decline を、Rust が答えるようにしました。どのアイコンを向け直すか・どの名前で作るか・断りをどう覚えるかの決め方は、Python と同じです。画面や答えは変わりません。",
+  "【内部】本物の .lnk の読み書きも Rust になりました（Windows の IShellLinkW・IPersistFile を直に呼ぶ。日本語の名前でも「?」に化けません）。Python の WindowsShell（pywin32）と同じ部品です。",
+  "【確かめ方】Linux では、.lnk の中身が行き先の字だけの偽のシェルを、Python と Rust の両方へ同じように渡し、同じ問い合わせの答えと、残った物（アイコンと断りの印）を比べました。向け直す場所の絞り込み・引用符で囲んだ行き先・別の exe の断り・使われている名前を飛ばす・.lnk でない名前を見ないことも確かめています。",
+  "【未確認】Windows の CI（本物の .lnk を Rust が作って Python が読む・Python が作って Rust が読む試験を、そこで初めて流します）。作れなかったときの知らせの中の OS の文は、Python の COM の文（pywintypes）と書き方が違います。",
+]
+
+[[release]]
 version = "2.111.0"
 date = "2026-12-08"
 title = "配る版を決める POST /api/release/set と、置いた版を消す POST /api/release/remove-version を Rust へ移した"

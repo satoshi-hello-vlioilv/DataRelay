@@ -46,4 +46,6 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 # Navigator の接続情報の置き場（Windows の資格情報マネージャー・汎用資格情報）
+# 起動アイコン（.lnk）を読み書きする（IShellLinkW・IPersistFile。shortcut_win.rs）。WSH は日本語の名前が「?」に化けるので使わない。Tauri が使っているのと同じ版
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_UI_Shell"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_System_Threading"] }
