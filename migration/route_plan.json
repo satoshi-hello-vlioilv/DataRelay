@@ -493,8 +493,8 @@
   },
   "GET /api/release/status": {
    "area": "配布と更新",
-   "to": "python",
-   "note": "1.98.0 で足した。画面「配布と更新」の全部（置き場・配る版・置いてある版・入口・各PCの版）"
+   "to": "core",
+   "note": "2.113.0（releasestatus.rs）。名乗りの epoch が整数でない形は Python へ回す"
   },
   "GET /api/residency": {
    "area": "起動・常駐・終了",

@@ -15,6 +15,17 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.113.0"
+date = "2026-12-08"
+title = "配布と更新の画面の全部を返す GET /api/release/status を Rust へ移した"
+notes = [
+  "【内部】画面「配布と更新」を開くときに読む GET /api/release/status（置き場・配る版・置いてある版・入口・各 PC の版・開き直してよいか・起動アイコンを聞くか・置いている最中の進み具合）を、Rust が答えるようにしました。置き場に届かなければ 3 秒で打ち切る・読めるときは古い書きかけを片付ける、も同じです。画面や答えは変わりません。",
+  "【内部】置いてある版は、数として新しい順に並べます（1.10.0 は 1.9.0 より新しい）。置いている最中の進み具合は、Rust で置いた物があればそれ、無ければ中身（Python）が持つ物を聞きます。",
+  "【内部】配る版を読み直す状態（Watch）は、まだ中身（Python）が持つので、上の帯が見る GET /api/release/brief と「確かめる」POST /api/release/check は、これまでどおり Python が答えます。",
+  "【確かめ方】版・名乗り・入口・渡す設定・書きかけ・紛れた版・数の違う並びを置いた置き場を作り、同じ問い合わせを Python と Rust に流して、答えと置き場に残った物を比べました。置き場が無いとき・置き場の指し方を直すとき（versions を選んだとき）・アプリの形が違うとき・配る版が無いときも比べています。",
+]
+
+[[release]]
 version = "2.112.0"
 date = "2026-12-08"
 title = "起動アイコンの 3 ルート（GET /api/shortcut・POST make・POST decline）を Rust へ移した"

@@ -47,6 +47,17 @@ pub fn version() -> &'static str {
     latest("version")
 }
 
+/// いま動いているアプリの版（Python の APP_VERSION）。アプリのフォルダーの lib/navi_version.py から読む。
+/// 配る版では exe と lib は同じ版だが、更新の確かめ（自己診断）は lib だけを書き換えて新しい版にするので、exe に取り込んだ版とは別に読む。
+/// 読めなければ、exe に取り込んだ版。
+pub fn running(core: &Core) -> String {
+    core.program_root()
+        .and_then(|p| std::fs::read_to_string(p.join("lib").join("navi_version.py")).ok())
+        .map(|t| crate::releasepub::version_in(&t))
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| version().to_string())
+}
+
 /// GET /api/version の答え（Python の version_info と同じ鍵）。
 pub fn info() -> Value {
     json!({

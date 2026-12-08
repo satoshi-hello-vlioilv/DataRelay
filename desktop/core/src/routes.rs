@@ -10,8 +10,8 @@ use crate::{
     serve, textread, version, viewer, writer,
 };
 use crate::{
-    bundle, defaults, defaultsapply, defaultswrite, mpreview, navidiag, postpreview, releasepub, releaseset, restart, rnelayout, shortcut,
-    usersroot,
+    bundle, defaults, defaultsapply, defaultswrite, mpreview, navidiag, postpreview, releasepub, releaseset, releasestatus, restart,
+    rnelayout, shortcut, usersroot,
 };
 use chrono::{Datelike, Local, NaiveDateTime};
 use serde_json::{json, Value};
@@ -33,6 +33,7 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/release/inspect", releasepub::post_inspect),
     ("POST", "/api/release/publish", releasepub::post_publish),
     ("GET", "/api/release/progress", releasepub::get_progress),
+    ("GET", "/api/release/status", releasestatus::get_status),
     ("POST", "/api/release/set", releaseset::post_set),
     ("POST", "/api/release/remove-version", releaseset::post_remove),
     ("GET", "/api/shortcut", shortcut::get_state),

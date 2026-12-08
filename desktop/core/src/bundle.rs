@@ -460,7 +460,7 @@ fn answer_export(core: &Core, ask: &Ask) -> R<Reply> {
     for (p, v) in &payloads {
         counts.insert((*p).to_string(), json!(count_of(p, v)));
     }
-    let app_version = crate::version::version().to_string();
+    let app_version = crate::version::running(core);
     let present: Vec<&str> = payloads.iter().map(|(p, _)| *p).collect();
     let manifest = json!({"kind": "datarelay-bundle", "version": 1, "exported_at": now_text(core), "app_version": app_version,
         "parts": present.iter().map(|p| json!({"part": p, "label": label(p), "file": file_of(p), "kind": kind_of(p), "count": counts[*p]})).collect::<Vec<_>>(),
