@@ -193,7 +193,8 @@ fn status(core: &Core) -> R<Reply> {
         Some(Value::String(s)) => s.clone(),
         Some(_) => return Err(Pass),
     };
-    let version = crate::version::version();
+    let version = crate::version::running(core);
+    let version = version.as_str();
     let place = release::place_kind(prog);
     let installed = paths::installed(prog);
     let prog_s = paths::py_path(&prog.to_string_lossy());

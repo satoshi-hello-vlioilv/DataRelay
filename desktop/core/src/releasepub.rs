@@ -69,7 +69,7 @@ pub(crate) fn publishing() -> bool {
 
 // ---- ZIP を検める --------------------------------------------------------------
 
-fn version_in(text: &str) -> String {
+pub(crate) fn version_in(text: &str) -> String {
     let re = fancy_regex::Regex::new(r#"(?m)^APP_VERSION\s*=\s*['"]([0-9][0-9A-Za-z.\-]*)['"]"#).ok();
     re.and_then(|r| r.captures(text).ok().flatten()).and_then(|c| c.get(1)).map(|m| m.as_str().to_string()).unwrap_or_default()
 }

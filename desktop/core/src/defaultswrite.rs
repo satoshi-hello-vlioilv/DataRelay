@@ -94,7 +94,7 @@ fn write_defaults(
         }
         let (who_, pc) = who();
         let man = json!({"kind": KIND, "id": uuid::Uuid::new_v4().simple().to_string(), "savedAt": core.now().format("%Y-%m-%dT%H:%M:%S").to_string(),
-            "savedBy": who_, "pc": pc, "appVersion": crate::version::version(), "note": note, "counts": counts, "settings": settings.is_some()});
+            "savedBy": who_, "pc": pc, "appVersion": crate::version::running(core), "note": note, "counts": counts, "settings": settings.is_some()});
         write_json(&tmp.join("manifest.json"), &man)?;
         if d.exists() {
             std::fs::rename(&d, &old)?;
