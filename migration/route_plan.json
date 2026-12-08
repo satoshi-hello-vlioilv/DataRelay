@@ -93,8 +93,8 @@
   },
   "GET /api/defaults": {
    "area": "配布と更新",
-   "to": "python",
-   "note": "2.0.0 で足した。置き場の既定の設定の中身と、このPCの登録（既定へ入れる候補）"
+   "to": "core",
+   "note": "2.106.0（defaults.rs）。置き場の defaults フォルダーを読むだけ。形が違う部分（辞書でない項目など）は Python へ回す"
   },
   "POST /api/defaults/apply": {
    "area": "配布と更新",
@@ -108,8 +108,8 @@
   },
   "GET /api/defaults/offer": {
    "area": "配布と更新",
-   "to": "python",
-   "note": "2.0.0 で足した。起動時に3択（上書き／差分追加／今のまま）を聞くか"
+   "to": "core",
+   "note": "2.106.0（defaults.rs）。聞かない場合（種類なし・既定なし・答え済み・手元が空）は Rust、3択を出す場合（手元との差・開き直してよいか）は Python へ回す"
   },
   "POST /api/defaults/remove-items": {
    "area": "配布と更新",
