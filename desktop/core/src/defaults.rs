@@ -16,22 +16,22 @@ use std::path::Path;
 
 type R<T> = Result<T, Pass>;
 
-const DIR: &str = "defaults";
-const KIND: &str = "datarelay-defaults";
-const SETTINGS_KIND: &str = "datarelay-settings";
+pub(crate) const DIR: &str = "defaults";
+pub(crate) const KIND: &str = "datarelay-defaults";
+pub(crate) const SETTINGS_KIND: &str = "datarelay-settings";
 /// 共通設定として渡す項目（navi_defaults.COMMON_KEYS）。
-const COMMON_KEYS: [&str; 5] = ["default_output_folder", "text_folder", "rne_folder", "backup_folder", "accdb_template"];
+pub(crate) const COMMON_KEYS: [&str; 5] = ["default_output_folder", "text_folder", "rne_folder", "backup_folder", "accdb_template"];
 /// 手元の形（data.json の印・既定の設定から始める）を使うデータの出どころ（navi_paths.HAND_SOURCES）。
-const HAND_SOURCES: [&str; 2] = ["pc", "user"];
+pub(crate) const HAND_SOURCES: [&str; 2] = ["pc", "user"];
 
 /// 置き場の既定（navi_defaults.read の答え）。
-struct Defaults {
-    manifest: Map<String, Value>,
+pub(crate) struct Defaults {
+    pub(crate) manifest: Map<String, Value>,
     /// 部分ごとの中身（読めなければ null）。bundle::PARTS の並び
-    parts: Vec<(&'static str, Value)>,
-    settings: Option<Map<String, Value>>,
+    pub(crate) parts: Vec<(&'static str, Value)>,
+    pub(crate) settings: Option<Map<String, Value>>,
     /// 置いてある RNE の名前
-    rne: Vec<String>,
+    pub(crate) rne: Vec<String>,
 }
 
 /// `navi_defaults._read_json`: 読めなければ None（OSError・ValueError）。Python と同じに読めると言えない書き方は Pass。
@@ -46,7 +46,7 @@ fn read_json(path: &Path) -> R<Option<Value>> {
     }
 }
 
-fn read(base: &str) -> R<Option<Defaults>> {
+pub(crate) fn read(base: &str) -> R<Option<Defaults>> {
     let dir = Path::new(base).join(DIR);
     let Some(Value::Object(manifest)) = read_json(&dir.join("manifest.json"))? else { return Ok(None) };
     if manifest.get("kind").and_then(Value::as_str) != Some(KIND) {
@@ -68,7 +68,7 @@ fn read(base: &str) -> R<Option<Defaults>> {
 }
 
 /// `[str(x.get(field) or '') for x in (payload.get(key) or [])]`。形が違う物（並びでない・辞書でない項目）は Python が落ちる・別の数え方をするので Pass。
-fn names_of(part: &str, payload: &Value) -> R<Vec<String>> {
+pub(crate) fn names_of(part: &str, payload: &Value) -> R<Vec<String>> {
     let Some(obj) = payload.as_object() else { return Ok(vec![]) };
     let (key, field) =
         if part == "schedules" { ("jobs", "job_name") } else { (if part == "jobs" { "jobs" } else { list_key(part) }, "name") };
@@ -96,7 +96,7 @@ fn list_key(part: &str) -> &'static str {
 }
 
 /// `str(v or '')`。並び・辞書は Python の字の書き方（鍵の順）が決まらないので Pass。
-fn text_of(v: Option<&Value>) -> R<String> {
+pub(crate) fn text_of(v: Option<&Value>) -> R<String> {
     match v {
         Some(Value::Array(a)) if !a.is_empty() => Err(Pass),
         Some(Value::Object(o)) if !o.is_empty() => Err(Pass),
@@ -105,7 +105,7 @@ fn text_of(v: Option<&Value>) -> R<String> {
 }
 
 /// 画面に出す中身（件数と名前）。
-fn summary(d: Option<&Defaults>) -> R<Value> {
+pub(crate) fn summary(d: Option<&Defaults>) -> R<Value> {
     let Some(d) = d else { return Ok(json!({"exists": false})) };
     let get = |k: &str| d.manifest.get(k).cloned().unwrap_or_else(|| json!(""));
     let mut parts = Map::new();
@@ -132,7 +132,7 @@ fn summary(d: Option<&Defaults>) -> R<Value> {
 }
 
 /// 置き場と出どころ（共有の設定の update_dir を渡して決める。app._defaults_where）。
-fn where_of(core: &Core, cfg: &Map<String, Value>) -> R<(String, &'static str)> {
+pub(crate) fn where_of(core: &Core, cfg: &Map<String, Value>) -> R<(String, &'static str)> {
     let program = core.program_root().ok_or(Pass)?;
     let shared = pyish::strip(&text_of(cfg.get("update_dir"))?).to_string();
     let (dir, source) = paths::update_dir_with(program, Some(&shared));
@@ -140,7 +140,7 @@ fn where_of(core: &Core, cfg: &Map<String, Value>) -> R<(String, &'static str)> 
 }
 
 /// 既定を書いてはいけない理由（無ければ空）。作る途中の木で置き場を変えていなければ書かない。
-fn write_block(core: &Core, base: &str, source: &str) -> R<String> {
+pub(crate) fn write_block(core: &Core, base: &str, source: &str) -> R<String> {
     let program = core.program_root().ok_or(Pass)?;
     if release::place_kind(program) == "dev" && source == "app" {
         return Ok(
@@ -152,7 +152,7 @@ fn write_block(core: &Core, base: &str, source: &str) -> R<String> {
 }
 
 /// 置き場の既定（届かなければ None と理由）。
-fn read_checked(base: &str) -> R<(Option<Defaults>, String)> {
+pub(crate) fn read_checked(base: &str) -> R<(Option<Defaults>, String)> {
     let (ok, why) = release::reachable(base, 3.0);
     if !ok {
         return Ok((None, why));
@@ -161,7 +161,7 @@ fn read_checked(base: &str) -> R<(Option<Defaults>, String)> {
 }
 
 /// 手元の印（data\data.json）。無い・辞書でなければ None。
-fn read_mark(data_root: &str) -> R<Option<Map<String, Value>>> {
+pub(crate) fn read_mark(data_root: &str) -> R<Option<Map<String, Value>>> {
     Ok(match read_json(&Path::new(data_root).join("data.json"))? {
         Some(Value::Object(m)) => Some(m),
         _ => None,
