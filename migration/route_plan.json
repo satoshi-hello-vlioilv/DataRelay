@@ -698,8 +698,8 @@
   },
   "GET /favicon.ico": {
    "area": "画面",
-   "to": "python",
-   "note": "窓の振り分けは / と /static/ だけ。アイコンの置き場を探す処理（ICO→SVG）があるので中身が答える"
+   "to": "core",
+   "note": "2.114.0（favicon.rs）"
   },
   "GET /static/<path:filename>": {
    "area": "画面",

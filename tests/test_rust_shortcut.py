@@ -60,6 +60,12 @@ class ShortcutParityTest(P.ReleasePubParityTest):
     else:out[sub+'/'+f.relative_to(root).as_posix()+'/']=None
   return out
 
+ @staticmethod
+ def _body(text):
+  """本文。JSON ならその値、そうでなければ字のまま（画像など）。"""
+  try:return json.loads(text)
+  except ValueError:return text
+
  def duel(self,name,reqs,kind='installed',exe=True,running=False,pre=None,expect_pass=()):
   self.use_running=running
   for s in ('py','rs'):(self.t/(name+s)).mkdir()
@@ -79,9 +85,9 @@ class ShortcutParityTest(P.ReleasePubParityTest):
    what=f'{i}: {q.get("method","")} {q.get("path","")} {q.get("body","")[:100]}'
    if i in expect_pass:self.assertEqual(x['status'],0,what);continue
    self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {what}')
-   self.assertEqual(self.mask((x['status'],json.loads(x['body'])),name,'rs'),self.mask((p['status'],json.loads(p['body'])),name,'py'),what)
+   self.assertEqual(self.mask((x['status'],self._body(x['body'])),name,'rs'),self.mask((p['status'],self._body(p['body'])),name,'py'),what)
   if not expect_pass:self.assertEqual(self.mask(self.tree_of(name,'rs'),name,'rs'),self.mask(self.tree_of(name,'py'),name,'py'),'残った物が違う')
-  return [json.loads(x['body']) for x in py]
+  return [self._body(x['body']) for x in py]
 
  @staticmethod
  def seed(shell,app,top):
