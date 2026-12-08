@@ -15,6 +15,17 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.109.0"
+date = "2026-12-08"
+title = "既定の設定を手元へ当てる POST /api/defaults/apply を Rust へ移した"
+notes = [
+  "【内部】画面「既定の設定」の 3 択（上書き・差分追加・今のまま）の答え（POST /api/defaults/apply）を、Rust が答えるようにしました。当てる前に手元の設定の控え（data\\backup）を取り、読取マスタ・結合マスタ・クエリ・対象・予定・共通設定・RNE を名前で突き合わせて当て、手元の印（data.json）に「この既定まで答えた」を残します。画面や答えは変わりません。",
+  "【内部】共有の設定を使ってきた写しを手元へ移す場合（migrate）は、これまでどおり Python が答えます。",
+  "【確かめ方】既定を手元の持ち出しを元に作り、対象の中身・予定・読取マスタ・クエリ・共通設定・RNE を一部変えて、3 つの当て方ごとに同じ問い合わせを Python と Rust に流し、答えと設定の中身（対象・予定・マスタ・共通設定）と、取った控えと、置いた RNE と、手元の印を比べました。足した対象のうち予定を持たない物には予定を入れないこと、今のままなら控えも取らないことも確かめています。",
+  "【未確認】Windows の CI。実行中の最中に断る（409）場合は、判定そのものを restart.rs の単体の試験で確かめています。",
+]
+
+[[release]]
 version = "2.108.0"
 date = "2026-12-08"
 title = "開き直してよいかの判定と、既定の 3 択の判定を Rust へ移した"

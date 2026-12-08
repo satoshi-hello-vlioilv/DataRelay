@@ -533,6 +533,11 @@ fn master_db(core: &Core) -> Option<PathBuf> {
     core.config_dir().map(|d| PathBuf::from(paths::join(&d, "app_settings.sqlite3")))
 }
 
+/// 手元の写しを、すぐ共有のマスターへ書き戻す（app.flush_local_to_master。当てる前の控えの前に呼ぶ）。→ 書き戻したか。
+pub fn flush_now(core: &Core, reason: &str) -> bool {
+    master_db(core).is_some_and(|m| flush(&local_db(), &m, reason))
+}
+
 /// 保存のあと、裏で書き戻す（app._mark_settings_dirty と flush_local_to_master_async）。
 pub fn flush_soon(core: &Core, reason: &'static str) {
     if let Some(m) = master_db(core) {

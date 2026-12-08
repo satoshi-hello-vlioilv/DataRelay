@@ -98,8 +98,8 @@
   },
   "POST /api/defaults/apply": {
    "area": "配布と更新",
-   "to": "python",
-   "note": "2.0.0 で足した。3択の答えを当てる（共有の設定を使ってきた写しは手元へ移して開き直す）"
+   "to": "core",
+   "note": "2.109.0（defaultsapply.rs）。共有の設定を手元へ移す場合（migrate）は Python へ回す。実行役が載っていなければ Python が決める"
   },
   "POST /api/defaults/delete": {
    "area": "配布と更新",

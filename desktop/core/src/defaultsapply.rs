@@ -1,0 +1,268 @@
+//! 置き場の既定を、このPCの手元の設定へ当てる（POST /api/defaults/apply。lib/navi_web.py の defaults_apply・_apply_defaults、lib/navi_defaults.py の picks・backup）。
+//!
+//! 当て方は 3 つ: overwrite（既定にある物は既定の中身にする）・add（既定にあって手元に無い物だけを足す）・keep（何も変えない）。
+//! どれを選んでも、当てる前に手元の設定の控え（data\backup\）を取る。当てたあとは、手元の印（data.json）に「この既定まで答えた」を残す。
+//! 共有の設定を使ってきた写しを手元へ移す場合（migrate）は、まだ Python が答える。
+
+use crate::bundle;
+use crate::config::{self, Pass};
+use crate::defaults::{self, Defaults, COMMON_KEYS};
+use crate::http::{Ask, Reply};
+use crate::routes::Core;
+use crate::{masters, pyish, restart, writer};
+use serde_json::{json, Map, Value};
+use std::path::Path;
+
+type R<T> = Result<T, Pass>;
+
+const MODES: [&str; 3] = ["overwrite", "add", "keep"];
+/// 控えを残す数（古い物から消す）。
+const BACKUP_KEEP: usize = 10;
+
+fn fail(status: u16, msg: &str) -> Reply {
+    Reply::error(status, msg)
+}
+
+/// 選んだ当て方で、部分ごとに当てる名前（`navi_defaults.picks`）。上書き＝add+change、差分追加＝add、今のまま＝なし。
+fn picks(mode: &str, dif: &Value) -> Map<String, Value> {
+    let take: &[&str] = match mode {
+        "overwrite" => &["add", "change"],
+        "add" => &["add"],
+        _ => &[],
+    };
+    let mut out = Map::new();
+    for (p, v) in dif.as_object().cloned().unwrap_or_default() {
+        let names: Vec<Value> = take.iter().flat_map(|k| v.get(*k).and_then(Value::as_array).cloned().unwrap_or_default()).collect();
+        out.insert(p, Value::Array(names));
+    }
+    out
+}
+
+fn names_in(pick: &Map<String, Value>, part: &str) -> Vec<String> {
+    pick.get(part).and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
+}
+
+/// 当てる部分の中身を、選んだ名前だけに絞る（`only`）。
+fn only(part: &str, body: &Value, names: &[String]) -> R<Value> {
+    let mut m = body.as_object().cloned().ok_or(Pass)?;
+    let (key, field) = match part {
+        "schedules" => ("jobs", "job_name"),
+        "jobs" => ("jobs", "name"),
+        "layouts" => ("layouts", "name"),
+        "recipes" => ("recipes", "name"),
+        _ => ("queries", "name"),
+    };
+    let items: Vec<Value> = match m.get(key) {
+        None | Some(Value::Null) => vec![],
+        Some(Value::Array(a)) => a.clone(),
+        Some(v) if !pyish::truthy(v) => vec![],
+        Some(_) => return Err(Pass),
+    };
+    let mut kept = Vec::new();
+    for x in items {
+        let name = defaults::text_of(x.as_object().ok_or(Pass)?.get(field))?;
+        if names.contains(&name) {
+            kept.push(x);
+        }
+    }
+    m.insert(key.into(), Value::Array(kept));
+    Ok(Value::Object(m))
+}
+
+/// 当てる前の控え（`navi_defaults.backup`。data\backup\<時刻>-<label>\）。古い物は BACKUP_KEEP 個まで残す。→ 控えのフォルダー。
+fn backup(core: &Core, data_root: &str, files: &[(&str, std::path::PathBuf)], label: &str) -> R<String> {
+    let root = Path::new(data_root).join("backup");
+    let dest = root.join(format!("{}-{label}", core.now().format("%Y%m%d-%H%M%S")));
+    std::fs::create_dir_all(&dest).map_err(|_| Pass)?;
+    for (name, src) in files {
+        if src.is_dir() {
+            copy_dir(src, &dest.join(name)).map_err(|_| Pass)?;
+        } else if src.is_file() {
+            if let Some(up) = dest.join(name).parent() {
+                std::fs::create_dir_all(up).map_err(|_| Pass)?;
+            }
+            std::fs::copy(src, dest.join(name)).map_err(|_| Pass)?;
+            writer::keep_mtime(src, &dest.join(name));
+        }
+    }
+    let mut olds: Vec<_> = std::fs::read_dir(&root).map_err(|_| Pass)?.flatten().filter(|e| e.path().is_dir()).map(|e| e.path()).collect();
+    olds.sort();
+    let drop = olds.len().saturating_sub(BACKUP_KEEP);
+    for x in olds.into_iter().take(drop) {
+        let _ = std::fs::remove_dir_all(x);
+    }
+    Ok(crate::paths::py_path(&dest.to_string_lossy()))
+}
+
+fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for e in std::fs::read_dir(src)? {
+        let e = e?;
+        if e.file_type()?.is_dir() {
+            copy_dir(&e.path(), &dst.join(e.file_name()))?;
+        } else {
+            std::fs::copy(e.path(), dst.join(e.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
+/// POST /api/defaults/apply
+pub(crate) fn post_apply(core: &Core, ask: &Ask, _: &[String]) -> Reply {
+    apply(core, ask).unwrap_or_else(|_| Reply::pass())
+}
+
+fn apply(core: &Core, ask: &Ask) -> R<Reply> {
+    let data: Map<String, Value> = match writer::body_json(ask, false)? {
+        Some(Value::Object(m)) => m,
+        Some(v) if pyish::truthy(&v) => return Err(Pass),
+        _ => Map::new(),
+    };
+    let mode = defaults::text_of(data.get("mode"))?;
+    if !MODES.contains(&mode.as_str()) {
+        return Ok(fail(400, &format!("当て方が分かりません: {}", pyish::repr_str(&mode))));
+    }
+    let cfg = config::read(core)?;
+    let bases = core.bases().ok_or(Pass)?;
+    let kind = defaults::offer_kind(core, &bases.data_source)?;
+    if kind.is_empty() {
+        return Ok(fail(400, "このPCは配布から写したアプリではないので、既定の設定は当てません"));
+    }
+    let why = restart::block_reason(core)?;
+    if !why.is_empty() {
+        return Ok(fail(409, &format!("{why}。終わってから選んでください")));
+    }
+    // 共有の設定を使ってきた写しを手元へ移す（migrate）は、まだ Python が答える
+    if kind == "migrate" {
+        return Err(Pass);
+    }
+    let (base, _) = defaults::where_of(core, &cfg)?;
+    let (d, rwhy) = defaults::read_checked(&base)?;
+    let Some(d) = d else { return Ok(fail(400, &if rwhy.is_empty() { "既定の設定がありません".to_string() } else { rwhy })) };
+    let result = apply_defaults(core, &cfg, &bases, &base, &d, &mode)?;
+    let id = d.manifest.get("id").cloned().unwrap_or(Value::Null);
+    super::defaultswrite::write_mark(core, &bases.data_root, &[("ack", id), ("lastMode", json!(mode)), ("pending", Value::Null)])?;
+    let mut out = result;
+    out.insert("ok".into(), json!(true));
+    out.insert("restart".into(), json!(false));
+    Ok(Reply::json(200, &Value::Object(out)))
+}
+
+/// 既定 d を、いまの手元の設定へ mode で当てる（`_apply_defaults`）。当てる前に控えを取る。→ 何をしたか。
+fn apply_defaults(
+    core: &Core,
+    cfg: &Map<String, Value>,
+    bases: &crate::paths::Bases,
+    base: &str,
+    d: &Defaults,
+    mode: &str,
+) -> R<Map<String, Value>> {
+    let jobs: Vec<&Value> = masters::jobs(cfg).iter().collect();
+    let mut local = Vec::new();
+    for p in bundle::PARTS {
+        local.push((p, bundle::part_payload(core, cfg, p, &jobs, false)?));
+    }
+    let dif = defaults::diff(d, &local, base, &bases.data_root)?;
+    let pick = picks(mode, &dif);
+    let mut done: Map<String, Value> = pick.clone();
+    let mut out = Map::new();
+    out.insert("mode".into(), json!(mode));
+    if mode == "keep" {
+        out.insert("done".into(), Value::Object(done));
+        return Ok(out);
+    }
+    writer::flush_now(core, "defaults-backup");
+    let data_root = &bases.data_root;
+    let config_dir = core.config_dir().ok_or(Pass)?;
+    let kept = backup(
+        core,
+        data_root,
+        &[("app_settings.sqlite3", Path::new(&config_dir).join("app_settings.sqlite3")), ("rne", Path::new(data_root).join("rne"))],
+        mode,
+    )?;
+    let part = |p: &str| d.parts.iter().find(|(k, _)| *k == p).map(|(_, v)| v.clone()).unwrap_or(Value::Null);
+    // 順番が要る。対象は読取マスタ・結合マスタ・クエリを名前で引き、予定は対象を名前で引く（持ち込みと同じ）
+    for (p, how) in [("layouts", &masters::LAYOUT_IMPORT), ("recipes", &masters::RECIPE_IMPORT), ("queries", &crate::mqueries::IMPORT)] {
+        let names = names_in(&pick, p);
+        let body = part(p);
+        if !names.is_empty() && pyish::truthy(&body) {
+            let (items, _skipped) = masters::read_import_value(only(p, &body, &names)?, how)?;
+            masters::merge_items(core, items, how)?;
+        }
+    }
+    // 予定: 上書きは既定にある予定へ置き換える。差分追加は、いま足した対象の予定だけ（手元の対象へ勝手に自動実行を足さない）
+    let sched_names: Vec<String> = if mode == "overwrite" {
+        names_in(&pick, "schedules")
+    } else {
+        let have = defaults::names_of("schedules", &part("schedules"))?;
+        let added: Vec<String> = dif
+            .get("jobs")
+            .and_then(|j| j.get("add"))
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+        added.into_iter().filter(|n| have.contains(n)).collect()
+    };
+    done.insert("schedules".into(), json!(sched_names));
+    let job_names = names_in(&pick, "jobs");
+    let jobs_body = part("jobs");
+    let sched_body = part("schedules");
+    let settings = d.settings.clone();
+    let pick_jobs = !job_names.is_empty() && pyish::truthy(&jobs_body);
+    let jobs_val = if pick_jobs { Some(only("jobs", &jobs_body, &job_names)?) } else { None };
+    let jobs_items = jobs_val.as_ref().map(bundle::jobs_import).transpose()?;
+    let sched_val =
+        if !sched_names.is_empty() && pyish::truthy(&sched_body) { Some(only("schedules", &sched_body, &sched_names)?) } else { None };
+    let sched_items = sched_val.as_ref().map(bundle::schedules_import).transpose()?;
+    let overwrite_settings = mode == "overwrite" && settings.is_some();
+    if !overwrite_settings {
+        done.insert("settings".into(), json!([]));
+    }
+    writer::transact(core, |tx, lines| {
+        let mut c = config::load(core, tx)?;
+        if let Some((items, _)) = jobs_items {
+            bundle::merge_jobs(&mut c, items)?;
+        }
+        if let Some((items, _)) = sched_items {
+            if !items.is_empty() {
+                bundle::merge_schedules(&mut c, items)?;
+            }
+        }
+        if let (true, Some(st)) = (overwrite_settings, settings.as_ref()) {
+            if let Some(Value::Object(top)) = st.get("top").filter(|v| pyish::truthy(v)) {
+                for (k, v) in top {
+                    if COMMON_KEYS.contains(&k.as_str()) {
+                        c.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+            if let Some(Value::Object(extra)) = st.get("settings").filter(|v| pyish::truthy(v)) {
+                let cur = c.entry("settings").or_insert_with(|| json!({}));
+                let m = cur.as_object_mut().ok_or(Pass)?;
+                for (k, v) in extra {
+                    m.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        writer::save_in(core, tx, &c, false, lines)?;
+        Ok(())
+    })?;
+    writer::flush_soon(core, "config-save");
+    // RNE
+    let rne_dir = Path::new(data_root).join("rne");
+    std::fs::create_dir_all(&rne_dir).map_err(|_| Pass)?;
+    for name in names_in(&pick, "rne") {
+        if d.rne.contains(&name) {
+            std::fs::copy(Path::new(base).join(defaults::DIR).join("rne").join(&name), rne_dir.join(&name)).map_err(|_| Pass)?;
+        }
+    }
+    let counts: Map<String, Value> = done.iter().map(|(k, v)| (k.clone(), json!(v.as_array().map_or(0, Vec::len)))).collect();
+    core.log(&format!(
+        "DEFAULTS_APPLIED mode={mode} id={} backup={kept} done={}",
+        pyish::py_str(d.manifest.get("id").unwrap_or(&Value::Null)),
+        pyish::py_str(&Value::Object(counts))
+    ));
+    out.insert("done".into(), Value::Object(done));
+    out.insert("backup".into(), json!(kept));
+    Ok(out)
+}
