@@ -48,7 +48,7 @@ fn note_text(v: Option<&Value>) -> R<String> {
 }
 
 /// 置いた人・PC の名乗り（navi_release.who・pc_name）。
-fn who() -> (String, String) {
+pub(crate) fn who() -> (String, String) {
     let pc = std::env::var("COMPUTERNAME")
         .ok()
         .filter(|x| !x.is_empty())
