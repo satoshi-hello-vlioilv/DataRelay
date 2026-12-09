@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.119.0"
+date = "2026-12-09"
+title = "RNE を開いて中身を読み取る処理（調査の中身）を Rust の Navigator 層へ移した"
+notes = [
+  "【内部】画面「RNEを調査」や列分割・行分割の下調べが使う、RNE を開いて中身を読み取る処理（時間型の管理ポイント・データ項目と分割できる列・行を絞れる軸・軸の値）を、Rust の Navigator 層で行えるようにしました（desktop/core/src/inspect.rs）。まだどの画面の経路にもつないでいないので、画面や答えは変わりません。つなぐのは次の段です。",
+  "【確かめ方】Navigator の代わりの偽の DLL へ、Python（本物の process_catalog_inspect）と Rust に同じ問い（読む種類の組み合わせ・7 種類の RNE・名前を読む／読まない・既に分かっている列名・軸の指定と読む件数の上限）を流して、答えの辞書を丸ごと比べました。変異試験 15 件のうち 13 件を検出。残る 2 件は、偽の DLL に場面が無いもの（公開関数が無い場合・ちょうど 6 値の軸）で、実機の並べ比べで確かめます。",
+]
+
+[[release]]
 version = "2.118.0"
 date = "2026-12-09"
 title = "RNE の控えから「次に実行したらどの形で取るか」を答える POST /api/run-split-state を Rust へ移した"
