@@ -691,6 +691,87 @@ fn header_names(a: &Value) -> Value {
     }
 }
 
+/// 行分割の軸を選ぶ規則（rowaxis）。tests/test_rust_rowaxis.py が、Python の同じ関数と比べる。
+fn row_axis(a: &Value) -> Value {
+    use crate::rowaxis as r;
+    let axes: Vec<Map<String, Value>> =
+        a.get("axes").and_then(Value::as_array).map(|v| v.iter().filter_map(|x| x.as_object().cloned()).collect()).unwrap_or_default();
+    let parts = a.get("parts").and_then(Value::as_i64).unwrap_or(2);
+    let blocked: r::Blocked = a
+        .get("blocked")
+        .and_then(Value::as_object)
+        .map(|m| {
+            m.iter()
+                .map(|(k, v)| {
+                    (
+                        k.clone(),
+                        v.get("reason")
+                            .map(|x| if crate::pyish::truthy(x) { crate::pyish::py_str(x) } else { String::new() })
+                            .unwrap_or_default(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let scores: std::collections::HashMap<String, r::Score> = a
+        .get("scores")
+        .and_then(Value::as_object)
+        .map(|m| {
+            m.iter()
+                .map(|(k, v)| {
+                    (
+                        k.clone(),
+                        r::Score {
+                            top_share: v["top_share"].as_f64().unwrap_or(0.0),
+                            distinct: v["distinct"].as_i64().unwrap_or(0),
+                            rows: v["rows"].as_i64().unwrap_or(0),
+                            blank_rows: v["blank_rows"].as_i64().unwrap_or(0),
+                        },
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let pass = || json!({"pass": true});
+    match s(a, "fn") {
+        "usable" => match axes.first().map(|x| r::axis_usable(x, parts)) {
+            Some(Ok((ok, why))) => json!([ok, why]),
+            _ => pass(),
+        },
+        "cost" => match axes.first().map(|x| r::row_filter_cost(x, parts)) {
+            Some(Ok((n, c))) => json!([n, c]),
+            _ => pass(),
+        },
+        "toolong" => match axes.first().map(|x| r::axis_filter_too_long(x, parts)) {
+            Some(Ok(t)) => json!(t),
+            _ => pass(),
+        },
+        "pick" => match r::pick_row_axis(&axes, parts, s(a, "prefer"), &blocked) {
+            Ok((best, ranked)) => json!([best, ranked]),
+            Err(_) => pass(),
+        },
+        "pick_mode" => match r::pick_row_axis_by_mode(
+            &axes,
+            parts,
+            s(a, "mode"),
+            a.get("index").and_then(Value::as_i64).unwrap_or(1),
+            s(a, "name"),
+            &scores,
+            &blocked,
+        ) {
+            Ok((best, ranked, why)) => json!([best, ranked, why]),
+            Err(_) => pass(),
+        },
+        "choice" => {
+            let data = a.get("data").and_then(Value::as_object).cloned().unwrap_or_default();
+            let job = a.get("job").and_then(Value::as_object).cloned().unwrap_or_default();
+            let c = r::row_axis_choice(&data, &job);
+            json!({"mode": c.mode, "index": c.index, "name": c.name})
+        }
+        _ => pass(),
+    }
+}
+
 /// 保存済みの実測と出力ファイルの重み（splitdata）。tests/test_rust_splitdata.py が、Python の同じ関数と比べる。
 fn split_data(a: &Value) -> Value {
     use crate::splitdata as d;
@@ -803,6 +884,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
         "header_names" => header_names(a),
         "split_model" => split_model(a),
         "split_data" => split_data(a),
+        "row_axis" => row_axis(a),
         "data_source_profiles" => {
             json!(crate::inspect::data_source_profiles(a.get("conn").filter(|v| !v.is_null()), s(a, "user"), s(a, "password")))
         }
