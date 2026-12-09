@@ -183,6 +183,33 @@ r=app.app.test_client().post('/api/run',json={});print(json.dumps({'status':r.st
    return dict(a,body=json.loads(a['body']) if a.get('body') else None,hd={k.lower():v for k,v in a['headers']})
   return p,one
 
+ def starts(self,tag,stagger,n=4,extra=None):
+  """偽のワーカーが動き出した時刻（押してからの秒）を、起動の早い順に。ずらし（api_worker_stagger_ms）を変えて流す。"""
+  import time
+  d=self.t/tag;d.mkdir(exist_ok=True);root=d/'fake';(root/'lib').mkdir(parents=True,exist_ok=True);(root/'lib'/'api_worker.py').write_text(FAKE,encoding='utf-8')
+  (d/'symnavim.conf').write_text(CONF,encoding='utf-8');tr=d/'trace';ids=[chr(65+i) for i in range(n)]
+  st=dict({'api_parallel_lines':n,'api_worker_stagger_ms':stagger},**(extra or {}))
+  cfg={'jobs':[job(i,sleep=2.0,trace=str(tr)) for i in ids],'default_output_folder':str(d/'out'),'symnavim_conf':str(d/'symnavim.conf'),'settings':st}
+  self.py(MAKE,tag,json.dumps({'cfg':cfg},ensure_ascii=False))
+  p,one=self.session(tag,root)
+  try:
+   t0=time.time();one(ask('POST','/api/run',{'job_ids':ids,'parallel_lines':n}))
+   end=time.time()+25
+   while time.time()<end and len(list(tr.glob('start.*.json')))<n:time.sleep(0.02)
+   return sorted(json.loads(f.read_text(encoding='utf-8'))-t0 for f in tr.glob('start.*.json'))
+  finally:
+   one(ask('POST','/api/run/cancel',{}));p.stdin.close();p.wait(timeout=30)
+
+ def test_stagger_setting_is_followed_including_zero(self):
+  """ラインを起こす間隔（api_worker_stagger_ms）は設定のとおり。0 は「ずらさない」（Python と同じ。以前は 0 が 700 ミリ秒に戻っていた）。
+  時間の試験なので、遅い PC でも崩れないよう、間隔は大きく離す（0 と 1000 ミリ秒）。"""
+  zero=self.starts('stg0',0);slow=self.starts('stg1000',1000)
+  self.assertEqual((len(zero),len(slow)),(4,4))
+  self.assertLess(zero[-1]-zero[0],1.5,f'0 ならほぼ同時に起こす: {zero}')
+  self.assertGreater(slow[-1]-slow[0],2.5,f'1000 ミリ秒なら、3 回ぶん（3 秒前後）ずらす: {slow}')
+  gaps=[b-a for a,b in zip(slow,slow[1:])]
+  self.assertTrue(all(0.8<g<2.0 for g in gaps),f'1 本ずつ約 1 秒あけて起こす: {gaps}')
+
  def test_while_running(self):
   """走っているあいだの受け答え: 合流・待機・並べ替え・消す・中止・知らせの既読・取り直しの取り消し。"""
   d=self.t/'srv';d.mkdir(exist_ok=True)
