@@ -1,0 +1,361 @@
+//! RNE を開いて中身を読み取る作業を、別のプロセスで動かす（段 N3b-2。lib/api_worker.py の `inspect` と app.open_api_catalog に当たる）。
+//!
+//! DLL は外部のネイティブコードで、読み取り中の異常は例外にならずプロセスごと落ちる。本体と同じプロセスで動かすと画面まで巻き添えになるため、
+//! 親（`run_inspect_worker`）は自分と同じ実行ファイルを `--navi-worker <payload.json>` で起こし、結果をファイルで受け取る。
+//! 渡す中身（payload.json）にパスワードは書かない。子が自分で置き場から読む（Python のワーカーと同じ）。
+use crate::inspect::{self, Ask};
+use crate::navi::{Codec, Navi};
+use crate::routes::Core;
+use crate::{config, naviscan as ns, paths, pyish, secret};
+use serde_json::{json, Map, Value};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+pub const NO_LOGIN_MESSAGE: &str =
+    "Navigator の接続情報が登録されていません。共通設定 →「接続」の「Navigator の接続情報」で登録してください";
+
+fn text(v: Option<&Value>) -> String {
+    pyish::text_or_empty(v)
+}
+
+/// 設定の symnavim.conf の実体（在れば）（legacy_conf_path）。
+fn legacy_conf_path(core: &Core, cfg: &Map<String, Value>) -> Option<PathBuf> {
+    let raw = text(cfg.get("symnavim_conf"));
+    let raw = pyish::strip(&raw);
+    if raw.is_empty() {
+        return None;
+    }
+    let p = PathBuf::from(core.bases()?.resolve_path(Some(raw), None));
+    p.is_file().then_some(p)
+}
+
+/// 接続情報と、その出どころ（'vault'＝このPCの置き場・'conf'＝設定の symnavim.conf）（navi_connection）。無ければ None。
+pub fn navi_connection(core: &Core, cfg: &Map<String, Value>) -> Result<Option<(Value, &'static str)>, String> {
+    let vault = secret::Vault::default_for(&paths::local_root());
+    if let Some(d) = vault.load().map_err(|e| e.to_string())?.filter(pyish::truthy) {
+        return Ok(Some((d, "vault")));
+    }
+    match legacy_conf_path(core, cfg) {
+        Some(p) => Ok(Some((Value::Object(secret::read_conf(&p).map_err(|e| e.to_string())?), "conf"))),
+        None => Ok(None),
+    }
+}
+
+/// Navigator のセッションを開く (利用者ID, パスワード, サーバー)（navi_login）。
+pub fn navi_login(core: &Core, cfg: &Map<String, Value>) -> Result<(String, String, String), String> {
+    let (d, _) = navi_connection(core, cfg)?.ok_or_else(|| NO_LOGIN_MESSAGE.to_string())?;
+    let get = |k: &str| d.get(k).map(pyish::py_str).ok_or_else(|| format!("'{k}'"));
+    Ok((get("user")?, get("password")?, get("server")?))
+}
+
+/// DLL へ渡す文字の符号化。製品は OS の ANSI（日本語の Windows では cp932・Python の mbcs と同じ）。
+/// 試験だけ `NAVI_TEST_CODEPAGE=cp932` で cp932 に固定する（CI の Windows は英語版で cp1252 のため、日本語の名前が化ける。NAVI_SECRET_FILE と同じ流儀）。
+fn codec() -> Codec {
+    match std::env::var("NAVI_TEST_CODEPAGE").as_deref() {
+        Ok("cp932") => Codec::CP932,
+        _ => Codec::ANSI,
+    }
+}
+
+/// SymNaviA.dll を探して読み込む（NavigatorApi.__init__ の探し方）。候補は読み込む優先順に並べ、断る・bit 数が違う・無い物は飛ばす。
+/// 1 つも読み込めなければ、必要な条件と探した範囲、飛ばした理由を並べた文で失敗する。
+pub fn open_navi(core: &Core, cfg: &Map<String, Value>) -> Result<Navi, String> {
+    let bases = core.bases().ok_or("基準になる場所が分かりません")?;
+    let program = core.program_root().ok_or("アプリの場所が分かりません")?.to_path_buf();
+    let configured = text(cfg.get("navigator_api_dll"));
+    let configured = (!configured.is_empty()).then(|| bases.resolve_path(Some(&configured), None));
+    let extra = [program.join("Config").join("NAVIAP"), program.join("NAVIAP")];
+    let roots: Vec<String> = crate::navidiag::search_roots(core, cfg).map_err(|_| "DLL を探す範囲を決められません".to_string())?;
+    let root_paths: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
+    let pybits = ns::process_bits();
+    let mut errors: Vec<String> = Vec::new();
+    for cand in ns::candidate_dlls(configured.as_deref(), &extra, false, None, Some(&root_paths)) {
+        let shown = ns::path_text(&cand);
+        let refusal = ns::dll_refusal(&shown);
+        if !refusal.is_empty() {
+            errors.push(format!("{shown}: {refusal}"));
+            continue;
+        }
+        let bits = if cand.is_file() { ns::pe_bits(&cand) } else { None };
+        if let Some(b) = bits.filter(|b| *b != pybits) {
+            errors.push(format!("{shown}: DLL={b}bit / Python={pybits}bit のため対象外"));
+            continue;
+        }
+        if cand.is_absolute() && !cand.is_file() {
+            errors.push(format!("{shown}: ファイルがありません"));
+            continue;
+        }
+        match Navi::load(&cand) {
+            Ok(n) => return Ok(n.with_encoding(codec())),
+            Err(e) => {
+                let mut detail = e.to_string();
+                if cand.is_file() {
+                    let vc = ns::missing_vc_runtime();
+                    detail = if vc.is_empty() {
+                        format!("{detail} / DLL自体は存在します。同一フォルダー内の依存DLLを確認してください")
+                    } else {
+                        format!(
+                            "{detail} / DLL自体は存在します。Visual C++ 再頒布可能パッケージ({pybits}bit)が見つかりません: {}",
+                            vc.join(", ")
+                        )
+                    };
+                }
+                errors.push(format!("{shown}: {detail}"));
+            }
+        }
+    }
+    let req = ns::dll_requirement(Some(&program), Some(&roots));
+    let root_list = req["search_roots"].as_array().map(|a| a.iter().map(pyish::py_str).collect::<Vec<_>>().join(" , ")).unwrap_or_default();
+    let mut hint = format!(
+        "必要: {}bit版{}/ 探した範囲: {}",
+        req["required_bits"].as_i64().unwrap_or(0),
+        ns::DLL_FILE_NAME,
+        if root_list.is_empty() { "(なし)".to_string() } else { root_list }
+    );
+    let missing: Vec<String> = req["runtime_missing"].as_array().map(|a| a.iter().map(pyish::py_str).collect()).unwrap_or_default();
+    if !missing.is_empty() {
+        hint.push_str(&format!(" / Visual C++ ランタイム不足: {}", missing.join(", ")));
+    }
+    Err(format!("SymNaviA.dllを読み込めません。{hint} | {}", errors.join(" | ")))
+}
+
+/// セッションを開き、データソースへ接続し、RNE を読み込む（open_api_catalog）。呼び出し側で閉じること。
+pub fn open_api_catalog(core: &Core, cfg: &Map<String, Value>, rne_path: &str) -> Result<(Navi, i32), String> {
+    let (user, password, server) = navi_login(core, cfg)?;
+    let mut api = open_navi(core, cfg)?;
+    api.open_session(&user, &password, &server).map_err(|e| e.to_string())?;
+    let conn = navi_connection(core, cfg)?;
+    for profile in inspect::data_source_profiles(conn.as_ref().map(|(d, _)| d), &user, &password) {
+        api.connect_data_source(&profile).map_err(|e| e.to_string())?;
+    }
+    let rne = PathBuf::from(rne_path);
+    let prev = std::env::current_dir().ok();
+    if let Some(parent) = rne.parent().filter(|p| !p.as_os_str().is_empty()) {
+        let _ = std::env::set_current_dir(parent);
+    }
+    let opened = api.open_catalog(&std::fs::canonicalize(&rne).unwrap_or(rne.clone()));
+    if let Some(p) = prev {
+        let _ = std::env::set_current_dir(p);
+    }
+    let (handle, _) = opened.map_err(|e| e.to_string())?;
+    Ok((api, handle))
+}
+
+/// まだ Rust で読めない種類（Python のワーカーへ回す）が混ざっているか。
+pub fn unsupported(want: &[String]) -> bool {
+    want.iter().any(|w| inspect::UNSUPPORTED.contains(&w.as_str()))
+}
+
+/// 子の中身（process_catalog_inspect）。→ {ok, error?, elapsed, …}。ログの行は `log` へ溜める。
+pub fn process_catalog_inspect(
+    core: &Core,
+    job: &Map<String, Value>,
+    cfg: &Map<String, Value>,
+    want: &[String],
+    log: &mut Vec<String>,
+) -> Map<String, Value> {
+    let started = Instant::now();
+    let want: Vec<String> = if want.is_empty() { vec!["points".into(), "items".into()] } else { want.to_vec() };
+    let read_names = job.get("_read_names").is_none_or(pyish::truthy);
+    let known: Vec<String> =
+        job.get("_known_columns").and_then(Value::as_array).map(|a| a.iter().map(pyish::py_str).collect()).unwrap_or_default();
+    // `int((cfg.get('settings') or {}).get('row_axis_category_limit',8000) or 8000)`。数でも、数の字でも読む。読めない字は Python と同じ ValueError の文で失敗にする
+    let limit: Result<i64, String> = {
+        let s = cfg.get("settings").and_then(Value::as_object);
+        match s.and_then(|s| s.get("row_axis_category_limit")) {
+            Some(v) if pyish::truthy(v) => match v {
+                Value::String(t) => match pyish::parse_int(t) {
+                    Ok(Some(n)) => Ok(n),
+                    Ok(None) => Err(format!("invalid literal for int() with base 10: {}", pyish::py_repr(v))),
+                    Err(_) => Ok(8000),
+                },
+                _ => pyish::int_or(Some(v), 8000).map_err(|_| "Python int too large to convert to C long".to_string()),
+            },
+            _ => Ok(8000),
+        }
+    };
+    let elapsed = |t: Instant| (t.elapsed().as_secs_f64() * 100.0).round() / 100.0;
+    let mut run = || -> Result<Map<String, Value>, String> {
+        let rne = config::rne_path(core, job, cfg).ok_or("RNEの場所を決められません")?;
+        let (mut api, h) = open_api_catalog(core, cfg, &rne)?;
+        // 上限の読み違いも、開いたあとの失敗として扱う（Python は finally で必ず閉じる）
+        let got = match if want.iter().any(|w| w == "axis_values") { limit.clone() } else { Ok(8000) } {
+            Ok(limit) => inspect::catalog_inspect(&api, h, &Ask { want: &want, known: &known, read_names, axis: job.get("_axis"), limit }),
+            Err(e) => Err(crate::navi::Fail::Other(e)),
+        };
+        api.close_catalog();
+        api.close_session();
+        let done = got.map_err(|e| e.to_string())?;
+        log.extend(done.log);
+        Ok(done.out)
+    };
+    match run() {
+        Ok(mut out) => {
+            out.insert("ok".into(), json!(true));
+            out.insert("elapsed".into(), json!(elapsed(started)));
+            out
+        }
+        Err(e) => {
+            let mut m = Map::new();
+            m.insert("ok".into(), json!(false));
+            m.insert("error".into(), json!(e));
+            m.insert("elapsed".into(), json!(elapsed(started)));
+            m
+        }
+    }
+}
+
+fn write_atomic(path: &Path, v: &Value) -> std::io::Result<()> {
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec(v)?)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// 子の入り口（`--navi-worker <payload.json>`）。結果は環境変数 NAVI_WORKER_RESULT の場所へ書く。終了コードは成功 0・失敗 2。
+pub fn worker_main(payload_path: &Path) -> i32 {
+    let result_path = std::env::var_os("NAVI_WORKER_RESULT").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("worker_result.json"));
+    let fail = |msg: String| {
+        let _ = write_atomic(&result_path, &json!({"ok": false, "job": "", "error": msg}));
+        2
+    };
+    let payload: Value = match std::fs::read_to_string(payload_path)
+        .map_err(|e| e.to_string())
+        .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
+    {
+        Ok(v) => v,
+        Err(e) => return fail(e),
+    };
+    let core = match payload.get("program").and_then(Value::as_str) {
+        Some(p) => Core::with_program(Path::new(p)),
+        None => Core::new(),
+    };
+    let obj = |k: &str| payload.get(k).and_then(Value::as_object).cloned().unwrap_or_default();
+    let Some(insp) = payload.get("inspect").filter(|v| pyish::truthy(v)) else {
+        return fail("この入り口が受け持つ種類の作業ではありません".into());
+    };
+    let want: Vec<String> = insp.get("want").and_then(Value::as_array).map(|a| a.iter().map(pyish::py_str).collect()).unwrap_or_default();
+    let mut log = Vec::new();
+    let out = process_catalog_inspect(&core, &obj("job"), &obj("cfg"), &want, &mut log);
+    for line in &log {
+        core.log(line);
+    }
+    let ok = out.get("ok").is_some_and(pyish::truthy);
+    let _ = write_atomic(&result_path, &Value::Object(out));
+    if ok {
+        0
+    } else {
+        2
+    }
+}
+
+/// 読み取りを別のプロセスで行う（run_inspect_worker）。`exe` は `--navi-worker` を受け付ける実行ファイル。
+/// 結果を書く前に落ちたとき（DLL の異常終了）は、名前の読み取りが原因のことがあるので、一度だけ名前なしでやり直す。
+pub fn run_inspect_worker(
+    core: &Core,
+    exe: &Path,
+    job: &Map<String, Value>,
+    cfg: &Map<String, Value>,
+    want: &[String],
+    timeout: Duration,
+) -> Map<String, Value> {
+    let mut job = job.clone();
+    loop {
+        let work = paths::local_root().join("runtime").join(format!("inspect_{:08x}", rand_tag()));
+        let _ = std::fs::create_dir_all(&work);
+        let result = (|| -> Map<String, Value> {
+            let payload = json!({"job": job, "cfg": cfg, "inspect": {"want": want}, "program": core.program_root().map(|p| p.to_string_lossy().to_string())});
+            let pp = work.join("payload.json");
+            let rp = work.join("result.json");
+            if let Err(e) = std::fs::write(&pp, payload.to_string()) {
+                return err_map(&format!("読み取りの準備に失敗しました: {e}"), false, None);
+            }
+            let mut cmd = std::process::Command::new(exe);
+            cmd.arg("--navi-worker").arg(&pp).env("NAVI_WORKER_RESULT", &rp).env("NAVI_WORKER_LINE", "調査");
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000);
+            }
+            let mut child = match cmd.spawn() {
+                Ok(c) => c,
+                Err(e) => return err_map(&format!("読み取りのプロセスを起こせません: {e}"), false, None),
+            };
+            let start = Instant::now();
+            let code = loop {
+                match child.try_wait() {
+                    Ok(Some(s)) => break s.code(),
+                    Ok(None) if start.elapsed() >= timeout => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        core.log(&format!("INSPECT_WORKER_TIMEOUT job={} timeout={}s", text(job.get("name")), timeout.as_secs()));
+                        return err_map(&format!("読み取りが{}秒を超えたため中止しました", timeout.as_secs()), false, None);
+                    }
+                    Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+                    Err(_) => break None,
+                }
+            };
+            let res =
+                std::fs::read_to_string(&rp).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v.as_object().cloned());
+            core.log(&format!(
+                "INSPECT_WORKER job={} returncode={} ok={} read_names={} elapsed={:.2}s",
+                text(job.get("name")),
+                code.map_or("None".to_string(), |c| c.to_string()),
+                res.as_ref().is_some_and(|r| r.get("ok").is_some_and(pyish::truthy)),
+                if job.get("_read_names").is_none_or(pyish::truthy) { "True" } else { "False" },
+                start.elapsed().as_secs_f64()
+            ));
+            match res {
+                Some(mut r) => {
+                    if !job.get("_read_names").is_none_or(pyish::truthy) {
+                        r.insert("names_skipped".into(), json!(true));
+                    }
+                    r
+                }
+                None => {
+                    let mut m = err_map(
+                        &format!(
+                            "RNEの読み取り中に読み取りプロセスが異常終了しました（終了コード {}）。このRNEでは読み取りを行えません。通常の実行には影響しません。",
+                            code.map_or("None".to_string(), |c| c.to_string())
+                        ),
+                        true,
+                        code,
+                    );
+                    m.insert("retry".into(), json!(true));
+                    m
+                }
+            }
+        })();
+        let _ = std::fs::remove_dir_all(&work);
+        let mut result = result;
+        if result.remove("retry").is_some() && job.get("_read_names").is_none_or(pyish::truthy) {
+            core.log(&format!(
+                "INSPECT_WORKER_RETRY_WITHOUT_NAMES job={} returncode={}",
+                text(job.get("name")),
+                result.get("returncode").map_or("None".into(), pyish::py_str)
+            ));
+            job.insert("_read_names".into(), json!(false));
+            continue;
+        }
+        return result;
+    }
+}
+
+fn err_map(msg: &str, crashed: bool, code: Option<i32>) -> Map<String, Value> {
+    let mut m = Map::new();
+    m.insert("ok".into(), json!(false));
+    m.insert("error".into(), json!(msg));
+    if crashed {
+        m.insert("crashed".into(), json!(true));
+        m.insert("returncode".into(), json!(code));
+    }
+    m
+}
+
+fn rand_tag() -> u32 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let n = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+    n ^ std::process::id().wrapping_mul(2_654_435_761)
+}

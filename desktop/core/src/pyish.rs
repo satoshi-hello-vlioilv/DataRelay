@@ -232,7 +232,7 @@ pub fn int_or(v: Option<&Value>, default: i64) -> Result<i64, TooLarge> {
 }
 
 /// 文字の `int()`。Ok(None) は読めない（ValueError）。
-fn parse_int(s: &str) -> Result<Option<i64>, TooLarge> {
+pub fn parse_int(s: &str) -> Result<Option<i64>, TooLarge> {
     let s = strip(s);
     let (neg, rest) = match s.chars().next() {
         Some('-') => (true, &s[1..]),

@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.121.0"
+date = "2026-12-09"
+title = "RNE の中身を別のプロセスで読み取る仕組み（ログオン・DLL の選び方・つなぐ・読む・落ちたらやり直す）を Rust に作った"
+notes = [
+  "【内部】RNE を開いて中身を読み取る作業を、別のプロセスで行う仕組みを Rust に作りました（desktop/core/src/inspectrun.rs）。Navigator の接続情報を置き場から読む（無ければ symnavim.conf）・SymNaviA.dll を探して読み込む・セッションを開く・追加のデータソースへつなぐ・RNE を開いて読む、までを受け持ちます。DLL の呼び出しが落ちても、窓は巻き込まれません。窓の実行ファイルは `--navi-worker` で、この作業だけを動かす入り口を持ちました（窓の入れ替えや前の窓の待ちには触れません）。",
+  "【内部】親の側は、子が結果を書く前に落ちたとき、名前の読み取りが原因のことがあるので、一度だけ名前なしでやり直します。時間切れ・子を起こせない場合も、画面へ理由を返します。まだどの画面の経路にもつないでいないので、画面や答えは変わりません。",
+  "【確かめ方】偽の DLL（SymNaviA.dll の名前で置く）へ、置き場の接続情報を読ませて、Python の本物の process_catalog_inspect と、Rust の別プロセスで同じ問い（4 種類の RNE・読む種類・名前を読む／読まない・既知の列名・軸の値・件数の上限の書き方 7 通り・symnavim.conf への切り替え・ログオンの失敗・壊れた RNE・分からない接続の種類）を流し、答えと、偽の DLL が記録した呼び出しの順序と引数まで比べました。変異試験 19 件のうち 18 件を検出。残る 1 件は、RNE のあるフォルダーへ作業場所を移す処理で、偽の DLL の出力に表れません。DLL の探し方は、Python が Windows でしか動かないため、Windows の CI だけが確かめます。",
+]
+
+[[release]]
 version = "2.120.0"
 date = "2026-12-09"
 title = "追加のデータソースへつなぐ処理と、接続の一覧の組み立てを Rust の Navigator 層へ移した"
