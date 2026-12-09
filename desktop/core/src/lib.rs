@@ -53,6 +53,7 @@ mod releaseset;
 mod releasestatus;
 mod restart;
 pub mod rnelayout;
+mod rnemaster;
 pub mod routes;
 pub mod runner;
 pub mod runs;

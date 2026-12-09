@@ -513,13 +513,13 @@
   },
   "POST /api/rne-master": {
    "area": "RNEの調査・分割",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.117.0（rnemaster.rs）。控えを読むだけ。辞書でない控え・数でない job_id は Python へ回す"
   },
   "POST /api/rne-master/clear-blocks": {
    "area": "RNEの調査・分割",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.117.0（rnemaster.rs）"
   },
   "POST /api/rne-shape": {
    "area": "設定・対象の登録",
