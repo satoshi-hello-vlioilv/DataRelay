@@ -546,6 +546,7 @@ fn navi_run(a: &Value) -> Result<Value, String> {
             "save_xlsx" => api.save_xlsx(h, Path::new(s(&step, "path"))).map(|_| json!(null)),
             "save_xls" => api.save_xls(h, Path::new(s(&step, "path"))).map(|_| json!(null)),
             "supports_period_change" => Ok(json!(api.supports_period_change())),
+            "connect_data_source" => api.connect_data_source(&step["profile"]).map(|_| json!(null)),
             "get_time_control_point" => api
                 .get_time_control_point(h, s(&step, "label"), step.get("order").and_then(Value::as_i64).unwrap_or(0) as i32, step.get("unit").and_then(Value::as_i64).map(|n| n as i32))
                 .map(|(cp, place)| json!([cp, place])),
@@ -672,6 +673,9 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
     Ok(match name {
         "navi_run" => navi_run(a)?,
         "navi_inspect" => navi_inspect(a)?,
+        "data_source_profiles" => {
+            json!(crate::inspect::data_source_profiles(a.get("conn").filter(|v| !v.is_null()), s(a, "user"), s(a, "password")))
+        }
         "navi_decode_out" => navi_decode_out(a),
         "navi_scan" => navi_scan(a),
         "navi_status" => navi_status(a),

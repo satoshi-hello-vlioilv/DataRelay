@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.120.0"
+date = "2026-12-09"
+title = "追加のデータソースへつなぐ処理と、接続の一覧の組み立てを Rust の Navigator 層へ移した"
+notes = [
+  "【内部】Navigator のデータソースへつなぐ処理（Oracle・SQL Server・RDA・PostgreSQL 系・リソース・認証なし）と、保存済みの接続情報から「どこへつなぐか」の一覧を組み立てる処理（Oracle の指定が無ければ、Navigator の認証を 1 回だけ流用する）を、Rust の Navigator 層で行えるようにしました。まだどの画面の経路にもつないでいないので、画面や答えは変わりません。",
+  "【確かめ方】偽の DLL へ、Python と Rust に同じ接続の並び（種類の大文字小文字・空白・別名・失敗するログオン・日本語の利用者名・種類の無い指定・DLL が公開していない関数）を流して、答え・失敗の文・呼び出しの順序と引数を比べました。接続の一覧は 10 通りの保存内容で Python と比べました。変異試験 15 件を全部検出。",
+]
+
+[[release]]
 version = "2.119.0"
 date = "2026-12-09"
 title = "RNE を開いて中身を読み取る処理（調査の中身）を Rust の Navigator 層へ移した"

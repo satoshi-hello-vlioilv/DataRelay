@@ -128,3 +128,21 @@ pub fn axis_line(a: &crate::navi::Point) -> String {
         prefix
     )
 }
+
+/// 追加のデータソース接続の一覧（app.py の data_source_profiles）。保存済みの接続情報の `profiles` に、Oracle の指定が無ければ、
+/// Navigator の認証を Oracle 接続へ 1 回だけ流用する指定を先頭へ足す。明示した指定を常に優先する。
+pub fn data_source_profiles(conn: Option<&Value>, user: &str, password: &str) -> Vec<Value> {
+    let mut profiles: Vec<Value> = conn
+        .and_then(|d| d.get("profiles"))
+        .and_then(Value::as_array)
+        .map(|a| a.iter().map(|x| x.as_object().map_or_else(|| x.clone(), |o| Value::Object(o.clone()))).collect())
+        .unwrap_or_default();
+    if !profiles.iter().any(|x| x.get("kind") == Some(&json!("oracle"))) {
+        profiles.insert(
+            0,
+            json!({"section": "NavigatorCredentialFallback", "kind": "oracle", "user": user, "password": password, "server": "", "option": "",
+                   "resource": "", "resource_kind": "0", "credential_source": "navigator_session"}),
+        );
+    }
+    profiles
+}

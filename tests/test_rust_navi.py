@@ -120,12 +120,13 @@ def run_python_here(dll,ops):
    elif op=='apply_row_condition':r=a.apply_row_condition(h,dict(step['spec']))
    elif op=='relax_condition':r=a.relax_condition(h,step['item'],step.get('hint',''))
    elif op=='log':r=list(a.log.lines);a.log.lines.clear()
+   elif op=='connect_data_source':a.connect_data_source(dict(step['profile']));r=None
    elif op=='close_catalog':a.dll.NaviCloseCatalog(a.catalog);a.catalog=0;r=None
    elif op=='close_session':a.dll.NaviCloseSession();r=None
    else:raise KeyError(op)
    out.append({'ok':r})
   except N.NavigatorApiError as e:out.append({'error':str(e)})
-  except (RuntimeError,FileNotFoundError,UnicodeError) as e:out.append({'error':str(e)})
+  except (RuntimeError,FileNotFoundError,UnicodeError,ValueError) as e:out.append({'error':str(e)})
  return out
 
 
@@ -543,6 +544,20 @@ class NaviParityTest(unittest.TestCase):
   x=r(36)['ok'];self.assertTrue(x['form'].startswith('期間（終わりを遠い先に）'));self.assertEqual(x['spec']['rvalue'],'','以降の形で通らなかったので、頼んだ範囲の値は書き換えない');self.assertGreaterEqual(len(x['tried']),4)
   self.assertEqual(r(40)['ok']['before']['rvalue'],'2026-07-31');self.assertEqual(r(40)['ok']['tried'],[]);self.assertIn('2026/11/01',r(40)['ok']['form'],'日付の書き方は、下限（左）から決める')
   self.assertEqual((r(41)['ok']['form'],len(r(41)['ok']['tried'])),('範囲のみ(condition=RANGE単独)',2),'条件の種類が合わなければ、種類を範囲だけにした形で通る')
+
+ def test_data_source_connections(self):
+  def ops(d):
+   prof=lambda **k:{'op':'connect_data_source','profile':k}
+   return [{'op':'open_session','user':'ok','password':'pw'},
+    prof(kind='oracle',user='ok',password='pw'),prof(kind='Oracle ',user='ok',password='pw'),prof(kind='oracle',user='bad',password='pw'),
+    prof(kind='sqlserver',user='ok',password='x'),prof(kind='sql_server',user='ok',password='x'),
+    prof(kind='rda',user='ok',password='x',server='srv'),prof(kind='rda',user='ok'),
+    prof(kind='postgres',user='ok',password='x',option='db=1'),prof(kind='postgresql',user='ok'),prof(kind='anydb',user='ok'),prof(kind='basedbms',user='ok'),
+    prof(kind='resource',resource='r',resource_kind='2',user='ok'),prof(kind='resource',resource_kind='x'),prof(kind='noauth'),prof(kind='resource_noauth'),
+    prof(kind='unknown'),prof(kind=''),prof(),prof(kind='oracle',user='日本語',password='pw'),prof(kind=None,user='ok')]
+  res,trace,_=self.run_case(ops)
+  self.assertTrue(any('error' in r for r in res),'失敗する場面もある')
+  self.assertTrue(sum(1 for r in res if r=={'ok':None})>=8,'つながる場面もある')
 
  def test_error_hints_match_python(self):
   codes=[0x68,0x1B,0x12,0x11,0x3,0x0,0x99]

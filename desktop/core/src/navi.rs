@@ -333,6 +333,11 @@ mod windows_ansi {
 }
 
 type FnSession = unsafe extern "system" fn(*mut L, *const c_char, *const c_char, *const c_char);
+type FnConnect = unsafe extern "system" fn(*mut L, *const c_char, *const c_char);
+type FnConnectRda = unsafe extern "system" fn(*mut L, *const c_char, *const c_char, *const c_char);
+type FnConnectBase = unsafe extern "system" fn(*mut L, L, *const c_char, *const c_char, *const c_char);
+type FnConnectResource = unsafe extern "system" fn(*mut L, *const c_char, L, *const c_char, *const c_char, *const c_char);
+type FnConnectNoAuth = unsafe extern "system" fn(*mut L);
 type FnVoid = unsafe extern "system" fn();
 type FnInt = unsafe extern "system" fn() -> L;
 type FnOpenCatalog = unsafe extern "system" fn(*mut L, *const c_char) -> L;
@@ -462,6 +467,71 @@ impl Navi {
             return Err(failure("NaviIsSessionOpened", i64::from(state), "NaviOpenSession後もセッション未接続").into());
         }
         self.opened = true;
+        Ok(t.elapsed().as_secs_f64())
+    }
+
+    /// 追加のデータソースへつなぐ（connect_data_source）。種類は oracle・sqlserver・rda・postgres 系・resource・noauth。つなぐ前にセッションが要る。
+    /// 秒を返す。種類が分からない・公開していない関数は失敗（Python と同じ文）。
+    pub fn connect_data_source(&self, profile: &serde_json::Value) -> R<f64> {
+        let text = |k: &str| match profile.get(k) {
+            Some(v) if crate::pyish::truthy(v) => crate::pyish::py_str(v),
+            _ => String::new(),
+        };
+        let kind = text("kind").trim().to_lowercase();
+        let (user, password, server, option, resource) = (text("user"), text("password"), text("server"), text("option"), text("resource"));
+        let t = Instant::now();
+        let mut rc: L = 0;
+        match kind.as_str() {
+            "oracle" => {
+                let (u, p) = (self.ansi(&user)?, self.ansi(&password)?);
+                call!(self, "NaviConnectOracle", FnConnect, |f| f(&mut rc, u.as_ptr(), p.as_ptr()));
+            }
+            "sqlserver" | "sql_server" => {
+                let (u, p) = (self.ansi(&user)?, self.ansi(&password)?);
+                call!(self, "NaviConnectSQLServer", FnConnect, |f| f(&mut rc, u.as_ptr(), p.as_ptr()));
+            }
+            "rda" => {
+                let (u, p, s) = (self.ansi(&user)?, self.ansi(&password)?, self.ansi(&server)?);
+                call!(self, "NaviConnectRDA", FnConnectRda, |f| f(&mut rc, u.as_ptr(), p.as_ptr(), s.as_ptr()));
+            }
+            "postgres" | "postgresql" | "anydb" | "basedbms" => {
+                let (u, p, o) = (self.ansi(&user)?, self.ansi(&password)?, self.ansi(&option)?);
+                call!(self, "NaviConnectBaseDBMS", FnConnectBase, |f| f(&mut rc, NAVI_DBMS_ANYDB, u.as_ptr(), p.as_ptr(), o.as_ptr()));
+            }
+            "resource" => {
+                if !self.has("NaviConnectResource") {
+                    return other("このDLLはNaviConnectResourceを公開していません");
+                }
+                let raw = text("resource_kind");
+                let resource_kind: L = if raw.is_empty() {
+                    0
+                } else {
+                    raw.trim().parse().map_err(|_| {
+                        Fail::Other(format!(
+                            "invalid literal for int() with base 10: {}",
+                            crate::pyish::py_repr(&serde_json::Value::String(raw.clone()))
+                        ))
+                    })?
+                };
+                let (r, u, p, o) = (self.ansi(&resource)?, self.ansi(&user)?, self.ansi(&password)?, self.ansi(&option)?);
+                call!(self, "NaviConnectResource", FnConnectResource, |f| f(
+                    &mut rc,
+                    r.as_ptr(),
+                    resource_kind,
+                    u.as_ptr(),
+                    p.as_ptr(),
+                    o.as_ptr()
+                ));
+            }
+            "noauth" | "resource_noauth" => {
+                if !self.has("NaviConnectResourceNoAuth") {
+                    return other("このDLLはNaviConnectResourceNoAuthを公開していません");
+                }
+                call!(self, "NaviConnectResourceNoAuth", FnConnectNoAuth, |f| f(&mut rc));
+            }
+            _ => return other(format!("未対応のAPIデータソース種別: {kind}")),
+        }
+        self.check(&format!("NaviConnect{kind}"), rc, &format!("kind={kind} server={server} resource={resource}"))?;
         Ok(t.elapsed().as_secs_f64())
     }
 
