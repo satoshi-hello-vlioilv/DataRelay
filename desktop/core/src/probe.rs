@@ -682,6 +682,15 @@ fn inspect_worker(a: &Value) -> Result<Value, String> {
     Ok(Value::Object(crate::inspectrun::run_inspect_worker(&core, &exe, &obj("job"), &obj("cfg"), &want, Duration::from_secs(secs))))
 }
 
+/// 出力ファイルの見出し（inspectroutes::read_header_names）。Rust で読めない形は {"pass": true}。
+fn header_names(a: &Value) -> Value {
+    let job = a.get("job").and_then(Value::as_object).cloned().unwrap_or_default();
+    match crate::inspectroutes::read_header_names(s(a, "path"), &job) {
+        Ok(v) => json!({"names": v}),
+        Err(_) => json!({"pass": true}),
+    }
+}
+
 pub fn call(name: &str, a: &Value) -> Result<Value, String> {
     let env_map: Map<String, Value> = a.get("env").and_then(Value::as_object).cloned().unwrap_or_default();
     let env = move |k: &str| env_map.get(k).and_then(Value::as_str).map(String::from);
@@ -689,6 +698,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
         "navi_run" => navi_run(a)?,
         "navi_inspect" => navi_inspect(a)?,
         "inspect_worker" => inspect_worker(a)?,
+        "header_names" => header_names(a),
         "data_source_profiles" => {
             json!(crate::inspect::data_source_profiles(a.get("conn").filter(|v| !v.is_null()), s(a, "user"), s(a, "password")))
         }

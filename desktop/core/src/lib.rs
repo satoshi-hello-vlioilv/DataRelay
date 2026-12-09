@@ -24,6 +24,7 @@ mod favicon;
 mod folderquery;
 pub mod http;
 pub mod inspect;
+pub mod inspectroutes;
 pub mod inspectrun;
 pub mod joinplan;
 pub mod joinrun;

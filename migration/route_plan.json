@@ -418,8 +418,8 @@
   },
   "POST /api/period-control-points": {
    "area": "設定・対象の登録",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.122.0（inspectroutes.rs）。RNE を開く作業は別の Rust のプロセス（--navi-worker）。出力が xlsx のときは見出しを Python が読む"
   },
   "POST /api/period-targets": {
    "area": "設定・対象の登録",
