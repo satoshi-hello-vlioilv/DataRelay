@@ -59,12 +59,13 @@ class SplitDataParityTest(unittest.TestCase):
   with tempfile.TemporaryDirectory() as tmp:
    for n in range(60):
     db=Path(tmp)/f'd{n}.sqlite3'
-    with sqlite3.connect(db) as c:
+    with contextlib_closing(sqlite3.connect(db)) as c:   # with sqlite3.connect() は閉じない（Windows では開いたままのファイルを消せない）
      c.execute(DDL)
      for i in range(rnd.randint(0,9)):
       c.execute('INSERT INTO split_trials(rne_key,parts,observed_speedup,identical,detail,metrics,tried_at) VALUES(?,?,?,?,?,?,?)',
                 (rnd.choice(['k1','k2']),rnd.randint(1,6),rnd.choice([None,0.8,1.0,1.25,2.0,0.0]),rnd.choice([0,1,1]),
                  rnd.choice(['','ok','rowset: 食い違い','race:x','row:y','grid:z']),rnd.choice(metrics_variants(rnd)),f'2026-12-0{rnd.randint(1,9)}T10:00:00'))
+     c.commit()
     ns.settings_connection=lambda p=db:Conn(p);ns._rne_key=lambda p:p
     for key in ('k1','k2',None):
      for fn,args in (('trials',lambda:ns.load_split_trials(key)),('link',lambda:ns.split_link_profile(key))):

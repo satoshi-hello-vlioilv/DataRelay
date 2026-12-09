@@ -197,6 +197,13 @@ class ColumnPlanParityTest(M.RneMasterParityTest):
  del _n
 
  COLS=['受注日','品番','数量','得意先']
+ cp932=False
+
+ def env(self,name):
+  # Rust だけで流す試験は日本語の項目名を確かめるので、日本語の Windows と同じ cp932 に固定する（Python と比べる試験は OS の既定のまま）
+  e=super().env(name)
+  if self.cp932:e['NAVI_TEST_CODEPAGE']='cp932'
+  return e
 
  def plan_base(self,name,with_dll=False,vault=False):
   sh=self.t/'shared';(sh/'out').mkdir(parents=True,exist_ok=True);(sh/'dll').mkdir(exist_ok=True)
