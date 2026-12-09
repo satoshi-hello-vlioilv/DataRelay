@@ -954,6 +954,11 @@ fn self_update() -> Option<i32> {
 }
 
 fn main() {
+    // Navigator の DLL を呼ぶ別プロセス（落ちても窓を巻き込まない）。窓の仕組み（入れ替え・前の窓の待ち・窓の錠）には一切触れずに動く
+    if std::env::args().nth(1).as_deref() == Some("--navi-worker") {
+        let payload = std::env::args().nth(2).unwrap_or_default();
+        std::process::exit(datarelay_core::inspectrun::worker_main(std::path::Path::new(&payload)));
+    }
     if let Some(code) = early() {
         std::process::exit(code);
     }

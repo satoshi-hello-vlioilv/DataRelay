@@ -667,12 +667,28 @@ fn navi_inspect(a: &Value) -> Result<Value, String> {
     })
 }
 
+/// 別プロセスでの読み取り（inspectrun::run_inspect_worker）。tests/test_rust_inspectrun.py が使う。
+fn inspect_worker(a: &Value) -> Result<Value, String> {
+    use std::time::Duration;
+    let core = crate::routes::Core::with_program(std::path::Path::new(s(a, "program")));
+    let obj = |k: &str| a.get(k).and_then(Value::as_object).cloned().unwrap_or_default();
+    let want: Vec<String> = a
+        .get("want")
+        .and_then(Value::as_array)
+        .map(|v| v.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    let exe = std::path::PathBuf::from(s(a, "exe"));
+    let secs = a.get("timeout").and_then(Value::as_u64).unwrap_or(60);
+    Ok(Value::Object(crate::inspectrun::run_inspect_worker(&core, &exe, &obj("job"), &obj("cfg"), &want, Duration::from_secs(secs))))
+}
+
 pub fn call(name: &str, a: &Value) -> Result<Value, String> {
     let env_map: Map<String, Value> = a.get("env").and_then(Value::as_object).cloned().unwrap_or_default();
     let env = move |k: &str| env_map.get(k).and_then(Value::as_str).map(String::from);
     Ok(match name {
         "navi_run" => navi_run(a)?,
         "navi_inspect" => navi_inspect(a)?,
+        "inspect_worker" => inspect_worker(a)?,
         "data_source_profiles" => {
             json!(crate::inspect::data_source_profiles(a.get("conn").filter(|v| !v.is_null()), s(a, "user"), s(a, "password")))
         }

@@ -29,6 +29,9 @@ fn main() -> ExitCode {
         Some("answer") => answer(),
         Some("call") => call(),
         Some("init-settings") => init_settings(),
+        Some("--navi-worker") => {
+            ExitCode::from(datarelay_core::inspectrun::worker_main(std::path::Path::new(&std::env::args().nth(2).unwrap_or_default())) as u8)
+        }
         #[cfg(windows)]
         Some("shortcut-make") => {
             let a: Vec<String> = std::env::args().collect();
