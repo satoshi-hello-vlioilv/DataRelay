@@ -388,6 +388,43 @@ pub fn save_column_cache(
     Ok(Some(cols))
 }
 
+/// save_column_classification（列の分類結果〈削除できる・必ず残る〉を、列の控えへ書き足す。列名の一覧は触らない）。
+pub fn save_column_classification(core: &Core, rne_path: &str, classify: &Value) -> R<bool> {
+    let key = rne_key(rne_path);
+    let dumped = writer::py_dumps(classify);
+    writer::transact(core, |tx, _| {
+        tx.execute("UPDATE rne_columns SET classify_json=? WHERE rne_key=?", rusqlite::params![dumped, key]).map_err(|_| Pass)?;
+        Ok(())
+    })?;
+    writer::mark_dirty(core);
+    let items = classify.as_array().cloned().unwrap_or_default();
+    let removable = items.iter().filter(|x| x.get("removable").is_some_and(pyish::truthy)).count();
+    core.log(&format!("COLUMN_CLASSIFY_SAVE rne={rne_path} total={} removable={removable} fixed={}", items.len(), items.len() - removable));
+    Ok(true)
+}
+
+/// save_condition_items（条件欄のデータ項目名を覚えておく。行分割で条件を付けられるのはここにある項目だけ）。
+pub fn save_condition_items(core: &Core, rne_path: &str, names: &Value) -> R<bool> {
+    let list: Vec<String> = match names {
+        Value::Array(a) => a.iter().map(pyish::py_str).filter(|x| !pyish::strip(x).is_empty()).collect(),
+        v if !pyish::truthy(v) => vec![],
+        _ => return Err(Pass),
+    };
+    let key = rne_key(rne_path);
+    let dumped = writer::py_dumps(&json!(list));
+    writer::transact(core, |tx, _| {
+        tx.execute("UPDATE rne_columns SET condition_json=? WHERE rne_key=?", rusqlite::params![dumped, key]).map_err(|_| Pass)?;
+        Ok(())
+    })?;
+    writer::mark_dirty(core);
+    core.log(&format!(
+        "CONDITION_ITEMS_SAVE rne={rne_path} count={} names={}",
+        list.len(),
+        list.iter().take(20).cloned().collect::<Vec<_>>().join(" | ")
+    ));
+    Ok(true)
+}
+
 /// save_rne_timing（1回の実行の内訳。実行・保存のどちらも 0 なら残さない）。
 pub fn save_rne_timing(core: &Core, rne_path: &str, execute: &Value, save: &Value, total: &Value, rows: &Value, cols: &Value) -> R<bool> {
     if !(pyish::truthy(execute) || pyish::truthy(save)) {

@@ -227,6 +227,7 @@ pub fn split_breakeven_share(slope: Option<f64>) -> Option<f64> {
 pub struct Trial {
     pub parts: i64,
     pub observed: f64,
+    pub samples: usize,
 }
 
 /// `float(st.get(k, default) or default)`。読めない値は None（Python では ValueError）。
@@ -367,9 +368,9 @@ pub fn pick_anchor_columns(removable: &[String], weights: Option<&Weights>, limi
         }
         chosen.push(p.clone());
         let m = &w.masks[p];
-        for i in 0..rows as usize {
-            if m.get(i).is_some_and(|b| *b != 0) {
-                uncovered[i] = 0;
+        for (u, b) in uncovered.iter_mut().zip(m.iter()) {
+            if *b != 0 {
+                *u = 0;
             }
         }
         if uncovered.iter().all(|u| *u == 0) {

@@ -691,6 +691,46 @@ fn header_names(a: &Value) -> Value {
     }
 }
 
+/// 保存済みの実測と出力ファイルの重み（splitdata）。tests/test_rust_splitdata.py が、Python の同じ関数と比べる。
+fn split_data(a: &Value) -> Value {
+    use crate::splitdata as d;
+    let key = a.get("key").and_then(Value::as_str);
+    let conn = || rusqlite::Connection::open_with_flags(s(a, "db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok();
+    match s(a, "fn") {
+        "trials" => match conn() {
+            Some(c) => json!(d::load_split_trials(&c, key)
+                .iter()
+                .map(|t| json!({"parts": t.parts, "observed_speedup": t.observed, "samples": t.samples}))
+                .collect::<Vec<_>>()),
+            None => json!({"pass": true}),
+        },
+        "incompatible" => match conn() {
+            Some(c) => json!(d::split_incompatible(&c, key.unwrap_or(""))),
+            None => json!({"pass": true}),
+        },
+        "link" => match conn().map(|c| d::split_link_profile(&c, key)) {
+            Some(Ok(v)) => v,
+            _ => json!({"pass": true}),
+        },
+        "weights" => {
+            let job = a.get("job").and_then(Value::as_object).cloned().unwrap_or_default();
+            let cols: Vec<String> = a
+                .get("columns")
+                .and_then(Value::as_array)
+                .map(|v| v.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect())
+                .unwrap_or_default();
+            match d::column_weights(s(a, "path"), &job, &cols) {
+                Ok(Some(w)) => json!({"rows": w.rows, "total_bytes": w.total_bytes,
+                    "columns": w.columns.iter().map(|(k, v)| (k.clone(), json!({"bytes": v.0, "fill_ratio": v.1}))).collect::<Map<String, Value>>(),
+                    "masks": w.masks.iter().map(|(k, v)| (k.clone(), json!(v))).collect::<Map<String, Value>>()}),
+                Ok(None) => Value::Null,
+                Err(_) => json!({"pass": true}),
+            }
+        }
+        _ => json!({"pass": true}),
+    }
+}
+
 /// 列分割の見積もり（splitmodel）。tests/test_rust_splitmodel.py が、Python の同じ関数と比べる。
 fn split_model(a: &Value) -> Value {
     use crate::splitmodel as m;
@@ -708,7 +748,11 @@ fn split_model(a: &Value) -> Value {
         .and_then(Value::as_array)
         .map(|v| {
             v.iter()
-                .map(|t| m::Trial { parts: t["parts"].as_i64().unwrap_or(0), observed: t["observed_speedup"].as_f64().unwrap_or(0.0) })
+                .map(|t| m::Trial {
+                    parts: t["parts"].as_i64().unwrap_or(0),
+                    observed: t["observed_speedup"].as_f64().unwrap_or(0.0),
+                    samples: 0,
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -758,6 +802,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
         "inspect_worker" => inspect_worker(a)?,
         "header_names" => header_names(a),
         "split_model" => split_model(a),
+        "split_data" => split_data(a),
         "data_source_profiles" => {
             json!(crate::inspect::data_source_profiles(a.get("conn").filter(|v| !v.is_null()), s(a, "user"), s(a, "password")))
         }

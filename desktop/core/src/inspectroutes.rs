@@ -8,13 +8,13 @@
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
 use crate::releasepub::body_object;
-use crate::rnemaster::load_column_cache;
+use crate::rnemaster::{load_column_cache, load_rne_timing};
 use crate::routes::Core;
-use crate::{applog, inspectrun, joinplan, localcopy, naming, navi, paths, pyish, runs, schedule};
+use crate::{applog, inspectrun, joinplan, localcopy, naming, navi, paths, pyish, runs, runsplit, schedule, splitdata, splitmodel};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Map, Value};
 use std::io::Read;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type R<T> = Result<T, Pass>;
 
@@ -42,7 +42,7 @@ fn ok_false(msg: &str) -> Value {
 // ==== 出力ファイルの見出し（read_header_names） ====
 
 /// csv.reader の最初の 1 件（引用符・区切り・改行の決まりは Python の csv と同じ）。→ (項目, 1 件が終わったか)
-fn first_record(s: &str, delim: char) -> (Vec<String>, bool) {
+pub(crate) fn first_record(s: &str, delim: char) -> (Vec<String>, bool) {
     #[derive(PartialEq)]
     enum St {
         /// 1 件の初め（ここでの改行は空の 1 件）
@@ -135,6 +135,29 @@ fn decode_chunk(buf: &[u8], enc: &str) -> Option<(String, bool)> {
     }
 }
 
+/// 先頭の 1 回分（8192 バイト）から、どの符号化で読むかを決める（Python は BOM 付き UTF-8・CP932・UTF-8 の順に、見出しの 1 件が読めた符号化を使う）。
+/// 1 件が 1 回分に収まらないときは Err（続きを読まないと決まらない。Python へ回す）。どれでも読めなければ Ok(None)。
+/// → (符号化, 読めた先頭の字, 見出しの 1 件)
+pub(crate) fn pick_encoding(buf: &[u8], delim: char) -> R<Option<(&'static str, String, Vec<String>)>> {
+    let head = &buf[..buf.len().min(CHUNK)];
+    let at_eof = buf.len() <= CHUNK;
+    for enc in ["utf-8-sig", "cp932", "utf-8"] {
+        let Some((s, cut)) = decode_chunk(head, enc) else { continue };
+        let (rec, done) = first_record(&s, delim);
+        if done {
+            return Ok(Some((enc, s, rec))); // 1 件が読み終わった。末尾の切れは、続きを読まないので誤りにならない
+        }
+        if !at_eof {
+            return Err(Pass);
+        }
+        // 入力の終わりまで読む。字の途中で終わっていれば、その符号化では読めない
+        if !cut {
+            return Ok(Some((enc, s, rec)));
+        }
+    }
+    Ok(None)
+}
+
 /// 出力ファイルの見出し行だけを読む（read_header_names）。XLSX は Rust ではまだ読めないので Pass。ACCESS は読まない（空）。
 pub fn read_header_names(path: &str, job: &Map<String, Value>) -> R<Vec<String>> {
     let fmt = naming::normalize_output_format(job.get("output_format"), Some(&json!(paths::py_name(path))));
@@ -158,9 +181,9 @@ pub fn read_header_names(path: &str, job: &Map<String, Value>) -> R<Vec<String>>
         "csv" | "txt" => {
             let delim = if fmt == "csv" { ',' } else { '\t' };
             let mut f = std::fs::File::open(path).map_err(|_| Pass)?;
-            let mut buf = vec![0u8; CHUNK];
+            let mut buf = vec![0u8; CHUNK + 1];
             let mut n = 0;
-            while n < CHUNK {
+            while n < buf.len() {
                 match f.read(&mut buf[n..]) {
                     Ok(0) => break,
                     Ok(k) => n += k,
@@ -168,23 +191,7 @@ pub fn read_header_names(path: &str, job: &Map<String, Value>) -> R<Vec<String>>
                 }
             }
             buf.truncate(n);
-            let at_eof = n < CHUNK;
-            for enc in ["utf-8-sig", "cp932", "utf-8"] {
-                let Some((s, cut)) = decode_chunk(&buf, enc) else { continue };
-                let (rec, done) = first_record(&s, delim);
-                if done {
-                    return Ok(rec); // 1 件が読み終わった。末尾の切れは、続きを読まないので誤りにならない
-                }
-                // 1 件が 1 回分に収まらない（続きを読まないと決まらない）ときは、Python へ
-                if !at_eof {
-                    return Err(Pass);
-                }
-                // 入力の終わりまで読む。字の途中で終わっていれば、その符号化では読めない
-                if !cut {
-                    return Ok(rec);
-                }
-            }
-            Ok(vec![])
+            Ok(pick_encoding(&buf, delim)?.map(|(_, _, rec)| rec).unwrap_or_default())
         }
         "xlsx" => Err(Pass),
         _ => Ok(vec![]),
@@ -325,6 +332,239 @@ fn period_control_points(core: &Core, ask: &Ask) -> R<Reply> {
             "data_item_detail": text(ins.get("di_diag")), "field_count": ins.get("field_count").cloned().unwrap_or(Value::Null),
             "control_point_named": cp_named, "output_columns": out_cols, "output_column_source": out_from, "output_column_error": out_error,
             "layout": layout, "column_split_ready": truthy(ins.get("column_split_ready")), "duplicates": dupes,
+        }),
+    ))
+}
+
+// ==== POST /api/column-plan ====
+
+/// `int(settings.get(k, default) or default)`。数でも数の字でも読む。読めない値は Python が例外にするので Pass。
+fn int_setting(s: &Map<String, Value>, k: &str, default: i64) -> R<i64> {
+    match s.get(k) {
+        None => Ok(default),
+        Some(v) if !pyish::truthy(v) => Ok(default),
+        Some(Value::String(t)) => match pyish::parse_int(t) {
+            Ok(Some(n)) => Ok(n),
+            _ => Err(Pass),
+        },
+        Some(v @ (Value::Number(_) | Value::Bool(_))) => pyish::int_or(Some(v), default).map_err(|_| Pass),
+        Some(_) => Err(Pass),
+    }
+}
+
+fn strings(v: Option<&Value>) -> Vec<String> {
+    v.and_then(Value::as_array).map(|a| a.iter().map(pyish::py_str).collect()).unwrap_or_default()
+}
+
+pub(crate) fn post_column_plan(core: &Core, ask: &Ask, _: &[String]) -> Reply {
+    column_plan(core, ask).unwrap_or_else(|_| Reply::pass())
+}
+
+/// 列分割の下調べ。RNE の列定義を用意し、削除できる列と必ず残る列に分け、分割の効き目を見積もる（lib/navi_web.py の column_plan）。
+/// 列名の入手は安いものから順に試す: 控え → 直近の出力ファイル。分類は RNE を開く子のプロセスが調べる（控えにあれば開かない）。
+fn column_plan(core: &Core, ask: &Ask) -> R<Reply> {
+    let data = body_object(ask)?;
+    let (cfg, runs) = config::read_with(core, |_, conn| schedule::job_runs(conn))?;
+    let jobs = cfg.get("jobs").and_then(Value::as_array).cloned().ok_or(Pass)?;
+    let job: Option<Map<String, Value>> = match data.get("job_id").filter(|v| pyish::truthy(v)) {
+        Some(id) => jobs.iter().find(|x| x.get("id") == Some(id)).and_then(Value::as_object).cloned(),
+        None => None,
+    };
+    let Some(job) = job else { return Ok(Reply::json(200, &ok_false("保存済みの対象を選んでください"))) };
+    let force = truthy(data.get("force"));
+    let allow_probe = truthy(data.get("allow_probe"));
+    let rp = config::rne_path(core, &job, &cfg).ok_or(Pass)?;
+    let bases = core.bases().ok_or(Pass)?;
+    if !is_file(&rp) {
+        let value = if truthy(job.get("rne_path")) { text(job.get("rne_path")) } else { text(job.get("rne")) };
+        let folder = naming::text_or(cfg.get("rne_folder"), r".\rne");
+        return Ok(Reply::json(200, &ok_false(&bases.missing_message("RNE", &value, Some(&folder)))));
+    }
+    let started = Instant::now();
+    let settings = cfg.get("settings").and_then(Value::as_object).cloned().ok_or(Pass)?;
+    let (_, cached) = config::read_with(core, |_, conn| {
+        let (key, sig) = (runs::rne_key(&rp), runs::rne_signature(&rp));
+        load_column_cache(conn, &rp, &key, &sig)
+    })?;
+    let stale = cached.as_ref().is_some_and(|c| truthy(c.get("stale")));
+    let state = match &cached {
+        None => "miss",
+        Some(_) if stale => "stale",
+        Some(_) => "hit",
+    };
+    let output = joinplan::viewer_output_path(core, &bases, &job, &cfg, &runs);
+    let (mut columns, mut source, mut notes) = (Vec::<String>::new(), String::new(), Vec::<Value>::new());
+    if let (Some(c), false, false) = (&cached, stale, force) {
+        columns = strings(c.get("columns"));
+        source = "cache".into();
+    } else {
+        if cached.is_some() && stale {
+            notes.push(json!("RNEが更新されていたため取り直しました"));
+        }
+        if is_file(&output) {
+            match localcopy::read_copy(&output, &|m: &str| core.log(m)) {
+                Ok(copy) => {
+                    columns = read_header_names(&copy, &job)?;
+                    if !columns.is_empty() {
+                        source = "output".into();
+                        notes.push(json!(format!("直近の出力ファイルから読み取りました（{}）", paths::py_name(&output))));
+                    }
+                }
+                Err(localcopy::CopyError::NotCopied(n)) => notes.push(json!(format!("出力ファイルから読めませんでした: {}", n.0))),
+                Err(localcopy::CopyError::Other) => return Err(Pass),
+            }
+        }
+    }
+    let has_classify = cached.as_ref().is_some_and(|c| truthy(c.get("classify")));
+    let need_classify = force || !(has_classify && !stale);
+    let need_probe = columns.is_empty() && allow_probe;
+    let (mut classify, mut layout) = (Vec::<Value>::new(), Map::<String, Value>::new());
+    if need_probe || need_classify {
+        // 列挙は別のプロセスで行う（DLL が落ちても窓は生き残る）
+        if let Err(e) = inspectrun::navi_login(core, &cfg) {
+            warn(core, "ERROR", &format!("COLUMN_PLAN_FAILED rne={rp} error={e}"));
+            return Ok(Reply::json(200, &ok_false(&e)));
+        }
+        let mut wjob = job.clone();
+        wjob.insert("_known_columns".into(), json!(columns));
+        let exe = std::env::current_exe().map_err(|_| Pass)?;
+        let ins = inspectrun::run_inspect_worker(core, &exe, &wjob, &cfg, &["items".to_string()], Duration::from_secs(INSPECT_TIMEOUT_SEC));
+        if !truthy(ins.get("ok")) {
+            let err = match ins.get("error") {
+                Some(e) if pyish::truthy(e) => pyish::py_str(e),
+                _ => "RNEを読み取れませんでした".to_string(),
+            };
+            return Ok(Reply::json(200, &json!({"ok": false, "error": err, "crashed": truthy(ins.get("crashed"))})));
+        }
+        layout = ins.get("layout").and_then(Value::as_object).cloned().unwrap_or_default();
+        let n = |k: &str| layout.get(k).and_then(Value::as_array).map_or(0, Vec::len);
+        let removable_names = strings(layout.get("removable"));
+        core.log(&format!(
+            "COLUMN_LAYOUT rne={rp} removable={} fixed={} condition={} data_items={} control_points={} detail={}",
+            n("removable"),
+            n("fixed"),
+            n("condition"),
+            layout.get("data_item_count").map_or("None".to_string(), pyish::py_str),
+            layout.get("control_point_count").map_or("None".to_string(), pyish::py_str),
+            text(ins.get("di_diag"))
+        ));
+        core.log(&format!("COLUMN_LAYOUT_NAMES removable={}", removable_names.iter().take(40).cloned().collect::<Vec<_>>().join(" | ")));
+        // 分類は列挙結果から作れる。出力の並び順にある列が、データ欄の列かどうかを見るだけ
+        if !columns.is_empty() {
+            let rem: std::collections::HashSet<&String> = removable_names.iter().collect();
+            classify = columns
+                .iter()
+                .map(|c| json!({"name": c, "removable": rem.contains(c), "locate": if rem.contains(c) { "データ" } else { "表側など" }}))
+                .collect();
+        }
+    }
+    if !columns.is_empty() && source != "cache" {
+        runs::save_column_cache(core, &rp, &json!(columns), &Value::Null, if source.is_empty() { "unknown" } else { &source }, &job)?;
+    }
+    if !classify.is_empty() {
+        runs::save_column_classification(core, &rp, &Value::Array(classify.clone()))?;
+    }
+    if layout.get("condition").is_some_and(|v| !v.is_null()) && !columns.is_empty() {
+        runs::save_condition_items(core, &rp, layout.get("condition").unwrap_or(&Value::Null))?;
+    } else if let (Some(c), false) = (&cached, stale) {
+        if has_classify {
+            classify = c.get("classify").and_then(Value::as_array).cloned().unwrap_or_default();
+        }
+    }
+    // 数え上げが成功していればそれを使う（RNE だけで分かる確かな値なので、名前の突き合わせより優先する）
+    let (removable, fixed, basis) = if truthy(layout.get("removable")) || truthy(layout.get("fixed")) {
+        (strings(layout.get("removable")), strings(layout.get("fixed")), "layout")
+    } else {
+        let by =
+            |want: bool| classify.iter().filter(|x| truthy(x.get("removable")) == want).map(|x| text(x.get("name"))).collect::<Vec<_>>();
+        (by(true), by(false), "classify")
+    };
+    let elapsed = started.elapsed().as_secs_f64();
+    // データ量の内訳（固定列と分割できる列）が、効き目の上限を決める。接続なしで測れる
+    let (mut pw, mut anchors, mut pcov) = (None::<splitmodel::Weights>, Vec::<String>::new(), 0.0_f64);
+    if is_file(&output) && !columns.is_empty() {
+        match localcopy::read_copy(&output, &|m: &str| core.log(m)) {
+            Ok(copy) => {
+                pw = splitdata::column_weights(&copy, &job, &columns)?;
+                if pw.is_some() {
+                    (anchors, pcov) =
+                        splitmodel::pick_anchor_columns(&removable, pw.as_ref(), int_setting(&settings, "split_anchor_limit", 3)?);
+                }
+            }
+            Err(localcopy::CopyError::NotCopied(n)) => warn(core, "WARNING", &format!("COLUMN_PLAN_WEIGHTS_FAILED rne={rp} error={}", n.0)),
+            Err(localcopy::CopyError::Other) => return Err(Pass),
+        }
+    }
+    let dupes = duplicate_columns(&columns);
+    if !dupes.is_empty() {
+        let first: Vec<String> = dupes.iter().take(10).map(|d| format!("'{}'", text(d.get("name")))).collect();
+        warn(core, "WARNING", &format!("COLUMN_DUPLICATES rne={rp} count={} names=[{}]", dupes.len(), first.join(", ")));
+    }
+    let payload = splitmodel::split_payload_profile(&columns, &removable, pw.as_ref());
+    let max_lines = int_setting(&settings, "api_parallel_max_lines", 4)?;
+    let solo_budget = int_setting(&settings, "api_parallel_lines", 12)?.max(1);
+    let fmt = naming::normalize_output_format(job.get("output_format"), job.get("output_file"));
+    // 保存した控えを含めて、いまの設定の写しから読み直す
+    let (_, (timing, incompatible, trials, link, chosen_why, runtime_split)) = config::read_with(core, |cfg2, conn| {
+        let key = runs::rne_key(&rp);
+        let timing = load_rne_timing(conn, &key)?;
+        let incompatible = splitdata::split_incompatible(conn, &key);
+        let trials = splitdata::load_split_trials(conn, Some(&key));
+        let mut link = splitdata::split_link_profile(conn, Some(&key))?;
+        if link.get("samples").and_then(Value::as_i64).unwrap_or(0) == 0 {
+            link = splitdata::split_link_profile(conn, None)?; // このRNEの実測が無ければ全体の実測を使う
+        }
+        let (chosen, why) = runsplit::plan_run_split(core, conn, &rp, &job, cfg2, fmt, solo_budget)?;
+        let view = runsplit::runtime_view(conn, &rp, &job, cfg2, chosen.as_ref(), &why, solo_budget)?;
+        Ok((timing, incompatible, trials, link, why, view))
+    })?;
+    let _ = chosen_why;
+    let timing_t = timing.as_ref().and_then(|m| splitmodel::Timing::from_json(&Value::Object(m.clone())));
+    let headroom = splitmodel::headroom_of(&link);
+    let Some((mut best, mut best_gain, detail_rows)) =
+        splitmodel::recommend_split_parts(&columns, &removable, max_lines, &trials, timing_t.as_ref(), pw.as_ref(), &settings, headroom)
+    else {
+        return Err(Pass);
+    };
+    let reason = splitmodel::split_gain_reason(&columns, &removable, best.max(2), timing_t.as_ref(), pw.as_ref());
+    let slope = headroom.map(|h| h - 1.0);
+    let tp = json!({"samples": link.get("samples").cloned().unwrap_or(json!(0)), "slope": slope,
+                    "points": link.get("points").cloned().unwrap_or(json!([])), "link": link});
+    let breakeven = splitmodel::split_breakeven_share(slope);
+    core.log(&format!(
+        "SPLIT_PAYLOAD rne={rp} unit={} fixed={}({:.0}%) splittable={}({:.0}%) anchors={} coverage={pcov:.4}",
+        payload.unit,
+        payload.fixed,
+        payload.fixed_share * 100.0,
+        payload.splittable,
+        payload.splittable_share * 100.0,
+        if anchors.is_empty() { "(なし)".to_string() } else { pyish::py_repr(&json!(anchors)) }
+    ));
+    if incompatible || !dupes.is_empty() {
+        best = 1;
+        best_gain = 1.0;
+    }
+    core.log(&format!(
+        "COLUMN_PLAN rne={rp} job={} source={source} basis={basis} columns={} removable={} fixed={} recommend={best} gain={} incompatible={} elapsed={elapsed:.2}s",
+        text(job.get("name")),
+        columns.len(),
+        removable.len(),
+        fixed.len(),
+        pyish::py_str(&json!(best_gain)),
+        if incompatible { "True" } else { "False" }
+    ));
+    Ok(Reply::json(
+        200,
+        &json!({
+            "ok": true, "rne": rp, "job": job.get("name").cloned().unwrap_or(Value::Null), "source": source, "cache_state": state,
+            "columns": columns, "column_count": columns.len(), "classify": classify, "removable": removable, "fixed": fixed,
+            "removable_count": removable.len(), "fixed_count": fixed.len(), "basis": basis, "layout": layout, "classify_error": "",
+            "captured_at": cached.as_ref().and_then(|c| c.get("captured_at")).cloned().filter(pyish::truthy).unwrap_or(json!("")),
+            "notes": notes, "probe": {}, "elapsed": splitmodel::round_n(elapsed, 2),
+            "recommended_parts": best, "predicted_gain": best_gain, "gain_detail": detail_rows, "gain_reason": reason,
+            "timing": timing.map_or(Value::Null, Value::Object), "incompatible": incompatible, "payload": payload.to_json(),
+            "anchors": anchors, "anchor_coverage": splitmodel::round_n(pcov, 4), "throughput": tp, "breakeven_fixed_share": breakeven,
+            "duplicates": dupes, "link": link, "useful_parts": splitmodel::split_useful_parts(headroom), "runtime_split": runtime_split,
         }),
     ))
 }
