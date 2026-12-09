@@ -205,7 +205,10 @@ class ColumnPlanParityTest(M.RneMasterParityTest):
   def csv_bytes(header,enc='cp932'):
    buf=io.StringIO();w=csv.writer(buf,lineterminator='\r\n');w.writerow(header);w.writerows(rows);return buf.getvalue().encode(enc)
   (out/'a.csv').write_bytes(csv_bytes(self.COLS))
-  (out/'dup.csv').write_bytes(csv_bytes(['a','b','a','c']))
+  DUP=['a','b','a','c','d','e','f','g']
+  # データ量の上限（1 パートあたり最低 0.1MB）に当たらないよう、同名の列のファイルだけ大きくする（同名の列の規則が効くかを見るため）
+  big=io.StringIO();bw=csv.writer(big,lineterminator='\r\n');bw.writerow(DUP);bw.writerows([[('v'*2000 if (i+j)%3 else '') for j in range(8)] for i in range(60)])
+  (out/'dup.csv').write_bytes(big.getvalue().encode('cp932'))
   if not (out/'s.sqlite3').exists():
    with contextlib.closing(sqlite3.connect(out/'s.sqlite3')) as c:
     c.execute('CREATE TABLE "出力" ("売上" TEXT,"数量" TEXT)')
@@ -221,8 +224,8 @@ class ColumnPlanParityTest(M.RneMasterParityTest):
   for k,(of,fmt) in specs.items():
    p=rne_of(k);files[k]=p
    jobs.append({'id':f'j_{k}','name':f'名{k}','enabled':True,'rne_path':str(p),'rne':p.name,'output_format':fmt,'output_file':of,'output_folder':str(out)})
-  jobs.append({'id':'j_gone','name':'名gone','enabled':True,'rne_path':str(sh/'無い.RNE'),'rne':'無い.RNE','output_format':'csv','output_file':'a.csv','output_folder':str(out)})
-  cols={'cache':self.COLS,'dup':['a','b','a','c'],'sq':['売上','数量'],'none':self.COLS,'stale':self.COLS,'noclass':self.COLS,'incompat':self.COLS}
+  jobs.append({'id':'j_gone','name':'名gone','enabled':True,'rne_path':str(sh/'無い.RNE'),'rne':'別名.RNE','output_format':'csv','output_file':'a.csv','output_folder':str(out)})
+  cols={'cache':self.COLS,'dup':DUP,'sq':['売上','数量'],'none':self.COLS,'stale':self.COLS,'noclass':self.COLS,'incompat':self.COLS}
   for k,columns in cols.items():
    p=files[k];m,s_=sig(p)
    classify=[] if k=='noclass' else [{'name':c,'removable':i%2==0,'locate':'データ' if i%2==0 else '表側など'} for i,c in enumerate(columns)]
@@ -244,7 +247,7 @@ class ColumnPlanParityTest(M.RneMasterParityTest):
                json.dumps(['受注日']),'[]','{}',1.5,1000,4,'影実行','2026-11-01T12:00:00']])
   dll=sh/'dll'/'SymNaviA.dll'
   if not dll.exists():dll.write_bytes(fake_dll().read_bytes())
-  cfg={'rne_folder':str(sh),'jobs':jobs,'settings':{'api_parallel_lines':12,'api_parallel_max_lines':4},'navigator_api_dll':str(dll) if with_dll else ''}
+  cfg={'rne_folder':str(sh),'jobs':jobs,'settings':{'api_parallel_lines':12,'api_parallel_max_lines':4,'split_min_part_mb':0.1},'navigator_api_dll':str(dll) if with_dll else ''}
   self.py(MAKE,name,json.dumps({'cfg':cfg,'sql':sql},ensure_ascii=False))
   if vault:(self.t/name/'s.json').write_text(json.dumps({'user':'ok','password':'pw','server':'','profiles':[],'origin':'form'},ensure_ascii=False),encoding='utf-8')
   return files
@@ -270,6 +273,7 @@ class ColumnPlanParityTest(M.RneMasterParityTest):
    seen.append(xb)
   self.assertTrue(seen[0]['ok'] and seen[0]['source']=='cache' and seen[0]['basis']=='classify')
   self.assertTrue(seen[1]['duplicates'] and seen[1]['recommended_parts']==1,'同名の列があれば分割しない')
+  self.assertTrue(any(d['parts']>1 and d['predicted']<0.9 for d in seen[1]['gain_detail']),'同名の列が無ければ分割を勧める見込みのデータ')
   self.assertTrue(seen[0]['link']['samples']>=1 and seen[0]['recommended_parts']>=1)
   self.assertTrue(seen[0]['anchors'] is not None and seen[0]['payload']['unit']=='bytes','出力ファイルの重みを数えた')
   self.assertIn('見つかりません',seen[5]['error']);self.assertEqual(seen[4]['error'],'保存済みの対象を選んでください')

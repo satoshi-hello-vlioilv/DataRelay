@@ -58,8 +58,8 @@
   },
   "POST /api/column-plan": {
    "area": "RNEの調査・分割",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.123.0（inspectroutes.rs）。控えに分類があれば RNE を開かない。無ければ別の Rust のプロセス（--navi-worker）で調べる。出力が xlsx のときは見出しを Python が読む"
   },
   "GET /api/column-split-trial/status": {
    "area": "RNEの調査・分割",
