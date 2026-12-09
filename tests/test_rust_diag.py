@@ -123,6 +123,27 @@ class DiagParityTest(unittest.TestCase):
    self.assertEqual(st['symnavim_conf'],{'ma':('ok','fallback'),'mb':('ng','fallback'),'mc':('warn','unused')}[base])
    self.assertEqual(len(d['fixed']),8);self.assertTrue(d['host'])
 
+ # 「テキストの基本フォルダー」を使うかの判定（名前だけの指定か、個別のパスか）が、パスの書き方によらず Python と同じか。
+ # 実機の並べ比べで、この行の役割（required／fallback）だけが食い違った（2.115.0）。原因は実機のパスの書き方にあるので、書き方を並べて確かめる。
+ PATH_FORMS=['a.csv','.\\a.csv','..\\a.csv','./a.csv','../a.csv','C:\\data\\a.csv','D:/data/a.csv','\\\\srv\\share\\a.csv','//srv/share/a.csv',
+             '/abs/a.csv','\\a.csv','C:a.csv','%USERPROFILE%\\a.csv','%NOPE_VAR_X%\\a.csv','~\\a.csv','~/a.csv','$HOME/a.csv','${HOME}/a.csv',
+             '$NOPE_VAR_X/a.csv','<PC>\\a.csv',' C:\\data\\a.csv ','"C:\\data\\a.csv"',"'a.csv'",'a.csv ','%LOCALAPPDATA%\\a.csv','%localappdata%\\a.csv',
+             '%OneDrive%\\a.csv','C:\\data\\..\\a.csv','\\\\?\\C:\\data\\a.csv','file:///C:/a.csv','', ' ']
+
+ def test_text_folder_role_for_path_forms(self):
+  for i,form in enumerate(self.PATH_FORMS):
+   base=f'tf{i}'
+   jobs=[{'id':'t1','name':'テキスト','source':'text','text_path':form,'output_format':'csv','output_folder':'.\\out'}]
+   recipe=['INSERT INTO join_recipes (id,display_order,name,description,sources_json,joins_json,columns_json,updated_at) VALUES(?,?,?,?,?,?,?,?)',
+           ['R1',0,'結合','',json.dumps([{'path':form}]),'[]','[]','t']]
+   cfg={'rne_folder':'.\\rne','text_folder':'.\\text','default_output_folder':'.\\out','settings':{'backup_enabled':False},'jobs':jobs}
+   self.py(MAKE,base,json.dumps({'cfg':cfg,'sql':[recipe]},ensure_ascii=False));self.twin(base,base+'py',base+'rs')
+   py=self.py(DIAG_ASK,base+'py',json.dumps([get('/api/machine-paths')]),NOW)[0]
+   rs=self.rust(base+'rs',[get('/api/machine-paths')])[0]
+   self.assertNotEqual(rs['status'],0,f'Rust が答えなかった: {form!r}')
+   pick=lambda body:next((x['role'],x['why']) for x in json.loads(body)['rows'] if x['key']=='text_folder')
+   self.assertEqual(pick(rs['body']),pick(py['body']),f'パスの書き方 {form!r}')
+
  def test_python_only_cases(self):
   """見つからない物の近くを探す・相対の候補・本文が辞書でない・同じに読めない時刻・symnavim.conf の書き方の誤り、は Python へ回す。"""
   sh=self.make('donly')
