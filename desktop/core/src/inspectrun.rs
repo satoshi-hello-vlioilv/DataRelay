@@ -48,6 +48,15 @@ pub fn navi_login(core: &Core, cfg: &Map<String, Value>) -> Result<(String, Stri
     Ok((get("user")?, get("password")?, get("server")?))
 }
 
+/// DLL へ渡す文字の符号化。製品は OS の ANSI（日本語の Windows では cp932・Python の mbcs と同じ）。
+/// 試験だけ `NAVI_TEST_CODEPAGE=cp932` で cp932 に固定する（CI の Windows は英語版で cp1252 のため、日本語の名前が化ける。NAVI_SECRET_FILE と同じ流儀）。
+fn codec() -> Codec {
+    match std::env::var("NAVI_TEST_CODEPAGE").as_deref() {
+        Ok("cp932") => Codec::CP932,
+        _ => Codec::ANSI,
+    }
+}
+
 /// SymNaviA.dll を探して読み込む（NavigatorApi.__init__ の探し方）。候補は読み込む優先順に並べ、断る・bit 数が違う・無い物は飛ばす。
 /// 1 つも読み込めなければ、必要な条件と探した範囲、飛ばした理由を並べた文で失敗する。
 pub fn open_navi(core: &Core, cfg: &Map<String, Value>) -> Result<Navi, String> {
@@ -77,7 +86,7 @@ pub fn open_navi(core: &Core, cfg: &Map<String, Value>) -> Result<Navi, String> 
             continue;
         }
         match Navi::load(&cand) {
-            Ok(n) => return Ok(n.with_encoding(Codec::ANSI)),
+            Ok(n) => return Ok(n.with_encoding(codec())),
             Err(e) => {
                 let mut detail = e.to_string();
                 if cand.is_file() {

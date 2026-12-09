@@ -55,7 +55,7 @@ class InspectRunTest(unittest.TestCase):
   return t,job,cfg,list(want)
 
  def env(self,t,trace):
-  e=dict(os.environ,NAVI_SECRET_FILE=str(t/'vault.json'),NAVI_LOCAL_ROOT=str(t/'local'),FAKENAVI_TRACE=str(trace),FAKE_DLL=str(fake_dll()),PYTHONIOENCODING='utf-8')
+  e=dict(os.environ,NAVI_TEST_CODEPAGE='cp932',NAVI_SECRET_FILE=str(t/'vault.json'),NAVI_LOCAL_ROOT=str(t/'local'),FAKENAVI_TRACE=str(trace),FAKE_DLL=str(fake_dll()),PYTHONIOENCODING='utf-8')
   return e
 
  def run_both(self,**kw):
