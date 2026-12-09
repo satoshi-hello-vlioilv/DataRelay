@@ -141,11 +141,15 @@ class RouteParityTest(M.RneMasterParityTest):
   b=[json.loads(x['body']) if x['status'] else None for x in rs]
   self.assertTrue(all(x and x['ok'] for x in b[:5]),[x and x.get('error') for x in b[:5]])
   self.assertEqual(rs[5]['status'],0,'XLSX の出力は Python へ回す（Rust は答えない）')
-  self.assertEqual(b[0]['output_columns'],[]);self.assertIn('まだ出力ファイルがありません',b[0]['output_column_error'])
+  self.assertEqual(b[0]['output_columns'],[]);self.assertEqual(b[0]['output_column_error'],'まだ出力ファイルがありません（1回実行すると列名が読めます）')
   self.assertEqual(b[1]['output_columns'],['受注日','品番','数量','得意先']);self.assertTrue(b[1]['output_column_source'].endswith('j_csv.csv'))
   self.assertEqual([d['name'] for d in b[2]['duplicates']],['a','c']);self.assertEqual([d['count'] for d in b[2]['duplicates']],[3,2])
   self.assertEqual(b[3]['output_columns'],['売上','数量'])
-  self.assertIn('保存済みの対象を編集すると',b[4]['output_column_error'])
+  self.assertEqual(b[4]['output_column_error'],'保存済みの対象を編集すると、直近の出力から列名を読み取れます')
+  # 名前の付いた数（未命名の点は「管理ポイント#1」）と、既知の列名（控えがあるときだけ、外せる列・残す列が変わる）
+  self.assertEqual((b[1]['control_point_named'],b[1]['count'],b[1]['data_item_named'],b[1]['data_item_count']),(6,7,4,6))
+  self.assertEqual(b[0]['layout']['removable'],['売上','数量','データ項目#3'],'控えが無いうちは、データ欄のすべて')
+  self.assertEqual(b[2]['layout']['removable'],['数量'],'控え（直前の出力の見出し）があると、その列名で見分ける')
   for k in ('points','time_points','data_items','layout'):self.assertIn(k,b[1])
   self.assertTrue(b[1]['time_count']>=1 and b[1]['count']>=b[1]['time_count'],b[1]['count'])
   self.assertTrue(b[1]['column_split_ready'])

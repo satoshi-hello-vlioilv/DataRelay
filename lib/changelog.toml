@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.122.0"
+date = "2026-12-09"
+title = "POST /api/period-control-points（対象の RNE から時間型の管理ポイントとデータ項目を読む）を Rust が答えるようにした"
+notes = [
+  "【内部】対象の編集画面で、RNE から時間型の管理ポイントとデータ項目を読み取る POST /api/period-control-points を、Rust が答えるようにしました（desktop/core/src/inspectroutes.rs）。RNE を開く作業は、窓とは別の Rust のプロセスで行うので、DLL が落ちても窓は巻き込まれません（結果を書く前に落ちたら、名前なしで 1 回だけやり直します）。画面や答えは変わりません。",
+  "【内部】直近の出力ファイルの見出し（推測なしで確実に取れる列名）も Rust が読みます（CSV・TXT・SQLite3）。読めたら列の控えへ残し、列分割の割り当てに使います。出力が EXCEL（xlsx）のときは、見出しをまだ Rust では読めないので、Python が答えます。",
+  "【確かめ方】出力ファイルの見出し読みは、符号化（BOM 付き UTF-8・CP932・UTF-8・壊れた並び）・引用符・区切り・空の行・1 回分を超える長い見出し・SQLite3 の表の選び方の 250 件超で Python と比べました（この過程で、末尾が字の途中で切れたファイルの扱いの食い違いを 1 件直しました）。ルートは、RNE の指定が無い・見つからない・接続情報が無い場面を Python と比べ、偽の DLL を通る場面は Rust だけで流して答えの形と列の控えを確かめました。変異試験 22 件のうち 17 件を検出（残りは、同じ動きになる変異 3 件と、偽の DLL では起こせない場面 2 件）。DLL を通る場面の Python との突き合わせは、Python の NavigatorApi が Windows でしか動かないため、Windows の CI だけが確かめます。",
+]
+
+[[release]]
 version = "2.121.0"
 date = "2026-12-09"
 title = "RNE の中身を別のプロセスで読み取る仕組み（ログオン・DLL の選び方・つなぐ・読む・落ちたらやり直す）を Rust に作った"

@@ -4,5 +4,5 @@
 changelog.toml（navi_changelog.py が読む）にある ―― 3000行余りの読みものなので、それを必要としない経路
 （抽出ワーカー）が読み込まずに済むように分けてある。
 """
-APP_VERSION='2.121.0'; APP_VERSION_TITLE='RNE の中身を別のプロセスで読み取る仕組み（ログオン・DLL の選び方・つなぐ・読む・落ちたらやり直す）を Rust に作った'; APP_RELEASED_AT='2026-12-09'
+APP_VERSION='2.122.0'; APP_VERSION_TITLE='POST /api/period-control-points（対象の RNE から時間型の管理ポイントとデータ項目を読む）を Rust が答えるようにした'; APP_RELEASED_AT='2026-12-09'
 BUILD_VERSION=f'{APP_VERSION}-web'
