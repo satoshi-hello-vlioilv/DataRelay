@@ -9,7 +9,7 @@ Python（lib/navi_web.py の period_control_points）と同じ答えを返すか
      XLSX の出力は Rust ではまだ読めないので、Python へ回ること（Rust は答えない）を確かめる。
 実行: python -m unittest tests.test_rust_inspectroutes -v
 """
-import json,os,random,sqlite3,subprocess,sys,tempfile,unittest
+import contextlib,json,os,random,sqlite3,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -72,8 +72,10 @@ class HeaderParityTest(unittest.TestCase):
    t=Path(tmp)
    def make(name,tables):
     p=t/name
-    with sqlite3.connect(p) as c:
+    # with sqlite3.connect() は閉じない（Windows では、開いたままのファイルを一時フォルダーの片付けで消せない）
+    with contextlib.closing(sqlite3.connect(p)) as c:
      for tb,cols in tables.items():c.execute('CREATE TABLE "'+tb.replace('"','""')+'" ('+','.join('"'+x.replace('"','""')+'" TEXT' for x in cols)+')')
+     c.commit()
     return p
    p=make('a.sqlite3',{'出力':['受注日','品番'],'_更新情報':['x'],'B表':['q','r','s']})
    for table in ('','出力','B表','無い','_更新情報'):self.check(p,{'output_format':'sqlite3','table':table})
@@ -105,7 +107,8 @@ class RouteParityTest(M.RneMasterParityTest):
   (out/'j_csv.csv').write_bytes('受注日,品番,数量,得意先\n1,2,3,4\n'.encode('cp932'))
   (out/'j_dup.csv').write_bytes('a,b,a,a,c,c\n1,2,3,4,5,6\n'.encode('utf-8-sig'))
   if not (out/'j_sq.sqlite3').exists():
-   with sqlite3.connect(out/'j_sq.sqlite3') as c:c.execute('CREATE TABLE "出力" ("売上" TEXT,"数量" TEXT)')
+   with contextlib.closing(sqlite3.connect(out/'j_sq.sqlite3')) as c:
+    c.execute('CREATE TABLE "出力" ("売上" TEXT,"数量" TEXT)');c.commit()
   (out/'j_xlsx.xlsx').write_bytes(b'PK\x03\x04dummy')
   def job(k,fmt,**kw):
    return dict({'id':f'j_{k}','name':f'名{k}','enabled':True,'rne_path':str(rne),'rne':rne.name,'output_format':fmt,'output_file':f'j_{k}.{fmt}',
@@ -118,6 +121,15 @@ class RouteParityTest(M.RneMasterParityTest):
 
  def vault(self,name,user='ok'):
   (self.t/name/'s.json').write_text(json.dumps({'user':user,'password':'pw','server':'','profiles':[],'origin':'form'},ensure_ascii=False),encoding='utf-8')
+
+ cp932=False
+
+ def env(self,name):
+  # Python の子は OS の既定のコードページ（英語版の CI では cp1252）を使う。Python と比べる試験では Rust も OS の既定のまま。
+  # Rust だけで流す試験は、日本語の項目名を確かめるので、日本語の Windows と同じ cp932 に固定する
+  e=super().env(name)
+  if self.cp932:e['NAVI_TEST_CODEPAGE']='cp932'
+  return e
 
  def reqs(self,*bodies,master=True):
   # 列の控えが残ったかは rne-master が読む（控えの時刻は Python が現在時刻・Rust が固定の時刻なので、DLL を通る突き合わせからは外す）
@@ -135,6 +147,7 @@ class RouteParityTest(M.RneMasterParityTest):
   self.assertIn('見つかりません',bodies[2]['error']);self.assertIn('接続情報が登録されていません',bodies[4]['error'])
 
  def test_rust_alone_through_the_fake_dll(self):
+  self.cp932=True
   rne=self.base('b2');self.vault('b2')
   reqs=self.reqs({'job_id':'j_none'},{'job_id':'j_csv'},{'job_id':'j_dup'},{'job_id':'j_sq'},{'rne_path':str(rne)},{'job_id':'j_xlsx'})
   rs=self.rust('b2',reqs)
