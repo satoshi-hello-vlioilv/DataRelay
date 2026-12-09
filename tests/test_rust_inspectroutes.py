@@ -9,7 +9,7 @@ Python（lib/navi_web.py の period_control_points）と同じ答えを返すか
      XLSX の出力は Rust ではまだ読めないので、Python へ回ること（Rust は答えない）を確かめる。
 実行: python -m unittest tests.test_rust_inspectroutes -v
 """
-import contextlib,json,os,random,sqlite3,subprocess,sys,tempfile,unittest
+import contextlib,csv,io,json,os,random,sqlite3,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -186,6 +186,148 @@ class RouteParityTest(M.RneMasterParityTest):
     if isinstance(side,dict):
      for k in ('output_column_source',):side.pop(k,None)
    self.assertEqual((x['status'],xb),(p['status'],pb),f'{i}: {q["body"]}')
+
+
+
+class ColumnPlanParityTest(M.RneMasterParityTest):
+ """POST /api/column-plan。控えに分類が在る場面（RNE を開かずに答えられる）は Python と丸ごと比べる。
+ RNE を開く場面（控えが無い・分類が無い・取り直し・更新された）は、Python と同じ理由で止まること（接続情報が無い）を比べ、
+ 偽の DLL を通る場面は Rust だけで流す（Python と比べるのは Windows だけ）。"""
+ for _n in [n for n in dir(M.RneMasterParityTest) if n.startswith('test_')]:locals()[_n]=None
+ del _n
+
+ COLS=['受注日','品番','数量','得意先']
+ cp932=False
+
+ def env(self,name):
+  # Rust だけで流す試験は日本語の項目名を確かめるので、日本語の Windows と同じ cp932 に固定する（Python と比べる試験は OS の既定のまま）
+  e=super().env(name)
+  if self.cp932:e['NAVI_TEST_CODEPAGE']='cp932'
+  return e
+
+ def plan_base(self,name,with_dll=False,vault=False):
+  sh=self.t/'shared';(sh/'out').mkdir(parents=True,exist_ok=True);(sh/'dll').mkdir(exist_ok=True)
+  out=sh/'out'
+  rows=[[('' if (i+j)%3==0 else f'値{i}-{j}') for j in range(4)] for i in range(30)]
+  def csv_bytes(header,enc='cp932'):
+   buf=io.StringIO();w=csv.writer(buf,lineterminator='\r\n');w.writerow(header);w.writerows(rows);return buf.getvalue().encode(enc)
+  (out/'a.csv').write_bytes(csv_bytes(self.COLS))
+  DUP=['a','b','a','c','d','e','f','g']
+  # データ量の上限（1 パートあたり最低 0.1MB）に当たらないよう、同名の列のファイルだけ大きくする（同名の列の規則が効くかを見るため）
+  big=io.StringIO();bw=csv.writer(big,lineterminator='\r\n');bw.writerow(DUP);bw.writerows([[('v'*2000 if (i+j)%3 else '') for j in range(8)] for i in range(60)])
+  (out/'dup.csv').write_bytes(big.getvalue().encode('cp932'))
+  if not (out/'s.sqlite3').exists():
+   with contextlib.closing(sqlite3.connect(out/'s.sqlite3')) as c:
+    c.execute('CREATE TABLE "出力" ("売上" TEXT,"数量" TEXT)')
+    for i in range(12):c.execute('INSERT INTO "出力" VALUES (?,?)',(f'v{i}' if i%2 else '',str(i)*(i%4)))
+    c.commit()
+  def sig(p):
+   st=Path(p).stat();return str(st.st_mtime_ns),st.st_size
+  def rne_of(k):
+   p=sh/f'p_{k}.RNE';p.write_bytes(('x'*(10+len(k))).encode());return p
+  specs={'cache':('a.csv','csv'),'dup':('dup.csv','csv'),'sq':('s.sqlite3','sqlite3'),'none':('無い.csv','csv'),'stale':('a.csv','csv'),
+         'nocache':('a.csv','csv'),'noclass':('a.csv','csv'),'incompat':('a.csv','csv')}
+  jobs=[];sql=[];files={}
+  for k,(of,fmt) in specs.items():
+   p=rne_of(k);files[k]=p
+   jobs.append({'id':f'j_{k}','name':f'名{k}','enabled':True,'rne_path':str(p),'rne':p.name,'output_format':fmt,'output_file':of,'output_folder':str(out)})
+  jobs.append({'id':'j_gone','name':'名gone','enabled':True,'rne_path':str(sh/'無い.RNE'),'rne':'別名.RNE','output_format':'csv','output_file':'a.csv','output_folder':str(out)})
+  cols={'cache':self.COLS,'dup':DUP,'sq':['売上','数量'],'none':self.COLS,'stale':self.COLS,'noclass':self.COLS,'incompat':self.COLS}
+  for k,columns in cols.items():
+   p=files[k];m,s_=sig(p)
+   classify=[] if k=='noclass' else [{'name':c,'removable':i%2==0,'locate':'データ' if i%2==0 else '表側など'} for i,c in enumerate(columns)]
+   sql.append(["INSERT INTO rne_columns(rne_key,rne_path,rne_mtime_ns,rne_size,columns_json,classify_json,condition_json,column_count,row_count,source,job_id,job_name,captured_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               [M.rne_key(p),str(p),'1' if k=='stale' else m,1 if k=='stale' else s_,json.dumps(columns,ensure_ascii=False),json.dumps(classify,ensure_ascii=False),
+                json.dumps(['受注日','工場'],ensure_ascii=False),len(columns),30,'output',f'j_{k}',f'名{k}','2026-11-01T10:00:00']])
+  for k in ('cache','dup','sq','incompat'):
+   sql.append(["INSERT INTO rne_timing(rne_key,rne_path,execute_seconds,save_seconds,total_seconds,rows,cols,measured_at) VALUES(?,?,?,?,?,?,?,?)",[M.rne_key(files[k]),str(files[k]),12.5,20.0,40.0,1000,4,'2026-11-01T11:00:00']])
+  for k in ('cache','dup','sq'):
+   for parts,sp,det,met in ((2,1.4,'',json.dumps({'normal_bytes':4_000_000,'normal_save':20.0,'parts':[{'save':11.0,'bytes':2_400_000},{'save':9.0,'bytes':2_000_000}]})),
+                            (3,1.1,'',''),(2,0.9,'race:x',''),(4,1.6,'',json.dumps({'race':True}))):
+    sql.append(["INSERT INTO split_trials(rne_key,rne_path,parts,observed_speedup,identical,detail,metrics,tried_at) VALUES(?,?,?,?,?,?,?,?)",
+                [M.rne_key(files[k]),str(files[k]),parts,sp,1,det,met,'2026-11-02T10:00:00']])
+  sql.append(["INSERT INTO split_trials(rne_key,rne_path,parts,observed_speedup,identical,detail,metrics,tried_at) VALUES(?,?,?,?,?,?,?,?)",
+              [M.rne_key(files['incompat']),str(files['incompat']),2,None,0,'rowset: 食い違い','','2026-11-02T10:00:00']])
+  p=files['cache'];m,s_=sig(p)
+  sql.append(["INSERT INTO split_plans(rne_key,mode,parts,rne_path,rne_mtime_ns,rne_size,columns_json,plan_json,keys_json,anchors_json,row_json,observed_speedup,rows,cols,source,proven_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+              [M.rne_key(p),'column',2,str(p),m,s_,json.dumps(self.COLS,ensure_ascii=False),json.dumps([{'index':1,'keep':['数量'],'drop':[]},{'index':2,'keep':['品番'],'drop':[]}]),
+               json.dumps(['受注日']),'[]','{}',1.5,1000,4,'影実行','2026-11-01T12:00:00']])
+  dll=sh/'dll'/'SymNaviA.dll'
+  if not dll.exists():dll.write_bytes(fake_dll().read_bytes())
+  cfg={'rne_folder':str(sh),'jobs':jobs,'settings':{'api_parallel_lines':12,'api_parallel_max_lines':4,'split_min_part_mb':0.1},'navigator_api_dll':str(dll) if with_dll else ''}
+  self.py(MAKE,name,json.dumps({'cfg':cfg,'sql':sql},ensure_ascii=False))
+  if vault:(self.t/name/'s.json').write_text(json.dumps({'user':'ok','password':'pw','server':'','profiles':[],'origin':'form'},ensure_ascii=False),encoding='utf-8')
+  return files
+
+ def req(self,**b):
+  return post('/api/column-plan',b)
+
+ @staticmethod
+ def norm(b):
+  if isinstance(b,dict):b.pop('elapsed',None)
+  return b
+
+ def test_answers_from_the_cache_match_python(self):
+  self.plan_base('c1');self.twin('c1','c1py','c1rs')
+  reqs=[self.req(job_id=k) for k in ('cache','dup','sq','none')]+[self.req(job_id='j_cache',force=False),self.req(),self.req(job_id='j_gone'),self.req(job_id='j_無い')]
+  reqs=[self.req(job_id=f'j_{k}') for k in ('cache','dup','sq','none')]+[self.req(),self.req(job_id='j_gone'),self.req(job_id='j_無い')]
+  py=self.py(M.D.DIAG_ASK,'c1py',json.dumps(reqs),M.D.NOW);rs=self.rust('c1rs',reqs)
+  seen=[]
+  for i,(q,p,x) in enumerate(zip(reqs,py,rs)):
+   self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {i} {q["body"]}')
+   pb=p['body'] if not isinstance(p['body'],str) else json.loads(p['body']);xb=json.loads(x['body'])
+   self.assertEqual((x['status'],self.norm(xb)),(p['status'],self.norm(pb)),f'{i}: {q["body"]}')
+   seen.append(xb)
+  self.assertTrue(seen[0]['ok'] and seen[0]['source']=='cache' and seen[0]['basis']=='classify')
+  self.assertTrue(seen[1]['duplicates'] and seen[1]['recommended_parts']==1,'同名の列があれば分割しない')
+  self.assertTrue(any(d['parts']>1 and d['predicted']<0.9 for d in seen[1]['gain_detail']),'同名の列が無ければ分割を勧める見込みのデータ')
+  self.assertTrue(seen[0]['link']['samples']>=1 and seen[0]['recommended_parts']>=1)
+  self.assertTrue(seen[0]['anchors'] is not None and seen[0]['payload']['unit']=='bytes','出力ファイルの重みを数えた')
+  self.assertIn('見つかりません',seen[5]['error']);self.assertEqual(seen[4]['error'],'保存済みの対象を選んでください')
+
+ def test_cases_that_open_the_rne_stop_for_the_same_reason(self):
+  self.plan_base('c2');self.twin('c2','c2py','c2rs')
+  reqs=[self.req(job_id='j_nocache'),self.req(job_id='j_stale'),self.req(job_id='j_noclass'),self.req(job_id='j_cache',force=True),self.req(job_id='j_none',allow_probe=True)]
+  py=self.py(M.D.DIAG_ASK,'c2py',json.dumps(reqs),M.D.NOW);rs=self.rust('c2rs',reqs)
+  for i,(q,p,x) in enumerate(zip(reqs,py,rs)):
+   self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {i} {q["body"]}')
+   pb=p['body'] if not isinstance(p['body'],str) else json.loads(p['body']);xb=json.loads(x['body'])
+   self.assertEqual((x['status'],self.norm(xb)),(p['status'],self.norm(pb)),f'{i}: {q["body"]}')
+   if i<4:self.assertFalse(xb['ok']);self.assertIn('接続情報が登録されていません',xb['error'])
+   else:self.assertTrue(xb['ok'],'控えに列が在れば、probe を許しても RNE は開かない')
+
+ def test_rust_alone_through_the_fake_dll(self):
+  self.cp932=True
+  self.plan_base('c3',with_dll=True,vault=True)
+  reqs=[self.req(job_id='j_nocache'),self.req(job_id='j_stale'),self.req(job_id='j_noclass'),self.req(job_id='j_cache',force=True),self.req(job_id='j_none',allow_probe=True)]
+  rs=self.rust('c3',reqs)
+  b=[json.loads(x['body']) for x in rs]
+  for i,x in enumerate(b):self.assertTrue(x['ok'],(i,x.get('error')))
+  self.assertEqual(b[0]['source'],'output');self.assertEqual(b[0]['columns'],self.COLS);self.assertEqual(b[0]['basis'],'layout')
+  self.assertEqual(b[0]['cache_state'],'miss');self.assertEqual(b[1]['cache_state'],'stale');self.assertIn('RNEが更新されていたため取り直しました',b[1]['notes'])
+  self.assertEqual(b[0]['removable'],['数量']);self.assertEqual(b[0]['fixed'],['受注日','品番','得意先'])
+  self.assertEqual([x['removable'] for x in b[0]['classify']],[False,False,True,False])
+  self.assertEqual(b[3]['source'],'output','force は控えを使わず取り直す')
+  self.assertEqual(b[4]['columns'],self.COLS)
+  # 保存された: 次の問い合わせは控えから答える
+  again=json.loads(self.rust('c3',[self.req(job_id='j_nocache')])[0]['body'])
+  self.assertEqual((again['source'],again['cache_state']),('cache','hit'))
+  self.assertEqual(again['basis'],'classify','分類も保存されたので、RNE を開かずに答える')
+  self.assertEqual([x['removable'] for x in again['classify']],[False,False,True,False])
+  master=json.loads(self.rust('c3',[post('/api/rne-master',{'job_id':'j_nocache'})])[0]['body'])['master']['columns']
+  self.assertEqual(master['condition'],len(b[0]['layout']['condition']),'条件欄の項目も保存された')
+
+ @unittest.skipUnless(os.name=='nt','Python の NavigatorApi は Windows でしか動かない。DLL を通る場面の突き合わせは Windows の CI だけ')
+ def test_matches_python_through_the_fake_dll(self):
+  self.plan_base('c4',with_dll=True,vault=True);self.twin('c4','c4py','c4rs')
+  for n in ('c4py','c4rs'):
+   (self.t/n/'s.json').write_text(json.dumps({'user':'ok','password':'pw','server':'','profiles':[],'origin':'form'},ensure_ascii=False),encoding='utf-8')
+  reqs=[self.req(job_id='j_nocache'),self.req(job_id='j_stale'),self.req(job_id='j_noclass'),self.req(job_id='j_cache',force=True),self.req(job_id='j_none',allow_probe=True)]
+  py=self.py(M.D.DIAG_ASK,'c4py',json.dumps(reqs),M.D.NOW);rs=self.rust('c4rs',reqs)
+  for i,(q,p,x) in enumerate(zip(reqs,py,rs)):
+   self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {i} {q["body"]}')
+   pb=p['body'] if not isinstance(p['body'],str) else json.loads(p['body']);xb=json.loads(x['body'])
+   self.assertEqual((x['status'],self.norm(xb)),(p['status'],self.norm(pb)),f'{i}: {q["body"]}')
 
 
 if __name__=='__main__':

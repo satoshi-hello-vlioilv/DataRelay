@@ -139,7 +139,7 @@ fn pick_plan(
 
 /// plan_run_split（本番の実行を分割で取るかどうか。取るなら割り当て、取らないなら理由）。
 #[allow(clippy::too_many_arguments)]
-fn plan_run_split(
+pub(crate) fn plan_run_split(
     core: &Core,
     conn: &Connection,
     rp: &str,
@@ -249,7 +249,7 @@ fn text(v: Option<&Value>) -> String {
 }
 
 /// runtime_split_view（「次に実行したらどうなるか」を 1 か所に）。
-fn runtime_view(
+pub(crate) fn runtime_view(
     conn: &Connection,
     rp: &str,
     job: &Map<String, Value>,

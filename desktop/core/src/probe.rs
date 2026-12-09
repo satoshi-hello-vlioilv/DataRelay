@@ -691,6 +691,108 @@ fn header_names(a: &Value) -> Value {
     }
 }
 
+/// 保存済みの実測と出力ファイルの重み（splitdata）。tests/test_rust_splitdata.py が、Python の同じ関数と比べる。
+fn split_data(a: &Value) -> Value {
+    use crate::splitdata as d;
+    let key = a.get("key").and_then(Value::as_str);
+    let conn = || rusqlite::Connection::open_with_flags(s(a, "db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok();
+    match s(a, "fn") {
+        "trials" => match conn() {
+            Some(c) => json!(d::load_split_trials(&c, key)
+                .iter()
+                .map(|t| json!({"parts": t.parts, "observed_speedup": t.observed, "samples": t.samples}))
+                .collect::<Vec<_>>()),
+            None => json!({"pass": true}),
+        },
+        "incompatible" => match conn() {
+            Some(c) => json!(d::split_incompatible(&c, key.unwrap_or(""))),
+            None => json!({"pass": true}),
+        },
+        "link" => match conn().map(|c| d::split_link_profile(&c, key)) {
+            Some(Ok(v)) => v,
+            _ => json!({"pass": true}),
+        },
+        "weights" => {
+            let job = a.get("job").and_then(Value::as_object).cloned().unwrap_or_default();
+            let cols: Vec<String> = a
+                .get("columns")
+                .and_then(Value::as_array)
+                .map(|v| v.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect())
+                .unwrap_or_default();
+            match d::column_weights(s(a, "path"), &job, &cols) {
+                Ok(Some(w)) => json!({"rows": w.rows, "total_bytes": w.total_bytes,
+                    "columns": w.columns.iter().map(|(k, v)| (k.clone(), json!({"bytes": v.0, "fill_ratio": v.1}))).collect::<Map<String, Value>>(),
+                    "masks": w.masks.iter().map(|(k, v)| (k.clone(), json!(v))).collect::<Map<String, Value>>()}),
+                Ok(None) => Value::Null,
+                Err(_) => json!({"pass": true}),
+            }
+        }
+        _ => json!({"pass": true}),
+    }
+}
+
+/// 列分割の見積もり（splitmodel）。tests/test_rust_splitmodel.py が、Python の同じ関数と比べる。
+fn split_model(a: &Value) -> Value {
+    use crate::splitmodel as m;
+    let strs = |k: &str| -> Vec<String> {
+        a.get(k).and_then(Value::as_array).map(|v| v.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default()
+    };
+    let (columns, removable) = (strs("columns"), strs("removable"));
+    let weights = a.get("weights").and_then(m::Weights::from_json);
+    let timing = a.get("timing").and_then(m::Timing::from_json);
+    let headroom = a.get("link").and_then(m::headroom_of);
+    let parts = a.get("parts").and_then(Value::as_i64).unwrap_or(2);
+    let settings = a.get("settings").and_then(Value::as_object).cloned().unwrap_or_default();
+    let trials: Vec<m::Trial> = a
+        .get("trials")
+        .and_then(Value::as_array)
+        .map(|v| {
+            v.iter()
+                .map(|t| m::Trial {
+                    parts: t["parts"].as_i64().unwrap_or(0),
+                    observed: t["observed_speedup"].as_f64().unwrap_or(0.0),
+                    samples: 0,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    match s(a, "fn") {
+        "payload" => m::split_payload_profile(&columns, &removable, weights.as_ref()).to_json(),
+        "ratio" => json!(m::split_transfer_ratio(&columns, &removable, parts, weights.as_ref())),
+        "gain" => json!(m::predict_split_gain(&columns, &removable, parts, timing.as_ref(), weights.as_ref(), headroom)),
+        "cap" => {
+            let (cap, note) = m::split_volume_cap(
+                weights.as_ref(),
+                timing.as_ref(),
+                a["min_part_mb"].as_f64().unwrap_or(2.0),
+                a["min_gain_seconds"].as_f64().unwrap_or(5.0),
+            );
+            json!([cap, note])
+        }
+        "recommend" => match m::recommend_split_parts(
+            &columns,
+            &removable,
+            a.get("max_parts").and_then(Value::as_i64).unwrap_or(4),
+            &trials,
+            timing.as_ref(),
+            weights.as_ref(),
+            &settings,
+            headroom,
+        ) {
+            Some((best, gain, details)) => json!([best, gain, details]),
+            None => json!({"pass": true}),
+        },
+        "reason" => m::split_gain_reason(&columns, &removable, parts, timing.as_ref(), weights.as_ref()),
+        "anchors" => {
+            let (c, cov) = m::pick_anchor_columns(&removable, weights.as_ref(), a.get("limit").and_then(Value::as_i64).unwrap_or(3));
+            json!([c, cov])
+        }
+        "useful" => json!(m::split_useful_parts(headroom)),
+        "breakeven" => json!(m::split_breakeven_share(a.get("slope").and_then(Value::as_f64))),
+        _ => json!({"pass": true}),
+    }
+}
+
 pub fn call(name: &str, a: &Value) -> Result<Value, String> {
     let env_map: Map<String, Value> = a.get("env").and_then(Value::as_object).cloned().unwrap_or_default();
     let env = move |k: &str| env_map.get(k).and_then(Value::as_str).map(String::from);
@@ -699,6 +801,8 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
         "navi_inspect" => navi_inspect(a)?,
         "inspect_worker" => inspect_worker(a)?,
         "header_names" => header_names(a),
+        "split_model" => split_model(a),
+        "split_data" => split_data(a),
         "data_source_profiles" => {
             json!(crate::inspect::data_source_profiles(a.get("conn").filter(|v| !v.is_null()), s(a, "user"), s(a, "password")))
         }

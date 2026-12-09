@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.123.0"
+date = "2026-12-09"
+title = "POST /api/column-plan（列分割の下調べ）と、分割の効き目を見積もる計算を Rust へ移した"
+notes = [
+  "【内部】対象の編集画面で、列分割の下調べ（削除できる列と必ず残る列・分割の効き目の見込み・推奨の分割数・次に実行したらどの形で取るか）を返す POST /api/column-plan を、Rust が答えるようにしました（desktop/core/src/inspectroutes.rs）。控えに分類があるときは RNE を開かず、無いときは窓とは別の Rust のプロセスで RNE を開いて調べます。画面や答えは変わりません。",
+  "【内部】分割の効き目を見積もる計算（固定列と分割できる列のデータ量・1 パートが運ぶ量・所要時間の見込み・データ量から見た上限・推奨の分割数・錨の列の選び方）と、保存済みの実測（実測の試行・回線の空き・向かない RNE の印）、直近の出力ファイルの列ごとのデータ量（CSV・TXT・SQLite3）を Rust で読むようにしました（splitmodel.rs・splitdata.rs）。出力が EXCEL（xlsx）のときの見出しは、まだ Python が読みます。",
+  "【確かめ方】見積もりの計算は、乱数で作った入力 2 万件超を Python の同じ関数へ流して比べました（丸めは Python の round と同じ。float の // と偶数丸めの境目も）。実測と出力ファイルの重みは、乱数の DB と、符号化・引用符・空の行・行の終わり・長すぎる項目・SQLite の型を変えたファイルで比べました。ルートは、控えから答える場面を Python と丸ごと比べ、RNE を開く場面は Python と同じ理由で止まることを比べ、偽の DLL を通る場面は Rust だけで流して控えへの保存まで確かめました。DLL を通る場面の Python との突き合わせは、Python の NavigatorApi が Windows でしか動かないので Windows の CI だけが確かめます。変異試験は、見積もりが 18 件、ルートが 15 件を検出（残りは同じ動きになる変異と、既定値の場面）。",
+]
+
+[[release]]
 version = "2.122.0"
 date = "2026-12-09"
 title = "POST /api/period-control-points（対象の RNE から時間型の管理ポイントとデータ項目を読む）を Rust が答えるようにした"

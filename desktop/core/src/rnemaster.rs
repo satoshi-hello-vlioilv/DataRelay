@@ -135,7 +135,7 @@ pub(crate) fn load_column_cache(conn: &Connection, rp: &str, key: &str, sig: &(S
 }
 
 /// load_rne_timing（この RNE の速さの控え）。
-fn load_rne_timing(conn: &Connection, key: &str) -> R<Option<Map<String, Value>>> {
+pub(crate) fn load_rne_timing(conn: &Connection, key: &str) -> R<Option<Map<String, Value>>> {
     let rows = config::rows(conn, "SELECT * FROM rne_timing WHERE rne_key=?", &[rusqlite::types::Value::Text(key.to_string())])?;
     let Some(r) = rows.into_iter().next() else { return Ok(None) };
     let or0 = |k: &str| r.get(k).filter(|v| pyish::truthy(v)).cloned().unwrap_or(json!(0));
