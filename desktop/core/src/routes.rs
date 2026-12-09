@@ -11,7 +11,7 @@ use crate::{
 };
 use crate::{
     bundle, defaults, defaultsapply, defaultswrite, favicon, mpreview, navidiag, postpreview, releasepub, releaseset, releasestatus,
-    restart, rnelayout, shortcut, usersroot,
+    restart, rnelayout, rnemaster, shortcut, usersroot,
 };
 use chrono::{Datelike, Local, NaiveDateTime};
 use serde_json::{json, Value};
@@ -34,6 +34,8 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/release/publish", releasepub::post_publish),
     ("GET", "/api/release/progress", releasepub::get_progress),
     ("GET", "/favicon.ico", favicon::get_favicon),
+    ("POST", "/api/rne-master", rnemaster::post_master),
+    ("POST", "/api/rne-master/clear-blocks", rnemaster::post_clear_blocks),
     ("GET", "/api/release/status", releasestatus::get_status),
     ("POST", "/api/release/set", releaseset::post_set),
     ("POST", "/api/release/remove-version", releaseset::post_remove),
