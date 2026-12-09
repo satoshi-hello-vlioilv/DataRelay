@@ -637,11 +637,41 @@ fn navi_run(a: &Value) -> Result<Value, String> {
     Ok(json!(out))
 }
 
+/// 調べる（inspect::catalog_inspect）を、偽の DLL へ流す。tests/test_rust_inspect.py が、Python の process_catalog_inspect と答えを比べる。
+fn navi_inspect(a: &Value) -> Result<Value, String> {
+    use crate::inspect::{catalog_inspect, Ask};
+    use crate::navi::{Codec, Navi};
+    use std::path::Path;
+    let mut api = Navi::load(Path::new(s(a, "dll"))).map_err(|e| e.to_string())?.with_encoding(Codec::CP932);
+    api.open_session("ok", "pw", "").map_err(|e| e.to_string())?;
+    let (h, _) = api.open_catalog(Path::new(s(a, "path"))).map_err(|e| e.to_string())?;
+    let strings = |k: &str| -> Vec<String> {
+        a.get(k).and_then(Value::as_array).map(|v| v.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
+    };
+    let (want, known) = (strings("want"), strings("known"));
+    let ask = Ask {
+        want: &want,
+        known: &known,
+        read_names: a.get("read_names").and_then(Value::as_bool).unwrap_or(true),
+        axis: a.get("axis"),
+        limit: a.get("limit").and_then(Value::as_i64).unwrap_or(8000),
+    };
+    Ok(match catalog_inspect(&api, h, &ask) {
+        Ok(d) => {
+            let mut out = d.out;
+            out.insert("ok".into(), json!(true));
+            Value::Object(out)
+        }
+        Err(e) => json!({"ok": false, "error": e.to_string()}),
+    })
+}
+
 pub fn call(name: &str, a: &Value) -> Result<Value, String> {
     let env_map: Map<String, Value> = a.get("env").and_then(Value::as_object).cloned().unwrap_or_default();
     let env = move |k: &str| env_map.get(k).and_then(Value::as_str).map(String::from);
     Ok(match name {
         "navi_run" => navi_run(a)?,
+        "navi_inspect" => navi_inspect(a)?,
         "navi_decode_out" => navi_decode_out(a),
         "navi_scan" => navi_scan(a),
         "navi_status" => navi_status(a),
