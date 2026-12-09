@@ -380,7 +380,7 @@ class ColumnPlanParityTest(M.RneMasterParityTest):
   for i,(q,p,x) in enumerate(zip(reqs,py,rs)):
    self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {i} {q["body"]}')
    try:pb=p['body'] if not isinstance(p['body'],str) else json.loads(p['body']);xb=json.loads(x['body'])
-   except ValueError:self.fail(f'JSON ではない答え {i}: {q["body"]}\n  Python: status={p["status"]} body={str(p["body"])[:600]!r}\n  Rust: status={x["status"]} body={str(x["body"])[:600]!r}')
+   except ValueError:self.fail(f'JSON ではない答え {i}: {q["body"]}\n  Python: status={p["status"]} body={str(p["body"])[:600]!r}\n  Rust: status={x["status"]} body={str(x["body"])[:600]!r}\n  Python の標準エラー: {getattr(self,"py_stderr","")[-2500:]}')
    self.assertEqual((x['status'],self.norm(xb)),(p['status'],self.norm(pb)),f'{i}: {q["body"]}')
 
 

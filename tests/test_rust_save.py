@@ -85,6 +85,7 @@ class SaveParityTest(unittest.TestCase):
 
  def py(self,code,name,stdin,*args):
   r=subprocess.run([ref_python(),'-c',code,str(ROOT),*args],input=stdin,env=self.env(name),cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
+  self.py_stderr=r.stderr  # 成功した実行でも、Python 側の 500 の原因を試験の失敗時に出せるよう残す
   if r.returncode:raise AssertionError(r.stderr[-3000:])
   return json.loads(r.stdout.strip().split('\n')[-1])
 
