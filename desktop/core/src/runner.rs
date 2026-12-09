@@ -218,11 +218,13 @@ fn login_of(core: &Core, cfg: &Map<String, Value>) -> Result<Option<(String, Str
     secret::read_conf(&p).map(|d| pick(&Value::Object(d))).map_err(|e| e.to_string())
 }
 
-/// 設定の数（int(x or 既定)。読めなければ既定）。
-fn num(s: &Map<String, Value>, k: &str, default: f64) -> f64 {
+/// 設定の数（`int(settings.get(k, 既定) or 0)`）。キーが無いときだけ既定。あって 0・空・null なら 0（「0 で止める」の意味を持つ設定の読み方）。
+/// 数に読めない字は、既定を使う（Python は ValueError で落ちるか、既定へ戻すかが設定ごとに違うが、どちらも実害のない既定へ寄せる）。
+fn num_zero(s: &Map<String, Value>, k: &str, default: f64) -> f64 {
     match s.get(k) {
-        Some(v) if pyish::truthy(v) => v.as_f64().or_else(|| pyish::text_or_empty(Some(v)).trim().parse().ok()).unwrap_or(default),
-        _ => default,
+        None => default,
+        Some(v) if !pyish::truthy(v) => 0.0,
+        Some(v) => v.as_f64().or_else(|| pyish::text_or_empty(Some(v)).trim().parse().ok()).unwrap_or(default),
     }
 }
 
@@ -684,7 +686,7 @@ impl Runner {
             .collect();
         let local_count = kinds.values().filter(|k| lane::LOCAL_KINDS.contains(&k.as_str())).count() as i64;
         let wait = joinplan::wait_settings_of(&cfg).unwrap_or(json!({"enabled": true, "max_wait": 600, "poll": 5, "lookahead": 60}));
-        let limit = num(&s, "api_worker_timeout_minutes", 120.0);
+        let limit = num_zero(&s, "api_worker_timeout_minutes", 120.0);
         let settings = Settings {
             python: env.python.clone(),
             program_root: env.program_root.clone(),
@@ -696,7 +698,7 @@ impl Runner {
             cap: cap as usize,
             trigger: trigger.clone(),
             worker_limit: (limit > 0.0).then(|| Duration::from_secs_f64(limit * 60.0)),
-            stagger: Duration::from_millis(num(&s, "api_worker_stagger_ms", 700.0).max(0.0) as u64),
+            stagger: Duration::from_millis(num_zero(&s, "api_worker_stagger_ms", 700.0).max(0.0) as u64),
             login,
             wait_enabled: wait["enabled"].as_bool().unwrap_or(true),
             max_wait: Duration::from_secs(wait["max_wait"].as_u64().unwrap_or(600)),
@@ -843,5 +845,26 @@ impl Runner {
         v.insert("job_errors".into(), json!([{"job": name, "error": msg}]));
         self.set_status(v);
         Err(msg)
+    }
+}
+
+#[cfg(test)]
+mod num_tests {
+    use super::*;
+
+    fn s(v: Value) -> Map<String, Value> {
+        v.as_object().cloned().unwrap_or_default()
+    }
+
+    #[test]
+    fn zero_means_zero_only_when_the_key_is_there() {
+        // 0・空・null は「0（ずらさない・時間制限なし）」。キーが無いときだけ既定
+        assert_eq!(num_zero(&s(json!({})), "k", 700.0), 700.0, "キーが無ければ既定");
+        for zero in [json!(0), json!(""), json!(null), json!(false), json!(0.0)] {
+            assert_eq!(num_zero(&s(json!({"k": zero.clone()})), "k", 700.0), 0.0, "{zero}");
+        }
+        assert_eq!(num_zero(&s(json!({"k": 250})), "k", 700.0), 250.0);
+        assert_eq!(num_zero(&s(json!({"k": "300"})), "k", 700.0), 300.0, "字で書いた数も読む");
+        assert_eq!(num_zero(&s(json!({"k": "abc"})), "k", 700.0), 700.0, "数に読めなければ既定");
     }
 }
