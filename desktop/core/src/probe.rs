@@ -691,6 +691,29 @@ fn header_names(a: &Value) -> Value {
     }
 }
 
+/// 行分割の下調べの計算（rowplan）。tests/test_rust_rowplan.py が、Python の同じ関数と比べる。
+fn row_plan(a: &Value) -> Value {
+    use crate::rowplan as r;
+    let job = a.get("job").and_then(Value::as_object).cloned().unwrap_or_default();
+    let strs = |k: &str| -> Vec<String> { a.get(k).and_then(Value::as_array).map(|v| v.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default() };
+    let pass = || json!({"pass": true});
+    match s(a, "fn") {
+        "scores" => match r::axis_balance_scores(s(a, "path"), &job, &strs("names")) {
+            Ok(m) => Value::Object(
+                m.into_iter().map(|(k, v)| (k, json!({"top_share": v.top_share, "distinct": v.distinct, "rows": v.rows, "blank_rows": v.blank_rows}))).collect::<Map<String, Value>>(),
+            ),
+            Err(_) => pass(),
+        },
+        "candidates" => match r::row_split_candidates(s(a, "path"), &job, &strs("columns"), &strs("removable"), a.get("parts").and_then(Value::as_i64).unwrap_or(2)) {
+            Ok(Some(v)) => v,
+            Ok(None) => Value::Null,
+            Err(_) => pass(),
+        },
+        "breakdown" => r::row_split_breakdown(a.get("timing").and_then(Value::as_object)),
+        _ => pass(),
+    }
+}
+
 /// 行分割の軸を選ぶ規則（rowaxis）。tests/test_rust_rowaxis.py が、Python の同じ関数と比べる。
 fn row_axis(a: &Value) -> Value {
     use crate::rowaxis as r;
@@ -885,6 +908,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
         "split_model" => split_model(a),
         "split_data" => split_data(a),
         "row_axis" => row_axis(a),
+        "row_plan" => row_plan(a),
         "data_source_profiles" => {
             json!(crate::inspect::data_source_profiles(a.get("conn").filter(|v| !v.is_null()), s(a, "user"), s(a, "password")))
         }

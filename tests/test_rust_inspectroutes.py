@@ -329,6 +329,56 @@ class ColumnPlanParityTest(M.RneMasterParityTest):
    pb=p['body'] if not isinstance(p['body'],str) else json.loads(p['body']);xb=json.loads(x['body'])
    self.assertEqual((x['status'],self.norm(xb)),(p['status'],self.norm(pb)),f'{i}: {q["body"]}')
 
+ def rsp(self,**b):
+  return post('/api/row-split-plan',b)
+
+ def test_row_split_plan_matches_python_without_login(self):
+  self.plan_base('r1');self.twin('r1','r1py','r1rs')
+  reqs=[self.rsp(job_id=k) for k in ('j_cache','j_dup','j_sq','j_none','j_nocache','j_stale')]+[
+        self.rsp(job_id='j_cache',parts=3),self.rsp(job_id='j_cache',parts='4'),self.rsp(job_id='j_cache',parts=99),self.rsp(job_id='j_cache',parts=0),
+        self.rsp(job_id='j_cache',row_axis_mode='balanced'),self.rsp(job_id='j_cache',row_axis_mode='name',row_axis_name='得意先'),
+        self.rsp(job_id='j_cache',row_column='数量'),self.rsp(),self.rsp(job_id='j_gone'),self.rsp(job_id='j_cache',probe=True)]
+  py=self.py(M.D.DIAG_ASK,'r1py',json.dumps(reqs),M.D.NOW);rs=self.rust('r1rs',reqs)
+  seen=[]
+  for i,(q,p,x) in enumerate(zip(reqs,py,rs)):
+   if q['body'].find('"probe"')>=0:
+    self.assertEqual(x['status'],0,'probe は Python へ回す');continue
+   self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {i} {q["body"]}')
+   pb=p['body'] if not isinstance(p['body'],str) else json.loads(p['body']);xb=json.loads(x['body'])
+   self.assertEqual((x['status'],self.norm(xb)),(p['status'],self.norm(pb)),f'{i}: {q["body"]}')
+   seen.append(xb)
+  c=seen[0]
+  self.assertTrue(c['ok'] and c['columns']==4 and c['candidates'],'候補が出る');self.assertIn('接続情報が登録されていません',c['axes_error'])
+  self.assertTrue(any(x.get('candidate_error','').startswith('直近の出力ファイルがありません') for x in seen),'出力が無い対象')
+  self.assertTrue(any(x.get('candidate_error','').startswith('列定義が未取得') for x in seen),'控えが無い対象')
+
+ def test_row_split_plan_rust_alone_through_the_fake_dll(self):
+  self.cp932=True
+  self.plan_base('r2',with_dll=True,vault=True)
+  rs=self.rust('r2',[self.rsp(job_id='j_cache'),self.rsp(job_id='j_cache',row_axis_mode='balanced'),self.rsp(job_id='j_nocache')])
+  b=[json.loads(x['body']) for x in rs]
+  for i,x in enumerate(b):self.assertTrue(x['ok'],(i,x.get('error')))
+  self.assertEqual(b[0]['axes_error'],'');self.assertTrue(b[0]['axes'],'軸が読めた')
+  self.assertTrue(all('usable' in a and 'reason' in a and 'rank' in a for a in b[0]['axes']))
+  self.assertEqual(b[0]['axis_mode'],'first');self.assertTrue(b[0]['axis'] is None or b[0]['axis']['usable'])
+  self.assertEqual(b[1]['axis_mode'],'balanced')
+  self.assertEqual(b[2]['candidate_error'][:6],'列定義が未取得'[:6])
+  # 軸の一覧が控えに残った（rne-master が読む）
+  master=json.loads(self.rust('r2',[post('/api/rne-master',{'job_id':'j_cache'})])[0]['body'])['master']['axes']
+  self.assertTrue(master['have'] and master['count']>=1,master)
+
+ @unittest.skipUnless(os.name=='nt','Python の NavigatorApi は Windows でしか動かない。DLL を通る場面の突き合わせは Windows の CI だけ')
+ def test_row_split_plan_matches_python_through_the_fake_dll(self):
+  self.plan_base('r3',with_dll=True,vault=True);self.twin('r3','r3py','r3rs')
+  for n in ('r3py','r3rs'):
+   (self.t/n/'s.json').write_text(json.dumps({'user':'ok','password':'pw','server':'','profiles':[],'origin':'form'},ensure_ascii=False),encoding='utf-8')
+  reqs=[self.rsp(job_id='j_cache'),self.rsp(job_id='j_cache',row_axis_mode='balanced'),self.rsp(job_id='j_dup'),self.rsp(job_id='j_nocache')]
+  py=self.py(M.D.DIAG_ASK,'r3py',json.dumps(reqs),M.D.NOW);rs=self.rust('r3rs',reqs)
+  for i,(q,p,x) in enumerate(zip(reqs,py,rs)):
+   self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {i} {q["body"]}')
+   pb=p['body'] if not isinstance(p['body'],str) else json.loads(p['body']);xb=json.loads(x['body'])
+   self.assertEqual((x['status'],self.norm(xb)),(p['status'],self.norm(pb)),f'{i}: {q["body"]}')
+
 
 if __name__=='__main__':
  unittest.main()

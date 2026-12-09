@@ -8,9 +8,9 @@
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
 use crate::releasepub::body_object;
-use crate::rnemaster::{load_column_cache, load_rne_timing};
+use crate::rnemaster::{baseline_dir, blocked_row_axes, load_column_cache, load_rne_timing};
 use crate::routes::Core;
-use crate::{applog, inspectrun, joinplan, localcopy, naming, navi, paths, pyish, runs, runsplit, schedule, splitdata, splitmodel};
+use crate::{applog, inspectrun, joinplan, localcopy, naming, navi, paths, pyish, rowaxis, rowplan, runs, runsplit, schedule, splitdata, splitmodel, writer};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Map, Value};
 use std::io::Read;
@@ -567,6 +567,207 @@ fn column_plan(core: &Core, ask: &Ask) -> R<Reply> {
             "duplicates": dupes, "link": link, "useful_parts": splitmodel::split_useful_parts(headroom), "runtime_split": runtime_split,
         }),
     ))
+}
+
+// ==== POST /api/row-split-plan ====
+
+pub(crate) fn post_row_split_plan(core: &Core, ask: &Ask, _: &[String]) -> Reply {
+    row_split_plan(core, ask).unwrap_or_else(|_| Reply::pass())
+}
+
+/// 「分け方を探す」で読んだ軸の一覧を覚えておく（save_axis_survey）。影実行が同じ問い合わせを繰り返さずに済む。あくまで目安。
+fn save_axis_survey(core: &Core, rp: &str, axes: &[Value], parts: i64) -> R<()> {
+    if axes.is_empty() {
+        return Ok(());
+    }
+    let key = runs::rne_key(rp);
+    let (mtime, size) = runs::rne_signature(rp);
+    let rec = json!({"rne": rp, "axes": axes, "parts": parts, "rne_mtime_ns": mtime, "rne_size": size, "taken_at": writer::stamp(core)});
+    let dir = baseline_dir(core, rp, &key)?;
+    std::fs::write(dir.join("axes.json"), writer::py_dumps(&rec)).map_err(|_| Pass)?;
+    core.log(&format!("AXIS_SURVEY_SAVE rne={rp} 軸={}本", axes.len()));
+    Ok(())
+}
+
+/// 行分割の下調べ。分割できる列を探し、実行と転送の内訳を測る（lib/navi_web.py の row_split_plan）。出力ファイルには一切触れない。
+/// 転送なしの実行で内訳を測る probe は、Rust ではまだ測れないので Python へ回す。
+fn row_split_plan(core: &Core, ask: &Ask) -> R<Reply> {
+    let data = body_object(ask)?;
+    if truthy(data.get("probe")) {
+        return Err(Pass);
+    }
+    let (cfg, runs_) = config::read_with(core, |_, conn| schedule::job_runs(conn))?;
+    let jobs = cfg.get("jobs").and_then(Value::as_array).cloned().ok_or(Pass)?;
+    let job: Option<Map<String, Value>> = match data.get("job_id").filter(|v| pyish::truthy(v)) {
+        Some(id) => jobs.iter().find(|x| x.get("id") == Some(id)).and_then(Value::as_object).cloned(),
+        None => None,
+    };
+    let Some(job) = job else { return Ok(Reply::json(200, &ok_false("保存済みの対象を選んでください"))) };
+    let rp = config::rne_path(core, &job, &cfg).ok_or(Pass)?;
+    let bases = core.bases().ok_or(Pass)?;
+    if !is_file(&rp) {
+        let value = if truthy(job.get("rne_path")) { text(job.get("rne_path")) } else { text(job.get("rne")) };
+        let folder = naming::text_or(cfg.get("rne_folder"), r".\rne");
+        return Ok(Reply::json(200, &ok_false(&bases.missing_message("RNE", &value, Some(&folder)))));
+    }
+    let settings = cfg.get("settings").and_then(Value::as_object).cloned().ok_or(Pass)?;
+    let parts = match data.get("parts") {
+        Some(v) if pyish::truthy(v) => match v {
+            Value::String(t) => pyish::parse_int(t).ok().flatten().ok_or(Pass)?,
+            Value::Number(_) | Value::Bool(_) => pyish::int_or(Some(v), 2).map_err(|_| Pass)?,
+            _ => return Err(Pass),
+        },
+        _ => 2,
+    }
+    .clamp(2, 8);
+    let started = Instant::now();
+    // 行を絞れるのは管理ポイントだけ。まず RNE から軸を読む（直近の出力に依存しないので、どの RNE でも同じように調べられる）
+    let (mut axes, mut axes_error) = (Vec::<Map<String, Value>>::new(), String::new());
+    match inspectrun::navi_login(core, &cfg) {
+        Err(e) => axes_error = e,
+        Ok(_) => {
+            let mut wjob = job.clone();
+            wjob.insert("_read_names".into(), json!(true));
+            let exe = std::env::current_exe().map_err(|_| Pass)?;
+            let secs = int_setting(&settings, "split_trial_timeout_seconds", 1800)?;
+            let ins = inspectrun::run_inspect_worker(core, &exe, &wjob, &cfg, &["axes".to_string()], Duration::from_secs(secs.max(0) as u64));
+            if truthy(ins.get("ok")) {
+                axes = ins.get("axes").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_object().cloned()).collect()).unwrap_or_default();
+            } else {
+                axes_error = match ins.get("error") {
+                    Some(e) if pyish::truthy(e) => pyish::py_str(e),
+                    _ => "管理ポイントを読み取れませんでした".to_string(),
+                };
+            }
+        }
+    }
+    let choice = rowaxis::row_axis_choice(&data, &job);
+    let output = joinplan::viewer_output_path(core, &bases, &job, &cfg, &runs_);
+    let names: Vec<String> = axes.iter().map(|a| a.get("name").map_or("None".to_string(), pyish::py_str)).collect();
+    // 軸の散らばりは、出力ファイルを直接読む（Python の axis_balance_scores は写しを作らない）
+    let scores = rowplan::axis_balance_scores(&output, &job, &names)?;
+    let (_, (blocked_rows, cached)) = config::read_with(core, |_, conn| {
+        let key = runs::rne_key(&rp);
+        let sig = runs::rne_signature(&rp);
+        Ok((blocked_row_axes(conn, &key)?, load_column_cache(conn, &rp, &key, &sig)?))
+    })?;
+    let blocked: rowaxis::Blocked = blocked_rows.into_iter().map(|(n, v)| (n, v.get("reason").filter(|x| pyish::truthy(x)).map(pyish::py_str).unwrap_or_default())).collect();
+    let (axis, mut ranked, axis_why) = rowaxis::pick_row_axis_by_mode(&axes, parts, &choice.mode, choice.index, &choice.name, &scores, &blocked)?;
+    core.log(&format!(
+        "ROW_AXES rne={rp} 読めた軸={} 使える={} 決め方={} 既定={}（{axis_why}）",
+        axes.len(),
+        ranked.iter().filter(|x| truthy(x.get("usable")) && truthy(x.get("enough"))).count(),
+        choice.mode,
+        axis.as_ref().map_or("(なし)".to_string(), |a| text(a.get("name")))
+    ));
+    // 選んだ軸は、一覧の中の同じ 1 件（Python は同じ辞書）。一覧へ足す印も、選んだ軸に写る
+    let axis_pos = axis.as_ref().and_then(|a| ranked.iter().position(|x| x.get("name") == a.get("name") && x.get("rank") == a.get("rank")));
+    for x in ranked.iter_mut() {
+        let name = text(x.get("name"));
+        if let Some(sc) = scores.get(&name) {
+            x.insert("balance".into(), json!({"top_share": splitmodel::round_n(sc.top_share, 4), "distinct": sc.distinct, "blank_rows": sc.blank_rows}));
+            // 値が空の行はどのカテゴリにも入らない。この軸で分けるとその行が落ちる
+            if sc.blank_rows != 0 {
+                x.insert("usable".into(), json!(false));
+                x.insert("reason".into(), json!(format!("値が空の行が{}行あります。この軸で分けるとその行が結果から落ちます", sc.blank_rows)));
+            }
+        }
+    }
+    let axis_json = axis_pos.map_or(Value::Null, |i| Value::Object(ranked[i].clone()));
+    // ここで読んだ一覧を覚えておく（影実行が同じ問い合わせを繰り返さずに済む）
+    let axes_values: Vec<Value> = axes.iter().cloned().map(Value::Object).collect();
+    save_axis_survey(core, &rp, &axes_values, parts)?;
+    let modes: Vec<Value> = rowaxis::MODE_LABELS.iter().map(|(k, v)| json!({"id": k, "label": v})).collect();
+    let state_cols = cached.as_ref().and_then(|c| c.get("columns")).filter(|v| pyish::truthy(v)).cloned();
+    let ranked_json: Vec<Value> = ranked.into_iter().map(Value::Object).collect();
+    let Some(Value::Array(columns)) = state_cols else {
+        return Ok(Reply::json(
+            200,
+            &json!({
+                "ok": true, "rne": rp, "job": job.get("name").cloned().unwrap_or(Value::Null), "parts": parts, "axes": ranked_json, "axis": axis_json,
+                "axes_error": axes_error, "axis_mode": choice.mode, "axis_why": axis_why, "axis_modes": modes, "columns": 0, "fixed": 0,
+                "removable_count": 0, "candidates": [], "examined": 0, "sample_rows": 0,
+                "candidate_error": "列定義が未取得です（手順2の「列を調べる」を実行すると、列の情報も出せます）",
+                "breakdown": {"known": false}, "condition_items": [],
+            }),
+        ));
+    };
+    let columns: Vec<String> = columns.iter().map(pyish::py_str).collect();
+    let classify = cached.as_ref().and_then(|c| c.get("classify")).and_then(Value::as_array).cloned().unwrap_or_default();
+    let by = |want: bool| classify.iter().filter(|x| truthy(x.get("removable")) == want).map(|x| text(x.get("name"))).collect::<Vec<_>>();
+    let (removable, fixed) = (by(true), by(false));
+    // 絞り込みの条件は「条件欄」の項目に付く。出力される列（データ欄）に同じ条件を設定しても 1 行も絞れない
+    let cond_items: Vec<String> = cached.as_ref().and_then(|c| c.get("condition")).and_then(Value::as_array).map(|a| a.iter().map(pyish::py_str).collect()).unwrap_or_default();
+    // 1) どの列でどう割ると均等になるか。直近の出力を読むだけで、サーバーには触れない
+    let (mut cand, mut cand_error) = (None::<Value>, String::new());
+    if is_file(&output) {
+        match localcopy::read_copy(&output, &|m: &str| core.log(m)) {
+            Ok(copy) => cand = rowplan::row_split_candidates(&copy, &job, &columns, &removable, parts)?,
+            Err(localcopy::CopyError::NotCopied(n)) => {
+                cand_error = n.0.clone();
+                warn(core, "WARNING", &format!("ROW_SPLIT_CANDIDATES_FAILED rne={rp} error={}", n.0));
+            }
+            Err(localcopy::CopyError::Other) => return Err(Pass),
+        }
+    } else {
+        cand_error = "直近の出力ファイルがありません。1回実行すると候補を探せます".into();
+    }
+    if let Some(c) = &cand {
+        let list = c["candidates"].as_array().cloned().unwrap_or_default();
+        core.log(&format!(
+            "ROW_SPLIT_CANDIDATES rne={rp} 調べた列={} 候補={} 最良={}",
+            pyish::py_str(&c["examined"]),
+            list.len(),
+            list.first().map_or("(なし)".to_string(), |f| format!("{} 偏り{}", text(f.get("column")), pyish::py_str(&f["balance"])))
+        ));
+    }
+    // 2) 所要時間の内訳（転送なしの実行は Rust では測らない）。前回の実行で運んだバイト数を足す
+    let (_, (timing, link)) = config::read_with(core, |_, conn| {
+        let key = runs::rne_key(&rp);
+        Ok((load_rne_timing(conn, &key)?, splitdata::split_link_profile(conn, Some(&key))?))
+    })?;
+    let lastm = runs_.iter().find(|(k, _)| Some(k) == job.get("id")).and_then(|(_, r)| r.get("metrics")).and_then(Value::as_object).cloned().unwrap_or_default();
+    let mut timing = timing;
+    if let Some(t) = timing.as_mut() {
+        if truthy(lastm.get("transfer_bytes")) && !truthy(lastm.get("split_parts")) {
+            let b = match lastm.get("transfer_bytes") {
+                Some(v @ (Value::Number(_) | Value::Bool(_))) => pyish::int_or(Some(v), 0).map_err(|_| Pass)?,
+                Some(Value::String(s)) => pyish::parse_int(s).ok().flatten().ok_or(Pass)?,
+                _ => return Err(Pass),
+            };
+            t.insert("bytes".into(), json!(b));
+        }
+    }
+    let breakdown = rowplan::row_split_breakdown(timing.as_ref());
+    let candidates: Vec<Value> = cand
+        .as_ref()
+        .and_then(|c| c["candidates"].as_array())
+        .map(|a| {
+            a.iter()
+                .map(|x| {
+                    let mut m = x.as_object().cloned().unwrap_or_default();
+                    let inc = cond_items.contains(&text(x.get("column")));
+                    m.insert("in_condition".into(), json!(inc));
+                    Value::Object(m)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(Reply::json(
+        200,
+        &json!({
+            "ok": true, "rne": rp, "job": job.get("name").cloned().unwrap_or(Value::Null), "parts": parts, "columns": columns.len(), "fixed": fixed.len(),
+            "removable_count": removable.len(), "axes": ranked_json, "axis": axis_json, "axes_error": axes_error, "axis_mode": choice.mode, "axis_why": axis_why,
+            "axis_modes": modes, "condition_items": cond_items, "candidates": candidates,
+            "examined": cand.as_ref().map_or(json!(0), |c| c["examined"].clone()), "sample_rows": cand.as_ref().map_or(json!(0), |c| c["rows"].clone()),
+            "candidate_error": cand_error, "timing": timing.map_or(Value::Null, Value::Object), "deferred": null_v(), "probe_error": "",
+            "breakdown": breakdown, "link": link, "elapsed": splitmodel::round_n(started.elapsed().as_secs_f64(), 2),
+        }),
+    ))
+}
+
+fn null_v() -> Value {
+    Value::Null
 }
 
 #[cfg(test)]

@@ -132,7 +132,7 @@ fn round_int(x: f64) -> i64 {
 
 /// csv.reader の全件（引用符・区切り・行の終わりの決まりは Python の csv と同じ）。項目が長すぎるとき（Python は例外）は Err。
 /// 行の終わりは \n・\r・\r\n（引用符の外）。空の行は空の 1 件になる。
-fn csv_records(s: &str, delim: char) -> Result<Vec<Vec<String>>, ()> {
+pub(crate) fn csv_records(s: &str, delim: char) -> Result<Vec<Vec<String>>, ()> {
     #[derive(PartialEq, Clone, Copy)]
     enum St {
         StartRecord,
