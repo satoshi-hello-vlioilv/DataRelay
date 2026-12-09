@@ -475,11 +475,16 @@ pub fn join(a: &str, b: &str) -> String {
 /// Path.is_absolute()（Windows は根とドライブの両方が要る。`\x` は絶対ではない）。
 pub fn is_absolute(p: &str) -> bool {
     if WINDOWS {
-        let (root, _) = split_root_nt(p);
-        root.len() > 1 && root.ends_with('\\')
+        is_absolute_nt(p)
     } else {
         p.starts_with('/')
     }
+}
+
+/// Windows の `Path(p).is_absolute()`。pathlib は `/` を `\` にそろえてから根を見る（`D:/data/a.csv` も `//srv/share/a` も絶対）。
+pub(crate) fn is_absolute_nt(p: &str) -> bool {
+    let (root, _) = split_root_nt(&p.replace('/', "\\"));
+    root.len() > 1 && root.ends_with('\\')
 }
 
 /// os.path.abspath（いまのフォルダーに付けて、字のまま正規化する。`..` も字で畳む）。
@@ -1200,6 +1205,43 @@ mod tests {
         assert_eq!(logon_name(&e("a:b??c")), "a_b_c");
         assert_eq!(logon_name(&e(" .x. ")), "x");
         assert_eq!(logon_name(&|_: &str| None), "");
+    }
+
+    /// Windows の Path(p).is_absolute()。表は、Python（PureWindowsPath）の答え。`/` で書いた道も、`\\` と同じに読む（実機の並べ比べで食い違った）。
+    #[test]
+    fn nt_is_absolute_reads_forward_slashes_like_pathlib() {
+        let table: &[(&str, bool)] = &[
+            ("a.csv", false),
+            (".\\a.csv", false),
+            ("..\\a.csv", false),
+            ("./a.csv", false),
+            ("../a.csv", false),
+            ("C:\\data\\a.csv", true),
+            ("D:/data/a.csv", true),
+            ("\\\\srv\\share\\a.csv", true),
+            ("//srv/share/a.csv", true),
+            ("/abs/a.csv", false),
+            ("\\a.csv", false),
+            ("C:a.csv", false),
+            ("~\\a.csv", false),
+            ("<PC>\\a.csv", false),
+            ("\"C:\\data\\a.csv\"", false),
+            ("\\\\?\\C:\\data\\a.csv", true),
+            ("\\\\?\\UNC\\srv\\share\\a.csv", true),
+            ("file:///C:/a.csv", false),
+            ("C:/", true),
+            ("C:\\", true),
+            ("//srv", false),
+            ("//srv/share", true),
+            ("\\\\srv\\share", true),
+            ("//?/C:/x", true),
+            ("C:\\data/a.csv", true),
+            ("c:/Data/a.csv", true),
+            ("/", false),
+        ];
+        for (p, want) in table {
+            assert_eq!(is_absolute_nt(p), *want, "{p:?}");
+        }
     }
 
     #[test]
