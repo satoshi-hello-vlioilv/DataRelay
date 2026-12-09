@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.124.0"
+date = "2026-12-09"
+title = "POST /api/row-split-plan（行分割の下調べ）と、行分割の軸を選ぶ規則・候補探しの計算を Rust へ移した"
+notes = [
+  "【内部】対象の編集画面で、行分割の下調べ（行を絞れる軸の一覧と、使える・使えない理由・選んだ軸・分け方の候補・時間の内訳）を返す POST /api/row-split-plan を、Rust が答えるようにしました（desktop/core/src/inspectroutes.rs）。軸は、窓とは別の Rust のプロセスで RNE を開いて読みます。画面や答えは変わりません。転送なしの実行で内訳を測る probe は、まだ Python が答えます。",
+  "【内部】行分割に使う軸を選ぶ規則（期間・値の数・条件式の長さからの「使える・使えない」の理由の文、表側の 1 番目・番号・名前・散らばりの 4 通りの決め方）と、直近の出力ファイルから軸の散らばりと分け方の候補を求める計算（数字だけの列は数として並べる・値を組に配る・範囲の区切りと NaviChangeConditionDI へ渡す引数）を Rust で行うようにしました（rowaxis.rs・rowplan.rs）。値の種類が 5000 を超える列は、Python が乱数で標本を取るので、そのときは Python が答えます。",
+  "【確かめ方】軸を選ぶ規則は乱数の軸 1 万件超を、候補探しは乱数の出力ファイル 160 件（CSV・TXT・SQLite3）を、Python の同じ関数と比べて一致しました。ルートは、ログイン情報が無い場面を Python と丸ごと比べ、偽の DLL を通る場面は Rust だけで流して軸の一覧の保存まで確かめました（Python との突き合わせは、Python の NavigatorApi が Windows でしか動かないので、Windows の CI だけが確かめます）。変異試験は 22 件のうち 20 件を検出（残りは、同じ動きになる変異 1 件と、出力の列名と一致する軸が偽の DLL に無いので起こせない場面 1 件）。",
+]
+
+[[release]]
 version = "2.123.0"
 date = "2026-12-09"
 title = "POST /api/column-plan（列分割の下調べ）と、分割の効き目を見積もる計算を Rust へ移した"

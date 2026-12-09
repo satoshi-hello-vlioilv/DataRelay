@@ -10,7 +10,10 @@ use crate::http::{Ask, Reply};
 use crate::releasepub::body_object;
 use crate::rnemaster::{baseline_dir, blocked_row_axes, load_column_cache, load_rne_timing};
 use crate::routes::Core;
-use crate::{applog, inspectrun, joinplan, localcopy, naming, navi, paths, pyish, rowaxis, rowplan, runs, runsplit, schedule, splitdata, splitmodel, writer};
+use crate::{
+    applog, inspectrun, joinplan, localcopy, naming, navi, paths, pyish, rowaxis, rowplan, runs, runsplit, schedule, splitdata, splitmodel,
+    writer,
+};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Map, Value};
 use std::io::Read;
@@ -630,9 +633,14 @@ fn row_split_plan(core: &Core, ask: &Ask) -> R<Reply> {
             wjob.insert("_read_names".into(), json!(true));
             let exe = std::env::current_exe().map_err(|_| Pass)?;
             let secs = int_setting(&settings, "split_trial_timeout_seconds", 1800)?;
-            let ins = inspectrun::run_inspect_worker(core, &exe, &wjob, &cfg, &["axes".to_string()], Duration::from_secs(secs.max(0) as u64));
+            let ins =
+                inspectrun::run_inspect_worker(core, &exe, &wjob, &cfg, &["axes".to_string()], Duration::from_secs(secs.max(0) as u64));
             if truthy(ins.get("ok")) {
-                axes = ins.get("axes").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_object().cloned()).collect()).unwrap_or_default();
+                axes = ins
+                    .get("axes")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(|x| x.as_object().cloned()).collect())
+                    .unwrap_or_default();
             } else {
                 axes_error = match ins.get("error") {
                     Some(e) if pyish::truthy(e) => pyish::py_str(e),
@@ -651,8 +659,12 @@ fn row_split_plan(core: &Core, ask: &Ask) -> R<Reply> {
         let sig = runs::rne_signature(&rp);
         Ok((blocked_row_axes(conn, &key)?, load_column_cache(conn, &rp, &key, &sig)?))
     })?;
-    let blocked: rowaxis::Blocked = blocked_rows.into_iter().map(|(n, v)| (n, v.get("reason").filter(|x| pyish::truthy(x)).map(pyish::py_str).unwrap_or_default())).collect();
-    let (axis, mut ranked, axis_why) = rowaxis::pick_row_axis_by_mode(&axes, parts, &choice.mode, choice.index, &choice.name, &scores, &blocked)?;
+    let blocked: rowaxis::Blocked = blocked_rows
+        .into_iter()
+        .map(|(n, v)| (n, v.get("reason").filter(|x| pyish::truthy(x)).map(pyish::py_str).unwrap_or_default()))
+        .collect();
+    let (axis, mut ranked, axis_why) =
+        rowaxis::pick_row_axis_by_mode(&axes, parts, &choice.mode, choice.index, &choice.name, &scores, &blocked)?;
     core.log(&format!(
         "ROW_AXES rne={rp} 読めた軸={} 使える={} 決め方={} 既定={}（{axis_why}）",
         axes.len(),
@@ -665,11 +677,17 @@ fn row_split_plan(core: &Core, ask: &Ask) -> R<Reply> {
     for x in ranked.iter_mut() {
         let name = text(x.get("name"));
         if let Some(sc) = scores.get(&name) {
-            x.insert("balance".into(), json!({"top_share": splitmodel::round_n(sc.top_share, 4), "distinct": sc.distinct, "blank_rows": sc.blank_rows}));
+            x.insert(
+                "balance".into(),
+                json!({"top_share": splitmodel::round_n(sc.top_share, 4), "distinct": sc.distinct, "blank_rows": sc.blank_rows}),
+            );
             // 値が空の行はどのカテゴリにも入らない。この軸で分けるとその行が落ちる
             if sc.blank_rows != 0 {
                 x.insert("usable".into(), json!(false));
-                x.insert("reason".into(), json!(format!("値が空の行が{}行あります。この軸で分けるとその行が結果から落ちます", sc.blank_rows)));
+                x.insert(
+                    "reason".into(),
+                    json!(format!("値が空の行が{}行あります。この軸で分けるとその行が結果から落ちます", sc.blank_rows)),
+                );
             }
         }
     }
@@ -697,7 +715,12 @@ fn row_split_plan(core: &Core, ask: &Ask) -> R<Reply> {
     let by = |want: bool| classify.iter().filter(|x| truthy(x.get("removable")) == want).map(|x| text(x.get("name"))).collect::<Vec<_>>();
     let (removable, fixed) = (by(true), by(false));
     // 絞り込みの条件は「条件欄」の項目に付く。出力される列（データ欄）に同じ条件を設定しても 1 行も絞れない
-    let cond_items: Vec<String> = cached.as_ref().and_then(|c| c.get("condition")).and_then(Value::as_array).map(|a| a.iter().map(pyish::py_str).collect()).unwrap_or_default();
+    let cond_items: Vec<String> = cached
+        .as_ref()
+        .and_then(|c| c.get("condition"))
+        .and_then(Value::as_array)
+        .map(|a| a.iter().map(pyish::py_str).collect())
+        .unwrap_or_default();
     // 1) どの列でどう割ると均等になるか。直近の出力を読むだけで、サーバーには触れない
     let (mut cand, mut cand_error) = (None::<Value>, String::new());
     if is_file(&output) {
@@ -726,7 +749,13 @@ fn row_split_plan(core: &Core, ask: &Ask) -> R<Reply> {
         let key = runs::rne_key(&rp);
         Ok((load_rne_timing(conn, &key)?, splitdata::split_link_profile(conn, Some(&key))?))
     })?;
-    let lastm = runs_.iter().find(|(k, _)| Some(k) == job.get("id")).and_then(|(_, r)| r.get("metrics")).and_then(Value::as_object).cloned().unwrap_or_default();
+    let lastm = runs_
+        .iter()
+        .find(|(k, _)| Some(k) == job.get("id"))
+        .and_then(|(_, r)| r.get("metrics"))
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
     let mut timing = timing;
     if let Some(t) = timing.as_mut() {
         if truthy(lastm.get("transfer_bytes")) && !truthy(lastm.get("split_parts")) {

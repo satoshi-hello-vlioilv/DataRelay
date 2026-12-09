@@ -248,6 +248,9 @@ class ColumnPlanParityTest(M.RneMasterParityTest):
                 [M.rne_key(files[k]),str(files[k]),parts,sp,1,det,met,'2026-11-02T10:00:00']])
   sql.append(["INSERT INTO split_trials(rne_key,rne_path,parts,observed_speedup,identical,detail,metrics,tried_at) VALUES(?,?,?,?,?,?,?,?)",
               [M.rne_key(files['incompat']),str(files['incompat']),2,None,0,'rowset: 食い違い','','2026-11-02T10:00:00']])
+  for k,mt in (('cache',{'transfer_bytes':123456}),('dup',{'transfer_bytes':999,'split_parts':2})):
+   sql.append(["INSERT OR REPLACE INTO job_runs(job_id,job_name,finished_at,status,trigger,detail,rows,cols,output_file,updated_at,metrics) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+               [f'j_{k}',f'名{k}','t','ok','manual','',30,4,specs[k][0],'t',json.dumps(mt)]])
   p=files['cache'];m,s_=sig(p)
   sql.append(["INSERT INTO split_plans(rne_key,mode,parts,rne_path,rne_mtime_ns,rne_size,columns_json,plan_json,keys_json,anchors_json,row_json,observed_speedup,rows,cols,source,proven_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
               [M.rne_key(p),'column',2,str(p),m,s_,json.dumps(self.COLS,ensure_ascii=False),json.dumps([{'index':1,'keep':['数量'],'drop':[]},{'index':2,'keep':['品番'],'drop':[]}]),

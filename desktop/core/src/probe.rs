@@ -695,16 +695,28 @@ fn header_names(a: &Value) -> Value {
 fn row_plan(a: &Value) -> Value {
     use crate::rowplan as r;
     let job = a.get("job").and_then(Value::as_object).cloned().unwrap_or_default();
-    let strs = |k: &str| -> Vec<String> { a.get(k).and_then(Value::as_array).map(|v| v.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default() };
+    let strs = |k: &str| -> Vec<String> {
+        a.get(k).and_then(Value::as_array).map(|v| v.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default()
+    };
     let pass = || json!({"pass": true});
     match s(a, "fn") {
         "scores" => match r::axis_balance_scores(s(a, "path"), &job, &strs("names")) {
             Ok(m) => Value::Object(
-                m.into_iter().map(|(k, v)| (k, json!({"top_share": v.top_share, "distinct": v.distinct, "rows": v.rows, "blank_rows": v.blank_rows}))).collect::<Map<String, Value>>(),
+                m.into_iter()
+                    .map(|(k, v)| {
+                        (k, json!({"top_share": v.top_share, "distinct": v.distinct, "rows": v.rows, "blank_rows": v.blank_rows}))
+                    })
+                    .collect::<Map<String, Value>>(),
             ),
             Err(_) => pass(),
         },
-        "candidates" => match r::row_split_candidates(s(a, "path"), &job, &strs("columns"), &strs("removable"), a.get("parts").and_then(Value::as_i64).unwrap_or(2)) {
+        "candidates" => match r::row_split_candidates(
+            s(a, "path"),
+            &job,
+            &strs("columns"),
+            &strs("removable"),
+            a.get("parts").and_then(Value::as_i64).unwrap_or(2),
+        ) {
             Ok(Some(v)) => v,
             Ok(None) => Value::Null,
             Err(_) => pass(),

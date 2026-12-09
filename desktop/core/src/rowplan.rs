@@ -17,6 +17,9 @@ type R<T> = Result<T, Pass>;
 /// 値の種類をこの数まで正確に数える（これを超える列は標本になる。Rust では扱わない）。
 const EXACT_LIMIT: usize = 5000;
 
+/// 行数と、列名ごとの値の数え上げ。
+pub type ColumnCounts = (i64, Vec<(String, Counts)>);
+
 /// 列 1 本ぶんの値の分布（値 → 行数。最初に出た順）。
 #[derive(Debug, Clone, Default)]
 pub struct Counts {
@@ -47,7 +50,7 @@ impl Counts {
 
 /// 直近の出力から、列ごとの値の分布を集める（column_samples の、正確に数える側）。→ (行数, 列名 → 分布)。
 /// 読めない・列が 1 つも無い・対応しない形式は Ok(None)。種類が多すぎる列があれば Err（標本は Python）。
-pub fn column_counts(path: &str, job: &Map<String, Value>, names: &[String]) -> R<Option<(i64, Vec<(String, Counts)>)>> {
+pub fn column_counts(path: &str, job: &Map<String, Value>, names: &[String]) -> R<Option<ColumnCounts>> {
     let fmt = naming::normalize_output_format(job.get("output_format"), Some(&json!(paths::py_name(path))));
     let n = names.len();
     let mut counts: Vec<Counts> = vec![Counts::default(); n];
@@ -56,7 +59,9 @@ pub fn column_counts(path: &str, job: &Map<String, Value>, names: &[String]) -> 
         "sqlite3" => {
             let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|_| Pass)?;
             let tables: Vec<String> = {
-                let mut st = conn.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '_更新情報' ORDER BY name").map_err(|_| Pass)?;
+                let mut st = conn
+                    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '_更新情報' ORDER BY name")
+                    .map_err(|_| Pass)?;
                 let v = st.query_map([], |r| r.get::<_, String>(0)).map_err(|_| Pass)?.filter_map(Result::ok).collect();
                 v
             };
@@ -286,7 +291,13 @@ pub fn balance_groups(counts: &Counts, parts: usize) -> (Vec<Vec<String>>, Vec<i
 }
 
 /// 行を parts 個へ分ける候補を、直近の出力から探して良い順に返す（row_split_candidates）。サーバーには触れない。
-pub fn row_split_candidates(path: &str, job: &Map<String, Value>, columns: &[String], removable: &[String], parts: i64) -> R<Option<Value>> {
+pub fn row_split_candidates(
+    path: &str,
+    job: &Map<String, Value>,
+    columns: &[String],
+    removable: &[String],
+    parts: i64,
+) -> R<Option<Value>> {
     let (max_values, top) = (200usize, 8usize);
     let Some((rows, cols)) = column_counts(path, job, columns)? else { return Ok(None) };
     if rows == 0 {
@@ -332,7 +343,13 @@ pub fn row_split_candidates(path: &str, job: &Map<String, Value>, columns: &[Str
         x["has_empty"] = json!(empty != 0);
     }
     // 均等な順。同じなら、範囲条件で書ける方（データ項目）を優先する
-    let key = |x: &Value| (x["balance"].as_f64().unwrap_or(0.0), i64::from(x["method"] != json!("range")), i64::from(x.get("order") == Some(&json!("numeric"))));
+    let key = |x: &Value| {
+        (
+            x["balance"].as_f64().unwrap_or(0.0),
+            i64::from(x["method"] != json!("range")),
+            i64::from(x.get("order") == Some(&json!("numeric"))),
+        )
+    };
     out.sort_by(|a, b| {
         let (ka, kb) = (key(a), key(b));
         ka.0.partial_cmp(&kb.0).unwrap_or(std::cmp::Ordering::Equal).then(ka.1.cmp(&kb.1)).then(ka.2.cmp(&kb.2))
