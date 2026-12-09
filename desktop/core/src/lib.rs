@@ -25,6 +25,7 @@ mod folderquery;
 pub mod http;
 pub mod inspect;
 pub mod inspectrun;
+pub mod inspectroutes;
 pub mod joinplan;
 pub mod joinrun;
 pub mod lane;
