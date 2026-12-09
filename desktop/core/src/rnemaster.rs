@@ -27,7 +27,7 @@ fn text(v: Option<&Value>) -> String {
     pyish::text_or_empty(v)
 }
 
-fn truthy(v: Option<&Value>) -> bool {
+pub(crate) fn truthy(v: Option<&Value>) -> bool {
     v.is_some_and(pyish::truthy)
 }
 
@@ -40,7 +40,7 @@ fn py_int(v: &Value) -> R<i64> {
 }
 
 /// `int(v or 0)`。
-fn int_or_zero(v: Option<&Value>) -> R<i64> {
+pub(crate) fn int_or_zero(v: Option<&Value>) -> R<i64> {
     match v {
         Some(x) if pyish::truthy(x) => py_int(x),
         _ => Ok(0),
@@ -116,7 +116,7 @@ fn json_col(row: &Map<String, Value>, k: &str, default: Value) -> Value {
 }
 
 /// load_column_cache（RNE の列定義の控え。RNE が更新されていれば stale を付ける）。
-fn load_column_cache(conn: &Connection, rp: &str, key: &str, sig: &(String, i64)) -> R<Option<Map<String, Value>>> {
+pub(crate) fn load_column_cache(conn: &Connection, rp: &str, key: &str, sig: &(String, i64)) -> R<Option<Map<String, Value>>> {
     let rows = config::rows(conn, "SELECT * FROM rne_columns WHERE rne_key=?", &[rusqlite::types::Value::Text(key.to_string())])?;
     let Some(r) = rows.into_iter().next() else { return Ok(None) };
     let _ = rp;
@@ -150,7 +150,7 @@ fn load_rne_timing(conn: &Connection, key: &str) -> R<Option<Map<String, Value>>
 }
 
 /// normalize_split_shape（分け方の字）。
-fn normalize_shape(v: &Value) -> String {
+pub(crate) fn normalize_shape(v: &Value) -> String {
     let t = pyish::strip(&pyish::text_or_empty(Some(v))).to_lowercase();
     if ["auto", "column", "row", "grid"].contains(&t.as_str()) {
         t
@@ -160,7 +160,7 @@ fn normalize_shape(v: &Value) -> String {
 }
 
 /// load_split_plans（保存済みの分け方の割り当て。RNE が更新されていれば stale）。
-fn load_split_plans(conn: &Connection, key: &str, sig: &(String, i64)) -> R<Vec<Map<String, Value>>> {
+pub(crate) fn load_split_plans(conn: &Connection, key: &str, sig: &(String, i64)) -> R<Vec<Map<String, Value>>> {
     let rows = config::rows(
         conn,
         "SELECT * FROM split_plans WHERE rne_key=? ORDER BY mode,parts",
@@ -171,7 +171,6 @@ fn load_split_plans(conn: &Connection, key: &str, sig: &(String, i64)) -> R<Vec<
         let strict = |k: &str| r.get(k).and_then(Value::as_str).and_then(parse);
         // 割り当て・列・鍵のどれかが読めない行は飛ばす（Python も飛ばす）
         let (Some(body), Some(cols), Some(keys)) = (strict("plan_json"), strict("columns_json"), strict("keys_json")) else { continue };
-        let _ = (body, keys);
         let rowspec = json_col(&r, "row_json", json!({}));
         let anchors_src = r.get("anchors_json").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("[]");
         let anchors = parse(anchors_src).ok_or(Pass)?;
@@ -181,6 +180,8 @@ fn load_split_plans(conn: &Connection, key: &str, sig: &(String, i64)) -> R<Vec<
         let mut m = Map::new();
         m.insert("parts".into(), json!(r.get("parts").and_then(Value::as_i64).ok_or(Pass)?));
         m.insert("columns".into(), cols);
+        m.insert("plan".into(), body);
+        m.insert("keys".into(), keys);
         m.insert("mode".into(), json!(normalize_shape(r.get("mode").unwrap_or(&Value::Null))));
         m.insert("row".into(), rowspec);
         m.insert("anchors".into(), anchors);
@@ -212,6 +213,14 @@ fn blocked_row_axes(conn: &Connection, key: &str) -> R<Vec<(String, Value)>> {
         }
     }
     Ok(out)
+}
+
+/// 保存済みの割り当てを、実測の速さの大きい順に（同じなら DB の並びのまま。速さの無いものは 0 として最後）。
+pub(crate) fn sort_by_speed(plans: &mut [Map<String, Value>]) {
+    plans.sort_by(|a, b| {
+        let key = |p: &Map<String, Value>| -p.get("observed_speedup").and_then(Value::as_f64).unwrap_or(0.0);
+        key(a).partial_cmp(&key(b)).unwrap_or(std::cmp::Ordering::Equal)
+    });
 }
 
 /// 軸の調査の控えの置き場（split_baseline_dir）。無ければ作る（Python も作る）。
@@ -280,7 +289,7 @@ fn axis_usable(a: &Map<String, Value>, parts: i64) -> R<bool> {
 // ---- 一式を組む ---------------------------------------------------------------------------------------
 
 /// split_shape_label（保存済みの割り当てを 1 語で）。
-fn shape_label(shape: &str, pieces: i64, row_parts: i64) -> String {
+pub(crate) fn shape_label(shape: &str, pieces: i64, row_parts: i64) -> String {
     match shape {
         "row" => format!("行{}分割", if row_parts != 0 { row_parts } else { pieces }),
         "grid" => {
@@ -292,7 +301,7 @@ fn shape_label(shape: &str, pieces: i64, row_parts: i64) -> String {
 }
 
 /// split_plan_view（保存済みの割り当て 1 件を、画面へ出せる形に）。
-fn plan_view(p: &Map<String, Value>) -> R<Value> {
+pub(crate) fn plan_view(p: &Map<String, Value>, chosen: Option<&Map<String, Value>>) -> R<Value> {
     let row = obj(p.get("row").ok_or(Pass)?)?;
     let pieces = p.get("parts").and_then(Value::as_i64).ok_or(Pass)?;
     let row_parts_raw = row.get("parts").cloned().unwrap_or(json!(0));
@@ -304,7 +313,8 @@ fn plan_view(p: &Map<String, Value>) -> R<Value> {
         "axis_seconds": row.get("axis_seconds").cloned().unwrap_or(Value::Null), "row_parts": row_parts_raw, "skew": row.get("skew").cloned().unwrap_or(Value::Null),
         "proven_at": p.get("proven_at").cloned().unwrap_or(Value::Null), "stale": p.get("stale").cloned().unwrap_or(json!(false)),
         "columns": p.get("columns").and_then(Value::as_array).map_or(0, Vec::len), "source": p.get("source").cloned().unwrap_or(json!("")),
-        "rows": p.get("rows").cloned().unwrap_or(Value::Null), "cols": p.get("cols").cloned().unwrap_or(Value::Null), "chosen": false
+        "rows": p.get("rows").cloned().unwrap_or(Value::Null), "cols": p.get("cols").cloned().unwrap_or(Value::Null),
+        "chosen": chosen.is_some_and(|c| c.get("mode") == p.get("mode") && c.get("parts") == p.get("parts"))
     }))
 }
 
@@ -377,11 +387,8 @@ fn master_view(core: &Core, conn: &Connection, job: &Map<String, Value>, cfg: &M
         .map(|(k, v)| json!({"name": k, "reason": v.get("reason").cloned().unwrap_or(json!("")), "values": v.get("values"), "at": v.get("at").cloned().unwrap_or(json!(""))}))
         .collect();
     // 割り当ては、実測の速さの大きい順（同じなら DB の並び）
-    plans.sort_by(|a, b| {
-        let key = |p: &Map<String, Value>| -p.get("observed_speedup").and_then(Value::as_f64).unwrap_or(0.0);
-        key(a).partial_cmp(&key(b)).unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let plan_views: Vec<Value> = plans.iter().map(plan_view).collect::<R<_>>()?;
+    sort_by_speed(&mut plans);
+    let plan_views: Vec<Value> = plans.iter().map(|p| plan_view(p, None)).collect::<R<_>>()?;
     let file_modified = if exists { modified_text(&rp) } else { String::new() };
     let col_list: Vec<Value> = columns.iter().take(400).map(|x| json!(pyish::py_str(x))).collect();
     Ok(json!({
@@ -475,7 +482,7 @@ fn run_stats(conn: &Connection, rne_path: &str) -> R<Value> {
 // ---- 受け口 -------------------------------------------------------------------------------------------
 
 /// 保存済みの対象を選ぶ（`job_id` が真で、その id の対象があるとき）。
-fn pick_job(cfg: &Map<String, Value>, data: &Map<String, Value>) -> R<Option<Map<String, Value>>> {
+pub(crate) fn pick_job(cfg: &Map<String, Value>, data: &Map<String, Value>) -> R<Option<Map<String, Value>>> {
     let Some(id) = data.get("job_id").filter(|v| pyish::truthy(v)) else { return Ok(None) };
     // id が字でない（数など）ときは、Python の == の読み方に合わせにくいので回す
     let Value::String(id) = id else { return Err(Pass) };
@@ -489,7 +496,7 @@ fn pick_job(cfg: &Map<String, Value>, data: &Map<String, Value>) -> R<Option<Map
         .cloned())
 }
 
-fn pick_job_failed() -> Reply {
+pub(crate) fn pick_job_failed() -> Reply {
     Reply::json(200, &json!({"ok": false, "error": "保存済みの対象を選んでください"}))
 }
 

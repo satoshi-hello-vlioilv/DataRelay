@@ -73,6 +73,7 @@
   "GET /api/bundle/export": "tests/test_rust_mbundle.py（同じ問い合わせを Python と Rust に流して、ZIP の中の名前と、JSON として読んだ中身を比べる。部分の選び方・対象の絞り込み・予定の整え方・名前での結び直し・ファイル名・誤り。書いた日時は伏せる）",
   "POST /api/rne-master": "tests/test_rust_rnemaster.py（控えの DB と軸の調査の控えを作り、同じ問い合わせを Python と Rust に流して比べる）",
   "POST /api/rne-master/clear-blocks": "tests/test_rust_rnemaster.py（控えの DB と軸の調査の控えを作り、同じ問い合わせを Python と Rust に流して比べる）",
+  "POST /api/run-split-state": "tests/test_rust_runsplit.py（RNE の種類×動作×分け方×ライン数×速さの基準で、同じ問い合わせを Python と Rust に流して比べる）",
   "GET /favicon.ico": "tests/test_rust_favicon.py（static の ICO・SVG・アプリ直下の ICO の組み合わせで、同じ問い合わせを Python と Rust に流して比べる）",
   "GET /api/release/status": "tests/test_rust_releasestatus.py（版・名乗り・入口・渡す設定・書きかけ・紛れた版を置いた置き場で、同じ問い合わせを Python と Rust に流して、答えと残った物を比べる。名乗りの age は印にする）",
   "GET /api/shortcut": "tests/test_rust_shortcut.py（.lnk の中身が行き先の字だけの偽のシェルを Python と Rust に同じように渡し、同じ問い合わせの答えと残った物を比べる。本物の .lnk の相互の読み書きは Windows の CI だけで流す）",

@@ -57,6 +57,7 @@ mod rnemaster;
 pub mod routes;
 pub mod runner;
 pub mod runs;
+mod runsplit;
 pub mod schedule;
 pub mod scheduler;
 pub mod secret;
