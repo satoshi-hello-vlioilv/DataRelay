@@ -121,21 +121,21 @@ class RowPlanParityTest(unittest.TestCase):
    # 数字に見える長さの上限（18 桁まで数、19 桁は文字として並べる）
    rows=[[str(10**17+i*7),str(10**18+i*7),'a' if i%2 else 'b'] for i in range(30)]
    buf=io.StringIO();w=csv.writer(buf);w.writerow(['n18','n19','k']);w.writerows(rows)
-   p=t/'d.csv';p.write_text(buf.getvalue(),encoding='utf-8')
+   p=t/'d.csv';p.write_bytes(buf.getvalue().encode('utf-8'))
    r=self.cand(p,{'output_format':'csv'},['n18','n19','k'],['n18','n19'])
    orders={x['column']:x['order'] for x in r['candidates'] if x['method']=='range'}
    self.assertEqual(orders,{'n18':'numeric','n19':'text'})
    # 値の種類がちょうど 200・201 の列（管理ポイント側は 200 まで列挙する）
    rows=[[str(i%200),str(i%201)] for i in range(402)]
    buf=io.StringIO();w=csv.writer(buf);w.writerow(['c200','c201']);w.writerows(rows)
-   p=t/'e.csv';p.write_text(buf.getvalue(),encoding='utf-8')
+   p=t/'e.csv';p.write_bytes(buf.getvalue().encode('utf-8'))
    r=self.cand(p,{'output_format':'csv'},['c200','c201'],[])
    self.assertEqual([x['column'] for x in r['candidates']],['c200'])
    # 候補は良い順に 8 件まで
    cols=[f'k{i}' for i in range(11)]
    rows=[[rnd_v for rnd_v in [f'v{(r*(i+1))%3}' for i in range(11)]] for r in range(60)]
    buf=io.StringIO();w=csv.writer(buf);w.writerow(cols);w.writerows(rows)
-   p=t/'f.csv';p.write_text(buf.getvalue(),encoding='utf-8')
+   p=t/'f.csv';p.write_bytes(buf.getvalue().encode('utf-8'))
    r=self.cand(p,{'output_format':'csv'},cols,[],3)
    self.assertEqual(len(r['candidates']),8);self.assertEqual(r['examined'],11)
 
