@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.115.0"
+date = "2026-12-09"
+title = "並列ラインを起こす間隔を 0 にしても 700 ミリ秒に戻っていた誤りを直した"
+notes = [
+  "【修正】設定「ワーカーを起こす間隔（api_worker_stagger_ms）」を 0 にしても、700 ミリ秒ずつ遅れて起動していました（Rust の実行役が、0 を「未設定」として既定の 700 に戻していた）。Python と同じに、0 は「ずらさない」にしました。設定の無い PC は、これまでどおり 700 ミリ秒です。",
+  "【修正】設定「ワーカーの時間制限（api_worker_timeout_minutes）」を 0 にしても、120 分で打ち切られていました（0 は「無制限」の逃がし道）。同じ読み方の誤りで、あわせて直しました。",
+  "【確かめ方】偽のワーカーが動き出した時刻を計り、直す前は 0 でも約 0.7 秒ずつ遅れる（0.10・0.80・1.51・2.23 秒）こと、直したあとは 0 ならほぼ同時・1000 ミリ秒なら 1 秒ずつあく試験を足しました。",
+]
+
+[[release]]
 version = "2.114.0"
 date = "2026-12-08"
 title = "GET /favicon.ico を Rust へ移した"
