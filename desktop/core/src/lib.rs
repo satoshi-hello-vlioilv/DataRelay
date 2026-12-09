@@ -71,6 +71,7 @@ pub mod shadow;
 pub mod shortcut;
 #[cfg(windows)]
 mod shortcut_win;
+pub mod splitmodel;
 pub mod textread;
 mod usersroot;
 pub mod variants;
