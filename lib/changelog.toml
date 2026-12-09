@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.118.0"
+date = "2026-12-09"
+title = "RNE の控えから「次に実行したらどの形で取るか」を答える POST /api/run-split-state を Rust へ移した"
+notes = [
+  "【内部】画面で「次に実行したらどの形で取るか」を出す POST /api/run-split-state を、Rust が答えるようにしました。Navigator には問い合わせず、保存済みの控え（列定義・分け方の割り当て・集計表かどうか）と設定（ラインの数・速さの基準）だけで決めます。画面や答えは変わりません。",
+  "【内部】動作（自動・常に・競争・使わない）と分け方（自動・列・行・行×列）、ラインの数（競争は最低3本）、XLSX は自動では分割しない、同名の列は行分割だけ、速さの基準（常に・競争では見ない）の判定を、Python と同じ順で行います。",
+  "【確かめ方】RNE の種類（良い割り当て・列定義なし・古い・同名の列・列の顔ぶれ違い・割り当てなし・集計表・不完全・片数超過・同点）×動作×分け方×ライン数×基準で、同じ問い合わせを Python と Rust に流して比べ、変異試験 14 件を全部検出しました。",
+]
+
+[[release]]
 version = "2.117.0"
 date = "2026-12-09"
 title = "RNE の控え一式を返す POST /api/rne-master と、使えない軸を取り消す POST /api/rne-master/clear-blocks を Rust へ移した"

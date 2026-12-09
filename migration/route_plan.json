@@ -543,8 +543,8 @@
   },
   "POST /api/run-split-state": {
    "area": "RNEの調査・分割",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.118.0（runsplit.rs）。次に本番で実行したらどの形で取るのかを、保存済みの控えだけで判定する。読み取れない控え・数の job_id は Python へ回す"
   },
   "POST /api/run/<job_id>": {
    "area": "実行・キュー・予定",
