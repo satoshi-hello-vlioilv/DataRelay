@@ -131,6 +131,7 @@ class DiagParityTest(unittest.TestCase):
              '%OneDrive%\\a.csv','C:\\data\\..\\a.csv','\\\\?\\C:\\data\\a.csv','file:///C:/a.csv','', ' ']
 
  def test_text_folder_role_for_path_forms(self):
+  bad=[]
   for i,form in enumerate(self.PATH_FORMS):
    base=f'tf{i}'
    jobs=[{'id':'t1','name':'テキスト','source':'text','text_path':form,'output_format':'csv','output_folder':'.\\out'}]
@@ -142,7 +143,8 @@ class DiagParityTest(unittest.TestCase):
    rs=self.rust(base+'rs',[get('/api/machine-paths')])[0]
    self.assertNotEqual(rs['status'],0,f'Rust が答えなかった: {form!r}')
    pick=lambda body:next((x['role'],x['why']) for x in json.loads(body)['rows'] if x['key']=='text_folder')
-   self.assertEqual(pick(rs['body']),pick(py['body']),f'パスの書き方 {form!r}')
+   if pick(rs['body'])!=pick(py['body']):bad.append((form,pick(rs['body'])[0],pick(py['body'])[0]))
+  self.assertEqual(bad,[],'Rust と Python で役割が違う書き方（書き方・Rust・Python）。1 つでもあれば、判定の読み方がずれている')
 
  def test_python_only_cases(self):
   """見つからない物の近くを探す・相対の候補・本文が辞書でない・同じに読めない時刻・symnavim.conf の書き方の誤り、は Python へ回す。"""

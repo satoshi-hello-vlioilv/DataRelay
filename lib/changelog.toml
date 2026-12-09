@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.116.0"
+date = "2026-12-09"
+title = "Windows で「D:/data/a.csv」のようにスラッシュで書いた絶対パスを、名前だけと誤って読んでいた誤りを直した"
+notes = [
+  "【修正】Windows で、パスを「D:/data/a.csv」や「//server/share/a.csv」のようにスラッシュで書いたとき、Rust の側が絶対パスと読まず、名前だけ（基本フォルダーを基準にする）と誤って判定していました。画面「このPCでの場所」の「テキストの基本フォルダー」の役割（必要か・使っていないか）が、Python と食い違うのは、これが原因です（実機の並べ比べで見つかりました）。Python と同じに、スラッシュも区切りとして読みます。",
+  "【確かめ方】Python（PureWindowsPath）の判定を表にして、27 通りの書き方（スラッシュ・UNC・\\\\?\\・ドライブだけ・根だけ）を Rust の単体試験にしました。直す前は D:/data/a.csv で失敗し、直したあとは通ります。診断の突き合わせの試験も、食い違う書き方を 1 回で全部出すようにしました。",
+]
+
+[[release]]
 version = "2.115.0"
 date = "2026-12-09"
 title = "並列ラインを起こす間隔を 0 にしても 700 ミリ秒に戻っていた誤りを直した"
