@@ -88,5 +88,25 @@ class InspectParityTest(unittest.TestCase):
     self.compare(dict(rne='cats.RNE',want=['axis_values'],read_names=True,known=[],axis=axis,limit=limit))
 
 
+class DataSourceProfilesTest(unittest.TestCase):
+ maxDiff=None
+ CASES=[None,{},{'profiles':[]},{'profiles':None},{'user':'a'},
+        {'profiles':[{'kind':'rda','user':'u','server':'s'}]},
+        {'profiles':[{'kind':'oracle','user':'x','password':'y'}]},
+        {'profiles':[{'kind':'rda'},{'kind':'oracle','section':'ApiOracle'},{'kind':'noauth'}]},
+        {'profiles':[{'kind':'Oracle'}]},{'profiles':[{}]}]
+
+ def test_matches_python(self):
+  import app
+  for conn in self.CASES:
+   for user,pw in (('利用者','pw'),('','')):
+    app.navi_connection=lambda cfg=None,c=conn:(c,'vault' if c else '')
+    want=app.data_source_profiles({},user,pw)
+    q=json.dumps({'fn':'data_source_profiles','args':{'conn':conn,'user':user,'password':pw}},ensure_ascii=False)+'\n'
+    r=subprocess.run([str(core_exe()),'call'],input=q,capture_output=True,text=True,encoding='utf-8',timeout=60)
+    self.assertEqual(r.returncode,0,r.stderr[-1500:]);a=json.loads(r.stdout.strip().splitlines()[-1]);self.assertTrue(a['ok'],a)
+    self.assertEqual(a['result'],json.loads(json.dumps(want,ensure_ascii=False)),json.dumps(conn,ensure_ascii=False))
+
+
 if __name__=='__main__':
  unittest.main()
