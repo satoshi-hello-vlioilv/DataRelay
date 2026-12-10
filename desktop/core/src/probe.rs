@@ -917,6 +917,10 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
         "navi_inspect" => navi_inspect(a)?,
         "inspect_worker" => inspect_worker(a)?,
         "header_names" => header_names(a),
+        "count_csv" => match crate::variantscount::count_csv(std::path::Path::new(s(a, "path")), s(a, "item")) {
+            Ok(v) => v,
+            Err(e) => json!({"error": e}),
+        },
         "split_model" => split_model(a),
         "split_data" => split_data(a),
         "row_axis" => row_axis(a),

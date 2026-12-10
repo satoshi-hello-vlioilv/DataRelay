@@ -78,7 +78,7 @@ fn name_error(v: &Value) -> String {
 }
 
 /// 数えた結果の控えの置き場（app.variant_count_file。対象ごと。手元だけに置く）。
-fn count_file(job: &Map<String, Value>) -> R<std::path::PathBuf> {
+pub(crate) fn count_file(job: &Map<String, Value>) -> R<std::path::PathBuf> {
     let pick = |k: &str| job.get(k).filter(|v| pyish::truthy(v));
     // str(id or rne_path or '')。字でない値は Python の書き方が決まらないので Pass
     let text = match pick("id").or_else(|| pick("rne_path")) {
@@ -188,12 +188,19 @@ fn load_variant_count(core: &Core, job: &Map<String, Value>, cfg: &Map<String, V
 }
 
 /// `request.get_json(silent=True) or {}`。辞書でない真の値（Python は .get で落ちる）は Pass。
-fn body_object(ask: &Ask) -> R<Map<String, Value>> {
+pub(crate) fn body_object(ask: &Ask) -> R<Map<String, Value>> {
     match writer::body_json(ask, false)? {
         Some(Value::Object(m)) => Ok(m),
         Some(v) if pyish::truthy(&v) => Err(Pass),
         _ => Ok(Map::new()),
     }
+}
+
+/// 画面から来た編集中の対象（保存前の物も）を、値ごとの決まりに渡す形にする（navi_web._variant_job）。
+pub(crate) fn job_of(data: &Map<String, Value>) -> Map<String, Value> {
+    let mut job: Map<String, Value> = JOB_KEYS.iter().map(|k| (k.to_string(), data.get(*k).cloned().unwrap_or(Value::Null))).collect();
+    job.insert("source".into(), json!("rne"));
+    job
 }
 
 pub(crate) fn post_variants_preview(core: &Core, ask: &Ask, _: &[String]) -> Reply {
@@ -204,8 +211,7 @@ fn answer_preview(core: &Core, ask: &Ask) -> R<Reply> {
     let data = body_object(ask)?;
     let cfg = config::read(core)?;
     let b = core.bases().ok_or(Pass)?;
-    let mut job: Map<String, Value> = JOB_KEYS.iter().map(|k| (k.to_string(), data.get(*k).cloned().unwrap_or(Value::Null))).collect();
-    job.insert("source".into(), json!("rne"));
+    let job = job_of(&data);
     // RNE の条件欄の項目と、表側（読めなければ null）
     let mut conditions: Option<Vec<Cond>> = None;
     let mut side: Vec<String> = Vec::new();

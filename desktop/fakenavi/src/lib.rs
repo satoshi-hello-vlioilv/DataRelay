@@ -300,7 +300,12 @@ pub unsafe extern "system" fn NaviSaveData(h: L, rc: *mut L, path: *const c_char
     for i in 0..deferred_got.min(rows) {
         body.push_str(&format!("{},{}\n", i + 1, (i + 1) * 10));
     }
-    match std::fs::write(&p, body.into_bytes()) {
+    // FAKENAVI_SAVE_FILE: 保存するバイト列を指定する（値ごとの件数など、中身が要る試験用）
+    let bytes = match std::env::var("FAKENAVI_SAVE_FILE").ok().and_then(|f| std::fs::read(f).ok()) {
+        Some(b) => b,
+        None => body.into_bytes(),
+    };
+    match std::fs::write(&p, bytes) {
         Ok(()) => set_rc(rc, NAVI_OK),
         Err(_) => fail(rc, 0x10, "データを保存できません"),
     }

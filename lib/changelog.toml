@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.126.0"
+date = "2026-12-10"
+title = "POST /api/variants/count（出てきた値を数える）を Rust へ移した"
+notes = [
+  "【内部】対象の編集画面で、分ける項目の値と行数を数える POST /api/variants/count を、Rust が答えるようにしました（desktop/core/src/variantscount.rs）。条件欄の絞り込みを外して 1 回問い合わせ、中間 CSV を読んで値ごとの行数を返し、数えた結果を対象ごとの控えに残します。DLL に触る部分は、窓とは別の Rust のプロセス（--navi-worker）で動かします。画面や答えは変わりません。",
+  "【内部】期間指定が有効な対象は、期間を当てて読み戻す処理がまだ Rust に無いので、これまでどおり Python が数えます。",
+  "【確かめ方】中間 CSV の数え上げは、符号化（BOM 付き UTF-8・CP932・UTF-8・読めない物）・引用符・空の行・短い行・項目が無い物を、乱数の 150 件を含めて Python の count_csv と比べて一致しました。項目が無い・RNE が無い・接続情報が無い場面は Python と丸ごと比べて一致。DLL を通る場面は、偽の DLL（保存する中身を指定できるようにした）へ Rust だけで流し、値と行数・外した形・控えの保存・見込みへの反映を確かめました（Python との突き合わせは、Python の NavigatorApi が Windows でしか動かないので、Windows の CI だけが確かめます）。変異試験は 13 件のうち 12 件を検出（残りは、偽の DLL では起こせない場面）。",
+]
+
+[[release]]
 version = "2.125.0"
 date = "2026-12-10"
 title = "POST /api/variants/preview（値ごとに分けて出す見込み）を Rust へ移した"

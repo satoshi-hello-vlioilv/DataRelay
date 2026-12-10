@@ -2,13 +2,13 @@
 //!
 //! Navigator の DLL を呼ぶ側。落ちても本体が生き残るよう、呼ぶ側（ルート）は別のプロセスで動かす。
 //! ここは「開いたあと何を読んで、どんな辞書にするか」だけを持つ。DLL を開く・ログオンする・つなぐ部分は呼ぶ側の仕事。
-//! 読めるのは 点（points）・項目（items）・軸（axes）・軸の値（axis_values）。
-//! 値ごとの件数（variant_count）と所要時間の測定（timing）は、まだ Python のまま（この関数は `Unsupported` で返す）。
+//! 読めるのは 点（points）・項目（items）・軸（axes）・軸の値（axis_values）。値ごとの件数（variant_count）は variantscount.rs が受け持つ。
+//! 所要時間の測定（timing）は、まだ Python のまま（呼ぶ側が先に Python へ回す）。
 use crate::navi::{type_name, Navi, Spec, R};
 use serde_json::{json, Map, Value};
 
 /// まだ Rust で読めない種類（Python へ回す）。
-pub const UNSUPPORTED: [&str; 2] = ["variant_count", "timing"];
+pub const UNSUPPORTED: [&str; 1] = ["timing"];
 
 pub struct Ask<'a> {
     pub want: &'a [String],
