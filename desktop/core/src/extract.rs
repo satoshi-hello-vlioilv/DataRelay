@@ -169,7 +169,8 @@ fn flatten_header(rows: &[Vec<String>], layout: &Layout) -> (Option<Vec<String>>
     let mut labels: Vec<String> = Vec::new();
     let mut above: Vec<String> = vec![String::new(); head_rows.len().saturating_sub(1)];
     for cs in &blocks {
-        let mut vals: Vec<String> = head_rows.iter().map(|hr| cs.iter().map(|&c| cell(hr, c)).find(|v| !v.is_empty()).unwrap_or_default()).collect();
+        let mut vals: Vec<String> =
+            head_rows.iter().map(|hr| cs.iter().map(|&c| cell(hr, c)).find(|v| !v.is_empty()).unwrap_or_default()).collect();
         for i in 0..above.len() {
             if !vals[i].is_empty() {
                 above[i] = vals[i].clone();

@@ -918,7 +918,9 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
         "inspect_worker" => inspect_worker(a)?,
         "header_names" => header_names(a),
         "read_extract" => {
-            let strings = |v: &Value| -> Vec<String> { v.as_array().map(|x| x.iter().map(|y| y.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default() };
+            let strings = |v: &Value| -> Vec<String> {
+                v.as_array().map(|x| x.iter().map(|y| y.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default()
+            };
             let layout = a["layout"].as_object().map(|l| crate::rnelayout::Layout {
                 crosstab: true,
                 side: strings(&l["side"]),

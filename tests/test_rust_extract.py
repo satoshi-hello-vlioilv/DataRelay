@@ -78,6 +78,7 @@ class ExtractParityTest(unittest.TestCase):
           (encode(rows,'utf-8'),{'_intermediate_encoding':'utf-8'},None,False,None,None),
           (encode(rows,'cp932'),{'_intermediate_encoding':'utf-8'},None,False,None,None),
           (encode(rows,'utf-8'),{'_intermediate_encoding':'cp932'},None,False,None,None),
+          (encode([['東京','x'],['東京','1']],'utf-8'),{'_intermediate_encoding':'utf-8'},None,False,None,None),(encode([['東京','x'],['東京','1']],'utf-8'),{},None,False,None,None),
           (encode(rows,'utf-8'),{'_intermediate_encoding':'euc-jp'},None,False,None,None),
           (encode(rows,'utf-8'),{},None,False,None,None,'m.txt'),(encode(rows,'utf-8'),{},None,False,None,None,'m.CSV'),
           (b'a,b\n1,2\n'+b'x'*200000+b'\n',{},None,False,None,None),(b'\xff\xfe\x00,a\n1,2\n',{},None,False,None,None),
@@ -120,6 +121,7 @@ class ExtractParityTest(unittest.TestCase):
   add(self.crosstab(rnd,blank_values=True),lay())
   add(self.crosstab(rnd,dup_values=True),lay())
   add(self.crosstab(rnd,values=['空欄','空欄_2','空欄_2']),lay())
+  add(self.crosstab(rnd,values=['1','1','1_2']),lay());add(self.crosstab(rnd,blocks=4,values=['1','1','1_2','1_3']),lay())
   add(self.crosstab(rnd,names_row=False),lay())
   add(self.crosstab(rnd,pad=2),lay())
   add(self.crosstab(rnd,sides=('得意先',),data=('売上',)),lay(sides=('得意先',),data=('売上',)))
@@ -127,6 +129,13 @@ class ExtractParityTest(unittest.TestCase):
   add(self.crosstab(rnd),lay(),er=2,ec=4);add(self.crosstab(rnd),lay(),ec=4);add(self.crosstab(rnd),lay(),ec=8);add(self.crosstab(rnd),lay(),ec=9)
   add([['x']],lay());add([],lay());add([['得意先','品番']],lay(),reject=True)
   add(self.crosstab(rnd,head_depth=2),lay(head=('部門','BOX')),enc='utf-8-sig')
+  # 見出しの段が、RNE の段数（表頭 1 段）より多い（データ項目の名前の段が、先読みの端に近い）
+  add(self.crosstab(rnd,head_depth=3),lay())
+  # 名前の段の個数が、データ項目の数の倍数にならない（売上・数量・売上）
+  add([['','','1','1','1'],['得意先','品番','売上','数量','売上'],['a','b','1','2','3'],['c','d','4','5','6']],lay(head=('a','b')))
+  # 表側の名前が、見出しの上の段にも書かれている（いちばん下の空でない文字を使う）
+  add([['部門','上品','1','1'],['','','2','2'],['得意先','品番','売上','数量'],['a','b','1','2']],lay(head=('a','b')))
+  add([['','','1','1','1','1','1','1'],['得意先','品番']+['売上','数量']*3,['a','b']+['1']*6],lay(head=('x',)))
   py,rs,unsure=self.compare(cases)
   self.assertEqual(py[0]['headers'],['得意先','品番','売上#1','数量#1','売上#2','数量#2','売上#3','数量#3'])
   self.assertEqual(unsure,0)
