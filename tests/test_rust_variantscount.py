@@ -211,6 +211,11 @@ class VariantsCountRouteTest(M.RneMasterParityTest):
    self.assertNotEqual(x['status'],0)
    try:pb=json.loads(p['body']) if isinstance(p['body'],str) else p['body']
    except ValueError:self.fail(f'JSON ではない答え: Python={p["body"][:300]!r}\n{getattr(self,"py_stderr","")[-2000:]}')
+   # 英語版 Windows（CI。cp1252）では、日本語の項目名を ANSI にできず、どちらも同じ種類の失敗になる（文面の細部は違う）。日本語版（cp932）では起きない
+   mbcs="'mbcs' codec can't encode"
+   if mbcs in str(pb.get('error')):
+    self.assertEqual((x['status'],json.loads(x['body'])['ok'],mbcs in json.loads(x['body'])['error']),(p['status'],False,True))
+    continue
    self.assertEqual(self.norm(x),self.norm(dict(p,body=json.dumps(pb))))
 
 
