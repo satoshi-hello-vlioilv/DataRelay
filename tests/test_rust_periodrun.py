@@ -32,6 +32,9 @@ try:
  a.open_session('ok','pw','');h=a.open_catalog(case['catalog'])[0]
  now=datetime.fromisoformat(case['today']+'T09:00:00')
  spec=app.apply_dynamic_period(a,h,case['job'],now,'線')
+ if case.get('disturb') and spec:
+  if spec.get('h_item'):a.change_cond_period(spec['h_item'],{'range':'between','lvalue':'2020/01/01','rvalue':'2020/01/02'})
+  elif spec.get('h_cp'):a.change_period(spec['h_cp'],0,'20250400','20250600','')
  if case['ensure']:app.ensure_period_before_execute(a,spec,case['job'],'線')
  out={'ok':spec}
 except Exception as e:out={'error':str(e)}
@@ -55,19 +58,19 @@ class PeriodRunParityTest(unittest.TestCase):
  def env(self,t,trace):
   return dict(os.environ,NAVI_TEST_CODEPAGE='cp932',FAKENAVI_TRACE=str(trace),FAKE_DLL=str(fake_dll()),PYTHONIOENCODING='utf-8')
 
- def flow(self,job,ensure=False,items=('受注日',),dates=None,rne=True,today='2026-10-27'):
+ def flow(self,job,ensure=False,items=('受注日',),dates=None,rne=True,today='2026-10-27',disturb=False):
   with tempfile.TemporaryDirectory() as tmp:
    t=Path(tmp).resolve();(t/'dll').mkdir();(t/'rne').mkdir()
    dll=t/'dll'/'SymNaviA.dll';dll.write_bytes(fake_dll().read_bytes())
    rp=t/'rne'/'cats.RNE';cond_rne(rp,items,dates)
-   case={'job':job,'ensure':ensure,'today':today,'catalog':str(rp),'rne_path':str(rp) if rne else ''}
+   case={'job':job,'ensure':ensure,'disturb':disturb,'today':today,'catalog':str(rp),'rne_path':str(rp) if rne else ''}
    res={}
    r=subprocess.run([sys.executable,'-c',PY_RUNNER,str(ROOT)],input=json.dumps(case,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',
                     timeout=180,env=self.env(t,t/'py.trace'))
    if r.returncode:raise AssertionError(r.stderr[-2500:])
    res['py']=json.loads(r.stdout.strip().splitlines()[-1])
    ops=[{'op':'open_session','user':'ok','password':'pw','server':''},{'op':'open_catalog','path':str(rp)},
-        {'op':'period_flow','job':job,'today':today,'ensure':ensure,'rne_path':case['rne_path']}]
+        {'op':'period_flow','job':job,'today':today,'ensure':ensure,'disturb':disturb,'rne_path':case['rne_path']}]
    q=json.dumps({'fn':'navi_run','args':{'dll':str(dll),'ops':ops}},ensure_ascii=False)+'\n'
    p=subprocess.run([str(core_exe()),'call'],input=q,capture_output=True,text=True,encoding='utf-8',timeout=180,env=self.env(t,t/'rs.trace'))
    self.assertEqual(p.returncode,0,p.stderr[-1500:])
@@ -97,6 +100,9 @@ class PeriodRunParityTest(unittest.TestCase):
   # 実行の直前に読み戻して、必要なら当て直す（偽の DLL は期間を覚えないので、当て直しの道を通る）
   for job in (self.pt(),self.pt(unit='day',from_offset=-3,to_offset=0),self.pt(control_point='')):
    self.flow(job,ensure=True)
+   self.flow(job,ensure=True,disturb=True)     # 期間が元に戻っていたら、もう一度当てる
+  for rng in ('between','from','to'):
+   self.flow(self.cond(range=rng),ensure=True,disturb=True)
 
  def cond(self,**kw):
   return {'period':dict({'enabled':True,'target':'cond','cond_item':'受注日','range':'between','unit':'month','from_offset':-3,'to_offset':-1},**kw)}
@@ -116,11 +122,51 @@ class PeriodRunParityTest(unittest.TestCase):
   r=self.flow(self.cond(cond_item=''),items=('受注日','出荷日'),dates={'受注日':'','出荷日':''});self.assertIn('error',r)   # 絞れない
   self.flow(self.cond(cond_item=''),items=('受注日','出荷日'),dates={'受注日':'2026/1/1','出荷日':''})
   self.flow(self.cond(cond_item='出荷日'),items=('受注日','出荷日'))
-  r=self.flow(self.cond(cond_item=''),items=('営業所',));self.assertIn('日付の項目がありません',r['error'])
-  r=self.flow(self.cond(cond_item='営業所'),items=('営業所',));self.assertIn('ok',r) or True
+  r=self.flow(self.cond(cond_item=''),items=('営業所',),dates={'営業所':''});self.assertIn('日付の項目がありません',r['error'])
+  self.flow(self.cond(cond_item='営業所'),items=('営業所',),dates={'営業所':''})     # 名前で選んだ項目は、日付の値が無くても当てる
   self.assertIn('error',self.flow(self.cond(cond_item='倉入'),items=('倉入_年月日',)))     # DLL の条件欄に無い項目
   self.flow(self.cond(),rne=False)                         # RNE の条件欄を読めない → 保存した名前
   self.assertIn('error',self.flow(self.cond(cond_item=''),rne=False))
+
+
+
+class PureRulesParityTest(unittest.TestCase):
+  """読み戻しの判定と、当てる先の決め方は、記録（ログ）にしか出ないので、Python の関数と直接比べる。"""
+
+  def rust(self,cases):
+   q=json.dumps({'fn':'period_pure','args':{'cases':cases}},ensure_ascii=False)+'\n'
+   r=subprocess.run([str(core_exe())+'','call'],input=q,capture_output=True,text=True,encoding='utf-8',timeout=120)
+   assert r.returncode==0,r.stderr[-1500:]
+   o=json.loads(r.stdout.strip().splitlines()[-1]);assert o['ok'],o;return o['result']
+
+  def test_random(self):
+   import random,app,navi_period
+   rnd=random.Random(20261211);cases=[];want=[]
+   dates=['','2026/7/1','2026/07/01','20260701','2026-07-01','2026/9/30','abc','2020/1/1']
+   for _ in range(600):
+    spec={'range':rnd.choice(['between','from','to','x']),'lvalue':rnd.choice(dates),'rvalue':rnd.choice(dates)}
+    got=rnd.choice([None,{'lvalue':rnd.choice(dates),'rvalue':rnd.choice(dates)}])
+    cases.append({'kind':'cond_readback','spec':spec,'got':got});want.append(navi_period.cond_readback(spec,got))
+   digits=['','202609','20260900','2026-09','２０２６０９００','20261000','abc','202604','20250400']
+   for _ in range(600):
+    unit=rnd.choice(['month','day'])
+    ft,tt=(('20260900','20261000') if unit=='month' else ('20261026','20261027'))
+    spec={'unit':unit,'from_time':ft,'to_time':tt,
+          '_before':rnd.choice([None,['202604','202606'],['20250400','20250600'],['202609','202610']])}
+    stage=rnd.choice(['before','after','pre_execute','reapplied'])
+    got=rnd.choice([None,{'condition':0,'from':rnd.choice(digits),'to':rnd.choice(digits)}])
+    spec_py=dict(spec);spec_py['_before']=tuple(spec['_before']) if spec['_before'] else None
+    v=app._period_readback(spec_py,stage,got,{'name':'x'},'線')
+    b=spec_py.get('_before')
+    cases.append({'kind':'period_readback','spec':spec,'stage':stage,'got':got});want.append([v,list(b) if b else None])
+   names=['受注日','出荷日','営業所','区分','払出日']
+   for _ in range(500):
+    conds=rnd.choice([None]+[[{'name':n,'value':rnd.choice(['','2026/1/1',' ']),'range':rnd.choice([0,0,2,4]),'date':rnd.random()<0.6} for n in rnd.sample(names,rnd.randint(0,4))]])
+    saved=rnd.choice(['','受注日','  出荷日 ','古い名前'])
+    cases.append({'kind':'resolve','saved':saved,'conds':conds});want.append(list(navi_period.resolve_cond_item(saved,conds)))
+   got=self.rust(cases)
+   bad=[(cases[i],want[i],got[i]) for i in range(len(cases)) if want[i]!=got[i]]
+   self.assertEqual(bad[:3],[],f'{len(bad)}/{len(cases)} 件が食い違う')
 
 
 if __name__=='__main__':

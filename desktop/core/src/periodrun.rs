@@ -22,9 +22,10 @@ fn text(v: Option<&Value>) -> String {
 fn period_digits(p: Option<(&str, &str)>, unit: &str) -> Option<(String, String)> {
     let (from, to) = p?;
     let n = if unit == "month" { 6 } else { 8 };
-    let digits = |s: &str| -> String { s.chars().filter(char::is_ascii_digit).take(n).collect() };
+    // Python の re.sub(r'\D', '', …) は、全角など Unicode の十進数字も残す（is_numeric は ² のような数字ではない数も含むが、DLL はそれを返さない）
+    let digits = |s: &str| -> String { s.chars().filter(|c| c.is_numeric()).take(n).collect() };
     let (f, t) = (digits(from), digits(to));
-    (f.len() == n && t.len() == n).then_some((f, t))
+    (f.chars().count() == n && t.chars().count() == n).then_some((f, t))
 }
 
 fn digits_json(d: &Option<(String, String)>) -> Value {
@@ -36,7 +37,7 @@ fn digits_json(d: &Option<(String, String)>) -> Value {
 
 /// 期間を読み戻して記録し、頼んだ期間と比べる（_period_readback）。
 /// → 'match'／'unchanged'（変える前と同じまま）／'differs'／'unknown'（読めない）。before の段は '-'。
-fn period_readback(spec: &mut Map<String, Value>, stage: &str, got: Option<&NaviPeriod>, line: &str, log: &mut Vec<String>) -> &'static str {
+pub fn period_readback(spec: &mut Map<String, Value>, stage: &str, got: Option<&NaviPeriod>, line: &str, log: &mut Vec<String>) -> &'static str {
     let unit = text(spec.get("unit"));
     let (from_time, to_time) = (text(spec.get("from_time")), text(spec.get("to_time")));
     let want = period_digits(Some((&from_time, &to_time)), &unit);
@@ -66,7 +67,7 @@ fn period_readback(spec: &mut Map<String, Value>, stage: &str, got: Option<&Navi
 
 /// 条件欄の日付を読み戻した値を、頼んだ期間と比べる（navi_period.cond_readback）。→ 'match'／'differs'／'unknown'。
 /// 日付として比べる（書き方の違い 2026/7/1 と 2026/07/01 は同じ）。
-fn cond_readback_verdict(spec: &Map<String, Value>, got: Option<&Value>) -> &'static str {
+pub fn cond_readback_verdict(spec: &Map<String, Value>, got: Option<&Value>) -> &'static str {
     let Some(got) = got.filter(|g| !g.is_null()) else { return "unknown" };
     let date = |v: Option<&Value>| period::parse_date(&text(v));
     let want = (date(spec.get("lvalue")), date(spec.get("rvalue")));
