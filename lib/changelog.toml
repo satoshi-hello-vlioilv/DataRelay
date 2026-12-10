@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.128.0"
+date = "2026-12-10"
+title = "出力の書き出し（SQLite3・CSV・TXT・XLSX）を Rust へ移した（まだ呼ばれない部品）"
+notes = [
+  "【内部】中間データ（見出しと本体）を SQLite3・CSV・TXT・XLSX のファイルへ書き出す処理を、Rust で書きました（desktop/core/src/export.rs）。列の型（整数・数値・小数・日付・日時）、型を決めた列の空欄を未入力にする、索引、更新情報の表、CSV・TXT の引用符と BOM、XLSX の ZIP/XML の組み立てと検査、形式と拡張子の食い違い・列数の上限の断り方を、Python の export_data と同じにしています。まだ実行からは呼ばれません（実行ワーカーを Rust へ移す段で使います）。ACCESS は Access（COM）を起動するので、Python のままです。",
+  "【確かめ方】Python の本物の export_data と Rust に、同じ見出しと本体を渡して、書いたファイルの中身を比べました。SQLite3 は表の中身と型・索引・更新情報、CSV・TXT はバイト列、XLSX は ZIP の中の各ファイルの中身です。乱数の 400 件（引用符・改行・制御文字・日本語・数値と日付の書き方・型の指定・索引・シート名）と、断る場面（列の上限・形式の食い違い・表の名前が無い・列名の重なり）を比べて一致しました。失敗したときに残るファイルの形（表を作る文は確定し、行の挿入からあとは巻き戻る）まで同じです。変異試験は 22 件のうち 21 件を検出（残りは同じ動きになる分岐）。Unicode の数字を含む値など、Python と同じに決められない物は Python へ回す形にしてあります。",
+]
+
+[[release]]
 version = "2.127.0"
 date = "2026-12-10"
 title = "分割の 1 パートを実行する処理を Rust へ移した（申し出た PC だけ）"

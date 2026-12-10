@@ -22,7 +22,7 @@ toml = "0.8"
 # いまの日時（PC の時刻帯）。日付の計算そのものは period.rs が自分で持つ
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # 設定の手元の写し（app_settings.sqlite3）を読む。SQLite は exe に組み込む（PC に入れなくてよい）
-rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+rusqlite = { version = "0.37", features = ["bundled", "backup", "limits"] }
 # 新しい対象・実行ルールの id（Python の uuid.uuid4() と同じ形）
 uuid = { version = "1", features = ["v4"] }
 # symnavim.conf（CP932 のことがある）を読む
@@ -35,6 +35,8 @@ unicode-normalization = "0.1"
 sha2 = "0.10"
 # 数えた結果の控えの名前（対象の番号の sha1。Python の hashlib.sha1 と同じ名前にする）
 sha1 = "0.10"
+# 出力の XLSX を ZIP/XML として組み立てる（export.rs）
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 # Navigator API（SymNaviA.dll）を名前で引いて呼ぶ（navi.rs。Tauri が使っているのと同じ版）
 libloading = "0.7"
