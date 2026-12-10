@@ -1037,6 +1037,8 @@ def axis_balance_scores(job,cfg,names):
   op=_viewer_output_path(job,cfg)
   if not op.is_file():return {}
   got=column_samples(op,job,names)
+  # 出力の表に、調べる列が 1 つも無いと None が返る（軸の名前が出力の列名と合わないとき）。測れないので空で返す
+  if not got:return {}
  except Exception:
   log.exception('AXIS_BALANCE_FAILED job=%s',(job or {}).get('name'));return {}
  out={}

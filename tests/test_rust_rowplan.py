@@ -94,6 +94,15 @@ class RowPlanParityTest(unittest.TestCase):
   self.assertEqual(bad[:2],[],f'{len(bad)}/{n} 件が食い違う')
   self.assertGreater(answered,150,'答えが出る場面が十分にある');self.assertLess(passes,n//3)
 
+ def test_scores_when_no_axis_name_matches_the_output(self):
+  # 出力の表に調べる列が 1 つも無い（SQLite3 で軸の名前が出力の列名と合わない）。Python は以前ここで落ちていた
+  with tempfile.TemporaryDirectory() as tmp:
+   p=Path(tmp)/'o.sqlite3'
+   with contextlib.closing(sqlite3.connect(p)) as c:
+    c.execute('CREATE TABLE "出力" ("a","b")');c.execute('INSERT INTO "出力" VALUES (1,2)');c.commit()
+   c={'path':str(p),'job':{'output_format':'sqlite3','table':'出力'},'names':['軸1','軸2'],'fn':'scores'}
+   self.assertEqual(self.py('scores',dict(c)),{});self.assertEqual(run_rust([c])[0],{})
+
  def test_numbers_are_sorted_as_numbers(self):
   with tempfile.TemporaryDirectory() as tmp:
    p=Path(tmp)/'n.csv';p.write_text('金額,区分\n999,a\n1898,b\n20,a\n5,b\n1000,a\n300,b\n',encoding='utf-8')
