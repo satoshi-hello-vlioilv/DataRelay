@@ -183,9 +183,19 @@ pub fn process_catalog_inspect(
             Ok(limit) => inspect::catalog_inspect(&api, h, &Ask { want: &want, known: &known, read_names, axis: job.get("_axis"), limit }),
             Err(e) => Err(crate::navi::Fail::Other(e)),
         };
+        let mut done = got.map_err(|e| e.to_string());
+        // 値ごとの件数（出てきた値を数える）は、開いたカタログでそのまま問い合わせる（閉じる前に）
+        if let (Ok(d), true) = (&mut done, want.iter().any(|w| w == "variant_count")) {
+            match crate::variantscount::count_variant_values(core, &api, h, job, cfg, log) {
+                Ok(v) => {
+                    d.out.insert("variant_count".into(), v);
+                }
+                Err(e) => done = Err(e),
+            }
+        }
         api.close_catalog();
         api.close_session();
-        let done = got.map_err(|e| e.to_string())?;
+        let done = done?;
         log.extend(done.log);
         Ok(done.out)
     };
