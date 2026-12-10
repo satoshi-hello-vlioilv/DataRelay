@@ -75,6 +75,7 @@ pub mod shortcut;
 mod shortcut_win;
 pub mod splitdata;
 pub mod splitmodel;
+pub mod splitpart;
 pub mod textread;
 mod usersroot;
 pub mod variants;

@@ -5220,6 +5220,19 @@ def open_api_catalog(c,rne_path):
  return api,handle
 
 
+def split_worker_command(payload,payload_path):
+ """分割の 1 片を動かすワーカーの起こし方。既定は Python のワーカー（lib/api_worker.py）。
+
+ 環境変数 DATARELAY_SPLIT_WORKER=rust のとき、窓の実行ファイル（DATARELAY_EXE。窓が渡す）の --navi-worker で動かす（Rust 版。
+ desktop/core/src/splitpart.rs）。実機で確かめてから既定にするので、いまは申し出た PC だけ。次の場合は、いつも Python のワーカー:
+ 窓の実行ファイルが分からない・無い／分割の 1 片ではない（本体の実行など）／期間指定が有効な対象（期間を当てて読み戻す処理が Rust に無い）。
+ Rust のワーカーはパスワードを payload から読まず、置き場から自分で読む（Python のワーカーと同じ）。アプリの場所は payload に添える。"""
+ exe=os.environ.get('DATARELAY_EXE') or ''
+ if (os.environ.get('DATARELAY_SPLIT_WORKER')=='rust' and exe and Path(exe).is_file() and payload.get('split_part')
+     and not ((payload.get('job') or {}).get('period') or {}).get('enabled')):
+  return [exe,'--navi-worker',str(payload_path)]
+ return [sys.executable,str(BASE/'lib'/'api_worker.py'),str(payload_path)]
+
 def _spawn_racers(job,cfg,user,pw,server,work,jobs_spec,timeout=1800,stop_when=None,on_tick=None,payload_of=None,limit=None):
  """指定した取り方を独立プロセスで同時に起こし、終わった順に結果を集める。
 
@@ -5239,12 +5252,14 @@ def _spawn_racers(job,cfg,user,pw,server,work,jobs_spec,timeout=1800,stop_when=N
    payload={'job':job,'cfg':cfg,'user':user,'server':server,   # パスワードは書かない（ワーカーが置き場から読む）
             'split_part':{'out_csv':str(spec['out_csv']),'drop':spec['drop'],'label':spec['label'],
                           'row':spec.get('row'),'row_axis':spec.get('row_axis')}}
-  pp=d/'payload.json';pp.write_text(json.dumps(payload,ensure_ascii=False),encoding='utf-8')
+  pp=d/'payload.json';cmd=split_worker_command(payload,pp)
+  if cmd[0]!=sys.executable:payload=dict(payload,program=str(BASE))   # Rust のワーカーへ、アプリの場所を伝える
+  pp.write_text(json.dumps(payload,ensure_ascii=False),encoding='utf-8')
   env=os.environ.copy();env['NAVI_WORKER_RESULT']=str(d/'result.json');env['NAVI_WORKER_LINE']=spec['label']
   env['NAVI_WORKER_STATUS']=str(d/'status.json')
   env['NAVI_WORKER_SPAWN_AT']=repr(time.time())
   flags=getattr(subprocess,'CREATE_NO_WINDOW',0)
-  _p=subprocess.Popen([sys.executable,str(BASE/'lib'/'api_worker.py'),str(pp)],cwd=str(BASE),env=env,creationflags=flags)
+  _p=subprocess.Popen(cmd,cwd=str(BASE),env=env,creationflags=flags)
   # 起こしたら必ず管理下へ置く。ここを飛ばしていたため、中止でもアプリ終了でも
   # 誰にも止められず、親が消えたあとも時間制限まで動き続けるワーカーが残っていた。
   _key=f'split:{id(procs)}:{spec["index"]}';register_worker(_key,_p)
