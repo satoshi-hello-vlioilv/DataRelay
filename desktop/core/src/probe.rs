@@ -617,6 +617,31 @@ fn navi_run(a: &Value) -> Result<Value, String> {
                 let today = crate::period::parse_date(s(&step, "today")).ok_or("today が読めません")?;
                 api.apply_cond_period(h, s(&step, "item"), &|sample| crate::period::compute(&period, today, sample).ok().flatten().unwrap_or_default())
             }
+            "period_flow" => {
+                // 期間を当てて（apply_dynamic_period）、実行の直前に確かめ直す（ensure_period_before_execute）
+                let conds = if s(&step, "rne_path").is_empty() {
+                    None
+                } else {
+                    crate::rnelayout::read_conditions(s(&step, "rne_path")).map_err(|_| "RNE の条件欄を読めません".to_string())?
+                };
+                let now = crate::period::parse_date(s(&step, "today"))
+                    .and_then(|d| chrono::NaiveDate::from_ymd_opt(d.year as i32, d.month, d.day))
+                    .and_then(|d| d.and_hms_opt(9, 0, 0))
+                    .ok_or("today が読めません")?;
+                let job = step["job"].as_object().cloned().unwrap_or_default();
+                let mut log = Vec::new();
+                let flow = (|| -> Result<Value, crate::export::ExportErr> {
+                    let mut spec = crate::periodrun::apply_dynamic_period(&api, h, &job, now, conds.as_deref(), "線", &mut log)?;
+                    if step.get("ensure").and_then(Value::as_bool).unwrap_or(false) {
+                        crate::periodrun::ensure_period_before_execute(&api, spec.as_mut(), "線", &mut log)?;
+                    }
+                    Ok(spec.map_or(Value::Null, Value::Object))
+                })();
+                flow.map_err(|e| match e {
+                    crate::export::ExportErr::Fail(m) => Fail::Other(m),
+                    crate::export::ExportErr::Unsure => Fail::Other("unsure".into()),
+                })
+            }
             "apply_row_condition" => api.apply_row_condition(h, step["spec"].as_object().unwrap_or(&Default::default())),
             "relax_condition" => api.relax_condition(h, s(&step, "item"), s(&step, "hint")),
             "log" => Ok(json!(api.take_log())),
