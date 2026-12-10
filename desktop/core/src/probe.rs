@@ -999,7 +999,10 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             let mut out = Vec::new();
             for c in a["cases"].as_array().cloned().unwrap_or_default() {
                 let r = match c["kind"].as_str().unwrap_or("") {
-                    "cond_readback" => json!(crate::periodrun::cond_readback_verdict(c["spec"].as_object().unwrap_or(&Default::default()), c.get("got").filter(|g| !g.is_null()))),
+                    "cond_readback" => json!(crate::periodrun::cond_readback_verdict(
+                        c["spec"].as_object().unwrap_or(&Default::default()),
+                        c.get("got").filter(|g| !g.is_null())
+                    )),
                     "period_readback" => {
                         let mut spec = c["spec"].as_object().cloned().unwrap_or_default();
                         let got = c.get("got").filter(|g| !g.is_null()).map(|g| crate::navi::Period {

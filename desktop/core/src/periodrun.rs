@@ -37,7 +37,13 @@ fn digits_json(d: &Option<(String, String)>) -> Value {
 
 /// 期間を読み戻して記録し、頼んだ期間と比べる（_period_readback）。
 /// → 'match'／'unchanged'（変える前と同じまま）／'differs'／'unknown'（読めない）。before の段は '-'。
-pub fn period_readback(spec: &mut Map<String, Value>, stage: &str, got: Option<&NaviPeriod>, line: &str, log: &mut Vec<String>) -> &'static str {
+pub fn period_readback(
+    spec: &mut Map<String, Value>,
+    stage: &str,
+    got: Option<&NaviPeriod>,
+    line: &str,
+    log: &mut Vec<String>,
+) -> &'static str {
     let unit = text(spec.get("unit"));
     let (from_time, to_time) = (text(spec.get("from_time")), text(spec.get("to_time")));
     let want = period_digits(Some((&from_time, &to_time)), &unit);
@@ -106,7 +112,7 @@ pub fn cond_readback_verdict(spec: &Map<String, Value>, got: Option<&Value>) -> 
 /// 条件欄の日付を読み戻して記録し、頼んだ期間と比べる（_cond_readback）。
 fn cond_readback(spec: &Map<String, Value>, stage: &str, got: Option<&Value>, line: &str, log: &mut Vec<String>) -> &'static str {
     let verdict = if stage == "before" { "-" } else { cond_readback_verdict(spec, got) };
-    let field = |k: &str| got.and_then(|g| g.get(k)).map_or("-".to_string(), |v| pyish::py_str(v));
+    let field = |k: &str| got.and_then(|g| g.get(k)).map_or("-".to_string(), pyish::py_str);
     log.push(format!(
         "PERIOD_READBACK line={} stage={stage} target=cond condition={} range={} l={} r={} want={} verdict={verdict}",
         if line.is_empty() { "-" } else { line },
@@ -132,7 +138,9 @@ fn period_not_confirmed(spec: &Map<String, Value>, line: &str, log: &mut Vec<Str
 /// 保存した名前は「前回選んだ物」として扱い、RNE を正とする。RNE を読めない（conds が None）ときだけ保存した名前をそのまま使う。
 pub fn resolve_cond_item(saved: &str, conds: Option<&[Cond]>) -> (Option<String>, &'static str) {
     let saved = pyish::strip(saved);
-    let Some(conds) = conds else { return (if saved.is_empty() { None } else { Some(saved.to_string()) }, if saved.is_empty() { "none" } else { "saved" }) };
+    let Some(conds) = conds else {
+        return (if saved.is_empty() { None } else { Some(saved.to_string()) }, if saved.is_empty() { "none" } else { "saved" });
+    };
     if !saved.is_empty() && conds.iter().any(|c| c.name == saved) {
         return (Some(saved.to_string()), "saved");
     }
@@ -154,17 +162,26 @@ fn today_of(now: chrono::NaiveDateTime) -> R<Date> {
     Date::new(i64::from(now.year()), now.month(), now.day()).ok_or(ExportErr::Unsure)
 }
 
+/// 期間を当てるときの周りの状況。
+pub struct Ctx<'a> {
+    /// 基準の日
+    pub today: Date,
+    /// 実行する RNE の条件欄（読めなければ None）
+    pub conds: Option<&'a [Cond]>,
+    /// ログに添える、どのラインか
+    pub line: &'a str,
+}
+
 /// 条件欄の日付の項目へ、相対の期間を当てる（apply_cond_period。app.py 側）。
 fn apply_cond_period(
     api: &Navi,
     h: i32,
     job: &Map<String, Value>,
     p: &period::Period,
-    today: Date,
-    conds: Option<&[Cond]>,
-    line: &str,
+    cx: &Ctx,
     log: &mut Vec<String>,
 ) -> R<Map<String, Value>> {
+    let Ctx { today, conds, line } = *cx;
     let (item, why) = resolve_cond_item(&p.cond_item, conds);
     let Some(item) = item else {
         let rne = {
@@ -176,7 +193,8 @@ fn apply_cond_period(
             }
         };
         let have = {
-            let h: Vec<String> = conds.unwrap_or(&[]).iter().map(|x| format!("{}{}", x.name, if x.date { "（日付）" } else { "" })).collect();
+            let h: Vec<String> =
+                conds.unwrap_or(&[]).iter().map(|x| format!("{}{}", x.name, if x.date { "（日付）" } else { "" })).collect();
             if h.is_empty() {
                 "（項目なし）".to_string()
             } else {
@@ -209,7 +227,11 @@ fn apply_cond_period(
     };
     let info = api.apply_cond_period(h, &item, &compute).map_err(|e| ExportErr::Fail(e.to_string()))?;
     let mut spec = info["spec"].as_object().cloned().unwrap_or_default();
-    log.push(format!("DYNAMIC_PERIOD line={} enabled=1 target=cond item={item} summary={}", if line.is_empty() { "-" } else { line }, text(spec.get("summary"))));
+    log.push(format!(
+        "DYNAMIC_PERIOD line={} enabled=1 target=cond item={item} summary={}",
+        if line.is_empty() { "-" } else { line },
+        text(spec.get("summary"))
+    ));
     spec.insert("target".into(), json!(item));
     spec.insert("h_item".into(), info["handle"].clone());
     spec.insert("label".into(), json!(item));
@@ -239,7 +261,7 @@ pub fn apply_dynamic_period(
     }
     let today = today_of(today)?;
     if p.target == "cond" {
-        return apply_cond_period(api, h, job, &p, today, conds, line, log).map(Some);
+        return apply_cond_period(api, h, job, &p, &Ctx { today, conds, line }, log).map(Some);
     }
     let Some(mut spec) = period::compute(&p, today, "").map_err(|_| ExportErr::Unsure)? else { return Ok(None) };
     let label = pyish::strip(&p.control_point).to_string();

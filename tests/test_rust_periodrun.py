@@ -126,6 +126,9 @@ class PeriodRunParityTest(unittest.TestCase):
   self.flow(self.cond(cond_item='営業所'),items=('営業所',),dates={'営業所':''})     # 名前で選んだ項目は、日付の値が無くても当てる
   self.assertIn('error',self.flow(self.cond(cond_item='倉入'),items=('倉入_年月日',)))     # DLL の条件欄に無い項目
   self.flow(self.cond(),rne=False)                         # RNE の条件欄を読めない → 保存した名前
+  # DLL がいまの条件を読めない（日付の書き方が分からない）ときは、RNE に入っている日付の書き方を使う
+  for sample in ('2026/01/01','20260101','2026-01-01'):
+   self.flow(self.cond(cond_item='区分'),items=('区分',),dates={'区分':sample})
   self.assertIn('error',self.flow(self.cond(cond_item=''),rne=False))
 
 
@@ -152,9 +155,9 @@ class PureRulesParityTest(unittest.TestCase):
     unit=rnd.choice(['month','day'])
     ft,tt=(('20260900','20261000') if unit=='month' else ('20261026','20261027'))
     spec={'unit':unit,'from_time':ft,'to_time':tt,
-          '_before':rnd.choice([None,['202604','202606'],['20250400','20250600'],['202609','202610']])}
+          '_before':rnd.choice([None,['202604','202606'],['20250400','20250600'],['202609','202610'],['202504','202506']])}
     stage=rnd.choice(['before','after','pre_execute','reapplied'])
-    got=rnd.choice([None,{'condition':0,'from':rnd.choice(digits),'to':rnd.choice(digits)}])
+    got=rnd.choice([None,{'condition':0,'from':rnd.choice(digits),'to':rnd.choice(digits)},{'condition':0,'from':'20250400','to':'20250600'}])
     spec_py=dict(spec);spec_py['_before']=tuple(spec['_before']) if spec['_before'] else None
     v=app._period_readback(spec_py,stage,got,{'name':'x'},'線')
     b=spec_py.get('_before')
