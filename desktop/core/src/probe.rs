@@ -917,6 +917,33 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
         "navi_inspect" => navi_inspect(a)?,
         "inspect_worker" => inspect_worker(a)?,
         "header_names" => header_names(a),
+        "read_extract" => {
+            let strings = |v: &Value| -> Vec<String> {
+                v.as_array().map(|x| x.iter().map(|y| y.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default()
+            };
+            let layout = a["layout"].as_object().map(|l| crate::rnelayout::Layout {
+                crosstab: true,
+                side: strings(&l["side"]),
+                head: strings(&l["head"]),
+                data: strings(&l["data"]),
+                detail_only: false,
+            });
+            let job = a["job"].as_object().cloned().unwrap_or_default();
+            let shape = crate::extract::header_shape(job.get("type"), layout.as_ref());
+            let enc = job.get("_intermediate_encoding").and_then(Value::as_str).unwrap_or("");
+            match crate::extract::read_extract(
+                std::path::Path::new(s(a, "path")),
+                &shape,
+                enc,
+                a["reject"] == json!(true),
+                a["expected_rows"].as_i64(),
+                a["expected_cols"].as_i64(),
+            ) {
+                Ok(x) => json!({"headers": x.headers, "body": x.body}),
+                Err(crate::export::ExportErr::Fail(m)) => json!({"error": m}),
+                Err(crate::export::ExportErr::Unsure) => json!({"unsure": true}),
+            }
+        }
         "export_data" => {
             let strings = |v: &Value| -> Vec<String> {
                 v.as_array().map(|x| x.iter().map(|y| y.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default()
