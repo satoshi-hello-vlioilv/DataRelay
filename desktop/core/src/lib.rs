@@ -44,6 +44,7 @@ pub mod naviscan;
 pub mod navistatus;
 pub mod paths;
 pub mod period;
+pub mod periodrun;
 mod places;
 pub mod post;
 mod postpreview;

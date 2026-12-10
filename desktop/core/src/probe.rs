@@ -617,6 +617,42 @@ fn navi_run(a: &Value) -> Result<Value, String> {
                 let today = crate::period::parse_date(s(&step, "today")).ok_or("today が読めません")?;
                 api.apply_cond_period(h, s(&step, "item"), &|sample| crate::period::compute(&period, today, sample).ok().flatten().unwrap_or_default())
             }
+            "period_flow" => {
+                // 期間を当てて（apply_dynamic_period）、実行の直前に確かめ直す（ensure_period_before_execute）
+                let conds = if s(&step, "rne_path").is_empty() {
+                    None
+                } else {
+                    crate::rnelayout::read_conditions(s(&step, "rne_path")).map_err(|_| "RNE の条件欄を読めません".to_string())?
+                };
+                let now = crate::period::parse_date(s(&step, "today"))
+                    .and_then(|d| chrono::NaiveDate::from_ymd_opt(d.year as i32, d.month, d.day))
+                    .and_then(|d| d.and_hms_opt(9, 0, 0))
+                    .ok_or("today が読めません")?;
+                let job = step["job"].as_object().cloned().unwrap_or_default();
+                let mut log = Vec::new();
+                let flow = (|| -> Result<Value, crate::export::ExportErr> {
+                    let mut spec = crate::periodrun::apply_dynamic_period(&api, h, &job, now, conds.as_deref(), "線", &mut log)?;
+                    if step.get("disturb").and_then(Value::as_bool).unwrap_or(false) {
+                        // 条件の付け替えなどで期間が元に戻った場面（DLL の期間をわざと戻す）
+                        if let Some(sp) = spec.as_ref() {
+                            if let Some(hi) = sp.get("h_item").and_then(Value::as_i64) {
+                                let back = json!({"range": "between", "lvalue": "2020/01/01", "rvalue": "2020/01/02"});
+                                let _ = api.change_cond_period(hi as i32, back.as_object().unwrap_or(&Default::default()));
+                            } else if let Some(hc) = sp.get("h_cp").and_then(Value::as_i64) {
+                                let _ = api.change_period(hc as i32, 0, "20250400", "20250600", "");
+                            }
+                        }
+                    }
+                    if step.get("ensure").and_then(Value::as_bool).unwrap_or(false) {
+                        crate::periodrun::ensure_period_before_execute(&api, spec.as_mut(), "線", &mut log)?;
+                    }
+                    Ok(spec.map_or(Value::Null, Value::Object))
+                })();
+                flow.map_err(|e| match e {
+                    crate::export::ExportErr::Fail(m) => Fail::Other(m),
+                    crate::export::ExportErr::Unsure => Fail::Other("unsure".into()),
+                })
+            }
             "apply_row_condition" => api.apply_row_condition(h, step["spec"].as_object().unwrap_or(&Default::default())),
             "relax_condition" => api.relax_condition(h, s(&step, "item"), s(&step, "hint")),
             "log" => Ok(json!(api.take_log())),
@@ -943,6 +979,50 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 Err(crate::export::ExportErr::Fail(m)) => json!({"error": m}),
                 Err(crate::export::ExportErr::Unsure) => json!({"unsure": true}),
             }
+        }
+        "period_pure" => {
+            let conds_of = |v: &Value| -> Option<Vec<crate::rnelayout::Cond>> {
+                v.as_array().map(|a| {
+                    a.iter()
+                        .map(|c| crate::rnelayout::Cond {
+                            name: c["name"].as_str().unwrap_or("").to_string(),
+                            keys: Vec::new(),
+                            code: 0,
+                            id: 0,
+                            value: c["value"].as_str().unwrap_or("").to_string(),
+                            range: c["range"].as_i64().unwrap_or(0),
+                            date: c["date"].as_bool().unwrap_or(false),
+                        })
+                        .collect()
+                })
+            };
+            let mut out = Vec::new();
+            for c in a["cases"].as_array().cloned().unwrap_or_default() {
+                let r = match c["kind"].as_str().unwrap_or("") {
+                    "cond_readback" => json!(crate::periodrun::cond_readback_verdict(
+                        c["spec"].as_object().unwrap_or(&Default::default()),
+                        c.get("got").filter(|g| !g.is_null())
+                    )),
+                    "period_readback" => {
+                        let mut spec = c["spec"].as_object().cloned().unwrap_or_default();
+                        let got = c.get("got").filter(|g| !g.is_null()).map(|g| crate::navi::Period {
+                            condition: g["condition"].as_i64().unwrap_or(0) as i32,
+                            from: g["from"].as_str().unwrap_or("").to_string(),
+                            to: g["to"].as_str().unwrap_or("").to_string(),
+                        });
+                        let mut log = Vec::new();
+                        let v = crate::periodrun::period_readback(&mut spec, c["stage"].as_str().unwrap_or(""), got.as_ref(), "", &mut log);
+                        json!([v, spec.get("_before").cloned().unwrap_or(Value::Null)])
+                    }
+                    _ => {
+                        let conds = conds_of(&c["conds"]);
+                        let (item, why) = crate::periodrun::resolve_cond_item(c["saved"].as_str().unwrap_or(""), conds.as_deref());
+                        json!([item, why])
+                    }
+                };
+                out.push(r);
+            }
+            json!(out)
         }
         "export_data" => {
             let strings = |v: &Value| -> Vec<String> {
