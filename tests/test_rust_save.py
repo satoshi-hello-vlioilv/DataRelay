@@ -94,6 +94,7 @@ class SaveParityTest(unittest.TestCase):
                             'headers':{'Content-Type':q.get('type','application/json')}},ensure_ascii=False)+'\n' for q in reqs)
   r=subprocess.run([str(self.exe),'answer','--base',str(ROOT)],input=lines,env=dict(self.env(name),DATARELAY_FIXED_NOW=NOW),cwd=str(ROOT),
                    capture_output=True,text=True,encoding='utf-8',timeout=120)
+  self.rust_stderr=r.stderr
   if r.returncode:raise AssertionError(r.stderr[-3000:])
   return [json.loads(x) for x in r.stdout.split('\n') if x.strip()]
 

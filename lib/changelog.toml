@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.125.0"
+date = "2026-12-10"
+title = "POST /api/variants/preview（値ごとに分けて出す見込み）を Rust へ移した"
+notes = [
+  "【内部】対象の編集画面で、値ごとに分けて出す設定の見込み（RNE の条件欄の項目といまのキー・値ごとに作るファイルの道・数えた結果の控え・取り方・名前の衝突の知らせ）を返す POST /api/variants/preview を、Rust が答えるようにしました（desktop/core/src/variantsroutes.rs）。RNE を読むだけで、Navigator にもサーバーにも触りません。画面や答えは変わりません。",
+  "【内部】数えた結果の控えは、Python と同じ名前（対象の番号の sha1 の前半 16 字）の手元のファイルを読みます。控えの中の更新時刻（19 桁のナノ秒を字にした物）は字として読み、字の外に 19 桁以上の数字がある控えだけ Python が答えます。",
+  "【確かめ方】RNE の条件欄・表側・数えた結果の控え（新しい・古い・項目違い・期間違い・壊れた物）・取り方・並列ライン数・名前の衝突を、決めた場面で Python と丸ごと比べて一致しました。変異試験は 24 件のうち 22 件を検出（残りは、整えた設定では起こせない場面と、同じ動きになる場面）。",
+]
+
+[[release]]
 version = "2.124.0"
 date = "2026-12-09"
 title = "POST /api/row-split-plan（行分割の下調べ）と、行分割の軸を選ぶ規則・候補探しの計算を Rust へ移した"

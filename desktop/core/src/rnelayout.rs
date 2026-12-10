@@ -34,9 +34,15 @@ pub struct Layout {
     pub detail_only: bool,
 }
 
-/// 条件欄のデータ項目 1 つぶん（画面へ返す 4 つだけ）。
+/// 条件欄のデータ項目 1 つぶん。
 pub struct Cond {
     pub name: String,
+    /// 条件に入っているキー（前後の空白を落とした並び）
+    pub keys: Vec<String>,
+    /// 条件の種類（RNE の中の数。API の定数とは別の数え方）
+    pub code: i64,
+    /// 物の番号
+    pub id: i64,
     pub value: String,
     pub range: i64,
     pub date: bool,
@@ -205,12 +211,13 @@ pub fn read_conditions(path: &str) -> R<Option<Vec<Cond>>> {
         if parts.is_empty() || !is_digit(parts[0])? || (parts.len() - 1) as i64 != to_int(parts[0])? {
             continue;
         }
-        to_int(&lines[mark + 1])?; // int(...)。Python が ValueError にする字はここで Pass
-                                   // 範囲の条件: 印の 2 つ前が値（例: 2026/1/1）、1 つ前が範囲の形
+        let code = to_int(&lines[mark + 1])?; // int(...)。Python が ValueError にする字はここで Pass
+        let keys: Vec<String> = parts.iter().skip(1).map(|x| pyish::strip(x).to_string()).collect();
+        // 範囲の条件: 印の 2 つ前が値（例: 2026/1/1）、1 つ前が範囲の形
         let value = if mark > i + 2 { pyish::strip(&lines[mark - 2]).to_string() } else { String::new() };
         let range = if is_number(&lines[mark - 1])? { to_int(&lines[mark - 1])? } else { 0 };
         let date = period::parse_date(&value).is_some() || date_name(&name);
-        out.push(Cond { name, value, range, date });
+        out.push(Cond { name, keys, code, id: k, value, range, date });
     }
     Ok(Some(out))
 }

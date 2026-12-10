@@ -683,8 +683,8 @@
   },
   "POST /api/variants/preview": {
    "area": "設定・対象の登録",
-   "to": "python",
-   "note": "2.1.0 で足した。条件の値ごとに分けて出すときの、RNE の条件欄の項目と値ごとの出し先の見込み"
+   "to": "core",
+   "note": "2.1.0 で足した。条件の値ごとに分けて出すときの、RNE の条件欄の項目と値ごとの出し先の見込み。2.125.0 で Rust へ（variantsroutes.rs）。RNE と数えた結果の控えを読むだけ。控えの中に字の外の 19 桁以上の数字があるときだけ Python が答える"
   },
   "POST /api/variants/count": {
    "area": "設定・対象の登録",

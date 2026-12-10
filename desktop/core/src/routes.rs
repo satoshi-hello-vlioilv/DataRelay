@@ -11,7 +11,7 @@ use crate::{
 };
 use crate::{
     bundle, defaults, defaultsapply, defaultswrite, favicon, inspectroutes, mpreview, navidiag, postpreview, releasepub, releaseset,
-    releasestatus, restart, rnelayout, rnemaster, runsplit, shortcut, usersroot,
+    releasestatus, restart, rnelayout, rnemaster, runsplit, shortcut, usersroot, variantsroutes,
 };
 use chrono::{Datelike, Local, NaiveDateTime};
 use serde_json::{json, Value};
@@ -38,6 +38,7 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/period-control-points", inspectroutes::post_period_control_points),
     ("POST", "/api/column-plan", inspectroutes::post_column_plan),
     ("POST", "/api/row-split-plan", inspectroutes::post_row_split_plan),
+    ("POST", "/api/variants/preview", variantsroutes::post_variants_preview),
     ("POST", "/api/rne-master", rnemaster::post_master),
     ("POST", "/api/rne-master/clear-blocks", rnemaster::post_clear_blocks),
     ("GET", "/api/release/status", releasestatus::get_status),
