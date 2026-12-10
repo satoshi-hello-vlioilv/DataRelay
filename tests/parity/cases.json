@@ -73,6 +73,7 @@
   "GET /api/bundle/export": "tests/test_rust_mbundle.py（同じ問い合わせを Python と Rust に流して、ZIP の中の名前と、JSON として読んだ中身を比べる。部分の選び方・対象の絞り込み・予定の整え方・名前での結び直し・ファイル名・誤り。書いた日時は伏せる）",
   "POST /api/rne-master": "tests/test_rust_rnemaster.py（控えの DB と軸の調査の控えを作り、同じ問い合わせを Python と Rust に流して比べる）",
   "POST /api/rne-master/clear-blocks": "tests/test_rust_rnemaster.py（控えの DB と軸の調査の控えを作り、同じ問い合わせを Python と Rust に流して比べる）",
+  "POST /api/variants/preview": "tests/test_rust_variantspreview.py（条件欄・表側・数えた結果の控え・取り方・名前の衝突を Python と丸ごと比べる）",
   "POST /api/row-split-plan": "tests/test_rust_inspectroutes.py（ログイン情報が無い場面を Python と丸ごと比べる・偽の DLL を通る場面は Windows だけ Python と比べる）。軸を選ぶ規則は tests/test_rust_rowaxis.py、候補探しの計算は tests/test_rust_rowplan.py",
   "POST /api/column-plan": "tests/test_rust_inspectroutes.py（控えから答える場面を Python と丸ごと比べる・RNE を開く場面は Python と同じ理由で止まることを比べる・DLL を通る場面は Windows だけ Python と比べる）。見積もりの計算は tests/test_rust_splitmodel.py、実測と出力ファイルの重みは tests/test_rust_splitdata.py",
   "POST /api/period-control-points": "tests/test_rust_inspectroutes.py（出力の見出し読みを Python と 250 件超で比べる・ルートの手前で終わる場面を Python と比べる・DLL を通る場面は Windows だけ Python と比べる）",

@@ -33,6 +33,8 @@ fancy-regex = "0.14"
 unicode-normalization = "0.1"
 # 既定の設定の RNE が手元と同じ中身かを比べる（sha256）
 sha2 = "0.10"
+# 数えた結果の控えの名前（対象の番号の sha1。Python の hashlib.sha1 と同じ名前にする）
+sha1 = "0.10"
 
 # Navigator API（SymNaviA.dll）を名前で引いて呼ぶ（navi.rs。Tauri が使っているのと同じ版）
 libloading = "0.7"

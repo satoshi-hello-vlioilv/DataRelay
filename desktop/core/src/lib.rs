@@ -78,6 +78,7 @@ pub mod splitmodel;
 pub mod textread;
 mod usersroot;
 pub mod variants;
+pub mod variantsroutes;
 pub mod version;
 pub mod viewer;
 pub mod worker;
