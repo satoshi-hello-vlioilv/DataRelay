@@ -917,6 +917,20 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
         "navi_inspect" => navi_inspect(a)?,
         "inspect_worker" => inspect_worker(a)?,
         "header_names" => header_names(a),
+        "export_data" => {
+            let strings = |v: &Value| -> Vec<String> {
+                v.as_array().map(|x| x.iter().map(|y| y.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default()
+            };
+            let headers = strings(&a["headers"]);
+            let body: Vec<Vec<String>> = a["body"].as_array().map(|r| r.iter().map(strings).collect()).unwrap_or_default();
+            let job = a["job"].as_object().cloned().unwrap_or_default();
+            let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 10).and_then(|d| d.and_hms_opt(9, 5, 7)).unwrap_or_default();
+            match crate::export::export_data(std::path::Path::new(s(a, "dst")), &job, &headers, &body, now) {
+                Ok((r, c)) => json!({"ok": [r, c]}),
+                Err(crate::export::ExportErr::Fail(m)) => json!({"error": m}),
+                Err(crate::export::ExportErr::Unsure) => json!({"unsure": true}),
+            }
+        }
         "count_csv" => match crate::variantscount::count_csv(std::path::Path::new(s(a, "path")), s(a, "item")) {
             Ok(v) => v,
             Err(e) => json!({"error": e}),
