@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.127.0"
+date = "2026-12-10"
+title = "分割の 1 パートを実行する処理を Rust へ移した（申し出た PC だけ）"
+notes = [
+  "【内部】分割で取るときの「1 パート」（担当外の列を外し、行の軸や条件で絞って問い合わせ、CSV へ保存する処理）を、窓の実行ファイルの --navi-worker でも動かせるようにしました（desktop/core/src/splitpart.rs）。Python のワーカー（lib/api_worker.py）と同じ答え・同じ DLL 呼び出しの順序・同じ CSV・同じ工程の様子を返します。",
+  "【内部】いまは、環境変数 DATARELAY_SPLIT_WORKER=rust を付けた PC だけがこの Rust 版を使います（既定は Python のまま。実機で確かめてから既定にします）。窓の実行ファイルが分からないとき・分割の 1 片ではないとき・期間指定が有効な対象のときは、いつも Python のワーカーです。",
+  "【確かめ方】偽の DLL に、Python の本物の process_split_part と Rust の両方を流し、答え・保存した CSV・DLL が記録した呼び出しの順序と引数・工程の様子が同じになることを、担当外の列・行の軸（カテゴリ・期間）・行の条件・「ほぼ全件が返った」失敗とその境目・失敗の形について比べました（Linux でも動く）。変異試験は 12 件のうち 10 件を検出し、残りは Rust の単体試験で検出します。",
+]
+
+[[release]]
 version = "2.126.0"
 date = "2026-12-10"
 title = "POST /api/variants/count（出てきた値を数える）を Rust へ移した"

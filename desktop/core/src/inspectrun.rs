@@ -243,6 +243,9 @@ pub fn worker_main(payload_path: &Path) -> i32 {
         None => Core::new(),
     };
     let obj = |k: &str| payload.get(k).and_then(Value::as_object).cloned().unwrap_or_default();
+    if let Some(sp) = payload.get("split_part").filter(|v| pyish::truthy(v)) {
+        return split_part_main(&core, &payload, sp, &result_path);
+    }
     let Some(insp) = payload.get("inspect").filter(|v| pyish::truthy(v)) else {
         return fail("この入り口が受け持つ種類の作業ではありません".into());
     };
@@ -254,6 +257,33 @@ pub fn worker_main(payload_path: &Path) -> i32 {
     }
     let ok = out.get("ok").is_some_and(pyish::truthy);
     let _ = write_atomic(&result_path, &Value::Object(out));
+    if ok {
+        0
+    } else {
+        2
+    }
+}
+
+/// 分割の 1 パート（lib/api_worker.py の `split_part`）。→ 終了コード（成功 0・失敗 2）。
+fn split_part_main(core: &Core, payload: &Value, sp: &Value, result_path: &Path) -> i32 {
+    let obj = |k: &str| payload.get(k).and_then(Value::as_object).cloned().unwrap_or_default();
+    let drop: Vec<String> = sp.get("drop").and_then(Value::as_array).map(|a| a.iter().map(pyish::py_str).collect()).unwrap_or_default();
+    let out_csv = PathBuf::from(pyish::text_or_empty(sp.get("out_csv")));
+    let label = pyish::text_or_empty(sp.get("label"));
+    let mut log = Vec::new();
+    let part = crate::splitpart::Part {
+        out_csv: &out_csv,
+        drop: &drop,
+        label: &label,
+        row_condition: sp.get("row").and_then(Value::as_object).filter(|m| !m.is_empty()),
+        row_axis: sp.get("row_axis").filter(|v| pyish::truthy(v)),
+    };
+    let out = crate::splitpart::process_split_part(core, &obj("job"), &obj("cfg"), &part, &mut log);
+    for line in &log {
+        core.log(line);
+    }
+    let ok = out.get("ok").is_some_and(pyish::truthy);
+    let _ = write_atomic(result_path, &Value::Object(out));
     if ok {
         0
     } else {
