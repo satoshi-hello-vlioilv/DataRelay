@@ -27,7 +27,8 @@ from pathlib import Path
 p=json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'));job=p['job']
 ev=Path(os.environ['LJ_EVENTS'])
 def say(kind):
- with open(ev,'a',encoding='utf-8') as f:f.write(json.dumps({'t':time.time(),'job':job['name'],'kind':kind,'side':'rne','split':job.get('_split_budget'),'trigger':job.get('_trigger')})+'\n')
+ # 1 イベント 1 ファイル。同じファイルへ 2 本が同時に追記すると、Windows では片方の行が消えることがある（CI で A の開始が消えた）
+ (ev/f'{time.time_ns()}_{os.getpid()}_{kind}.json').write_text(json.dumps({'t':time.time(),'job':job['name'],'kind':kind,'side':'rne','split':job.get('_split_budget'),'trigger':job.get('_trigger')}),encoding='utf-8')
 say('start')
 Path(os.environ['NAVI_WORKER_STATUS']).write_text(json.dumps({'state':'受信','percent':50,'detail':'偽のワーカー'}),encoding='utf-8')
 time.sleep(float(job.get('comment') or 1))
@@ -44,7 +45,13 @@ from pathlib import Path
 root,tmp,mode=sys.argv[1],Path(sys.argv[2]).resolve(),sys.argv[3]
 sys.path[:0]=[root,root+'/lib']
 import app,navi_lanerun
-ev=tmp/'events.jsonl';os.environ['LJ_EVENTS']=str(ev)
+ev=tmp/'events';ev.mkdir(exist_ok=True);os.environ['LJ_EVENTS']=str(ev)
+def read_events():
+ got=[]
+ for f in ev.glob('*.json'):
+  try:got.append(json.loads(f.read_text(encoding='utf-8')))
+  except ValueError:pass   # 書きかけ（次に読めば揃う）
+ return sorted(got,key=lambda e:e['t'])
 fake=tmp/'fake_worker.py';fake.write_text(sys.argv[4],encoding='utf-8')
 _popen=subprocess.Popen
 def popen(args,*a,**k):
@@ -55,7 +62,7 @@ logins=[]
 def login(cfg):logins.append(time.time());return ('u','p','s','試験')
 app.navi_login=login
 def say(name,kind,side,trigger=''):
- with open(ev,'a',encoding='utf-8') as f:f.write(json.dumps({'t':time.time(),'job':name,'kind':kind,'side':side,'trigger':trigger})+'\n')
+ (ev/f'{time.time_ns()}_{os.getpid()}_{name}_{kind}.json').write_text(json.dumps({'t':time.time(),'job':name,'kind':kind,'side':side,'trigger':trigger}),encoding='utf-8')
 def fake_local(j,cfg,work,backup,trigger,idx,total,say=None):
  say_(j['name'],'start','local',trigger);time.sleep(float(j.get('comment') or 1));say_(j['name'],'end','local',trigger)
  return {'ok':True,'job':j['name'],'result':j['name']+' OK','detail':'OK','job_result':{'job':j['name'],'job_id':j['id'],'status':'ok','detail':'OK'}}
@@ -86,7 +93,7 @@ def settle():
  end=time.time()+30
  while time.time()<end:
   with app.command_queue_lock:started=app.active_command is not None
-  if started and ev.exists() and any(json.loads(x)['job']=='A' and json.loads(x)['kind']=='start' for x in ev.read_text(encoding='utf-8').splitlines()):break
+  if started and any(e['job']=='A' and e['kind']=='start' for e in read_events()):break
   time.sleep(0.05)
  time.sleep(0.3)
 def put(ids,trigger='manual'):
@@ -110,7 +117,7 @@ while time.time()<deadline:
  with app.command_queue_lock:busy=bool(app.command_queue) or app.active_command is not None
  if not busy and len(done)>=1:break
 if mode=='cancel':app.cancel_requested.clear()
-events=[json.loads(x) for x in ev.read_text(encoding='utf-8').splitlines()] if ev.exists() else []
+events=read_events()
 runs=app.load_job_runs()
 print(json.dumps({'events':events,'enq':enq,'done':[{'ids':d['item'].get('job_ids'),'joined':d['item'].get('joined_ids'),'trigger':d['item'].get('trigger'),'error':d['error'][:200]} for d in done],
  'status':{k:app.status.get(k) for k in ('queue_total','queue_completed','queue_completed_ids','queue_failed_ids','batch_job_ids','step','last_result')},
