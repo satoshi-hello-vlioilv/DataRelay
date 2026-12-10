@@ -528,8 +528,8 @@
   },
   "POST /api/row-split-plan": {
    "area": "RNEの調査・分割",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.124.0（inspectroutes.rs・rowaxis.rs・rowplan.rs）。軸は別の Rust のプロセス（--navi-worker）で読む。転送なしの実行で内訳を測る probe と、値の種類が 5000 を超える列がある出力は Python が答える"
   },
   "POST /api/run": {
    "area": "実行・キュー・予定",

@@ -195,7 +195,7 @@ pub(crate) fn load_split_plans(conn: &Connection, key: &str, sig: &(String, i64)
 }
 
 /// blocked_row_axes（このRNEで使えないと分かっている軸）。→ [(名前, {reason, values, parts, at})]（DB の並びのまま）。
-fn blocked_row_axes(conn: &Connection, key: &str) -> R<Vec<(String, Value)>> {
+pub(crate) fn blocked_row_axes(conn: &Connection, key: &str) -> R<Vec<(String, Value)>> {
     let rows = config::rows(
         conn,
         "SELECT axis_name,reason,values_count,parts,blocked_at FROM rne_axis_blocks WHERE rne_key=?",
@@ -224,7 +224,7 @@ pub(crate) fn sort_by_speed(plans: &mut [Map<String, Value>]) {
 }
 
 /// 軸の調査の控えの置き場（split_baseline_dir）。無ければ作る（Python も作る）。
-fn baseline_dir(core: &Core, rp: &str, key: &str) -> R<PathBuf> {
+pub(crate) fn baseline_dir(core: &Core, rp: &str, key: &str) -> R<PathBuf> {
     let b = core.bases().ok_or(Pass)?;
     let name = format!("{}_{}", paths::py_stem(rp), &sha1_hex(key.as_bytes())[..16]);
     let d = Path::new(&b.local_root).join("runtime").join("split_baseline").join(name);

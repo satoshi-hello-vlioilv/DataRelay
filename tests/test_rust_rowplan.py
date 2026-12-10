@@ -1,0 +1,153 @@
+"""行分割の下調べに使う計算（desktop/core/src/rowplan.rs・段 N3b-5）が、Python（app.py の column_samples・axis_balance_scores・row_split_candidates・range_cuts・
+row_condition_calls・balance_groups・row_split_breakdown）と同じ答えか。
+
+直近の出力ファイル（CSV・TXT・SQLite3）から、列ごとの値の分布を数え、軸の散らばり（いちばん多い値の割合・空の行）と、行を分ける候補（範囲で区切る列・値を組に配る列）を出す。
+数字だけの列は数として並べる（'999' と '1898'）。乱数で作ったファイル（数字・文字・空・符号化・同名の列・種類の多い列）で、答えを丸ごと比べる。
+値の種類が 5000 を超える列は、Python は乱数の標本抽出になる。Rust は再現せず Python へ回すこと。
+実行: python -m unittest tests.test_rust_rowplan -v
+"""
+import contextlib,csv,io,json,os,random,sqlite3,subprocess,sys,tempfile,unittest
+from pathlib import Path
+
+ROOT=Path(__file__).resolve().parent.parent
+sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
+from test_rust_parity import core_exe  # noqa: E402
+
+
+def run_rust(cases):
+ lines=''.join(json.dumps({'fn':'row_plan','args':c},ensure_ascii=False)+'\n' for c in cases)
+ r=subprocess.run([str(core_exe()),'call'],input=lines,capture_output=True,text=True,encoding='utf-8',timeout=600)
+ assert r.returncode==0,r.stderr[-1500:]
+ out=[json.loads(x) for x in r.stdout.splitlines() if x.strip()]
+ assert len(out)==len(cases)
+ for o in out:assert o['ok'],o
+ return [o['result'] for o in out]
+
+
+def make_value(rnd,kind):
+ if kind=='num':return rnd.choice(['','0','7','12','999','1898','-3','1.5','2.25','100','0.5',' 4 '])
+ if kind=='text':return rnd.choice(['','東京','大阪','A','B','c','名古屋','支店 1','Z'])
+ if kind=='mixed':return rnd.choice(['','1','2','x','10','y'])
+ if kind=='few':return rnd.choice(['a','b'])
+ if kind=='wide':return str(rnd.randint(0,400))
+ if kind=='many':return f'k{rnd.randint(0,5400)}'
+ return ''
+
+
+class RowPlanParityTest(unittest.TestCase):
+ maxDiff=None
+
+ @classmethod
+ def setUpClass(cls):
+  import app
+  cls.app=app
+
+ def py(self,fn,c):
+  a=self.app
+  try:
+   job=c.get('job') or {}
+   if fn=='scores':
+    a._viewer_output_path=lambda j,cfg,p=c['path']:Path(p)
+    return a.axis_balance_scores(job,{},c['names'])
+   if fn=='candidates':return a.row_split_candidates(c['path'],job,c['columns'],c['removable'],c['parts'])
+   if fn=='breakdown':return a.row_split_breakdown(c.get('timing'),None)
+  except Exception:return {'pass':True}
+  raise KeyError(fn)
+
+ def build(self,t,rnd,case,ext):
+  kinds=[rnd.choice(['num','text','mixed','few','wide','empty','many']) for _ in range(rnd.randint(2,5))]
+  names=[rnd.choice(['得意先','支店','明細','数量','備考','区分'])+str(i) for i in range(len(kinds))]
+  if rnd.random()<0.15 and len(names)>2:names[1]=names[0]            # 同名の列
+  rows=[[make_value(rnd,k) for k in kinds] for _ in range(rnd.choice([0,1,2,5,40,300]))]
+  p=t/f'f{case}.{ext}'
+  if ext=='sqlite3':
+   with contextlib.closing(sqlite3.connect(p)) as c:
+    c.execute('CREATE TABLE "出力" ('+','.join(f'"{n}{i}"' for i,n in enumerate(names))+')')
+    for r in rows:c.execute('INSERT INTO "出力" VALUES ('+','.join('?' for _ in names)+')',[(None if v=='' and rnd.random()<0.5 else (float(v) if k=='num' and v.strip() and rnd.random()<0.3 and v.strip().lstrip('-').replace('.','',1).isdigit() else v)) for v,k in zip(r,kinds)])
+    c.commit()
+   names=[f'{n}{i}' for i,n in enumerate(names)]
+  else:
+   buf=io.StringIO();w=csv.writer(buf,delimiter=',' if ext=='csv' else '\t',lineterminator=rnd.choice(['\n','\r\n']));w.writerow(names);w.writerows(rows)
+   p.write_bytes(buf.getvalue().encode(rnd.choice(['utf-8-sig','cp932','utf-8'])))
+  return p,names,kinds
+
+ def test_scores_and_candidates(self):
+  rnd=random.Random(21);bad=[];n=0;passes=0;answered=0
+  with tempfile.TemporaryDirectory() as tmp:
+   t=Path(tmp)
+   for case in range(160):
+    ext=rnd.choice(['csv','txt','sqlite3'])
+    p,names,kinds=self.build(t,rnd,case,ext)
+    job={'output_format':ext,'table':'出力'}
+    removable=[x for x in names if rnd.random()<0.5]
+    extra=['無い列'] if rnd.random()<0.2 else []
+    parts=rnd.choice([2,2,3,4])
+    jobs=[('scores',{'path':str(p),'job':job,'names':names+extra}),('candidates',{'path':str(p),'job':job,'columns':names+extra,'removable':removable,'parts':parts})]
+    for fn,c in jobs:
+     r=run_rust([dict(c,fn=fn)])[0];py=json.loads(json.dumps(self.py(fn,dict(c)),ensure_ascii=False,default=str));n+=1
+     if py not in (None,{'pass':True},{}):answered+=1
+     if r=={'pass':True}:
+      passes+=1
+      if py!={'pass':True} and 'many' not in kinds:bad.append((case,fn,'Rust が回したが Python は答えた',py))
+      continue
+     if r!=py:bad.append((case,fn,ext,kinds,py,r))
+  self.assertEqual(bad[:2],[],f'{len(bad)}/{n} 件が食い違う')
+  self.assertGreater(answered,150,'答えが出る場面が十分にある');self.assertLess(passes,n//3)
+
+ def test_scores_when_no_axis_name_matches_the_output(self):
+  # 出力の表に調べる列が 1 つも無い（SQLite3 で軸の名前が出力の列名と合わない）。Python は以前ここで落ちていた
+  with tempfile.TemporaryDirectory() as tmp:
+   p=Path(tmp)/'o.sqlite3'
+   with contextlib.closing(sqlite3.connect(p)) as c:
+    c.execute('CREATE TABLE "出力" ("a","b")');c.execute('INSERT INTO "出力" VALUES (1,2)');c.commit()
+   c={'path':str(p),'job':{'output_format':'sqlite3','table':'出力'},'names':['軸1','軸2'],'fn':'scores'}
+   self.assertEqual(self.py('scores',dict(c)),{});self.assertEqual(run_rust([c])[0],{})
+
+ def test_numbers_are_sorted_as_numbers(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   p=Path(tmp)/'n.csv';p.write_text('金額,区分\n999,a\n1898,b\n20,a\n5,b\n1000,a\n300,b\n',encoding='utf-8')
+   c={'path':str(p),'job':{'output_format':'csv'},'columns':['金額','区分'],'removable':['金額'],'parts':2,'fn':'candidates'}
+   r=run_rust([c])[0];py=json.loads(json.dumps(self.py('candidates',dict(c)),ensure_ascii=False))
+   self.assertEqual(r,py);first=r['candidates'][0]
+   self.assertEqual((first['column'],first['order'],first['method']),('金額','numeric','range'))
+   self.assertEqual(first['api']['calls'][0]['lcheck'],0);self.assertEqual(first['api']['calls'][1]['lcheck'],1)
+
+ def test_breakdown(self):
+  cs=[{'timing':t} for t in (None,{},{'execute':0,'save':0},{'execute':12.5,'save':3.25},{'execute':'x'},{'execute':0.005,'save':0.004},{'execute':10})]
+  for c in cs:
+   r=run_rust([dict(c,fn='breakdown')])[0]
+   if c['timing']==({'execute':'x'}):continue
+   self.assertEqual(r,json.loads(json.dumps(self.py('breakdown',dict(c)))))
+
+ def cand(self,p,job,columns,removable,parts=2):
+  c={'path':str(p),'job':job,'columns':columns,'removable':removable,'parts':parts,'fn':'candidates'}
+  r=run_rust([c])[0];py=json.loads(json.dumps(self.py('candidates',dict(c)),ensure_ascii=False))
+  self.assertEqual(r,py);return r
+
+ def test_digit_limits_value_count_limits_and_top_eight(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   t=Path(tmp)
+   # 数字に見える長さの上限（18 桁まで数、19 桁は文字として並べる）
+   rows=[[str(10**17+i*7),str(10**18+i*7),'a' if i%2 else 'b'] for i in range(30)]
+   buf=io.StringIO();w=csv.writer(buf);w.writerow(['n18','n19','k']);w.writerows(rows)
+   p=t/'d.csv';p.write_bytes(buf.getvalue().encode('utf-8'))
+   r=self.cand(p,{'output_format':'csv'},['n18','n19','k'],['n18','n19'])
+   orders={x['column']:x['order'] for x in r['candidates'] if x['method']=='range'}
+   self.assertEqual(orders,{'n18':'numeric','n19':'text'})
+   # 値の種類がちょうど 200・201 の列（管理ポイント側は 200 まで列挙する）
+   rows=[[str(i%200),str(i%201)] for i in range(402)]
+   buf=io.StringIO();w=csv.writer(buf);w.writerow(['c200','c201']);w.writerows(rows)
+   p=t/'e.csv';p.write_bytes(buf.getvalue().encode('utf-8'))
+   r=self.cand(p,{'output_format':'csv'},['c200','c201'],[])
+   self.assertEqual([x['column'] for x in r['candidates']],['c200'])
+   # 候補は良い順に 8 件まで
+   cols=[f'k{i}' for i in range(11)]
+   rows=[[rnd_v for rnd_v in [f'v{(r*(i+1))%3}' for i in range(11)]] for r in range(60)]
+   buf=io.StringIO();w=csv.writer(buf);w.writerow(cols);w.writerows(rows)
+   p=t/'f.csv';p.write_bytes(buf.getvalue().encode('utf-8'))
+   r=self.cand(p,{'output_format':'csv'},cols,[],3)
+   self.assertEqual(len(r['candidates']),8);self.assertEqual(r['examined'],11)
+
+
+if __name__=='__main__':
+ unittest.main()

@@ -58,6 +58,8 @@ mod restart;
 pub mod rnelayout;
 mod rnemaster;
 pub mod routes;
+pub mod rowaxis;
+pub mod rowplan;
 pub mod runner;
 pub mod runs;
 mod runsplit;
