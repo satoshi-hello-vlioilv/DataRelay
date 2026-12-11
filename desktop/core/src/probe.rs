@@ -1379,6 +1379,39 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 Err(_) => json!({"pass": true}),
             }
         }
+        // 分割した片の割り当てと結合（splitmerge.rs）
+        "split_merge" => {
+            use crate::splitmerge as sm;
+            let paths = |k: &str| -> Vec<PathBuf> { a[k].as_array().map(|v| v.iter().map(|x| PathBuf::from(x.as_str().unwrap_or(""))).collect()).unwrap_or_default() };
+            let strs = |k: &str| -> Vec<String> { a[k].as_array().map(|v| v.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default() };
+            let mut log = vec![];
+            match s(a, "op") {
+                "specs" => {
+                    let ap: Vec<Value> = a["ap"].as_array().cloned().unwrap_or_default();
+                    let (specs, total, text) = sm::split_part_specs(s(a, "kind"), &a["chosen"], &ap, Path::new(s(a, "work")));
+                    let list: Vec<Value> = specs
+                        .iter()
+                        .map(|x| {
+                            json!({"index": x.index, "label": x.label, "drop": x.drop, "row_axis": x.row_axis, "row_group": x.row_group,
+                                   "col_group": x.col_group, "out_csv": x.out_csv.to_string_lossy()})
+                        })
+                        .collect();
+                    json!({"specs": list, "total": total, "text": text})
+                }
+                "row" => sm::result_json(sm::merge_row_parts(&paths("files"), Path::new(s(a, "dest"))), &log),
+                "column" => {
+                    let r = sm::merge_column_parts(&paths("files"), Path::new(s(a, "dest")), &strs("keys"), &strs("order"), &mut log);
+                    sm::result_json(r, &log)
+                }
+                _ => {
+                    let ap: Vec<Value> = a["ap"].as_array().cloned().unwrap_or_default();
+                    let work = Path::new(s(a, "work"));
+                    let (specs, _, _) = sm::split_part_specs(s(a, "kind"), &a["chosen"], &ap, work);
+                    let r = sm::merge_split_results(s(a, "kind"), &specs, &paths("files"), &a["chosen"], work, Path::new(s(a, "dest")), &mut log);
+                    sm::result_json(r, &log)
+                }
+            }
+        }
         // 対象を Rust のワーカーへ回してよいか（jobrun::route）
         "job_route" => {
             let core = crate::routes::Core::with_program(Path::new(s(a, "base")));

@@ -80,6 +80,7 @@ pub mod shortcut;
 mod shortcut_win;
 pub mod splitdata;
 pub mod splitmodel;
+pub mod splitmerge;
 pub mod splitpart;
 pub mod textread;
 mod usersroot;
