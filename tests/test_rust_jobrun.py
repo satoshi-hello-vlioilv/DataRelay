@@ -1,0 +1,169 @@
+"""対象 1 件の実行（desktop/core/src/jobrun.rs・段 N4-6。ふつうの 1 本の実行）が、Python の _process_api_job_once（app.py）と同じ結果になるか。
+
+実機の Navigator へはつながない。偽の DLL（desktop/fakenavi。`SymNaviA.dll` の名前で置く）へ、同じ対象を流して比べる。
+  - Python: 本物の app._process_api_job_once（DLL を読み込む入り口だけ偽の DLL へ差し替える。Python の NavigatorApi は Windows でしか動かないため）
+  - Rust : `datarelay-core --navi-worker payload.json`（製品の窓の実行ファイルも同じ入り口を持つ）
+結果の辞書（秒数を除く）・公開したファイルの中身・公開先と控えと保留のファイルの並び・進み具合の板の最後・偽の DLL が記録した呼び出しの順序と引数が同じであること。
+CSV・TXT・SQLite3・XLSX（偽の DLL は XLSX の中身を書かないので、直接受信は確かめに失敗して CSV 経由へ落ちる）・期間指定（管理ポイント・条件欄）・
+前回と同じなら更新しない・保留の適用・控え・RNE が無い・形式の食い違い・Rust のワーカーで取れない対象（ACCESS・値ごと・後処理・同時出力）を比べる。
+実行: python -m unittest tests.test_rust_jobrun -v
+"""
+import json,os,subprocess,sys,tempfile,time,unittest
+from pathlib import Path
+
+ROOT=Path(__file__).resolve().parent.parent
+sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
+import test_rust_rnelayout as L  # noqa: E402
+from test_rust_navi import fake_dll,read_trace  # noqa: E402
+from test_rust_parity import core_exe  # noqa: E402
+from test_rust_publish import dump  # noqa: E402
+
+NOW='2026-12-11T09:05:07'
+
+PY_RUNNER=r"""
+import json,os,sys
+sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib',sys.argv[1]+'/tests']
+import test_rust_navi as TN
+import navigator_api as N
+class FakeApi(N.NavigatorApi):
+ def __init__(self,logger=None,dll_path=None,base_dir=None,search_roots=None):
+  a=TN.py_api(os.environ['FAKE_DLL']);self.__dict__.update(a.__dict__)
+N.NavigatorApi=FakeApi
+import app,navi_publish as P
+from datetime import datetime
+from pathlib import Path
+class Fixed(datetime):
+ @classmethod
+ def now(cls,tz=None):return datetime.fromisoformat(os.environ['DATARELAY_FIXED_NOW'])
+P.datetime=Fixed;P.MARK_GRACE_SECONDS=0.0
+app.datetime=Fixed
+case=json.loads(sys.stdin.read())
+out=app._process_api_job_once(case['job'],case['job_index'],case['total_jobs'],case['cfg'],'ok','pw','',Path(case['dde_work']),Path(case['backup']))
+print(json.dumps(out,ensure_ascii=False,default=str))
+"""
+
+SECONDS=('elapsed','execute_seconds','save_seconds','total_seconds','transfer_kbs')
+
+
+def cond_rne(path,items=('受注日',)):
+ extra=[];ids=[]
+ for i,name in enumerate(items):
+  oid=20+i;ids.append(oid);extra+=L.cond_item(oid,name,'2026/1/1',2,3,['x'])
+ Path(path).write_bytes(L.to_bytes(L.build(conds=False,crosstab=False,extra=extra,cond_ids=tuple(ids))))
+
+
+class JobRunParityTest(unittest.TestCase):
+ maxDiff=None
+
+ def env(self,t,side):
+  return dict(os.environ,NAVI_TEST_CODEPAGE='cp932',NAVI_SECRET_FILE=str(t/'vault.json'),NAVI_LOCAL_ROOT=str(t/side/'local'),
+              NAVI_DATA_ROOT=str(t/side/'data'),NAVI_CONFIG_DIR=str(t/side/'data'/'Config'),FAKENAVI_TRACE=str(t/f'{side}.trace'),
+              FAKE_DLL=str(fake_dll()),PYTHONIOENCODING='utf-8',DATARELAY_FIXED_NOW=NOW,DATARELAY_PUBLISH_GRACE='0',DATARELAY_NO_BOOT='1')
+
+ def job(self,fmt='csv',**kw):
+  ext={'csv':'.csv','txt':'.txt','sqlite3':'.sqlite3','xlsx':'.xlsx','accdb':'.accdb'}[fmt]
+  return dict({'id':'j1','name':'見本','source':'rne','rne':'cats.RNE','output_format':fmt,'output_file':'out'+ext,'table':'仕掛','sheet':'S',
+               'naming_mode':'fixed','type':'詳細データ','split_mode':'off','enabled':True},**kw)
+
+ def run_one(self,job,runs=1,pre=None,make_rne=True,tweak=None,expect_rust_refusal=False):
+  """pre(side_dir) で前もってのファイルを置く。runs 回、続けて流す。→ (結果の並び, 公開先の中身)"""
+  with tempfile.TemporaryDirectory() as tmp:
+   t=Path(tmp).resolve();(t/'dll').mkdir();(t/'rne').mkdir()
+   dll=t/'dll'/'SymNaviA.dll';dll.write_bytes(fake_dll().read_bytes())
+   (t/'vault.json').write_text(json.dumps({'user':'ok','password':'pw','server':'','profiles':[],'origin':'form'},ensure_ascii=False),encoding='utf-8')
+   rp=t/'rne'/'cats.RNE'
+   if make_rne:cond_rne(rp)
+   res={}
+   for side in ('py','rs'):
+    b=t/side;(b/'out').mkdir(parents=True);(b/'work').mkdir();(b/'backup').mkdir();(b/'local').mkdir();(b/'data'/'Config').mkdir(parents=True)
+    if pre:pre(b)
+    j=dict(job,rne_path=str(rp),output_folder=str(b/'out'))
+    cfg={'rne_folder':str(t/'rne'),'default_output_folder':str(b/'out'),'navigator_api_dll':str(dll),'accdb_template':str(t/'x.accdb'),
+         'settings':{'backup_generations':3,'backup_enabled':True,'backup_retention_days':30,'backup_mode':'generations','reject_zero_rows':False},'jobs':[]}
+    if tweak:tweak(j,cfg)
+    results=[]
+    for n in range(runs):
+     case={'job':j,'job_index':1,'total_jobs':1,'cfg':cfg,'dde_work':str(b/'work'),'backup':str(b/'backup')}
+     e=self.env(t,side);e['NAVI_WORKER_STATUS']=str(b/'status.json')
+     if side=='py':
+      r=subprocess.run([sys.executable,'-c',PY_RUNNER,str(ROOT)],input=json.dumps(case,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=300,env=e)
+      if r.returncode:raise AssertionError(r.stderr[-2500:])
+      results.append(json.loads(r.stdout.strip().splitlines()[-1]))
+     else:
+      payload=b/'payload.json';payload.write_text(json.dumps(dict(case,program=str(ROOT)),ensure_ascii=False),encoding='utf-8')
+      rf=b/'result.json';e['NAVI_WORKER_RESULT']=str(rf)
+      p=subprocess.run([str(core_exe()),'--navi-worker',str(payload)],capture_output=True,text=True,encoding='utf-8',timeout=300,env=e)
+      results.append(json.loads(rf.read_text(encoding='utf-8')))
+    res[side]=dict(results=results,b=b)
+   def norm(side):
+    b=res[side]['b'];s=json.dumps(res[side]['results'],ensure_ascii=False,default=str)
+    s=s.replace(str(b),'<B>').replace(str(b).replace('\\','\\\\'),'<B>').replace(str(t),'<T>').replace(str(t).replace('\\','\\\\'),'<T>')
+    out=json.loads(s)
+    for r in out:
+     for k in SECONDS:r.pop(k,None)
+     r.pop('result',None) if r.get('ok') is False else None
+     if isinstance(r.get('result'),str):r['result']=r['result'].split(' / ')[0]+(' / 保留' if '保留' in r['result'] else '')
+     for k in ('hold_waited','hold_attempts'):r[k]=bool(r.get(k)) if k in r else None
+    return out
+   py,rs=norm('py'),norm('rs')
+   if expect_rust_refusal:
+    self.assertFalse(rs[0]['ok']);self.assertIn('Rust のワーカーでは取れません',rs[0]['error']);return py,rs
+   self.assertEqual(rs,py,'結果')
+   def tree(side):
+    b=res[side]['b'];out={}
+    for sub in ('out','backup'):
+     for p in sorted((b/sub).rglob('*')):
+      if p.is_file():out[f'{sub}/{p.relative_to(b/sub)}']=dump(p,{'.sqlite3':'sqlite3','.xlsx':'xlsx'}.get(p.suffix,'x'))
+    return out
+   self.assertEqual(json.loads(json.dumps(tree('rs'),default=str).replace('<B>','')),json.loads(json.dumps(tree('py'),default=str)),'公開先と控えのファイル')
+   def board(side):
+    p=res[side]['b']/'status.json'
+    if not p.is_file():return None
+    d=json.loads(p.read_text(encoding='utf-8'));return {k:v for k,v in d.items() if k not in ('updated_at','pid','elapsed','line')}
+   self.assertEqual(board('rs'),board('py'),'進み具合の板の最後')
+   norm_t=lambda v:json.loads(json.dumps(v,ensure_ascii=False).replace(str(t),'<T>').replace(str(t).replace('\\','\\\\'),'<T>'))
+   self.assertEqual(norm_t(read_trace(t/'rs.trace')),norm_t(read_trace(t/'py.trace')),'呼び出しの順序と引数')
+   return py,rs
+
+ def test_formats(self):
+  for fmt in ('csv','txt','sqlite3','xlsx'):
+   py,rs=self.run_one(self.job(fmt))
+   self.assertTrue(py[0]['ok'] and py[0]['rows']==3 and py[0]['columns']==2,py)
+   self.assertTrue(py[0]['published'])
+  # 公開名・列名
+  py,_=self.run_one(self.job('csv'));self.assertIn('見本: 3件/2列',py[0]['result'])
+
+ def test_backup_and_pending(self):
+  def pre(b):
+   (b/'out').mkdir(exist_ok=True);(b/'out'/'out.csv').write_text('古い',encoding='utf-8')
+  py,_=self.run_one(self.job('csv'),pre=pre)                       # 既存の公開先は控えに残る
+  def pre2(b):
+   pre(b);(b/'out'/'out.pending_20261201_000000.csv').write_text('保留',encoding='utf-8')
+  self.run_one(self.job('csv'),pre=pre2)                           # 保留は、抽出の前に入れる
+
+ def test_unchanged(self):
+  py,_=self.run_one(self.job('csv',skip_if_unchanged=True),runs=2)
+  self.assertFalse(py[0].get('unchanged') or False);self.assertTrue(py[1]['unchanged'],'同じ中身なら 2 回目は更新しない')
+  self.run_one(self.job('csv',skip_if_unchanged=False),runs=2)
+
+ def test_period(self):
+  pt={'enabled':True,'target':'point','control_point':'月度','unit':'month','from_offset':-1,'to_offset':0}
+  self.run_one(self.job('csv',period=pt))
+  self.run_one(self.job('csv',period=dict(pt,control_point='',unit='day',from_offset=-7,to_offset=-1)))
+  cd={'enabled':True,'target':'cond','cond_item':'受注日','range':'between','unit':'month','from_offset':-3,'to_offset':-1}
+  self.run_one(self.job('csv',period=cd))
+  self.run_one(self.job('csv',period=dict(cd,cond_item='無い項目')))                       # 失敗の形まで同じ
+
+ def test_failures(self):
+  py,_=self.run_one(self.job('csv'),make_rne=False);self.assertFalse(py[0]['ok'])
+  py,_=self.run_one(self.job('csv',output_file='out.txt'));self.assertFalse(py[0]['ok']);self.assertIn('出力形式不一致',py[0]['error'])
+  py,_=self.run_one(self.job('csv',output_format='Excel',output_file='out.csv'));self.assertFalse(py[0]['ok'])
+
+ def test_not_for_rust(self):
+  var={'enabled':True,'item':'受注日','scope':'listed','values':['A'],'pattern':'{値}','folder':''}
+  for job in (self.job('accdb'),self.job('csv',variants=var),self.job('csv',post={'steps':[{'op':'select','columns':['a']}]}),self.job('csv',extra_formats=['txt'])):
+   self.run_one(job,expect_rust_refusal=True)
+
+
+if __name__=='__main__':
+ unittest.main()

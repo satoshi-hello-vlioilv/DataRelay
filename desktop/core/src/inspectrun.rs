@@ -238,10 +238,15 @@ pub fn worker_main(payload_path: &Path) -> i32 {
         Ok(v) => v,
         Err(e) => return fail(e),
     };
-    let core = match payload.get("program").and_then(Value::as_str) {
+    #[allow(unused_mut)]
+    let mut core = match payload.get("program").and_then(Value::as_str) {
         Some(p) => Core::with_program(Path::new(p)),
         None => Core::new(),
     };
+    // 試験だけ: いまの日時を決め打ちにする（Python の側も同じ日時にして比べる）
+    if let Ok(t) = std::env::var("DATARELAY_FIXED_NOW") {
+        core.fixed_now = chrono::NaiveDateTime::parse_from_str(&t, "%Y-%m-%dT%H:%M:%S%.f").ok();
+    }
     let obj = |k: &str| payload.get(k).and_then(Value::as_object).cloned().unwrap_or_default();
     if let Some(sp) = payload.get("split_part").filter(|v| pyish::truthy(v)) {
         return split_part_main(&core, &payload, sp, &result_path);
