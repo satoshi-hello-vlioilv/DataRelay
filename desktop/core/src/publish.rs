@@ -157,6 +157,14 @@ pub fn busy_advice(dst: &Path, err: Option<&io::Error>) -> Vec<String> {
     tips
 }
 
+/// エラーの写し（OS の番号があれば、それごと。Windows の使用中の番号を残す）。
+fn clone_err(e: &io::Error) -> io::Error {
+    match e.raw_os_error() {
+        Some(n) => io::Error::from_raw_os_error(n),
+        None => io::Error::new(e.kind(), strerror(e)),
+    }
+}
+
 fn is_busy(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::PermissionDenied || matches!(winerror(e), Some(5 | 32 | 33))
 }
@@ -405,7 +413,7 @@ pub fn publish(
                 }
                 fs::rename(&incoming, dst).map_err(|e| {
                     if is_busy(&e) {
-                        last = Some(io::Error::from_raw_os_error(e.raw_os_error().unwrap_or(13)));
+                        last = Some(clone_err(&e));
                     }
                     io_err(e)
                 })?;
@@ -445,7 +453,8 @@ pub fn publish(
                 // 使用中: 粘る（PermissionError・Windows の使用中の番号）
                 Err(PublishErr::Permission(m)) => {
                     if last.is_none() {
-                        last = Some(io::Error::from_raw_os_error(13));
+                        // 試験用の「使用中」。OS の番号を持たない PermissionError（Python の PermissionError(13, 'Permission denied') と同じ）
+                        last = Some(io::Error::new(io::ErrorKind::PermissionDenied, "Permission denied"));
                     }
                     log.push(format!("PUBLISH_BUSY_RETRY target={} 回={attempts} 理由={m}", dst.display()));
                     let gap = opts.timing.backoff[((attempts - 1) as usize).min(opts.timing.backoff.len().saturating_sub(1))];
