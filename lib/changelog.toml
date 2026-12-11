@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.136.0"
+date = "2026-12-11"
+title = "分割した片を同時に起こして集める道（分割で取る道・競争）を Rust へ移した（まだ呼ばれない部品）"
+notes = [
+  "【内部】分割して取る道の残りを Rust で書きました。(1) desktop/core/src/axisblock.rs: サーバーに拒否された軸を覚える（block_row_axis）・失敗した割り当てを取り下げる（drop_split_plans）。(2) desktop/core/src/racers.rs: 片のワーカーを同時に起こし、終わった順に集める（_spawn_racers。同時に動かす数・時間制限〈最低 60 秒〉・先に決着がついたら残りを止める・中止）。(3) desktop/core/src/splitrun.rs: 保存済みの割り当てで分割抽出して 1 本へ結合する（run_split_extraction。条件式が長すぎる失敗は軸を覚えて割り当てを取り下げ、行の集合の食い違いも取り下げる）と、分割なしと分割を同時に走らせて先に使える形になった方を採る競争（run_race_extraction）。いまの実行からは呼びません。",
+  "【確かめ方】Python の本物の関数と、偽の DLL（fakenavi）・見本のワーカーで同じ指図を流して比べました（返り値・実績の内訳・結合した CSV・失敗の文・写しの表の中身）。変異試験で、効いていない確かめが無いことを確認しました。",
+  "【確かめられていないこと】競争で分割側が勝つ場面（偽の DLL では分割なしが先に終わる）、列で分ける形の結合までの通し、条件式が長すぎる失敗の通し、記録の行の文字、Windows での実際の動作。",
+]
+
+[[release]]
 version = "2.135.0"
 date = "2026-12-11"
 title = "行を分ける軸の割り当てと、実行直前の軸の読み直し（値や期間を片へ配る）を Rust へ移した（まだ呼ばれない部品）"
