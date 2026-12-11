@@ -150,7 +150,13 @@ pub fn process(run: &Run, log: &mut Vec<String>) -> Map<String, Value> {
     result
 }
 
-fn inner(run: &Run, board: &Board, api: &mut Option<Navi>, temps: &mut Vec<PathBuf>, log: &mut Vec<String>) -> Result<Map<String, Value>, String> {
+fn inner(
+    run: &Run,
+    board: &Board,
+    api: &mut Option<Navi>,
+    temps: &mut Vec<PathBuf>,
+    log: &mut Vec<String>,
+) -> Result<Map<String, Value>, String> {
     let started = Instant::now();
     let (core, cfg) = (run.core, run.cfg);
     let mut j = run.job.clone();
@@ -197,7 +203,13 @@ fn inner(run: &Run, board: &Board, api: &mut Option<Navi>, temps: &mut Vec<PathB
     temps.push(db.clone());
     let allow_direct_xlsx = fmt == "xlsx" && !crosstab;
     board.update("開始", line_percent("session", 0.0), fmt, Some("session"), None);
-    log.push(format!("PARALLEL_JOB_START line={} job={name} index={}/{} format={fmt} target={}", board.line, run.job_index, run.total_jobs, target.display()));
+    log.push(format!(
+        "PARALLEL_JOB_START line={} job={name} index={}/{} format={fmt} target={}",
+        board.line,
+        run.job_index,
+        run.total_jobs,
+        target.display()
+    ));
     // 分割で取るかは、保存済みの裏付けから決める（plan_run_split）。取るなら、この段では受け持たない（親が先に見分けて Python へ回す）
     let budget = j.get("_split_budget").filter(|v| pyish::truthy(v)).and_then(Value::as_i64).unwrap_or(1);
     let (_, (plan, split_reason)) = config::read_with(core, |c, conn| {
@@ -216,10 +228,11 @@ fn inner(run: &Run, board: &Board, api: &mut Option<Navi>, temps: &mut Vec<PathB
     let mut period_spec = None;
     if j.get("period").and_then(Value::as_object).and_then(|p| p.get("enabled")).is_some_and(pyish::truthy) {
         board.update("期間指定", line_percent("session", 0.9), "相対期間を適用", Some("session"), None);
-        period_spec = periodrun::apply_dynamic_period(api_ref, h, &j, run.now, conds.as_deref(), &board.line, log).map_err(|e| match e {
-            ExportErr::Fail(m) => m,
-            ExportErr::Unsure => "期間を当てられません".into(),
-        })?;
+        period_spec =
+            periodrun::apply_dynamic_period(api_ref, h, &j, run.now, conds.as_deref(), &board.line, log).map_err(|e| match e {
+                ExportErr::Fail(m) => m,
+                ExportErr::Unsure => "期間を当てられません".into(),
+            })?;
     }
     periodrun::ensure_period_before_execute(api_ref, period_spec.as_mut(), &board.line, log).map_err(|e| match e {
         ExportErr::Fail(m) => m,
@@ -272,8 +285,18 @@ fn inner(run: &Run, board: &Board, api: &mut Option<Navi>, temps: &mut Vec<PathB
     }
     api_ref.close_catalog();
     // ---- 仕上げ ----
-    board.update("変換・検証", line_percent("convert", 0.0), &format!("{}へ変換中 · {expected_rows}件", fmt.to_uppercase()), Some("convert"), None);
-    let digest = if pyish::truthy(j.get("skip_if_unchanged").unwrap_or(&Value::Null)) { publish::intermediate_fingerprint(&intermediate) } else { String::new() };
+    board.update(
+        "変換・検証",
+        line_percent("convert", 0.0),
+        &format!("{}へ変換中 · {expected_rows}件", fmt.to_uppercase()),
+        Some("convert"),
+        None,
+    );
+    let digest = if pyish::truthy(j.get("skip_if_unchanged").unwrap_or(&Value::Null)) {
+        publish::intermediate_fingerprint(&intermediate)
+    } else {
+        String::new()
+    };
     if !digest.is_empty() && publish::unchanged_since_last(&roots, &target, &digest) {
         let total = started.elapsed().as_secs_f64();
         log.push(format!("PUBLISH_SKIPPED_UNCHANGED line={} job={name} target={} elapsed={total:.2}s", board.line, target.display()));
@@ -326,14 +349,22 @@ fn inner(run: &Run, board: &Board, api: &mut Option<Navi>, temps: &mut Vec<PathB
         nc = c as i64;
         written_headers = Some(ex.headers);
     }
-    board.update("公開", line_percent("publish", 0.0), &format!("{} へ公開中", paths::py_name(&target.to_string_lossy())), Some("publish"), None);
+    board.update(
+        "公開",
+        line_percent("publish", 0.0),
+        &format!("{} へ公開中", paths::py_name(&target.to_string_lossy())),
+        Some("publish"),
+        None,
+    );
     let pubd = publish::publish(&db, &target, run.backup, &roots, &opts, false, run.now, None, log).map_err(|e| match e {
         publish::PublishErr::Permission(m) | publish::PublishErr::Io(m) => m,
         publish::PublishErr::Unsure => "公開できません".into(),
     })?;
     let (published, pending, reason, waited, attempts, advice) = match pubd {
         Published::Done { .. } => (true, String::new(), String::new(), Value::Null, Value::Null, Vec::new()),
-        Published::Pending { pending, reason, waited, attempts, advice, .. } => (false, pending, reason, json!(waited), json!(attempts), advice),
+        Published::Pending { pending, reason, waited, attempts, advice, .. } => {
+            (false, pending, reason, json!(waited), json!(attempts), advice)
+        }
     };
     // 差し替えられなかった回の指紋を覚えると、次の実行が「前回と同じ」と判断して公開しない。公開できた回だけ覚える
     if !digest.is_empty() && published {
@@ -345,7 +376,8 @@ fn inner(run: &Run, board: &Board, api: &mut Option<Navi>, temps: &mut Vec<PathB
     let mut column_names: Vec<String> = Vec::new();
     let cached = config::read_with(core, |_, conn| {
         let (key, sig) = (crate::runs::rne_key(&rp), crate::runs::rne_signature(&rp));
-        Ok(crate::rnemaster::load_column_cache(conn, &rp, &key, &sig)?.is_some_and(|m| !pyish::truthy(m.get("stale").unwrap_or(&Value::Null))))
+        Ok(crate::rnemaster::load_column_cache(conn, &rp, &key, &sig)?
+            .is_some_and(|m| !pyish::truthy(m.get("stale").unwrap_or(&Value::Null))))
     })
     .map(|(_, hit)| hit)
     .unwrap_or(false);

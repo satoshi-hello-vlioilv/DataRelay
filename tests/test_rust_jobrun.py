@@ -145,6 +145,28 @@ class JobRunParityTest(unittest.TestCase):
    pre(b);(b/'out'/'out.pending_20261201_000000.csv').write_text('保留',encoding='utf-8')
   self.run_one(self.job('csv'),pre=pre2)                           # 保留は、抽出の前に入れる
 
+ def test_backup_settings(self):
+  """控えの設定（有無・世代・日数・方式）が、公開先と控えの並びに同じに効く"""
+  import os,time
+  def pre(b):
+   (b/'out').mkdir(exist_ok=True);(b/'out'/'out.csv').write_text('古い',encoding='utf-8')
+   d=b/'backup'/'out';d.mkdir(parents=True,exist_ok=True)
+   for i,age in enumerate((1,10,40,80)):
+    f=d/f'out_2026110{i+1}_000000.csv';f.write_text(f'控え{i}',encoding='utf-8')
+    ts=time.time()-age*86400;os.utime(f,(ts,ts))
+  for st in ({'backup_enabled':False},{'backup_generations':1},{'backup_generations':2,'backup_mode':'days','backup_retention_days':20},
+             {'backup_mode':'both','backup_generations':3,'backup_retention_days':5}):
+   def tweak(j,cfg,st=st):cfg['settings'].update(st)
+   self.run_one(self.job('csv'),runs=3,pre=pre,tweak=tweak)
+
+ def test_crosstab(self):
+  """クロス集計のレイアウトは、XLSX でも直接受信せず CSV 経由にする"""
+  import test_rust_navi as TN  # noqa: F401
+  for fmt in ('xlsx','csv'):
+   def tweak(j,cfg):
+    Path(j['rne_path']).write_bytes(L.to_bytes(L.build(conds=False,crosstab=True)))
+   self.run_one(self.job(fmt),tweak=tweak)
+
  def test_unchanged(self):
   py,_=self.run_one(self.job('csv',skip_if_unchanged=True),runs=2)
   self.assertFalse(py[0].get('unchanged') or False);self.assertTrue(py[1]['unchanged'],'同じ中身なら 2 回目は更新しない')
