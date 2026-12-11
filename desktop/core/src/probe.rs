@@ -1509,6 +1509,34 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 Err(crate::splitrun::SplitErr::Unsure) => json!({"unsure": true}),
             }
         }
+        // 値ごとに分ける取り方の振り分けと判定（variantsplit.rs）
+        "variant_split" => {
+            use crate::variantsplit as vs;
+            let strs = |k: &str| -> Vec<String> {
+                a[k].as_array().map(|v| v.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default()
+            };
+            let (values, keys, found) = (strs("values"), strs("keys"), strs("found"));
+            let every = a["every"].as_bool().unwrap_or(false);
+            match s(a, "op") {
+                "need_relax" => json!({"v": vs::need_relax(&values, &keys, every)}),
+                "relax_hint" => json!({"v": vs::relax_hint(&values, &keys)}),
+                "relaxed" => json!({"v": vs::relaxed(&found, &keys, &values, every)}),
+                "summary" => json!({"v": vs::summary(a["results"].as_array().map(Vec::as_slice).unwrap_or(&[]))}),
+                _ => {
+                    let want = if a["values"].is_null() { None } else { Some(values.as_slice()) };
+                    match vs::split_csv(
+                        Path::new(s(a, "path")),
+                        s(a, "item"),
+                        want,
+                        Path::new(s(a, "out")),
+                        a["limit"].as_i64().unwrap_or(300),
+                    ) {
+                        Ok(r) => json!({"v": r.to_json()}),
+                        Err(e) => json!({"error": e}),
+                    }
+                }
+            }
+        }
         // 行の片の割り当ての準備（axisnow.rs の prepare_row_parts）
         "prepare_row" => {
             let core = crate::routes::Core::with_program(Path::new(s(a, "base")));
