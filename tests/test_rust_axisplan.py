@@ -35,7 +35,7 @@ class AxisPlanParityTest(unittest.TestCase):
   rs=rust(cases);bad=[];unsure=0
   for c,r in zip(cases,rs):
    if r.get('unsure'):unsure+=1;continue
-   try:p={'v':py_fn(c)}
+   try:p={'v':json.loads(json.dumps(py_fn(c),ensure_ascii=False))}
    except Exception as e:p={'err':repr(e)}
    if p!=r:bad.append((c,p,r))
   self.assertFalse(bad,bad[:3])
@@ -68,7 +68,8 @@ class AxisPlanParityTest(unittest.TestCase):
           {'op':'period','from':'20260230','to':'20260301','parts':2},{'op':'period','from':'202601','to':'20260301','parts':2},
           {'op':'period','from':None,'to':'','parts':2},{'op':'period','from':20260101,'to':20260301,'parts':2},
           {'op':'period','from':'20260100','to':'20261200','parts':5},{'op':'period','from':'20261200','to':'20260100','parts':2},
-          {'op':'period','from':'20260100','to':'20260100','parts':2}]
+          {'op':'period','from':'20260100','to':'20260100','parts':2},{'op':'period','from':'20260101','to':'20260103','parts':2},
+          {'op':'period','from':'20260101','to':'20260104','parts':3},{'op':'period','from':'00000101','to':'00000301','parts':2}]
   self.assertEqual(self.check(cases,lambda c:a.split_period_range(c['from'],c['to'],c['parts'])),0)
   fw=[{'op':'period','from':'２０２６０１０１','to':'２０２６１２３１','parts':2}]
   self.assertEqual(self.check(fw,lambda c:a.split_period_range(c['from'],c['to'],c['parts'])),1)   # 全角の数字は Python へ
@@ -80,7 +81,7 @@ class AxisPlanParityTest(unittest.TestCase):
     s=f'{rnd.randint(2024,2026)}{rnd.randint(1,12):02d}{rnd.randint(1,28):02d}';e=f'{rnd.randint(2026,2027)}{rnd.randint(1,12):02d}{rnd.randint(1,28):02d}'
     ax={'name':'日付','locate':'表側','location':'表側','index':1,'is_time':True,'period':{'from':s,'to':e}}
    else:
-    cats=[rnd.choice(['東京','大阪','名古屋','福岡','札幌',3,4,'神戸'])+str(i) if rnd.random()<0.8 else i for i in range(rnd.randint(0,9))]
+    cats=[str(rnd.choice(['東京','大阪','名古屋','福岡','札幌',3,4,'神戸']))+str(i) if rnd.random()<0.8 else i for i in range(rnd.randint(0,9))]
     ax={'name':'店','locate':'表側','location':'表側','index':0,'is_time':False,'categories':cats}
    parts=rnd.randint(1,5)
    cases.append({'op':'usable','axis':ax,'parts':parts})
