@@ -1379,6 +1379,16 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 Err(_) => json!({"pass": true}),
             }
         }
+        // 対象を Rust のワーカーへ回してよいか（jobrun::route）
+        "job_route" => {
+            let core = crate::routes::Core::with_program(Path::new(s(a, "base")));
+            let cfg = a["cfg"].as_object().cloned().unwrap_or_default();
+            let job = a["job"].as_object().cloned().unwrap_or_default();
+            match crate::jobrun::route(&core, &cfg, &job) {
+                Ok(()) => json!({"rust": true}),
+                Err(why) => json!({"rust": false, "why": why}),
+            }
+        }
         // ワーカーを起こして終わりまで見守る（worker.rs）。見えた工程の様子を順に返す
         "run_worker" => {
             let payload = a["payload"].clone();

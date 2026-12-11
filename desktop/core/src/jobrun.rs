@@ -85,6 +85,23 @@ pub fn eligible(job: &Map<String, Value>) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// 親が、この対象を Rust のワーカーへ回してよいかを、起こす前に決める。回せなければ理由（親は Python のワーカーへ回す）。
+/// `eligible` に加えて、分割で取るかどうかも、ワーカーの中と同じ決め方（plan_run_split）で先に見る。
+pub fn route(core: &Core, cfg: &Map<String, Value>, job: &Map<String, Value>) -> Result<(), String> {
+    eligible(job).map_err(String::from)?;
+    let rp = config::rne_path(core, job, cfg).ok_or("RNEの場所を決められません")?;
+    let fmt = naming::normalize_output_format(job.get("output_format"), job.get("output_file"));
+    let budget = job.get("_split_budget").filter(|v| pyish::truthy(v)).and_then(Value::as_i64).unwrap_or(1);
+    let (_, (plan, _)) = config::read_with(core, |c, conn| {
+        crate::runsplit::plan_run_split(core, conn, &rp, job, c, fmt, budget).map_err(|_| crate::config::Pass)
+    })
+    .map_err(|_| "分割の要否を決められません".to_string())?;
+    if plan.is_some() {
+        return Err("分割で取る対象は、Python のワーカー".into());
+    }
+    Ok(())
+}
+
 /// 取り出した結果の 1 行の文（result）。
 fn result_line(name: &str, rows: i64, cols: i64, total: f64, pending: Option<&str>) -> String {
     let hold = pending.map_or(String::new(), |p| format!(" / 更新保留: {p}"));

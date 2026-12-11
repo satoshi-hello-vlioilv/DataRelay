@@ -185,6 +185,38 @@ class JobRunParityTest(unittest.TestCase):
   py,_=self.run_one(self.job('csv',output_file='out.txt'));self.assertTrue(py[0]['ok']);self.assertTrue(py[0]['target'].endswith('out.csv'),'拡張子は設定の形式に合わせて直す')
   py,_=self.run_one(self.job('csv',output_format='Excel',output_file='out.csv'));self.assertFalse(py[0]['ok']);self.assertIn('出力形式不一致',py[0]['error'])
 
+ def _parent_call(self,t,ops):
+  lines=''.join(json.dumps(q,ensure_ascii=False)+'\n' for q in ops)
+  r=subprocess.run([str(core_exe()),'call'],input=lines,env=self.env(t,'rs'),cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
+  self.assertEqual(r.returncode,0,r.stderr[-2000:])
+  return [json.loads(x) for x in r.stdout.split('\n') if x.strip()]
+
+ def test_parent_routing(self):
+  """親が、対象を Rust のワーカーへ回すか Python へ回すかを、起こす前に決める。回すときは --navi-worker で動く"""
+  with tempfile.TemporaryDirectory() as tmp:
+   t=Path(tmp).resolve();(t/'dll').mkdir();(t/'rne').mkdir();(t/'rs'/'out').mkdir(parents=True);(t/'rs'/'work').mkdir();(t/'rs'/'backup').mkdir()
+   (t/'rs'/'local').mkdir();(t/'rs'/'data'/'Config').mkdir(parents=True)
+   dll=t/'dll'/'SymNaviA.dll';dll.write_bytes(fake_dll().read_bytes())
+   (t/'vault.json').write_text(json.dumps({'user':'ok','password':'pw','server':'','profiles':[],'origin':'form'},ensure_ascii=False),encoding='utf-8')
+   rp=t/'rne'/'cats.RNE';cond_rne(rp)
+   cfg={'rne_folder':str(t/'rne'),'default_output_folder':str(t/'rs'/'out'),'navigator_api_dll':str(dll),'accdb_template':str(t/'x.accdb'),
+        'settings':{'backup_generations':3,'backup_enabled':True,'backup_retention_days':30,'backup_mode':'generations'},'jobs':[]}
+   base=self.job('csv',rne_path=str(rp),output_folder=str(t/'rs'/'out'))
+   var={'enabled':True,'item':'受注日','scope':'listed','values':['A'],'pattern':'{値}','folder':''}
+   cases=[(base,True),(self.job('xlsx',rne_path=str(rp)),True),(self.job('accdb',rne_path=str(rp)),False),(dict(base,variants=var),False),
+          (dict(base,post={'steps':[{'op':'select','columns':['a']}]}),False),(dict(base,extra_formats=['txt']),False)]
+   out=self._parent_call(t,[{'fn':'job_route','args':{'base':str(ROOT),'cfg':cfg,'job':j}} for j,_ in cases])
+   for (j,want),o in zip(cases,out):self.assertEqual(o['ok'] and o['result']['rust'],want,(j.get('output_format'),o))
+   # 回すと決めた対象を、親と同じ起こし方（payload に rust_worker）で動かす
+   payload={'job':dict(base),'job_index':1,'total_jobs':1,'cfg':cfg,'user':'ok','server':'','dde_work':str(t/'rs'/'work'),'backup':str(t/'rs'/'backup'),
+            'program':str(ROOT),'rust_worker':str(core_exe())}
+   e=dict(self.env(t,'rs'),DATARELAY_FIXED_NOW=NOW)
+   r=subprocess.run([str(core_exe()),'call'],input=json.dumps({'fn':'run_worker','args':{'python':sys.executable,'program_root':str(ROOT),'dir':str(t/'wd'),
+        'payload':payload,'line':'ライン 1','limit_seconds':120}},ensure_ascii=False)+'\n',env=e,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
+   w=json.loads(r.stdout.strip().splitlines()[-1])['result']
+   self.assertEqual((w['code'],w['result']['ok'],w['result']['rows'],w['result']['columns']),(0,True,3,2),w)
+   self.assertTrue((t/'rs'/'out'/'out.csv').is_file())
+
  def test_not_for_rust(self):
   var={'enabled':True,'item':'受注日','scope':'listed','values':['A'],'pattern':'{値}','folder':''}
   for job in (self.job('accdb'),self.job('csv',variants=var),self.job('csv',post={'steps':[{'op':'select','columns':['a']}]}),self.job('csv',extra_formats=['txt'])):
