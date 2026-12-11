@@ -1406,7 +1406,10 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
         }
         // 実行で分かったことの後始末（axisblock.rs）。写しの中身は呼んだあとの行を返して比べる
         "axis_block" => {
-            let core = crate::routes::Core::with_program(Path::new(s(a, "base")));
+            let mut core = crate::routes::Core::with_program(Path::new(s(a, "base")));
+            if let Ok(t) = std::env::var("DATARELAY_FIXED_NOW") {
+                core.fixed_now = chrono::NaiveDateTime::parse_from_str(&t, "%Y-%m-%dT%H:%M:%S%.f").ok();
+            }
             let r = match s(a, "op") {
                 "block" => crate::axisblock::block_row_axis(
                     &core,
