@@ -79,6 +79,7 @@ pub mod shortcut;
 #[cfg(windows)]
 mod shortcut_win;
 pub mod splitdata;
+pub mod splitmerge;
 pub mod splitmodel;
 pub mod splitpart;
 pub mod textread;
