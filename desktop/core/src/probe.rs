@@ -1458,6 +1458,37 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 Err(_) => json!({"unsure": true}),
             }
         }
+        // 分割で取る道（splitrun.rs）。片は Rust のワーカー（この実行ファイルの --navi-worker）で動かす
+        "split_run" => {
+            let core = crate::routes::Core::with_program(Path::new(s(a, "base")));
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let cfg = a["cfg"].as_object().cloned().unwrap_or_default();
+            let job = a["job"].as_object().cloned().unwrap_or_default();
+            let env = crate::splitrun::Env {
+                core: &core,
+                exe: &exe,
+                python: Path::new(s(a, "python")),
+                program_root: Path::new(s(a, "base")),
+                rust_worker: true,
+            };
+            let mut log = vec![];
+            match crate::splitrun::run_split_extraction(
+                &env,
+                &job,
+                &cfg,
+                s(a, "user"),
+                s(a, "server"),
+                Path::new(s(a, "work")),
+                &a["chosen"],
+                Path::new(s(a, "dest")),
+                s(a, "line"),
+                &mut log,
+            ) {
+                Ok(d) => json!({"rows": d.rows, "cols": d.cols, "stats": d.stats}),
+                Err(crate::splitrun::SplitErr::Fail(m)) => json!({"error": m}),
+                Err(crate::splitrun::SplitErr::Unsure) => json!({"unsure": true}),
+            }
+        }
         // 行の片の割り当ての準備（axisnow.rs の prepare_row_parts）
         "prepare_row" => {
             let core = crate::routes::Core::with_program(Path::new(s(a, "base")));

@@ -86,6 +86,7 @@ pub mod splitdata;
 pub mod splitmerge;
 pub mod splitmodel;
 pub mod splitpart;
+pub mod splitrun;
 pub mod textread;
 mod usersroot;
 pub mod variants;
