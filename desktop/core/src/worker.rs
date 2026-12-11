@@ -89,9 +89,21 @@ impl Worker {
         let result_path = s.dir.join("result.json");
         std::fs::write(&payload, serde_json::to_vec(s.payload).unwrap_or_default())?;
         let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
-        let mut cmd = Command::new(s.python);
-        cmd.arg(s.program_root.join("lib").join("api_worker.py"))
-            .arg(&payload)
+        // payload に rust_worker（窓の実行ファイル）があれば、Python ではなく Rust のワーカー（--navi-worker）で動かす
+        let rust = s.payload.get("rust_worker").and_then(Value::as_str).filter(|p| !p.is_empty());
+        let mut cmd = match rust {
+            Some(exe) => {
+                let mut c = Command::new(exe);
+                c.arg("--navi-worker");
+                c
+            }
+            None => {
+                let mut c = Command::new(s.python);
+                c.arg(s.program_root.join("lib").join("api_worker.py"));
+                c
+            }
+        };
+        cmd.arg(&payload)
             .current_dir(s.program_root)
             .env("NAVI_WORKER_LINE", s.line)
             .env("NAVI_WORKER_STATUS", &status_path)

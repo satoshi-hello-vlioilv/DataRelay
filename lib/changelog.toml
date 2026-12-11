@@ -15,6 +15,17 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.133.0"
+date = "2026-12-11"
+title = "ふつうの 1 本の実行を、申し出た PC だけ Rust のワーカーで動かせるようにした（環境変数 DATARELAY_JOB_WORKER=rust）"
+notes = [
+  "【実機で試す人向け】環境変数 DATARELAY_JOB_WORKER=rust を付けて起動した PC だけ、ふつうの 1 本の実行（RNE の対象）を、Python のワーカーの代わりに Rust のワーカーで動かします。付けなければ、これまでどおり Python のワーカーです。分割で取る対象・値ごとに分ける対象・後処理がある対象・同時出力がある対象・ACCESS で出す対象は、付けていても Python のワーカーで動きます（実行の記録に JOB_WORKER_PYTHON と理由が残ります）。実機で確かめてから、既定にします。",
+  "【内部】親の実行（desktop/core/src/board.rs）が、対象を起こす前に jobrun::route で「Rust のワーカーへ回してよいか」を決めます（出力の形・変数・後処理・同時出力・ACCESS に加えて、分割で取るかも、ワーカーの中と同じ決め方で先に見ます）。回すときは、payload の rust_worker（窓の実行ファイル）を見て、worker.rs が --navi-worker で起こします。",
+  "【確かめ方】回す・回さないの判定（CSV・XLSX は回す／ACCESS・値ごと・後処理・同時出力は回さない）と、親と同じ起こし方（rust_worker を付けた payload）で Rust のワーカーが動いて公開まで通ることを、試験（tests/test_rust_jobrun.py の test_parent_routing）で確かめました。起こし方の分岐を外すと試験が落ちることも確かめました。",
+  "【確かめられていないこと】本物の親の実行を通した流し（複数ライン・中止・時間切れ）、Windows での実際の動作。",
+]
+
+[[release]]
 version = "2.132.0"
 date = "2026-12-11"
 title = "ふつうの 1 本の実行（ワーカーの本体）を Rust へ移した（まだ呼ばれない部品）"

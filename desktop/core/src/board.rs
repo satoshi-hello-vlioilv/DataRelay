@@ -424,11 +424,33 @@ impl Board {
             let index = self.seq;
             let dir = self.s.work.join(format!("line_{slot}_{index}"));
             let line = format!("ライン {slot}");
-            let payload = json!({"job": job, "job_index": index, "total_jobs": self.plan.len(), "cfg": self.s.cfg, "user": user,
+            let mut payload = json!({"job": job, "job_index": index, "total_jobs": self.plan.len(), "cfg": self.s.cfg, "user": user,
                                  "server": server, "dde_work": dir.join("work"), "backup": self.s.backup, "line": line});
+            if let Some(exe) = self.rust_worker(core, &job) {
+                payload["rust_worker"] = json!(exe.to_string_lossy());
+                payload["program"] = json!(self.s.program_root.to_string_lossy());
+            }
             let _ = std::fs::create_dir_all(dir.join("work"));
             self.launch(core, slot, &id, "rne", index, &dir, &payload);
             self.next_rne_at = Instant::now() + self.s.stagger;
+        }
+    }
+
+    /// この対象を Rust のワーカーで動かすなら、その実行ファイル（窓の exe。--navi-worker を持つ）。
+    /// 環境変数 DATARELAY_JOB_WORKER=rust を申し出た PC だけ（実機で確かめてから既定にする）。
+    /// 分割・値ごと・後処理・同時出力・ACCESS の対象は、いつも Python のワーカー（jobrun::route）。
+    fn rust_worker(&self, core: &Core, job: &Map<String, Value>) -> Option<PathBuf> {
+        if std::env::var("DATARELAY_JOB_WORKER").as_deref() != Ok("rust") {
+            return None;
+        }
+        let exe = std::env::current_exe().ok().filter(|p| p.is_file())?;
+        let cfg = self.s.cfg.as_object()?;
+        match crate::jobrun::route(core, cfg, job) {
+            Ok(()) => Some(exe),
+            Err(why) => {
+                core.log(&format!("JOB_WORKER_PYTHON job={} 理由={why}", name_of(job)));
+                None
+            }
         }
     }
 
