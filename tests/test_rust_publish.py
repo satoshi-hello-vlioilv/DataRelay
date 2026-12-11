@@ -118,6 +118,7 @@ class PublishParityTest(unittest.TestCase):
     for days in (5,30,100):
      self.run_pair({**files,**old},'publish',generations=gen,backup_mode=mode,retention_days=days)
   self.run_pair({**files,**old},'publish',backup_mode='')                  # 既定
+  self.run_pair({**files,**old},'publish',backup_mode='',generations=10)    # 既定は世代だけ（日数は見ない）
   self.run_pair({**files,**old},'publish',backup_mode='x')                 # 知らない値は「世代かつ日数」
 
  def test_backup_dir_unusable(self):

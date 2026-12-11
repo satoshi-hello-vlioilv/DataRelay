@@ -58,16 +58,33 @@ pub struct Opts {
 
 impl Opts {
     pub fn new(generations: i64) -> Opts {
-        Opts { generations, backup_enabled: true, retention_days: 30, backup_mode: "generations".into(), timing: Timing::default(), busy_first: 0 }
+        Opts {
+            generations,
+            backup_enabled: true,
+            retention_days: 30,
+            backup_mode: "generations".into(),
+            timing: Timing::default(),
+            busy_first: 0,
+        }
     }
 }
 
 /// 公開の結果。
 #[derive(Debug, PartialEq)]
 pub enum Published {
-    Done { path: String },
+    Done {
+        path: String,
+    },
     /// 公開先が使用中で、新しいファイルを保留として置いた
-    Pending { path: String, pending: String, reason: String, winerror: Option<i64>, waited: f64, attempts: i64, advice: Vec<String> },
+    Pending {
+        path: String,
+        pending: String,
+        reason: String,
+        winerror: Option<i64>,
+        waited: f64,
+        attempts: i64,
+        advice: Vec<String>,
+    },
 }
 
 /// 公開の失敗。
@@ -194,7 +211,8 @@ pub fn remember_published(roots: &Roots, target: &Path, digest: &str, rows: i64,
         return;
     }
     let Ok(m) = fs::metadata(target) else { return };
-    let rec = serde_json::json!({"target": target.to_string_lossy(), "digest": digest, "size": m.len(), "rows": rows, "cols": cols, "at": now});
+    let rec =
+        serde_json::json!({"target": target.to_string_lossy(), "digest": digest, "size": m.len(), "rows": rows, "cols": cols, "at": now});
     let p = fingerprint_path(roots, target);
     if let Some(d) = p.parent() {
         let _ = fs::create_dir_all(d);
@@ -258,7 +276,14 @@ fn pending_files(dst: &Path) -> R<Vec<PathBuf>> {
 }
 
 /// 保留の版を、公開先へ入れる（apply_pending）。→ 入れた保留のファイル。保留が無い・入れられなければ None。
-pub fn apply_pending(dst: &Path, backup_root: &Path, roots: &Roots, opts: &Opts, now: chrono::NaiveDateTime, log: &mut Vec<String>) -> R<Option<PathBuf>> {
+pub fn apply_pending(
+    dst: &Path,
+    backup_root: &Path,
+    roots: &Roots,
+    opts: &Opts,
+    now: chrono::NaiveDateTime,
+    log: &mut Vec<String>,
+) -> R<Option<PathBuf>> {
     let mut pending = pending_files(dst)?;
     pending.sort_by_key(|p| std::cmp::Reverse(mtime(p)));
     log.push(format!("PENDING_SCAN dir={} matched={}", dst.parent().unwrap_or(Path::new(".")).display(), pending.len()));

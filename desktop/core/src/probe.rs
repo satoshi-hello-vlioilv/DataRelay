@@ -1043,14 +1043,24 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             let r = match s(a, "fn") {
                 "apply_pending" => pb::apply_pending(&path("dst"), &path("backup_root"), &roots, &opts, now, &mut log)
                     .map(|x| json!({"applied": x.map(|p| p.to_string_lossy().into_owned())})),
-                _ => pb::publish(&path("src"), &path("dst"), &path("backup_root"), &roots, &opts, a["from_pending"].as_bool().unwrap_or(false), now, None, &mut log)
-                    .map(|p| match p {
-                        pb::Published::Done { path } => json!({"published": true, "path": path}),
-                        pb::Published::Pending { path, pending, reason, winerror, waited, attempts, advice } => json!({
-                            "published": false, "path": path, "pending": pending, "reason": reason, "winerror": winerror, "waited": waited,
-                            "attempts": attempts, "advice": advice
-                        }),
+                _ => pb::publish(
+                    &path("src"),
+                    &path("dst"),
+                    &path("backup_root"),
+                    &roots,
+                    &opts,
+                    a["from_pending"].as_bool().unwrap_or(false),
+                    now,
+                    None,
+                    &mut log,
+                )
+                .map(|p| match p {
+                    pb::Published::Done { path } => json!({"published": true, "path": path}),
+                    pb::Published::Pending { path, pending, reason, winerror, waited, attempts, advice } => json!({
+                        "published": false, "path": path, "pending": pending, "reason": reason, "winerror": winerror, "waited": waited,
+                        "attempts": attempts, "advice": advice
                     }),
+                }),
             };
             match r {
                 Ok(v) => json!({"ok": v}),
@@ -1066,7 +1076,14 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             match s(a, "op") {
                 "digest" => json!(pb::intermediate_fingerprint(std::path::Path::new(s(a, "path")))),
                 "remember" => {
-                    pb::remember_published(&roots, &target, s(a, "digest"), a["rows"].as_i64().unwrap_or(0), a["cols"].as_i64().unwrap_or(0), "2026-12-11T09:05:07");
+                    pb::remember_published(
+                        &roots,
+                        &target,
+                        s(a, "digest"),
+                        a["rows"].as_i64().unwrap_or(0),
+                        a["cols"].as_i64().unwrap_or(0),
+                        "2026-12-11T09:05:07",
+                    );
                     json!(null)
                 }
                 _ => json!(pb::unchanged_since_last(&roots, &target, s(a, "digest"))),
