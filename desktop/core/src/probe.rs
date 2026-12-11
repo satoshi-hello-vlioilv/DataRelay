@@ -1379,6 +1379,90 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 Err(_) => json!({"pass": true}),
             }
         }
+        // 実行の直前に軸と値を読み直す（axisnow.rs）
+        "axis_now" => {
+            let core = crate::routes::Core::with_program(Path::new(s(a, "base")));
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let cfg = a["cfg"].as_object().cloned().unwrap_or_default();
+            let job = a["job"].as_object().cloned().unwrap_or_default();
+            let mut log = vec![];
+            let r = crate::axisnow::resolve_axis_now(
+                &core,
+                &exe,
+                &job,
+                &cfg,
+                s(a, "rne"),
+                a["parts"].as_i64().unwrap_or(2),
+                s(a, "prefer"),
+                a["hint"].as_object(),
+                s(a, "line"),
+                a["choice"].as_object(),
+                &mut log,
+            );
+            match r {
+                Ok(out) => json!({"out": out, "log": log}),
+                Err(_) => json!({"unsure": true}),
+            }
+        }
+        // 実行で分かったことの後始末（axisblock.rs）。写しの中身は呼んだあとの行を返して比べる
+        "axis_block" => {
+            let mut core = crate::routes::Core::with_program(Path::new(s(a, "base")));
+            if let Ok(t) = std::env::var("DATARELAY_FIXED_NOW") {
+                core.fixed_now = chrono::NaiveDateTime::parse_from_str(&t, "%Y-%m-%dT%H:%M:%S%.f").ok();
+            }
+            let r = match s(a, "op") {
+                "block" => crate::axisblock::block_row_axis(
+                    &core,
+                    s(a, "rne"),
+                    s(a, "axis"),
+                    s(a, "reason"),
+                    s(a, "message"),
+                    a["parts"].as_i64().unwrap_or(0),
+                    a["values"].as_i64().unwrap_or(0),
+                )
+                .map(|b| json!(b)),
+                _ => crate::axisblock::drop_split_plans(&core, s(a, "rne"), s(a, "reason")).map(|n| json!(n)),
+            };
+            match r {
+                Ok(v) => json!({"v": v}),
+                Err(_) => json!({"unsure": true}),
+            }
+        }
+        // 行の片の割り当ての準備（axisnow.rs の prepare_row_parts）
+        "prepare_row" => {
+            let core = crate::routes::Core::with_program(Path::new(s(a, "base")));
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let cfg = a["cfg"].as_object().cloned().unwrap_or_default();
+            let job = a["job"].as_object().cloned().unwrap_or_default();
+            let mut log = vec![];
+            match crate::axisnow::prepare_row_parts(&core, &exe, &job, &cfg, s(a, "rne"), &a["chosen"], s(a, "line"), &mut log) {
+                Ok(p) => json!({"axis": p.axis, "ap": p.ap}),
+                Err(crate::axisnow::PrepErr::Fail(m)) => json!({"error": m}),
+                Err(crate::axisnow::PrepErr::Unsure) => json!({"unsure": true}),
+            }
+        }
+        // 行を分ける軸の割り当て（axisplan.rs）
+        "axis_plan" => {
+            use crate::axisplan as ap;
+            let weights = a["weights"].as_object();
+            let axis = a["axis"].as_object().cloned().unwrap_or_default();
+            let unsure = || json!({"unsure": true});
+            match s(a, "op") {
+                "balance" => {
+                    let vals: Vec<String> = a["values"]
+                        .as_array()
+                        .map(|v| v.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect())
+                        .unwrap_or_default();
+                    ap::balance_values(&vals, a["parts"].as_i64().unwrap_or(2), weights)
+                        .map_or_else(|_| unsure(), |g| json!({"v": ap::groups_json(g)}))
+                }
+                "period" => ap::split_period_range(&a["from"], &a["to"], a["parts"].as_i64().unwrap_or(2))
+                    .map_or_else(|_| unsure(), |r| json!({"v": r.map(|v| v.into_iter().map(|(x, y)| json!([x, y])).collect::<Vec<_>>())})),
+                "usable" => ap::axis_usable_parts(&axis, a["parts"].as_i64().unwrap_or(2)).map_or_else(|_| unsure(), |n| json!({"v": n})),
+                _ => ap::plan_axis_split(&axis, a["parts"].as_i64().unwrap_or(2), weights, a["total_rows"].as_i64().unwrap_or(0))
+                    .map_or_else(|_| unsure(), |r| json!({"v": r})),
+            }
+        }
         // 分割した片の割り当てと結合（splitmerge.rs）
         "split_merge" => {
             use crate::splitmerge as sm;

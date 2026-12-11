@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.135.0"
+date = "2026-12-11"
+title = "行を分ける軸の割り当てと、実行直前の軸の読み直し（値や期間を片へ配る）を Rust へ移した（まだ呼ばれない部品）"
+notes = [
+  "【内部】行で分けて取るときの「軸の割り当て」を、Rust で書きました。(1) desktop/core/src/axisplan.rs: 値を重みが揃うように組へ配る（balance_values。重みの無い値は中央値として扱う）・期間を等分する（split_period_range。月度指定はその形のまま）・その軸で実際に何分割できるか（axis_usable_parts）・軸を片へ割り当てる（plan_axis_split）。(2) desktop/core/src/axisnow.rs: 実行の直前に、軸と値をサーバーから読み直して決める（resolve_axis_now。名前で決まっていて事前の情報があれば、その軸だけを読む・使えなければ読み直して選び直す・顔ぶれの変化を記録する・値を全部読み切れなければ中止する）と、それを使った片の割り当ての準備（prepare_row_parts。直近の出力から値ごとの行数の重みを数え、速さの控えの行数と合わせて見込みを出す）。Python の app.py と同じ答え・同じ失敗の文です。まだ実行からは呼ばれません。",
+  "【確かめ方】axisplan は Python の本物の関数と、乱数で作った入力（値・重み・期間）でも丸ごと比べて一致しました（全角の数字の期間・1000 年より前などは Python へ回します）。axisnow は、偽の DLL へ、Python の本物の resolve_axis_now・_prepare_row_parts（読み取りは同じプロセスで process_catalog_inspect を呼ぶ形に差し替え）と Rust を流し、答えを比べて一致しました（決め方 4 通り・名前で決まっているときの読み直し無し・顔ぶれの変化・分割数が値より多い・時間型・軸が無い・接続情報が無い・出力が無い・速さの控えの行数あり）。変異試験は同じ動きになるものを除いてすべて検出しました。",
+  "【確かめられていないこと】軸の値を全部は読めなかったとき（偽の DLL では起こせない）、Windows での実際の動作。",
+]
+
+[[release]]
 version = "2.134.0"
 date = "2026-12-11"
 title = "分割した片の割り当てと結合（縦に積む・共通の列で横につなぐ）を Rust へ移した（まだ呼ばれない部品）"
