@@ -238,13 +238,22 @@ pub fn worker_main(payload_path: &Path) -> i32 {
         Ok(v) => v,
         Err(e) => return fail(e),
     };
-    let core = match payload.get("program").and_then(Value::as_str) {
+    #[allow(unused_mut)]
+    let mut core = match payload.get("program").and_then(Value::as_str) {
         Some(p) => Core::with_program(Path::new(p)),
         None => Core::new(),
     };
+    // 試験だけ: いまの日時を決め打ちにする（Python の側も同じ日時にして比べる）
+    if let Ok(t) = std::env::var("DATARELAY_FIXED_NOW") {
+        core.fixed_now = chrono::NaiveDateTime::parse_from_str(&t, "%Y-%m-%dT%H:%M:%S%.f").ok();
+    }
     let obj = |k: &str| payload.get(k).and_then(Value::as_object).cloned().unwrap_or_default();
     if let Some(sp) = payload.get("split_part").filter(|v| pyish::truthy(v)) {
         return split_part_main(&core, &payload, sp, &result_path);
+    }
+    // 対象 1 件の実行（lib/api_worker.py の既定の道。job_index・dde_work・backup が付く）
+    if payload.get("job_index").is_some() && payload.get("dde_work").is_some() && payload.get("inspect").is_none() {
+        return job_main(&core, &payload, &result_path);
     }
     let Some(insp) = payload.get("inspect").filter(|v| pyish::truthy(v)) else {
         return fail("この入り口が受け持つ種類の作業ではありません".into());
@@ -257,6 +266,55 @@ pub fn worker_main(payload_path: &Path) -> i32 {
     }
     let ok = out.get("ok").is_some_and(pyish::truthy);
     let _ = write_atomic(&result_path, &Value::Object(out));
+    if ok {
+        0
+    } else {
+        2
+    }
+}
+
+/// 対象 1 件の実行（lib/api_worker.py の既定の道）。→ 終了コード（成功 0・失敗 2）。
+/// 公開の猶予は、試験のために環境変数 DATARELAY_PUBLISH_GRACE（秒）で変えられる。
+fn job_main(core: &Core, payload: &Value, result_path: &Path) -> i32 {
+    let obj = |k: &str| payload.get(k).and_then(Value::as_object).cloned().unwrap_or_default();
+    let (job, cfg) = (obj("job"), obj("cfg"));
+    let path = |k: &str| PathBuf::from(pyish::text_or_empty(payload.get(k)));
+    let int = |k: &str, d: i64| payload.get(k).and_then(Value::as_i64).unwrap_or(d);
+    let mut timing = crate::publish::Timing::default();
+    if let Some(g) = std::env::var("DATARELAY_PUBLISH_GRACE").ok().and_then(|v| v.parse::<f64>().ok()) {
+        timing.grace = g;
+    }
+    let mut log = Vec::new();
+    let out = match crate::jobrun::eligible(&job) {
+        Err(why) => {
+            let mut m = Map::new();
+            m.insert("ok".into(), json!(false));
+            m.insert("job".into(), json!(pyish::text_or_empty(job.get("name"))));
+            m.insert("error".into(), json!(format!("この対象は Rust のワーカーでは取れません（{why}）")));
+            m
+        }
+        Ok(()) => {
+            let (work, backup) = (path("dde_work"), path("backup"));
+            let run = crate::jobrun::Run {
+                core,
+                job: &job,
+                cfg: &cfg,
+                job_index: int("job_index", 1),
+                total_jobs: int("total_jobs", 1),
+                work: &work,
+                backup: &backup,
+                now: core.now(),
+                timing,
+                line: "ライン 1".into(),
+            };
+            crate::jobrun::process(&run, &mut log)
+        }
+    };
+    for line in &log {
+        core.log(line);
+    }
+    let ok = out.get("ok").is_some_and(pyish::truthy);
+    let _ = write_atomic(result_path, &Value::Object(out));
     if ok {
         0
     } else {
