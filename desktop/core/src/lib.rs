@@ -58,6 +58,7 @@ pub mod publish;
 pub mod pychar;
 mod pychar_tables;
 mod pyish;
+pub mod racers;
 pub mod release;
 mod releasepub;
 mod releaseset;
