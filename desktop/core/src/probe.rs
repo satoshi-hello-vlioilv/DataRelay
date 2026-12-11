@@ -1537,6 +1537,53 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 }
             }
         }
+        // 値ごとに別のワーカーを起こす親（variantsrun.rs）。進み具合の最初と最後の更新も返す
+        "variants_parallel" => {
+            let core = crate::routes::Core::with_program(Path::new(s(a, "base")));
+            let cfg = a["cfg"].as_object().cloned().unwrap_or_default();
+            let job = a["job"].as_object().cloned().unwrap_or_default();
+            let ov = a["ov"].as_object().cloned().unwrap_or_default();
+            let parts: Vec<Map<String, Value>> =
+                a["parts"].as_array().map(|v| v.iter().filter_map(|x| x.as_object().cloned()).collect()).unwrap_or_default();
+            let run = crate::racers::Run {
+                python: Path::new(s(a, "python")),
+                program_root: Path::new(s(a, "base")),
+                work: Path::new(s(a, "work")),
+                timeout: 1800,
+                limit: None,
+            };
+            let updates = std::cell::RefCell::new(Vec::<Value>::new());
+            let line = |u: &crate::variantsrun::LineUpdate| {
+                updates
+                    .borrow_mut()
+                    .push(json!({"state": u.state, "percent": u.percent, "phase": u.phase, "detail": u.detail, "variants": u.variants,
+                                                  "has_elapsed": u.elapsed.is_some()}));
+            };
+            let cancel = a["cancel"].as_bool().unwrap_or(false);
+            match crate::variantsrun::variants_in_parallel(
+                &core,
+                &run,
+                &job,
+                &parts,
+                &ov,
+                a["job_index"].as_i64().unwrap_or(0),
+                a["total_jobs"].as_i64().unwrap_or(1),
+                &cfg,
+                s(a, "user"),
+                s(a, "server"),
+                s(a, "backup"),
+                s(a, "line"),
+                s(a, "rne"),
+                &|| cancel,
+                &line,
+            ) {
+                Ok(r) => {
+                    let u = updates.borrow();
+                    json!({"result": r, "first": u.first(), "last": u.last()})
+                }
+                Err(_) => json!({"unsure": true}),
+            }
+        }
         // 行の片の割り当ての準備（axisnow.rs の prepare_row_parts）
         "prepare_row" => {
             let core = crate::routes::Core::with_program(Path::new(s(a, "base")));

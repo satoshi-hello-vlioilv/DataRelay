@@ -36,6 +36,7 @@ pub struct Tick<'a> {
     pub status: Map<String, Value>,
 }
 
+#[derive(Clone, Copy)]
 pub struct Run<'a> {
     pub python: &'a Path,
     pub program_root: &'a Path,

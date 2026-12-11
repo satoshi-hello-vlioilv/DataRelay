@@ -93,6 +93,7 @@ pub mod variants;
 pub mod variantscount;
 pub mod variantsplit;
 pub mod variantsroutes;
+pub mod variantsrun;
 pub mod version;
 pub mod viewer;
 pub mod worker;
