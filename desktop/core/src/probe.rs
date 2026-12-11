@@ -1428,6 +1428,87 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 Err(_) => json!({"unsure": true}),
             }
         }
+        // 指定した取り方を同時に起こして、終わった順に集める（racers.rs）。試験用の ワーカーで動かす
+        "racers" => {
+            let specs: Vec<crate::racers::RacerSpec> = a["specs"]
+                .as_array()
+                .map(|v| {
+                    v.iter()
+                        .map(|x| crate::racers::RacerSpec {
+                            index: x["index"].as_i64().unwrap_or(0),
+                            label: x["label"].as_str().unwrap_or("").into(),
+                            group: x["group"].as_str().unwrap_or("").into(),
+                            payload: x["payload"].clone(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let run = crate::racers::Run {
+                python: Path::new(s(a, "python")),
+                program_root: Path::new(s(a, "base")),
+                work: Path::new(s(a, "work")),
+                timeout: a["timeout"].as_i64().unwrap_or(1800),
+                limit: a["limit"].as_u64().map(|n| n as usize),
+            };
+            let first_ok = s(a, "stop") == "first_ok";
+            let cancel = a["cancel"].as_bool().unwrap_or(false);
+            let stop = |d: &[&Map<String, Value>]| first_ok && d.iter().any(|m| m.get("ok").and_then(Value::as_bool) == Some(true));
+            match run.run(&specs, &stop, &|| cancel, None) {
+                Ok(v) => json!({"v": v}),
+                Err(_) => json!({"unsure": true}),
+            }
+        }
+        // 分割で取る道（splitrun.rs）。片は Rust のワーカー（この実行ファイルの --navi-worker）で動かす
+        "split_run" => {
+            let core = crate::routes::Core::with_program(Path::new(s(a, "base")));
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let cfg = a["cfg"].as_object().cloned().unwrap_or_default();
+            let job = a["job"].as_object().cloned().unwrap_or_default();
+            let env = crate::splitrun::Env {
+                core: &core,
+                exe: &exe,
+                python: Path::new(s(a, "python")),
+                program_root: Path::new(s(a, "base")),
+                rust_worker: true,
+            };
+            let mut log = vec![];
+            if a["race"].as_bool().unwrap_or(false) {
+                return Ok(
+                    match crate::splitrun::run_race_extraction(
+                        &env,
+                        &job,
+                        &cfg,
+                        s(a, "user"),
+                        s(a, "server"),
+                        Path::new(s(a, "work")),
+                        &a["chosen"],
+                        Path::new(s(a, "dest")),
+                        s(a, "line"),
+                        &mut log,
+                    ) {
+                        Ok(d) => json!({"rows": d.rows, "cols": d.cols, "winner": d.winner, "stats": d.stats}),
+                        Err(crate::splitrun::SplitErr::Fail(m)) => json!({"error": m}),
+                        Err(crate::splitrun::SplitErr::Unsure) => json!({"unsure": true}),
+                    },
+                );
+            }
+            match crate::splitrun::run_split_extraction(
+                &env,
+                &job,
+                &cfg,
+                s(a, "user"),
+                s(a, "server"),
+                Path::new(s(a, "work")),
+                &a["chosen"],
+                Path::new(s(a, "dest")),
+                s(a, "line"),
+                &mut log,
+            ) {
+                Ok(d) => json!({"rows": d.rows, "cols": d.cols, "stats": d.stats}),
+                Err(crate::splitrun::SplitErr::Fail(m)) => json!({"error": m}),
+                Err(crate::splitrun::SplitErr::Unsure) => json!({"unsure": true}),
+            }
+        }
         // 行の片の割り当ての準備（axisnow.rs の prepare_row_parts）
         "prepare_row" => {
             let core = crate::routes::Core::with_program(Path::new(s(a, "base")));
