@@ -198,7 +198,16 @@ fn inner(run: &Run, board: &Board, api: &mut Option<Navi>, temps: &mut Vec<PathB
     let allow_direct_xlsx = fmt == "xlsx" && !crosstab;
     board.update("開始", line_percent("session", 0.0), fmt, Some("session"), None);
     log.push(format!("PARALLEL_JOB_START line={} job={name} index={}/{} format={fmt} target={}", board.line, run.job_index, run.total_jobs, target.display()));
-    // 分割で取るかは、親が先に決めている。ここへ来たのは分割しない対象
+    // 分割で取るかは、保存済みの裏付けから決める（plan_run_split）。取るなら、この段では受け持たない（親が先に見分けて Python へ回す）
+    let budget = j.get("_split_budget").filter(|v| pyish::truthy(v)).and_then(Value::as_i64).unwrap_or(1);
+    let (_, (plan, split_reason)) = config::read_with(core, |c, conn| {
+        crate::runsplit::plan_run_split(core, conn, &rp, &j, c, fmt, budget).map_err(|_| crate::config::Pass)
+    })
+    .map_err(|_| "分割の要否を決められません".to_string())?;
+    if plan.is_some() {
+        return Err("分割で取る対象は Rust のワーカーでは取れません".into());
+    }
+    log.push(format!("SPLIT_RUN_SKIP line={} job={name} rne={rp} 理由={split_reason}", board.line));
     // ---- DLL ----
     board.update("API接続", line_percent("session", 0.4), "セッション接続", Some("session"), None);
     let (navi, h) = inspectrun::open_api_catalog(core, cfg, &rp)?;
@@ -303,6 +312,8 @@ fn inner(run: &Run, board: &Board, api: &mut Option<Navi>, temps: &mut Vec<PathB
     }
     let reject = settings.get("reject_zero_rows").is_some_and(pyish::truthy);
     let (nr, nc);
+    // 作業ファイルの見出し（列名）。書き出した見出しが、そのまま読み戻した見出しになる
+    let mut written_headers: Option<Vec<String>> = None;
     if direct {
         nr = expected_rows;
         nc = expected_cols;
@@ -313,6 +324,7 @@ fn inner(run: &Run, board: &Board, api: &mut Option<Navi>, temps: &mut Vec<PathB
         let (r, c) = export::export_data(&db, &j, &ex.headers, &ex.body, run.now).map_err(fail_text)?;
         nr = r as i64;
         nc = c as i64;
+        written_headers = Some(ex.headers);
     }
     board.update("公開", line_percent("publish", 0.0), &format!("{} へ公開中", paths::py_name(&target.to_string_lossy())), Some("publish"), None);
     let pubd = publish::publish(&db, &target, run.backup, &roots, &opts, false, run.now, None, log).map_err(|e| match e {
@@ -338,7 +350,11 @@ fn inner(run: &Run, board: &Board, api: &mut Option<Navi>, temps: &mut Vec<PathB
     .map(|(_, hit)| hit)
     .unwrap_or(false);
     if !cached {
-        column_names = crate::inspectroutes::read_header_names(&db.to_string_lossy(), &j).unwrap_or_default();
+        column_names = match written_headers {
+            Some(h) => h,
+            // XLSX を API が直接書いた形は、Rust ではまだ見出しを読めない（空のまま。列の控えは更新されない）
+            None => crate::inspectroutes::read_header_names(&db.to_string_lossy(), &j).unwrap_or_default(),
+        };
     }
     let tbytes = std::fs::metadata(&intermediate).map(|m| m.len() as i64).unwrap_or(0);
     let mut m = Map::new();
@@ -367,7 +383,7 @@ fn inner(run: &Run, board: &Board, api: &mut Option<Navi>, temps: &mut Vec<PathB
     put("split_how", json!(""));
     put("row_axis", json!(""));
     put("axis_seconds", Value::Null);
-    put("split_reason", json!(text(run.job.get("_split_reason"))));
+    put("split_reason", json!(split_reason));
     put("race_winner", json!(""));
     put("execute_seconds", json!(round2(execute_s)));
     put("save_seconds", json!(round2(save_s)));

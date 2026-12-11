@@ -16,7 +16,7 @@ sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
 import test_rust_rnelayout as L  # noqa: E402
 from test_rust_navi import fake_dll,read_trace  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
-from test_rust_publish import dump  # noqa: E402
+from test_rust_export import dump  # noqa: E402
 
 NOW='2026-12-11T09:05:07'
 
@@ -121,7 +121,11 @@ class JobRunParityTest(unittest.TestCase):
     if not p.is_file():return None
     d=json.loads(p.read_text(encoding='utf-8'));return {k:v for k,v in d.items() if k not in ('updated_at','pid','elapsed','line')}
    self.assertEqual(board('rs'),board('py'),'進み具合の板の最後')
-   norm_t=lambda v:json.loads(json.dumps(v,ensure_ascii=False).replace(str(t),'<T>').replace(str(t).replace('\\','\\\\'),'<T>'))
+   def norm_t(v):
+    x=json.dumps(v,ensure_ascii=False)
+    for side in ('py','rs'):   # 2 つの作業場所の名前の違い（py・rs）を消す
+     for form in (str(t/side),str(t/side).replace('\\','\\\\')):x=x.replace(form,'<B>')
+    return json.loads(x.replace(str(t),'<T>').replace(str(t).replace('\\','\\\\'),'<T>'))
    self.assertEqual(norm_t(read_trace(t/'rs.trace')),norm_t(read_trace(t/'py.trace')),'呼び出しの順序と引数')
    return py,rs
 
@@ -156,8 +160,8 @@ class JobRunParityTest(unittest.TestCase):
 
  def test_failures(self):
   py,_=self.run_one(self.job('csv'),make_rne=False);self.assertFalse(py[0]['ok'])
-  py,_=self.run_one(self.job('csv',output_file='out.txt'));self.assertFalse(py[0]['ok']);self.assertIn('出力形式不一致',py[0]['error'])
-  py,_=self.run_one(self.job('csv',output_format='Excel',output_file='out.csv'));self.assertFalse(py[0]['ok'])
+  py,_=self.run_one(self.job('csv',output_file='out.txt'));self.assertTrue(py[0]['ok']);self.assertTrue(py[0]['target'].endswith('out.csv'),'拡張子は設定の形式に合わせて直す')
+  py,_=self.run_one(self.job('csv',output_format='Excel',output_file='out.csv'));self.assertFalse(py[0]['ok']);self.assertIn('出力形式不一致',py[0]['error'])
 
  def test_not_for_rust(self):
   var={'enabled':True,'item':'受注日','scope':'listed','values':['A'],'pattern':'{値}','folder':''}
