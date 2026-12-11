@@ -1379,6 +1379,31 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 Err(_) => json!({"pass": true}),
             }
         }
+        // 実行の直前に軸と値を読み直す（axisnow.rs）
+        "axis_now" => {
+            let core = crate::routes::Core::with_program(Path::new(s(a, "base")));
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let cfg = a["cfg"].as_object().cloned().unwrap_or_default();
+            let job = a["job"].as_object().cloned().unwrap_or_default();
+            let mut log = vec![];
+            let r = crate::axisnow::resolve_axis_now(
+                &core,
+                &exe,
+                &job,
+                &cfg,
+                s(a, "rne"),
+                a["parts"].as_i64().unwrap_or(2),
+                s(a, "prefer"),
+                a["hint"].as_object(),
+                s(a, "line"),
+                a["choice"].as_object(),
+                &mut log,
+            );
+            match r {
+                Ok(out) => json!({"out": out, "log": log}),
+                Err(()) => json!({"unsure": true}),
+            }
+        }
         // 行を分ける軸の割り当て（axisplan.rs）
         "axis_plan" => {
             use crate::axisplan as ap;
