@@ -16,7 +16,15 @@ fn head_chars(s: &str, n: usize) -> String {
 }
 
 /// block_row_axis。軸の名前が空なら何もしない（false）。書けたら true。
-pub fn block_row_axis(core: &Core, rne_path: &str, axis_name: &str, reason: &str, server_message: &str, parts: i64, values: i64) -> Result<bool, Pass> {
+pub fn block_row_axis(
+    core: &Core,
+    rne_path: &str,
+    axis_name: &str,
+    reason: &str,
+    server_message: &str,
+    parts: i64,
+    values: i64,
+) -> Result<bool, Pass> {
     if axis_name.is_empty() {
         return Ok(false);
     }
