@@ -65,8 +65,11 @@ class SplitMergeParityTest(unittest.TestCase):
    if rs.get('kind')=='unsure':return py,rs,None,None
    rs={k:v for k,v in rs.items() if k in ('ok','rows','cols','kind','error')}
    pb=dest_py.read_bytes() if dest_py.is_file() else None;rb=dest_rs.read_bytes() if dest_rs.is_file() else None
-   rs_norm=json.loads(json.dumps(rs,ensure_ascii=False).replace(str(out['rs'][0]),'<D>'))
-   py_norm=json.loads(json.dumps(py,ensure_ascii=False).replace(str(out['py'][0]),'<D>'))
+   def hide(v,d):   # 作業場所の名前を消す（Windows の \\ は JSON で \\\\ になるので、両方の形を消す）
+    x=json.dumps(v,ensure_ascii=False)
+    for form in (str(d),str(d).replace('\\','\\\\')):x=x.replace(form,'<D>')
+    return json.loads(x)
+   rs_norm=hide(rs,out['rs'][0]);py_norm=hide(py,out['py'][0])
    return py_norm,rs_norm,pb,rb
 
  def same(self,*a,**k):
