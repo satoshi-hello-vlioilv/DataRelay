@@ -1,0 +1,506 @@
+//! 公開 ―― できあがったファイルを、読み手の場所へ安全に差し替える（lib/navi_publish.py。段 N4-5）。
+//!
+//! 公開先（多くはネットワーク共有）は、他のアプリが読んでいる最中かもしれない。そこで、いったん隠しファイル
+//! （`.<名前>.<プロセス番号>.incoming`）へ書き切り、大きさを照合してから、一気に差し替える（rename）。差し替えられなければ
+//! `*.pending_*` として残し、次の実行のはじめに適用する（保留は常に最新の 1 件だけ）。
+//! 前回と中身が同じかどうかは、出力ファイル同士では判定できない（SQLite3 の出力には作成日時が入る）ので、抽出結果（中間データ）の指紋で見る。
+//!
+//! 時間の決まり（目印のあとの猶予・粘る長さ・間隔）は `Timing` で渡す（試験では短くする）。
+use crate::pyish;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime};
+
+/// 差し替えを何秒粘るか。
+pub const REPLACE_DEADLINE_SECONDS: f64 = 20.0;
+/// 使用中のときの、試行の間（だんだん空ける）。
+pub const REPLACE_BACKOFF: [f64; 6] = [0.25, 0.5, 1.0, 1.5, 2.0, 3.0];
+/// 目印を出してから置き換えるまで、少なくとも空ける秒数（共有の写し方の約束 W2・docs/SHARED_READ.md）。
+pub const MARK_GRACE_SECONDS: f64 = 3.0;
+
+/// 時間の決まり。
+#[derive(Clone, Debug)]
+pub struct Timing {
+    pub grace: f64,
+    pub deadline: f64,
+    pub backoff: Vec<f64>,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Timing { grace: MARK_GRACE_SECONDS, deadline: REPLACE_DEADLINE_SECONDS, backoff: REPLACE_BACKOFF.to_vec() }
+    }
+}
+
+/// このプロセスの手元の置き場。
+#[derive(Clone, Debug)]
+pub struct Roots {
+    /// 指紋を置く（`cache/fingerprints`）
+    pub local_root: PathBuf,
+    /// 控えを逃がす先
+    pub local_backup: PathBuf,
+}
+
+/// 公開の設定。
+#[derive(Clone, Debug)]
+pub struct Opts {
+    pub generations: i64,
+    pub backup_enabled: bool,
+    pub retention_days: i64,
+    /// generations・days・both
+    pub backup_mode: String,
+    pub timing: Timing,
+    /// 試験用: 差し替えを最初のこの回数だけ「使用中」にする
+    pub busy_first: u32,
+}
+
+impl Opts {
+    pub fn new(generations: i64) -> Opts {
+        Opts {
+            generations,
+            backup_enabled: true,
+            retention_days: 30,
+            backup_mode: "generations".into(),
+            timing: Timing::default(),
+            busy_first: 0,
+        }
+    }
+}
+
+/// 公開の結果。
+#[derive(Debug, PartialEq)]
+pub enum Published {
+    Done {
+        path: String,
+    },
+    /// 公開先が使用中で、新しいファイルを保留として置いた
+    Pending {
+        path: String,
+        pending: String,
+        reason: String,
+        winerror: Option<i64>,
+        waited: f64,
+        attempts: i64,
+        advice: Vec<String>,
+    },
+}
+
+/// 公開の失敗。
+#[derive(Debug)]
+pub enum PublishErr {
+    /// PermissionError（Python と同じ文）
+    Permission(String),
+    /// それ以外の OSError・IOError
+    Io(String),
+    /// Python と同じに決められない（グロブの特殊文字を含む名前など）
+    Unsure,
+}
+
+type R<T> = Result<T, PublishErr>;
+
+fn io_err(e: io::Error) -> PublishErr {
+    if e.kind() == io::ErrorKind::PermissionDenied {
+        PublishErr::Permission(e.to_string())
+    } else {
+        PublishErr::Io(e.to_string())
+    }
+}
+
+// ---- 使用中の理由と、次にすること ---------------------------------------------------------------
+
+fn winerror(e: &io::Error) -> Option<i64> {
+    if cfg!(windows) {
+        e.raw_os_error().map(i64::from)
+    } else {
+        None
+    }
+}
+
+/// 差し替えられなかった理由を、そのまま人が読める形にする（busy_reason）。
+pub fn busy_reason(err: Option<&io::Error>) -> String {
+    let Some(e) = err else { return "理由を取得できませんでした".into() };
+    match winerror(e) {
+        Some(5) => "アクセスが拒否されました（WinError 5）".into(),
+        Some(32) => "別のプロセスがこのファイルを使用しています（WinError 32）".into(),
+        Some(33) => "ファイルの一部がロックされています（WinError 33）".into(),
+        w => {
+            let msg = strerror(e);
+            match w {
+                Some(n) => format!("{msg}（WinError {n}）"),
+                None => msg,
+            }
+        }
+    }
+}
+
+/// Python の OSError.strerror に当たる文（Rust の表示から「 (os error N)」を除く）。
+fn strerror(e: &io::Error) -> String {
+    let s = e.to_string();
+    match s.rfind(" (os error ") {
+        Some(i) => s[..i].to_string(),
+        None => s,
+    }
+}
+
+/// 次に何をすればよいか（busy_advice）。
+pub fn busy_advice(dst: &Path, err: Option<&io::Error>) -> Vec<String> {
+    let name = dst.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut tips = Vec::new();
+    if err.and_then(winerror) == Some(5) {
+        tips.push(format!("{name} が読み取り専用になっていないか、書き込みの権限があるかを確かめてください"));
+    }
+    tips.push("このファイルを開いているアプリを閉じてください（EXCEL・ACCESS・ほかのPCのビュワーなど）".into());
+    tips.push("共有側で誰が開いているかは、ファイルサーバーの「共有フォルダー → 開いているファイル」で確認できます".into());
+    tips.push("新しいデータは公開先の横に控えてあります。次の実行のはじめに自動で反映します（取り直しは起きません）".into());
+    tips
+}
+
+/// エラーの写し（OS の番号があれば、それごと。Windows の使用中の番号を残す）。
+fn clone_err(e: &io::Error) -> io::Error {
+    match e.raw_os_error() {
+        Some(n) => io::Error::from_raw_os_error(n),
+        None => io::Error::new(e.kind(), strerror(e)),
+    }
+}
+
+fn is_busy(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::PermissionDenied || matches!(winerror(e), Some(5 | 32 | 33))
+}
+
+// ---- 指紋 --------------------------------------------------------------------------------------
+
+fn sha1_hex(bytes: &[u8]) -> String {
+    use sha1::{Digest, Sha1};
+    Sha1::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn fingerprint_path(roots: &Roots, target: &Path) -> PathBuf {
+    let key = sha1_hex(target.to_string_lossy().to_lowercase().as_bytes());
+    roots.local_root.join("cache").join("fingerprints").join(format!("{}.json", &key[..16]))
+}
+
+/// 抽出した中身の指紋（intermediate_fingerprint）。読めなければ空。
+pub fn intermediate_fingerprint(path: &Path) -> String {
+    use sha1::{Digest, Sha1};
+    use std::io::Read;
+    let Ok(mut f) = fs::File::open(path) else { return String::new() };
+    let mut h = Sha1::new();
+    let mut buf = vec![0u8; 1024 * 1024];
+    loop {
+        match f.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => h.update(&buf[..n]),
+            Err(_) => return String::new(),
+        }
+    }
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// 前回公開したものと中身が同じで、公開先も当時のまま残っているか（unchanged_since_last）。
+pub fn unchanged_since_last(roots: &Roots, target: &Path, digest: &str) -> bool {
+    if digest.is_empty() {
+        return false;
+    }
+    let Ok(text) = fs::read_to_string(fingerprint_path(roots, target)) else { return false };
+    let Ok(saved) = serde_json::from_str::<serde_json::Value>(&text) else { return false };
+    if saved.get("digest").and_then(serde_json::Value::as_str) != Some(digest) {
+        return false;
+    }
+    let Ok(m) = fs::metadata(target) else { return false }; // 公開先が消えていれば作り直す
+    let size = saved.get("size").filter(|v| pyish::truthy(v)).and_then(|v| pyish::int_or(Some(v), -1).ok()).unwrap_or(-1);
+    size == m.len() as i64
+}
+
+/// 公開したものの指紋を控える（remember_published）。控えられなくても公開は成功のまま。
+pub fn remember_published(roots: &Roots, target: &Path, digest: &str, rows: i64, cols: i64, now: &str) {
+    if digest.is_empty() {
+        return;
+    }
+    let Ok(m) = fs::metadata(target) else { return };
+    let rec =
+        serde_json::json!({"target": target.to_string_lossy(), "digest": digest, "size": m.len(), "rows": rows, "cols": cols, "at": now});
+    let p = fingerprint_path(roots, target);
+    if let Some(d) = p.parent() {
+        let _ = fs::create_dir_all(d);
+    }
+    let _ = fs::write(p, crate::writer::py_dumps(&rec));
+}
+
+// ---- ファイル操作 ------------------------------------------------------------------------------
+
+/// shutil.copy2（中身・権限・更新時刻を写す）。
+fn copy2(src: &Path, dst: &Path) -> io::Result<()> {
+    fs::copy(src, dst)?;
+    let m = fs::metadata(src)?;
+    let f = fs::OpenOptions::new().write(true).open(dst)?;
+    let mut t = fs::FileTimes::new();
+    if let Ok(x) = m.modified() {
+        t = t.set_modified(x);
+    }
+    if let Ok(x) = m.accessed() {
+        t = t.set_accessed(x);
+    }
+    f.set_times(t)
+}
+
+fn mtime(p: &Path) -> SystemTime {
+    fs::metadata(p).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH)
+}
+
+/// glob の特殊文字を含む名前は、Python の glob と同じに決められない。
+fn glob_safe(s: &str) -> bool {
+    !s.contains(['*', '?', '['])
+}
+
+fn stem_of(p: &Path) -> String {
+    crate::paths::py_stem(&p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+}
+
+fn suffix_of(p: &Path) -> String {
+    crate::paths::py_suffix(&p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+}
+
+/// `<フォルダー>/<前>*<後>` に当たるファイル（隠しファイルは除く。glob と同じ）。
+fn glob_in(dir: &Path, prefix: &str, suffix: &str) -> Vec<PathBuf> {
+    let Ok(rd) = fs::read_dir(dir) else { return Vec::new() };
+    rd.filter_map(Result::ok)
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            !n.starts_with('.') && n.len() >= prefix.len() + suffix.len() && n.starts_with(prefix) && n.ends_with(suffix)
+        })
+        .map(|e| e.path())
+        .collect()
+}
+
+fn pending_files(dst: &Path) -> R<Vec<PathBuf>> {
+    let (stem, suffix) = (stem_of(dst), suffix_of(dst));
+    if !glob_safe(&stem) || !glob_safe(&suffix) {
+        return Err(PublishErr::Unsure);
+    }
+    let dir = dst.parent().unwrap_or(Path::new("."));
+    Ok(glob_in(dir, &format!("{stem}.pending_"), &suffix))
+}
+
+/// 保留の版を、公開先へ入れる（apply_pending）。→ 入れた保留のファイル。保留が無い・入れられなければ None。
+pub fn apply_pending(
+    dst: &Path,
+    backup_root: &Path,
+    roots: &Roots,
+    opts: &Opts,
+    now: chrono::NaiveDateTime,
+    log: &mut Vec<String>,
+) -> R<Option<PathBuf>> {
+    let mut pending = pending_files(dst)?;
+    pending.sort_by_key(|p| std::cmp::Reverse(mtime(p)));
+    log.push(format!("PENDING_SCAN dir={} matched={}", dst.parent().unwrap_or(Path::new(".")).display(), pending.len()));
+    let Some(newest) = pending.first().cloned() else { return Ok(None) };
+    match publish(&newest, dst, backup_root, roots, opts, true, now, None, log) {
+        Ok(_) => {
+            for old in &pending[1..] {
+                let _ = fs::remove_file(old);
+            }
+            log.push(format!("保留ファイル適用完了 {} -> {}", newest.display(), dst.display()));
+            Ok(Some(newest))
+        }
+        // 保留ファイルの適用は最善努力。ここで失敗しても保留は残るので、これから行う抽出は止めない
+        Err(PublishErr::Permission(m) | PublishErr::Io(m)) => {
+            log.push(format!("PENDING_APPLY_DEFERRED pending={} target={} error={m}", newest.display(), dst.display()));
+            Ok(None)
+        }
+        Err(PublishErr::Unsure) => Err(PublishErr::Unsure),
+    }
+}
+
+fn pause(secs: f64) {
+    std::thread::sleep(Duration::from_secs_f64(secs.max(0.0)));
+}
+
+/// 公開する（publish）。from_pending なら、保留のファイル src を入れる。
+/// gate（鍵）を渡すと、共有を触るところだけをその鍵の中で行い、待ちは鍵の外で待つ。
+#[allow(clippy::too_many_arguments)]
+pub fn publish(
+    src: &Path,
+    dst: &Path,
+    backup_root: &Path,
+    roots: &Roots,
+    opts: &Opts,
+    from_pending: bool,
+    now: chrono::NaiveDateTime,
+    gate: Option<&Mutex<()>>,
+    log: &mut Vec<String>,
+) -> R<Published> {
+    let lock = || gate.map(|g| g.lock().unwrap_or_else(|e| e.into_inner()));
+    let dst_dir = dst.parent().unwrap_or(Path::new(".")).to_path_buf();
+    fs::create_dir_all(&dst_dir).map_err(io_err)?;
+    let (stem, suffix) = (stem_of(dst), suffix_of(dst));
+    let dst_name = dst.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut bdir = backup_root.join(&stem);
+    let mut backup_enabled = opts.backup_enabled;
+    let stamp = now.format("%Y%m%d_%H%M%S").to_string();
+    let incoming = dst_dir.join(format!(".{dst_name}.{}.incoming", std::process::id()));
+    // 控えを置く場所を用意する。使えなければローカルへ逃がし、それも駄目なら控えを諦める
+    let ensure_bdir = |bdir: &mut PathBuf, backup_enabled: &mut bool, log: &mut Vec<String>| -> bool {
+        if !*backup_enabled {
+            return false;
+        }
+        if bdir.is_dir() {
+            return true;
+        }
+        match fs::create_dir_all(&*bdir) {
+            Ok(()) => true,
+            Err(e) => {
+                let fallback = roots.local_backup.join(&stem);
+                log.push(format!("BACKUP_DIR_UNUSABLE path={} error={e} → {} へ切り替えます", bdir.display(), fallback.display()));
+                match fs::create_dir_all(&fallback) {
+                    Ok(()) => {
+                        *bdir = fallback;
+                        true
+                    }
+                    Err(e2) => {
+                        log.push(format!("BACKUP_DISABLED_THIS_RUN error={e2} 控えを取らずに公開します"));
+                        *backup_enabled = false;
+                        false
+                    }
+                }
+            }
+        }
+    };
+    let result = (|| -> R<Published> {
+        let marked_at = Instant::now();
+        {
+            let _g = lock();
+            if from_pending {
+                // 保留の版も目印の名前へ移してから置き換える（約束の W1）
+                fs::rename(src, &incoming).map_err(io_err)?;
+            } else {
+                copy2(src, &incoming).map_err(io_err)?;
+                let (a, b) = (fs::metadata(&incoming).map_err(io_err)?.len(), fs::metadata(src).map_err(io_err)?.len());
+                if a != b {
+                    return Err(PublishErr::Io("公開先へのコピーサイズが一致しません".into()));
+                }
+            }
+        }
+        // 照合用サイズは incoming を動かす前に確定させる
+        let expected_size = fs::metadata(&incoming).map_err(io_err)?.len();
+        // 目印を出してから grace は置き換えない（約束の W2）
+        let grace = opts.timing.grace - marked_at.elapsed().as_secs_f64();
+        if grace > 0.0 {
+            log.push(format!("PUBLISH_MARK_GRACE target={} wait={grace:.2}s", dst.display()));
+            pause(grace);
+        }
+        let started_wait = Instant::now();
+        let deadline = opts.timing.deadline;
+        let mut last: Option<io::Error> = None;
+        let (mut backed_up, mut attempts) = (false, 0i64);
+        let mut busy_left = opts.busy_first;
+        while started_wait.elapsed().as_secs_f64() < deadline {
+            attempts += 1;
+            let step = (|| -> R<Option<Published>> {
+                let _g = lock();
+                if dst.exists() && backup_enabled && !backed_up && ensure_bdir(&mut bdir, &mut backup_enabled, log) {
+                    let backup = bdir.join(format!("{stem}_{stamp}{suffix}"));
+                    // 成功した控えは取り直さない（使用中のやり直しで、同じコピーを繰り返さないため）
+                    match copy2(dst, &backup) {
+                        Ok(()) => backed_up = true,
+                        Err(e) => log.push(format!("PUBLISH_BACKUP_SKIP error={e}")),
+                    }
+                }
+                if busy_left > 0 {
+                    busy_left -= 1;
+                    return Err(PublishErr::Permission("busy".into()));
+                }
+                fs::rename(&incoming, dst).map_err(|e| {
+                    if is_busy(&e) {
+                        last = Some(clone_err(&e));
+                    }
+                    io_err(e)
+                })?;
+                // 世代と日数で控えを整理する
+                let old: Vec<PathBuf> = if backup_enabled && bdir.is_dir() {
+                    if !glob_safe(&stem) || !glob_safe(&suffix) {
+                        return Err(PublishErr::Unsure);
+                    }
+                    let mut v = glob_in(&bdir, &format!("{stem}_"), &suffix);
+                    v.sort_by_key(|p| std::cmp::Reverse(mtime(p)));
+                    v
+                } else {
+                    Vec::new()
+                };
+                let cutoff = SystemTime::now() - Duration::from_secs(opts.retention_days.max(1) as u64 * 86400);
+                for (index, item) in old.iter().enumerate() {
+                    let by_generation = (index as i64) < opts.generations;
+                    let by_days = mtime(item) >= cutoff;
+                    let keep = match opts.backup_mode.as_str() {
+                        "days" => by_days,
+                        "generations" | "" => by_generation,
+                        _ => by_generation && by_days,
+                    };
+                    if !keep {
+                        let _ = fs::remove_file(item);
+                    }
+                }
+                let published = fs::metadata(dst).map_err(io_err)?.len();
+                if published != expected_size {
+                    return Err(PublishErr::Io(format!("公開後サイズ不一致 source={expected_size} target={published}")));
+                }
+                Ok(Some(Published::Done { path: dst.to_string_lossy().into_owned() }))
+            })();
+            match step {
+                Ok(Some(done)) => return Ok(done),
+                Ok(None) => {}
+                // 使用中: 粘る（PermissionError・Windows の使用中の番号）
+                Err(PublishErr::Permission(m)) => {
+                    if last.is_none() {
+                        // 試験用の「使用中」。OS の番号を持たない PermissionError（Python の PermissionError(13, 'Permission denied') と同じ）
+                        last = Some(io::Error::new(io::ErrorKind::PermissionDenied, "Permission denied"));
+                    }
+                    log.push(format!("PUBLISH_BUSY_RETRY target={} 回={attempts} 理由={m}", dst.display()));
+                    let gap = opts.timing.backoff[((attempts - 1) as usize).min(opts.timing.backoff.len().saturating_sub(1))];
+                    pause(gap);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        let waited = started_wait.elapsed().as_secs_f64();
+        let reason = busy_reason(last.as_ref());
+        log.push(format!("PUBLISH_BUSY_GIVEUP target={} 粘った時間={waited:.1}秒 試した回数={attempts} 理由={reason}", dst.display()));
+        let _g = lock();
+        if from_pending {
+            fs::rename(&incoming, src).map_err(io_err)?; // 保留の名前へ戻す（次の実行でまた入れる）
+            return Err(PublishErr::Permission(format!(
+                "公開先が使用中のため差し替えられませんでした（{reason}／{waited:.0}秒 {attempts}回 試しました）: {}",
+                dst.display()
+            )));
+        }
+        // 保留ファイルは「次に公開できるようになるまでの 1 枚」であればよい。古い保留を消してから、新しい保留を置く
+        let mut removed_old = 0;
+        for item in pending_files(dst)? {
+            if fs::remove_file(item).is_ok() {
+                removed_old += 1;
+            }
+        }
+        let pending = dst_dir.join(format!("{stem}.pending_{stamp}{suffix}"));
+        fs::rename(&incoming, &pending).map_err(io_err)?;
+        log.push(format!("公開先使用中。新しいファイルを更新保留として保存 {}（古い保留 {removed_old}件を整理）", pending.display()));
+        Ok(Published::Pending {
+            path: dst.to_string_lossy().into_owned(),
+            pending: pending.to_string_lossy().into_owned(),
+            reason,
+            winerror: last.as_ref().and_then(winerror),
+            waited: (waited * 10.0).round() / 10.0,
+            attempts,
+            advice: busy_advice(dst, last.as_ref()),
+        })
+    })();
+    if incoming.exists() {
+        // 保留の版は捨てない（途中で失敗しても、保留の名前へ戻して次の実行に回す）。新しく写した目印は消す
+        if from_pending && !src.exists() {
+            let _ = fs::rename(&incoming, src);
+        } else {
+            let _ = fs::remove_file(&incoming);
+        }
+    }
+    result
+}

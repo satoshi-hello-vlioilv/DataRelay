@@ -50,6 +50,7 @@ pub mod post;
 mod postpreview;
 mod poststeps;
 pub mod probe;
+pub mod publish;
 pub mod pychar;
 mod pychar_tables;
 mod pyish;

@@ -1024,6 +1024,71 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             }
             json!(out)
         }
+        "publish" => {
+            use crate::publish as pb;
+            let path = |k: &str| std::path::PathBuf::from(s(a, k));
+            let roots = pb::Roots { local_root: path("local_root"), local_backup: path("local_backup") };
+            let mut opts = pb::Opts::new(a["generations"].as_i64().unwrap_or(3));
+            opts.backup_enabled = a["backup_enabled"].as_bool().unwrap_or(true);
+            opts.retention_days = a["retention_days"].as_i64().unwrap_or(30);
+            opts.backup_mode = a["backup_mode"].as_str().unwrap_or("generations").to_string();
+            opts.busy_first = a["busy_first"].as_u64().unwrap_or(0) as u32;
+            opts.timing = pb::Timing {
+                grace: a["grace"].as_f64().unwrap_or(0.0),
+                deadline: a["deadline"].as_f64().unwrap_or(1.0),
+                backoff: a["backoff"].as_array().map(|x| x.iter().filter_map(Value::as_f64).collect()).unwrap_or_else(|| vec![0.05]),
+            };
+            let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 11).and_then(|d| d.and_hms_opt(9, 5, 7)).unwrap_or_default();
+            let mut log = Vec::new();
+            let r = match s(a, "fn") {
+                "apply_pending" => pb::apply_pending(&path("dst"), &path("backup_root"), &roots, &opts, now, &mut log)
+                    .map(|x| json!({"applied": x.map(|p| p.to_string_lossy().into_owned())})),
+                _ => pb::publish(
+                    &path("src"),
+                    &path("dst"),
+                    &path("backup_root"),
+                    &roots,
+                    &opts,
+                    a["from_pending"].as_bool().unwrap_or(false),
+                    now,
+                    None,
+                    &mut log,
+                )
+                .map(|p| match p {
+                    pb::Published::Done { path } => json!({"published": true, "path": path}),
+                    pb::Published::Pending { path, pending, reason, winerror, waited, attempts, advice } => json!({
+                        "published": false, "path": path, "pending": pending, "reason": reason, "winerror": winerror, "waited": waited,
+                        "attempts": attempts, "advice": advice
+                    }),
+                }),
+            };
+            match r {
+                Ok(v) => json!({"ok": v}),
+                Err(pb::PublishErr::Permission(m)) => json!({"error": m, "kind": "permission"}),
+                Err(pb::PublishErr::Io(m)) => json!({"error": m, "kind": "io"}),
+                Err(pb::PublishErr::Unsure) => json!({"unsure": true}),
+            }
+        }
+        "fingerprint" => {
+            use crate::publish as pb;
+            let roots = pb::Roots { local_root: std::path::PathBuf::from(s(a, "local_root")), local_backup: std::path::PathBuf::new() };
+            let target = std::path::PathBuf::from(s(a, "target"));
+            match s(a, "op") {
+                "digest" => json!(pb::intermediate_fingerprint(std::path::Path::new(s(a, "path")))),
+                "remember" => {
+                    pb::remember_published(
+                        &roots,
+                        &target,
+                        s(a, "digest"),
+                        a["rows"].as_i64().unwrap_or(0),
+                        a["cols"].as_i64().unwrap_or(0),
+                        "2026-12-11T09:05:07",
+                    );
+                    json!(null)
+                }
+                _ => json!(pb::unchanged_since_last(&roots, &target, s(a, "digest"))),
+            }
+        }
         "export_data" => {
             let strings = |v: &Value| -> Vec<String> {
                 v.as_array().map(|x| x.iter().map(|y| y.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default()
