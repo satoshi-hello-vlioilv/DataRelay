@@ -69,7 +69,7 @@ class AxisBlockParityTest(unittest.TestCase):
   return os.path.normcase(os.path.normpath(str(__import__('pathlib').Path(p).resolve())))
 
  def test_block_and_drop(self):
-  a,b='/data/a.RNE','/data/b.RNE'
+  a,b=str(self.t/'a.RNE'),str(self.t/'b.RNE')      # 実在する場所の名前を使う（Windows は、ドライブの無い名前の決め方が Python と Rust で変わりうる）
   self.py(MAKE,'ab',json.dumps({'cfg':full_cfg(''),'sql':[self.plan(a,'column',2),self.plan(a,'row',3),self.plan(b,'column',2)]},ensure_ascii=False))
   self.twin('ab','abpy','abrs')
   calls=[
@@ -77,7 +77,7 @@ class AxisBlockParityTest(unittest.TestCase):
    {'op':'block','rne':a,'axis':'工場','reason':'長すぎる','message':'KVR52020 検索条件式が長すぎます','parts':3,'values':120},
    {'op':'block','rne':a,'axis':'工場','reason':'値が多い','message':'x'*500,'parts':4,'values':900},
    {'op':'block','rne':b,'axis':'日','reason':'期間','message':'あ'*450,'parts':0,'values':0},
-   {'op':'drop','rne':'/data/none.RNE','reason':'無い'},
+   {'op':'drop','rne':str(self.t/'none.RNE'),'reason':'無い'},
    {'op':'drop','rne':a,'reason':'失敗した'},
    {'op':'drop','rne':a,'reason':'もう無い'},
   ]
