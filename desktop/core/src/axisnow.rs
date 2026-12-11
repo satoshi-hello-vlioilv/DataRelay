@@ -274,3 +274,117 @@ pub fn resolve_axis_now(
     let _ = Axis::new;
     Ok(out)
 }
+
+// ---- 行の片の割り当て（_prepare_row_parts） ------------------------------------------------------------------
+
+/// 行の割り当ての準備の失敗。
+#[derive(Debug, PartialEq)]
+pub enum PrepErr {
+    /// Python が RuntimeError で出す文（そのまま実行の失敗になる）
+    Fail(String),
+    /// Python と同じ答えになるか分からない（Python へ回す）
+    Unsure,
+}
+
+/// 準備の結果。
+#[derive(Debug)]
+pub struct Prepared {
+    pub axis: Map<String, Value>,
+    /// 片ごとの割り当て（[{index, row_axis}]）
+    pub ap: Vec<Value>,
+    /// 軸を読み直した秒
+    pub elapsed: f64,
+}
+
+/// 直近の出力から、その軸の値ごとの行数を数える（axis_value_weights）。あくまで配り方の目安。出力が無い・その列が無ければ None。
+fn axis_value_weights(core: &Core, job: &Map<String, Value>, cfg: &Map<String, Value>, name: &str) -> Result<Option<Map<String, Value>>, PrepErr> {
+    if name.is_empty() {
+        return Ok(None);
+    }
+    let (_, output) = config::read_with(core, |_, conn| {
+        let runs_ = schedule::job_runs(conn)?;
+        let bases = core.bases().ok_or(config::Pass)?;
+        Ok(joinplan::viewer_output_path(core, &bases, job, cfg, &runs_))
+    })
+    .map_err(|_| PrepErr::Unsure)?;
+    if !std::fs::metadata(&output).map(|m| m.is_file()).unwrap_or(false) {
+        return Ok(None);
+    }
+    // 種類が多すぎて標本に切り替わる列は、Python と同じ分布にならない（Err）
+    let got = rowplan::column_counts(&output, job, &[name.to_string()]).map_err(|_| PrepErr::Unsure)?;
+    let Some((_, cols)) = got else { return Ok(None) };
+    let Some((_, c)) = cols.iter().rfind(|(k, _)| k == name) else { return Ok(None) };
+    if c.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(c.items.iter().map(|(v, n)| (v.clone(), json!(n))).collect()))
+}
+
+/// 行の軸を実行の直前に読み直し、担当する値をその場で割り振る（_prepare_row_parts）。
+/// 保存できるのは「どの軸で何分割するか」まで。値そのものは日々増減するので、保存した値で分けると新しい値の行が落ちる。
+pub fn prepare_row_parts(
+    core: &Core,
+    exe: &Path,
+    job: &Map<String, Value>,
+    cfg: &Map<String, Value>,
+    rp: &str,
+    chosen: &Value,
+    line: &str,
+    log: &mut Vec<String>,
+) -> Result<Prepared, PrepErr> {
+    let rowspec: Map<String, Value> = chosen.get("row").and_then(Value::as_object).cloned().unwrap_or_default();
+    let n = |k: &str, d: i64| -> Result<i64, PrepErr> {
+        pyish::int_or(rowspec.get(k).filter(|v| pyish::truthy(v)), d).map_err(|_| PrepErr::Unsure)
+    };
+    let parts = n("parts", 2)?.max(2);
+    let mode = rowspec.get("choice_mode").filter(|v| pyish::truthy(v)).cloned().unwrap_or(json!("first"));
+    let mut choice = Map::new();
+    choice.insert("mode".into(), mode);
+    choice.insert("index".into(), json!(n("choice_index", 1)?));
+    choice.insert("name".into(), json!(text(rowspec.get("choice_name"))));
+    let or_empty = |k: &str, d: Value| rowspec.get(k).cloned().unwrap_or(d);
+    let mut hint = Map::new();
+    hint.insert("name".into(), or_empty("axis_name", json!("")));
+    hint.insert("location".into(), or_empty("axis_location", json!("")));
+    hint.insert("index".into(), or_empty("axis_index", json!(0)));
+    hint.insert("type_name".into(), or_empty("axis_type", json!("")));
+    let started = std::time::Instant::now();
+    let saved_name = text(rowspec.get("axis_name"));
+    let now = resolve_axis_now(core, exe, job, cfg, rp, parts, &saved_name, Some(&hint), line, Some(&choice), log).map_err(|_| PrepErr::Unsure)?;
+    let elapsed = started.elapsed().as_secs_f64();
+    let Some(axis) = now.get("axis").and_then(Value::as_object).cloned() else {
+        return Err(PrepErr::Fail(format!("行の軸を読み直せませんでした: {}", pyish::py_str(now.get("error").unwrap_or(&Value::Null)))));
+    };
+    let aname = text(axis.get("name"));
+    let used = pyish::int_or(now.get("parts"), 0).map_err(|_| PrepErr::Unsure)?.max(1);
+    if used < 2 {
+        return Err(PrepErr::Fail(format!("いま「{aname}」で分けられるのは{used}つだけです（実行の時点で値が足りません）")));
+    }
+    let weights = axis_value_weights(core, job, cfg, &aname)?;
+    let (_, rows) = config::read_with(core, |_, conn| rnemaster::load_rne_timing(conn, &runs::rne_key(rp))).map_err(|_| PrepErr::Unsure)?;
+    let total_rows = pyish::int_or(rows.as_ref().and_then(|m| m.get("rows")).filter(|v| pyish::truthy(v)), 0).map_err(|_| PrepErr::Unsure)?;
+    let ap = axisplan::plan_axis_split(&axis, used, weights.as_ref(), total_rows).map_err(|_| PrepErr::Unsure)?;
+    let Some(ap) = ap.filter(|a| !a.is_empty()) else {
+        return Err(PrepErr::Fail(format!("「{aname}」を{used}つに分けられませんでした")));
+    };
+    if !saved_name.is_empty() && aname != saved_name {
+        log.push(format!("SPLIT_RUN_AXIS_CHANGED line={line} job={} 裏付けは「{saved_name}」で取りましたが、いまは「{aname}」が選ばれています", text(job.get("name"))));
+    }
+    log.push(format!(
+        "SPLIT_RUN_ROWAXIS line={line} job={} 軸={aname}（{} {}番目）いまの値={}種 → {used}分割 読み直し={elapsed:.2}s",
+        text(job.get("name")),
+        text(axis.get("location")),
+        pyish::int_or(axis.get("index"), 0).unwrap_or(0) + 1,
+        pyish::py_str(axis.get("category_count").unwrap_or(&Value::Null))
+    ));
+    for x in &ap {
+        let ra = x.get("row_axis").cloned().unwrap_or(Value::Null);
+        let what = if ra["kind"] == json!("period") {
+            format!("期間 {}〜{}", pyish::py_str(&ra["from"]), pyish::py_str(&ra["to"]))
+        } else {
+            format!("値{}種", ra["values"].as_array().map_or(0, Vec::len))
+        };
+        log.push(format!("SPLIT_RUN_ROWPART line={line} {}/{used} {what} 見込み{}行", pyish::py_str(&x["index"]), pyish::py_str(&ra["expect_rows"])));
+    }
+    Ok(Prepared { axis, ap, elapsed })
+}

@@ -1404,6 +1404,19 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 Err(()) => json!({"unsure": true}),
             }
         }
+        // 行の片の割り当ての準備（axisnow.rs の prepare_row_parts）
+        "prepare_row" => {
+            let core = crate::routes::Core::with_program(Path::new(s(a, "base")));
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let cfg = a["cfg"].as_object().cloned().unwrap_or_default();
+            let job = a["job"].as_object().cloned().unwrap_or_default();
+            let mut log = vec![];
+            match crate::axisnow::prepare_row_parts(&core, &exe, &job, &cfg, s(a, "rne"), &a["chosen"], s(a, "line"), &mut log) {
+                Ok(p) => json!({"axis": p.axis, "ap": p.ap}),
+                Err(crate::axisnow::PrepErr::Fail(m)) => json!({"error": m}),
+                Err(crate::axisnow::PrepErr::Unsure) => json!({"unsure": true}),
+            }
+        }
         // 行を分ける軸の割り当て（axisplan.rs）
         "axis_plan" => {
             use crate::axisplan as ap;

@@ -33,6 +33,16 @@ out=app.resolve_axis_now(c['job'],c['cfg'],c['rne'],c['parts'],c.get('prefer') o
 print(json.dumps(out,ensure_ascii=False,default=str))
 """
 
+PY_PREP=PY_RUNNER.split("c=json.loads")[0]+r"""
+app.update_parallel_line=lambda *a,**k:None
+c=json.loads(sys.stdin.read())
+try:
+ axis,ap,el=app._prepare_row_parts(c['job'],c['cfg'],c['rne'],c['chosen'],c.get('line') or '')
+ print(json.dumps({'axis':axis,'ap':ap},ensure_ascii=False,default=str))
+except RuntimeError as e:
+ print(json.dumps({'error':str(e)},ensure_ascii=False))
+"""
+
 
 def norm(v,t):
  s=json.dumps(v,ensure_ascii=False,sort_keys=True)
@@ -132,6 +142,49 @@ class AxisNowParityTest(unittest.TestCase):
    t=Path(tmp).resolve();cfg,job,rp=self.setup(t)
    (t/'vault.json').write_text('{}',encoding='utf-8')
    self.same(t,cfg,job,rp,parts=2)
+
+ def prep(self,t,cfg,job,rp,chosen,line=''):
+  case=dict(job=job,cfg=cfg,rne=rp,chosen=chosen,line=line);res={}
+  for side in ('py','rs'):
+   (t/side/'local').mkdir(parents=True,exist_ok=True);(t/side/'data'/'Config').mkdir(parents=True,exist_ok=True)
+   e=self.env(t,side)
+   if side=='py':
+    r=subprocess.run([sys.executable,'-c',PY_PREP,str(ROOT)],input=json.dumps(case,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=300,env=e,cwd=str(ROOT))
+    if r.returncode:raise AssertionError(r.stderr[-2500:])
+    res[side]=json.loads(r.stdout.strip().splitlines()[-1])
+   else:
+    q={'fn':'prepare_row','args':dict(base=str(ROOT),**case)}
+    r=subprocess.run([str(core_exe()),'call'],input=json.dumps(q,ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=300,env=e,cwd=str(ROOT))
+    self.assertEqual(r.returncode,0,r.stderr[-2000:])
+    o=json.loads(r.stdout.strip().splitlines()[-1]);self.assertTrue(o['ok'],o);self.assertFalse(o['result'].get('unsure'),o)
+    res[side]=o['result']
+  py,rs=norm(res['py'],t),norm(res['rs'],t);self.assertEqual(rs,py,chosen);return py
+
+ def test_prepare_row_parts(self):
+  """保存済みの割り当てから、実行の直前に軸を読み直して片へ配る"""
+  with tempfile.TemporaryDirectory() as tmp:
+   t=Path(tmp).resolve();cfg,job,rp=self.setup(t)
+   row=dict(parts=2,axis_name='得意先',axis_location='表側',axis_index=0,axis_type='マスタ型',choice_mode='name',choice_name='得意先')
+   r=self.prep(t,cfg,job,rp,{'row':row});self.assertEqual(len(r['ap']),2,r)
+   self.prep(t,cfg,job,rp,{'row':dict(row,parts=3)})
+   self.prep(t,cfg,job,rp,{'row':dict(row,parts=8)})                                    # 値の数まで落ちる
+   self.prep(t,cfg,job,rp,{'row':dict(row,axis_name='無い軸',choice_name='無い軸')})      # 名指しした軸が無い
+   self.prep(t,cfg,job,rp,{'row':dict(row,axis_name='月度',choice_name='月度',axis_location='条件',axis_type='')})   # 時間型は期間で割る
+   self.prep(t,cfg,job,rp,{'row':{'parts':2}})                                           # 軸を名指ししない
+   self.prep(t,cfg,job,rp,{'row':{}})
+   self.prep(t,cfg,job,rp,{})
+   self.prep(t,cfg,job,rp,{'row':dict(row,choice_mode='balanced',choice_index=2)},line='ライン 2')
+  with tempfile.TemporaryDirectory() as tmp:
+   t=Path(tmp).resolve();cfg,job,rp=self.setup(t)
+   (t/'out'/'o.csv').unlink()                                                             # 直近の出力が無い（重みなし）
+   self.prep(t,cfg,job,rp,{'row':dict(parts=2,axis_name='得意先',choice_mode='name',choice_name='得意先')})
+  with tempfile.TemporaryDirectory() as tmp:
+   t=Path(tmp).resolve();cfg,job,rp=self.setup(t,rne_name='plain.RNE')
+   self.prep(t,cfg,job,rp,{'row':dict(parts=2,axis_name='得意先')})
+  with tempfile.TemporaryDirectory() as tmp:
+   t=Path(tmp).resolve();cfg,job,rp=self.setup(t)
+   (t/'vault.json').write_text('{}',encoding='utf-8')
+   r=self.prep(t,cfg,job,rp,{'row':dict(parts=2,axis_name='得意先')});self.assertIn('error',r)
 
 
 if __name__=='__main__':
