@@ -54,6 +54,10 @@ except Exception as e:
  print(json.dumps({'error':str(e)},ensure_ascii=False))
 """
 
+PY_RACE=PY_RUN.replace("rows,cols=app.run_split_extraction(c['job'],c['cfg'],'ok','pw','',Path(c['work']),c['chosen'],Path(c['dest']),c.get('line') or '',stats)",
+                       "rows,cols,win,rec=app.run_race_extraction(c['job'],c['cfg'],'ok','pw','',Path(c['work']),c['chosen'],Path(c['dest']),c.get('line') or '',stats)").replace(
+ "'rows':rows,'cols':cols,'stats':stats}","'rows':rows,'cols':cols,'winner':win,'stats':stats}")
+
 SECS=('transfer_seconds','execute_seconds','merge_seconds','axis_seconds')
 
 
@@ -91,6 +95,28 @@ class SplitRunParityTest(AxisNowParityTest):
   self.assertEqual(rs,py,chosen);self.assertEqual(dest['rs'],dest['py'],'結合した CSV')
   return py
 
+ def race(self,t,cfg,job,rp,chosen,timing_rows=100):
+  """競争。先に取れた方は実測の速さで決まるので、どちらが勝つかは揃えられない。勝った側ごとに、結果が決まった形かを確かめる"""
+  out={}
+  for side in ('py','rs'):
+   (t/side/'local').mkdir(parents=True,exist_ok=True);(t/side/'data'/'Config').mkdir(parents=True,exist_ok=True);(t/side/'work').mkdir(exist_ok=True)
+   e=dict(self.env(t,side),SHIM_ROOT=str(ROOT))
+   subprocess.run([sys.executable,'-c','import sys;sys.path[:0]=[sys.argv[1],sys.argv[1]+"/lib"];import app;app.save_rne_timing(sys.argv[2],1.0,2.0,3.0,int(sys.argv[3]),4)',str(ROOT),rp,str(timing_rows)],
+                  env=e,cwd=str(ROOT),check=True,capture_output=True)
+   c=dict(job=job,cfg=cfg,chosen=chosen,line='ライン 1',work=str(t/side/'work'),dest=str(t/side/'out.csv'))
+   if side=='py':
+    r=subprocess.run([sys.executable,'-c',PY_RACE,str(ROOT),str(t/'shim.py')],input=json.dumps(c,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=600,env=e,cwd=str(ROOT))
+    if r.returncode:raise AssertionError(r.stderr[-2500:])
+    res=json.loads(r.stdout.strip().splitlines()[-1])
+   else:
+    q={'fn':'split_run','args':dict(c,race=True,base=str(ROOT),python=sys.executable,user='ok',server='')}
+    r=subprocess.run([str(core_exe()),'call'],input=json.dumps(q,ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=600,env=e,cwd=str(ROOT))
+    self.assertEqual(r.returncode,0,r.stderr[-2000:])
+    o=json.loads(r.stdout.strip().splitlines()[-1]);self.assertTrue(o['ok'],o);self.assertFalse(o['result'].get('unsure'),o)
+    res=o['result']
+   p=t/side/'out.csv';res['csv']=p.read_bytes() if p.is_file() else None;out[side]=res
+  return out
+
  def row_chosen(self,**row):
   base=dict(parts=2,axis_name='得意先',axis_location='表側',axis_index=0,axis_type='マスタ型',choice_mode='name',choice_name='得意先')
   return {'mode':'row','parts':2,'plan':[],'keys':[],'columns':[],'row':dict(base,**row)}
@@ -100,6 +126,22 @@ class SplitRunParityTest(AxisNowParityTest):
    t=Path(tmp).resolve();cfg,job,rp=self.setup(t)
    r=self.run_both(t,cfg,job,rp,self.row_chosen());self.assertEqual(r['stats']['parts'],2);self.assertEqual(r['stats']['split_shape'],'row');self.assertEqual(r['stats']['row_axis'],'得意先')
    r=self.run_both(t,cfg,job,rp,self.row_chosen(parts=3));self.assertEqual(r['stats']['parts'],3)
+
+ def test_race(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   t=Path(tmp).resolve();cfg,job,rp=self.setup(t);(t/'shim.py').write_text(SHIM,encoding='utf-8')
+   split=self.run_both(t,cfg,job,rp,self.row_chosen())
+   split_csv=(t/'rs'/'out.csv').read_bytes()
+   out=self.race(t,cfg,job,rp,self.row_chosen())
+   for side,r in out.items():
+    self.assertIn(r['winner'],('normal','split'),side)
+    if r['winner']=='split':
+     self.assertEqual((r['rows'],r['cols'],r['csv']),(split['rows'],split['cols'],split_csv),side)
+     self.assertEqual(r['stats']['row_axis'],'得意先')
+    else:
+     self.assertEqual((r['rows'],r['cols']),(3,2),side);self.assertEqual(len(r['csv'].splitlines()),4,side)    # 見出し + 3 行（分割なしの全体）
+     self.assertEqual(r['stats']['merge_seconds'],0)
+    self.assertEqual(r['stats']['parts'],2);self.assertEqual(r['stats']['winner'],r['winner'])
 
  def test_failures(self):
   # 軸が読めない・片が失敗する対象でも、失敗の文まで同じ（どの失敗かは対象しだい。ここでは同じになることを確かめる）

@@ -1472,6 +1472,26 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 rust_worker: true,
             };
             let mut log = vec![];
+            if a["race"].as_bool().unwrap_or(false) {
+                return Ok(
+                    match crate::splitrun::run_race_extraction(
+                        &env,
+                        &job,
+                        &cfg,
+                        s(a, "user"),
+                        s(a, "server"),
+                        Path::new(s(a, "work")),
+                        &a["chosen"],
+                        Path::new(s(a, "dest")),
+                        s(a, "line"),
+                        &mut log,
+                    ) {
+                        Ok(d) => json!({"rows": d.rows, "cols": d.cols, "winner": d.winner, "stats": d.stats}),
+                        Err(crate::splitrun::SplitErr::Fail(m)) => json!({"error": m}),
+                        Err(crate::splitrun::SplitErr::Unsure) => json!({"unsure": true}),
+                    },
+                );
+            }
             match crate::splitrun::run_split_extraction(
                 &env,
                 &job,
