@@ -1379,6 +1379,24 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 Err(_) => json!({"pass": true}),
             }
         }
+        // 行を分ける軸の割り当て（axisplan.rs）
+        "axis_plan" => {
+            use crate::axisplan as ap;
+            let weights = a["weights"].as_object();
+            let axis = a["axis"].as_object().cloned().unwrap_or_default();
+            let unsure = || json!({"unsure": true});
+            match s(a, "op") {
+                "balance" => {
+                    let vals: Vec<String> = a["values"].as_array().map(|v| v.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
+                    ap::balance_values(&vals, a["parts"].as_i64().unwrap_or(2), weights).map_or_else(|_| unsure(), |g| json!({"v": ap::groups_json(g)}))
+                }
+                "period" => ap::split_period_range(&a["from"], &a["to"], a["parts"].as_i64().unwrap_or(2))
+                    .map_or_else(|_| unsure(), |r| json!({"v": r.map(|v| v.into_iter().map(|(x, y)| json!([x, y])).collect::<Vec<_>>())})),
+                "usable" => ap::axis_usable_parts(&axis, a["parts"].as_i64().unwrap_or(2)).map_or_else(|_| unsure(), |n| json!({"v": n})),
+                _ => ap::plan_axis_split(&axis, a["parts"].as_i64().unwrap_or(2), weights, a["total_rows"].as_i64().unwrap_or(0))
+                    .map_or_else(|_| unsure(), |r| json!({"v": r})),
+            }
+        }
         // 分割した片の割り当てと結合（splitmerge.rs）
         "split_merge" => {
             use crate::splitmerge as sm;
