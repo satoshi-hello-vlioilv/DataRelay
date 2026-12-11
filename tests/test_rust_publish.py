@@ -42,17 +42,18 @@ def snapshot(base):
 
 class PublishParityTest(unittest.TestCase):
  maxDiff=None
+ t0=int(time.time())
 
  def layout(self,base,files):
   """files: {相対の名前: (中身, 更新時刻を今からさかのぼる日数)}"""
   for rel,(body,days) in files.items():
    p=Path(base)/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(body,encoding='utf-8')
-   t=time.time()-days*86400;os.utime(p,(t,t))
+   t=self.t0-days*86400;os.utime(p,(t,t))   # 2 つの作業場所で同じ時刻にする（別々に今を取ると 1 秒ずれる）
 
  def run_pair(self,files,fn,generations=3,from_pending=False,backup_enabled=True,retention_days=30,backup_mode='generations',busy_first=0,
               dst='pub/出力.sqlite3',src='work/new.sqlite3',backup_dir='bak',check_error=True):
   with tempfile.TemporaryDirectory() as tmp:
-   t=Path(tmp).resolve();res={}
+   t=Path(tmp).resolve();res={};self.t0=int(time.time())
    for side in ('py','rs'):
     b=t/side;b.mkdir();self.layout(b,files)
     kw=dict(src=str(b/src),dst=str(b/dst),backup_root=str(b/backup_dir),local_root=str(b/'local'),local_backup=str(b/'local'/'backup'),
