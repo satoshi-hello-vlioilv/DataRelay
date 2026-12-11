@@ -1382,8 +1382,12 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
         // 分割した片の割り当てと結合（splitmerge.rs）
         "split_merge" => {
             use crate::splitmerge as sm;
-            let paths = |k: &str| -> Vec<PathBuf> { a[k].as_array().map(|v| v.iter().map(|x| PathBuf::from(x.as_str().unwrap_or(""))).collect()).unwrap_or_default() };
-            let strs = |k: &str| -> Vec<String> { a[k].as_array().map(|v| v.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default() };
+            let paths = |k: &str| -> Vec<PathBuf> {
+                a[k].as_array().map(|v| v.iter().map(|x| PathBuf::from(x.as_str().unwrap_or(""))).collect()).unwrap_or_default()
+            };
+            let strs = |k: &str| -> Vec<String> {
+                a[k].as_array().map(|v| v.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default()
+            };
             let mut log = vec![];
             match s(a, "op") {
                 "specs" => {
@@ -1407,7 +1411,15 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                     let ap: Vec<Value> = a["ap"].as_array().cloned().unwrap_or_default();
                     let work = Path::new(s(a, "work"));
                     let (specs, _, _) = sm::split_part_specs(s(a, "kind"), &a["chosen"], &ap, work);
-                    let r = sm::merge_split_results(s(a, "kind"), &specs, &paths("files"), &a["chosen"], work, Path::new(s(a, "dest")), &mut log);
+                    let r = sm::merge_split_results(
+                        s(a, "kind"),
+                        &specs,
+                        &paths("files"),
+                        &a["chosen"],
+                        work,
+                        Path::new(s(a, "dest")),
+                        &mut log,
+                    );
                     sm::result_json(r, &log)
                 }
             }

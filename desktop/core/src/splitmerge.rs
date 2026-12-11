@@ -123,14 +123,14 @@ fn read_rows(p: &Path) -> R<Vec<Vec<String>>> {
     viewer::read_csv(&text, ',').map_err(|_| MergeErr::Unsure)
 }
 
-/// 書き出す（cp932・csv.writer）。書けなければ Unsure。
-fn write_rows(dest: &Path, rows: &[Vec<String>]) -> R<()> {
+/// 書き出す（cp932・csv.writer）。書けなければ Unsure。`mkdir` は、置き場のフォルダーが無ければ作るか（merge_row_parts だけが作る）。
+fn write_rows(dest: &Path, rows: &[Vec<String>], mkdir: bool) -> R<()> {
     let mut text = String::new();
     for r in rows {
         text.push_str(&viewer::csv_row(r, ','));
     }
     let bytes = navi::cp932_encode(&text).map_err(|_| MergeErr::Unsure)?;
-    if let Some(d) = dest.parent() {
+    if let Some(d) = dest.parent().filter(|_| mkdir) {
         std::fs::create_dir_all(d).map_err(|_| MergeErr::Unsure)?;
     }
     std::fs::write(dest, bytes).map_err(|_| MergeErr::Unsure)
@@ -203,7 +203,7 @@ pub fn merge_row_parts(files: &[PathBuf], dest: &Path) -> R<(usize, usize)> {
         }
     }
     // 開いたあとの失敗でも、書けたところまでは残る
-    write_rows(dest, &out)?;
+    write_rows(dest, &out, true)?;
     match err {
         Some(e) => Err(e),
         None => Ok((rows, head.map_or(0, |h| h.len()))),
@@ -343,7 +343,7 @@ pub fn merge_column_parts(
     let (rows, cols) = (merged.len(), header.len());
     let mut all = vec![header];
     all.extend(merged);
-    write_rows(dest, &all)?;
+    write_rows(dest, &all, false)?;
     Ok((rows, cols))
 }
 
