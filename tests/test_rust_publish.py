@@ -81,6 +81,11 @@ class PublishParityTest(unittest.TestCase):
   return r
 
  def py(self,kw,base):
+  # モジュールの定数は、終わったら必ず元へ戻す（同じプロセスで後から走る、別の試験へ影響しないように）
+  saved=dict(datetime=P.datetime,grace=P.MARK_GRACE_SECONDS,deadline=P.REPLACE_DEADLINE_SECONDS,backoff=P.REPLACE_BACKOFF,roots=(P.LOCAL_ROOT,P.LOCAL_BACKUP))
+  self.addCleanup(lambda:(setattr(P,'datetime',saved['datetime']),setattr(P,'MARK_GRACE_SECONDS',saved['grace']),
+                          setattr(P,'REPLACE_DEADLINE_SECONDS',saved['deadline']),setattr(P,'REPLACE_BACKOFF',saved['backoff']),P.setup(*saved['roots'])
+                          if saved['roots'][0] else None))
   P.setup(base/'local',base/'local'/'backup')
   P.datetime=Fixed;P.MARK_GRACE_SECONDS=kw['grace'];P.REPLACE_DEADLINE_SECONDS=kw['deadline'];P.REPLACE_BACKOFF=tuple(kw['backoff'])
   dst=Path(kw['dst']);real=os.replace;left=[kw['busy_first']]
@@ -162,6 +167,8 @@ class PublishParityTest(unittest.TestCase):
   with tempfile.TemporaryDirectory() as tmp:
    t=Path(tmp);(t/'a.bin').write_bytes(b'abc'*1000);(t/'out').mkdir()
    target=t/'out'/'T.sqlite3';target.write_bytes(b'z'*10)
+   saved=(P.datetime,P.LOCAL_ROOT,P.LOCAL_BACKUP)
+   self.addCleanup(lambda:(setattr(P,'datetime',saved[0]),P.setup(saved[1],saved[2]) if saved[1] else None))
    P.setup(t/'py',t/'py'/'b');P.datetime=Fixed
    d=P.intermediate_fingerprint(t/'a.bin')
    self.assertEqual(rust({'fn':'fingerprint','op':'digest','path':str(t/'a.bin'),'local_root':str(t/'rs')}),d)
