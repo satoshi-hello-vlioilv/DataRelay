@@ -5,9 +5,9 @@
 //! 全部の管理ポイントを読み直さずにその軸だけを使う（読み直しに 30 秒以上かかる RNE がある）。使えなければ読み直して選び直す。
 //! 読み取りは別のプロセス（--navi-worker の inspect）。軸の選び方・散らばりは rowaxis.rs・rowplan.rs。
 //! まだ実行から呼ばれない（分割で取る道を Rust へ移す段で使う）。
-use crate::axisplan;
-use crate::rowaxis::{self, Axis, Blocked};
+use crate::axisplan::{self, Unsure};
 use crate::routes::Core;
+use crate::rowaxis::{self, Axis, Blocked};
 use crate::{config, inspectrun, joinplan, pyish, rnemaster, rowplan, runs, schedule};
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
@@ -35,7 +35,7 @@ pub fn resolve_axis_now(
     line: &str,
     choice: Choice,
     log: &mut Vec<String>,
-) -> Result<Map<String, Value>, ()> {
+) -> Result<Map<String, Value>, Unsure> {
     let mut out = Map::new();
     out.insert("axis".into(), Value::Null);
     out.insert("ranked".into(), json!([]));
@@ -54,14 +54,13 @@ pub fn resolve_axis_now(
     let timeout = match settings.get("split_trial_timeout_seconds") {
         None => 1800,
         Some(v) if !pyish::truthy(v) => 1800,
-        Some(v) => pyish::int_or(Some(v), 1800).map_err(|_| ())?,
+        Some(v) => pyish::int_or(Some(v), 1800).map_err(|_| Unsure)?,
     };
     let timeout = Duration::from_secs(timeout.max(0) as u64);
     // 使う軸が名前で決まっているなら、全部の管理ポイントを読み直す必要はない
     let want = if mode == "name" { pyish::strip(&text(ch.get("name"))).to_string() } else { String::new() };
     let hint = hint.filter(|h| !h.is_empty());
-    let pinned: Option<Map<String, Value>> =
-        hint.filter(|h| !want.is_empty() && pyish::strip(&text(h.get("name"))) == want).cloned();
+    let pinned: Option<Map<String, Value>> = hint.filter(|h| !want.is_empty() && pyish::strip(&text(h.get("name"))) == want).cloned();
     let read_axes = |log: &mut Vec<String>| -> Map<String, Value> {
         let mut j = job.clone();
         j.insert("_read_names".into(), json!(true));
@@ -114,14 +113,15 @@ pub fn resolve_axis_now(
             .collect();
         Ok((output, blocked))
     })
-    .map_err(|_| ())?;
-    let names_of = |a: &[Map<String, Value>]| -> Vec<String> { a.iter().map(|x| x.get("name").map_or("None".to_string(), pyish::py_str)).collect() };
-    let mut scores = rowplan::axis_balance_scores(&output, job, &names_of(&got)).map_err(|_| ())?;
+    .map_err(|_| Unsure)?;
+    let names_of =
+        |a: &[Map<String, Value>]| -> Vec<String> { a.iter().map(|x| x.get("name").map_or("None".to_string(), pyish::py_str)).collect() };
+    let mut scores = rowplan::axis_balance_scores(&output, job, &names_of(&got)).map_err(|_| Unsure)?;
     let want_parts = parts.max(2);
-    let index = pyish::int_or(ch.get("index").filter(|v| pyish::truthy(v)), 1).map_err(|_| ())?;
+    let index = pyish::int_or(ch.get("index").filter(|v| pyish::truthy(v)), 1).map_err(|_| Unsure)?;
     let name_arg = text(ch.get("name"));
     let (mut axis, mut ranked, mut why) =
-        rowaxis::pick_row_axis_by_mode(&got, want_parts, &mode, index, &name_arg, &scores, &blocked).map_err(|_| ())?;
+        rowaxis::pick_row_axis_by_mode(&got, want_parts, &mode, index, &name_arg, &scores, &blocked).map_err(|_| Unsure)?;
     if let (Some(p), None) = (&pinned, &axis) {
         // 名指しした軸が、いまは使えない。速さのために間違った軸で分けるより、読み直して選び直す
         log.push(format!(
@@ -134,8 +134,8 @@ pub fn resolve_axis_now(
             return Ok(out);
         }
         got = axes_of(&ins);
-        scores = rowplan::axis_balance_scores(&output, job, &names_of(&got)).map_err(|_| ())?;
-        let r = rowaxis::pick_row_axis_by_mode(&got, want_parts, &mode, index, &name_arg, &scores, &blocked).map_err(|_| ())?;
+        scores = rowplan::axis_balance_scores(&output, job, &names_of(&got)).map_err(|_| Unsure)?;
+        let r = rowaxis::pick_row_axis_by_mode(&got, want_parts, &mode, index, &name_arg, &scores, &blocked).map_err(|_| Unsure)?;
         (axis, ranked, why) = r;
     }
     if !blocked.is_empty() {
@@ -160,7 +160,11 @@ pub fn resolve_axis_now(
             .take(6)
             .map(|x| format!("{}/{}（{}）", text(x.get("location")), text(x.get("name")), text(x.get("reason"))))
             .collect();
-        let tail = if ranked.is_empty() { "（管理ポイントを1つも読み取れませんでした）".to_string() } else { format!("（読み取れた軸: {}）", shown.join("、")) };
+        let tail = if ranked.is_empty() {
+            "（管理ポイントを1つも読み取れませんでした）".to_string()
+        } else {
+            format!("（読み取れた軸: {}）", shown.join("、"))
+        };
         out.insert(
             "error".into(),
             json!(format!(
@@ -175,13 +179,16 @@ pub fn resolve_axis_now(
         j.insert("_read_names".into(), json!(true));
         let mut spec = Map::new();
         for (to, from) in [("column", "name"), ("locate", "locate"), ("location", "location"), ("index", "index")] {
-            spec.insert(to.into(), axis_v.get(from).cloned().ok_or(())?);
+            spec.insert(to.into(), axis_v.get(from).cloned().ok_or(Unsure)?);
         }
         j.insert("_axis".into(), Value::Object(spec));
         let vs = inspectrun::run_inspect_worker(core, exe, &j, cfg, &["axis_values".to_string()], timeout);
         let vs_ok = pyish::truthy(vs.get("ok").unwrap_or(&Value::Null));
-        let av: Map<String, Value> =
-            if vs_ok { vs.get("axis_values").filter(|v| pyish::truthy(v)).and_then(Value::as_object).cloned().unwrap_or_default() } else { Map::new() };
+        let av: Map<String, Value> = if vs_ok {
+            vs.get("axis_values").filter(|v| pyish::truthy(v)).and_then(Value::as_object).cloned().unwrap_or_default()
+        } else {
+            Map::new()
+        };
         if !vs_ok {
             let e = match vs.get("error") {
                 Some(e) if pyish::truthy(e) => pyish::py_str(e),
@@ -215,17 +222,17 @@ pub fn resolve_axis_now(
             text(axis_v.get("load_form"))
         ));
     }
-    let usable = axisplan::axis_usable_parts(&axis_v, parts).map_err(|_| ())?;
+    let usable = axisplan::axis_usable_parts(&axis_v, parts).map_err(|_| Unsure)?;
     out.insert("parts".into(), json!(usable));
     let aname = text(axis_v.get("name"));
     let tag = if line.is_empty() { String::new() } else { format!(" line={line}") };
     if let Some(h) = hint {
         let is_time = |m: &Map<String, Value>| pyish::truthy(m.get("is_time").unwrap_or(&Value::Null));
-        let count = |m: &Map<String, Value>| -> Result<i64, ()> {
+        let count = |m: &Map<String, Value>| -> Result<i64, Unsure> {
             if is_time(m) {
                 Ok(0)
             } else {
-                pyish::int_or(m.get("category_count").filter(|v| pyish::truthy(v)), 0).map_err(|_| ())
+                pyish::int_or(m.get("category_count").filter(|v| pyish::truthy(v)), 0).map_err(|_| Unsure)
             }
         };
         let (before, after) = (count(h)?, count(&axis_v)?);
@@ -258,7 +265,11 @@ pub fn resolve_axis_now(
         } else {
             format!("差={:+}（事前は見本のみ）", after - before)
         };
-        let short = if usable == parts { String::new() } else { format!("（頼まれた{parts}分割には足りないので{usable}分割にします）") };
+        let short = if usable == parts {
+            String::new()
+        } else {
+            format!("（頼まれた{parts}分割には足りないので{usable}分割にします）")
+        };
         log.push(format!("AXIS_NOW{tag} rne={rne_path} 軸={aname} 事前={before}種 → いま={after}種（{how}）分割数={usable}{short}"));
     } else {
         log.push(format!(
@@ -270,7 +281,11 @@ pub fn resolve_axis_now(
         ));
     }
     out.insert("axis".into(), Value::Object(axis_v));
-    log.push(format!("AXIS_NOW_CHOICE rne={rne_path} 決め方={} → {}", rowaxis::normalize_mode(choice.and_then(|c| c.get("mode"))), text(out.get("why"))));
+    log.push(format!(
+        "AXIS_NOW_CHOICE rne={rne_path} 決め方={} → {}",
+        rowaxis::normalize_mode(choice.and_then(|c| c.get("mode"))),
+        text(out.get("why"))
+    ));
     let _ = Axis::new;
     Ok(out)
 }
@@ -297,7 +312,12 @@ pub struct Prepared {
 }
 
 /// 直近の出力から、その軸の値ごとの行数を数える（axis_value_weights）。あくまで配り方の目安。出力が無い・その列が無ければ None。
-fn axis_value_weights(core: &Core, job: &Map<String, Value>, cfg: &Map<String, Value>, name: &str) -> Result<Option<Map<String, Value>>, PrepErr> {
+fn axis_value_weights(
+    core: &Core,
+    job: &Map<String, Value>,
+    cfg: &Map<String, Value>,
+    name: &str,
+) -> Result<Option<Map<String, Value>>, PrepErr> {
     if name.is_empty() {
         return Ok(None);
     }
@@ -322,6 +342,7 @@ fn axis_value_weights(core: &Core, job: &Map<String, Value>, cfg: &Map<String, V
 
 /// 行の軸を実行の直前に読み直し、担当する値をその場で割り振る（_prepare_row_parts）。
 /// 保存できるのは「どの軸で何分割するか」まで。値そのものは日々増減するので、保存した値で分けると新しい値の行が落ちる。
+#[allow(clippy::too_many_arguments)]
 pub fn prepare_row_parts(
     core: &Core,
     exe: &Path,
@@ -350,7 +371,8 @@ pub fn prepare_row_parts(
     hint.insert("type_name".into(), or_empty("axis_type", json!("")));
     let started = std::time::Instant::now();
     let saved_name = text(rowspec.get("axis_name"));
-    let now = resolve_axis_now(core, exe, job, cfg, rp, parts, &saved_name, Some(&hint), line, Some(&choice), log).map_err(|_| PrepErr::Unsure)?;
+    let now = resolve_axis_now(core, exe, job, cfg, rp, parts, &saved_name, Some(&hint), line, Some(&choice), log)
+        .map_err(|_| PrepErr::Unsure)?;
     let elapsed = started.elapsed().as_secs_f64();
     let Some(axis) = now.get("axis").and_then(Value::as_object).cloned() else {
         return Err(PrepErr::Fail(format!("行の軸を読み直せませんでした: {}", pyish::py_str(now.get("error").unwrap_or(&Value::Null)))));
@@ -362,13 +384,17 @@ pub fn prepare_row_parts(
     }
     let weights = axis_value_weights(core, job, cfg, &aname)?;
     let (_, rows) = config::read_with(core, |_, conn| rnemaster::load_rne_timing(conn, &runs::rne_key(rp))).map_err(|_| PrepErr::Unsure)?;
-    let total_rows = pyish::int_or(rows.as_ref().and_then(|m| m.get("rows")).filter(|v| pyish::truthy(v)), 0).map_err(|_| PrepErr::Unsure)?;
+    let total_rows =
+        pyish::int_or(rows.as_ref().and_then(|m| m.get("rows")).filter(|v| pyish::truthy(v)), 0).map_err(|_| PrepErr::Unsure)?;
     let ap = axisplan::plan_axis_split(&axis, used, weights.as_ref(), total_rows).map_err(|_| PrepErr::Unsure)?;
     let Some(ap) = ap.filter(|a| !a.is_empty()) else {
         return Err(PrepErr::Fail(format!("「{aname}」を{used}つに分けられませんでした")));
     };
     if !saved_name.is_empty() && aname != saved_name {
-        log.push(format!("SPLIT_RUN_AXIS_CHANGED line={line} job={} 裏付けは「{saved_name}」で取りましたが、いまは「{aname}」が選ばれています", text(job.get("name"))));
+        log.push(format!(
+            "SPLIT_RUN_AXIS_CHANGED line={line} job={} 裏付けは「{saved_name}」で取りましたが、いまは「{aname}」が選ばれています",
+            text(job.get("name"))
+        ));
     }
     log.push(format!(
         "SPLIT_RUN_ROWAXIS line={line} job={} 軸={aname}（{} {}番目）いまの値={}種 → {used}分割 読み直し={elapsed:.2}s",
@@ -384,7 +410,11 @@ pub fn prepare_row_parts(
         } else {
             format!("値{}種", ra["values"].as_array().map_or(0, Vec::len))
         };
-        log.push(format!("SPLIT_RUN_ROWPART line={line} {}/{used} {what} 見込み{}行", pyish::py_str(&x["index"]), pyish::py_str(&ra["expect_rows"])));
+        log.push(format!(
+            "SPLIT_RUN_ROWPART line={line} {}/{used} {what} 見込み{}行",
+            pyish::py_str(&x["index"]),
+            pyish::py_str(&ra["expect_rows"])
+        ));
     }
     Ok(Prepared { axis, ap, elapsed })
 }

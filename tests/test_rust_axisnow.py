@@ -143,11 +143,14 @@ class AxisNowParityTest(unittest.TestCase):
    (t/'vault.json').write_text('{}',encoding='utf-8')
    self.same(t,cfg,job,rp,parts=2)
 
- def prep(self,t,cfg,job,rp,chosen,line=''):
+ def prep(self,t,cfg,job,rp,chosen,line='',timing_rows=None):
   case=dict(job=job,cfg=cfg,rne=rp,chosen=chosen,line=line);res={}
   for side in ('py','rs'):
    (t/side/'local').mkdir(parents=True,exist_ok=True);(t/side/'data'/'Config').mkdir(parents=True,exist_ok=True)
    e=self.env(t,side)
+   if timing_rows is not None:    # この RNE の速さの控え（行数）を、両方の置き場へ入れる
+    subprocess.run([sys.executable,'-c','import sys;sys.path[:0]=[sys.argv[1],sys.argv[1]+"/lib"];import app;app.save_rne_timing(sys.argv[2],1.0,2.0,3.0,int(sys.argv[3]),4)',str(ROOT),rp,str(timing_rows)],
+                   env=e,cwd=str(ROOT),check=True,capture_output=True)
    if side=='py':
     r=subprocess.run([sys.executable,'-c',PY_PREP,str(ROOT)],input=json.dumps(case,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=300,env=e,cwd=str(ROOT))
     if r.returncode:raise AssertionError(r.stderr[-2500:])
@@ -174,6 +177,12 @@ class AxisNowParityTest(unittest.TestCase):
    self.prep(t,cfg,job,rp,{'row':{}})
    self.prep(t,cfg,job,rp,{})
    self.prep(t,cfg,job,rp,{'row':dict(row,choice_mode='balanced',choice_index=2)},line='ライン 2')
+   free=dict(parts=2,choice_mode='first')                                              # 軸を名指ししない決め方
+   for extra in ({},{'choice_mode':'balanced'},{'choice_mode':'index','choice_index':2},{'choice_mode':'name','choice_name':'備考'},{'parts':1},{'parts':0},
+                 {'axis_index':1,'axis_name':'備考','axis_location':'表頭','axis_type':'マスタ型'}):
+    self.prep(t,cfg,job,rp,{'row':dict(free,**extra)})
+   self.prep(t,cfg,job,rp,{'row':row},timing_rows=1000)                                 # 速さの控えの行数が、見込みの元になる
+   self.prep(t,cfg,job,rp,{'row':dict(row,axis_name='月度',choice_name='月度',axis_location='条件',axis_type='')},timing_rows=1000)
   with tempfile.TemporaryDirectory() as tmp:
    t=Path(tmp).resolve();cfg,job,rp=self.setup(t)
    (t/'out'/'o.csv').unlink()                                                             # 直近の出力が無い（重みなし）

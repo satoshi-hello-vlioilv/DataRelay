@@ -1401,7 +1401,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             );
             match r {
                 Ok(out) => json!({"out": out, "log": log}),
-                Err(()) => json!({"unsure": true}),
+                Err(_) => json!({"unsure": true}),
             }
         }
         // 行の片の割り当ての準備（axisnow.rs の prepare_row_parts）
@@ -1425,8 +1425,12 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             let unsure = || json!({"unsure": true});
             match s(a, "op") {
                 "balance" => {
-                    let vals: Vec<String> = a["values"].as_array().map(|v| v.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
-                    ap::balance_values(&vals, a["parts"].as_i64().unwrap_or(2), weights).map_or_else(|_| unsure(), |g| json!({"v": ap::groups_json(g)}))
+                    let vals: Vec<String> = a["values"]
+                        .as_array()
+                        .map(|v| v.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect())
+                        .unwrap_or_default();
+                    ap::balance_values(&vals, a["parts"].as_i64().unwrap_or(2), weights)
+                        .map_or_else(|_| unsure(), |g| json!({"v": ap::groups_json(g)}))
                 }
                 "period" => ap::split_period_range(&a["from"], &a["to"], a["parts"].as_i64().unwrap_or(2))
                     .map_or_else(|_| unsure(), |r| json!({"v": r.map(|v| v.into_iter().map(|(x, y)| json!([x, y])).collect::<Vec<_>>())})),
