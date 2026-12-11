@@ -106,6 +106,7 @@ fn timeout_of(cfg: &Map<String, Value>) -> i64 {
 
 /// 行で分けるなら、軸を読み直して片に割り振る（_prepare_row_parts）。戻りは (軸, 片ごとの割り当て, 読み直した秒)。
 type Prep = (Option<Map<String, Value>>, Vec<Value>, f64);
+#[allow(clippy::too_many_arguments)]
 fn prepare(
     env: &Env,
     job: &Map<String, Value>,
