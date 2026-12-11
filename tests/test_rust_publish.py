@@ -64,7 +64,8 @@ class PublishParityTest(unittest.TestCase):
     res[side+'_tree']=snapshot(b)
    def norm(v,side):
     s=json.dumps(v,ensure_ascii=False,default=str)
-    return json.loads(s.replace(str(t/side),'<B>'))
+    # Windows の道は、JSON の文字列の中で \\ が二重になる。両方の形を置き換える
+    return json.loads(s.replace(str(t/side),'<B>').replace(str(t/side).replace('\\','\\\\'),'<B>'))
    py,rs=norm(res['py'],'py'),norm(res['rs'],'rs')
    for r in (py,rs):
     for k in ('waited','attempts'):
