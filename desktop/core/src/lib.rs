@@ -29,6 +29,7 @@ pub mod inspect;
 pub mod inspectroutes;
 pub mod inspectrun;
 pub mod joinplan;
+pub mod jobrun;
 pub mod joinrun;
 pub mod lane;
 pub mod localcopy;
