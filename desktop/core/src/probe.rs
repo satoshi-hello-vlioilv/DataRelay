@@ -1404,6 +1404,27 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 Err(_) => json!({"unsure": true}),
             }
         }
+        // 実行で分かったことの後始末（axisblock.rs）。写しの中身は呼んだあとの行を返して比べる
+        "axis_block" => {
+            let core = crate::routes::Core::with_program(Path::new(s(a, "base")));
+            let r = match s(a, "op") {
+                "block" => crate::axisblock::block_row_axis(
+                    &core,
+                    s(a, "rne"),
+                    s(a, "axis"),
+                    s(a, "reason"),
+                    s(a, "message"),
+                    a["parts"].as_i64().unwrap_or(0),
+                    a["values"].as_i64().unwrap_or(0),
+                )
+                .map(|b| json!(b)),
+                _ => crate::axisblock::drop_split_plans(&core, s(a, "rne"), s(a, "reason")).map(|n| json!(n)),
+            };
+            match r {
+                Ok(v) => json!({"v": v}),
+                Err(_) => json!({"unsure": true}),
+            }
+        }
         // 行の片の割り当ての準備（axisnow.rs の prepare_row_parts）
         "prepare_row" => {
             let core = crate::routes::Core::with_program(Path::new(s(a, "base")));
