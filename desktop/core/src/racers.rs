@@ -5,6 +5,7 @@
 //!   - 応答が返らないものがあると呼び出し側が返らなくなるので、1 本ごとに起こした時から数えた時間制限をつける（最低 60 秒）
 //!   - limit で同時に動かす数を抑える（終わった数だけ次を起こす）
 //!   - 中止（cancel）が立ったら、走っているものを止め、まだ起こしていないものも「中断」として返す
+//!
 //! 各パートの作業フォルダーは `<work>/part<index>`。ワーカーは Worker（worker.rs）で起こす。
 //! まだ実行から呼ばれない（分割で取る道を Rust へ移す段で使う）。
 use crate::worker::{Spawn, Worker};
@@ -20,6 +21,11 @@ pub struct RacerSpec {
     pub group: String,
     pub payload: Value,
 }
+
+/// 打ち切りの判断（終わった順の結果を見て、残りを止めるなら真）。
+pub type StopWhen<'a> = &'a dyn Fn(&[&Map<String, Value>]) -> bool;
+/// 進み具合の知らせ（起こしてからの秒と、全パートの様子）。
+pub type OnTick<'a> = Option<&'a dyn Fn(f64, &[Tick])>;
 
 /// 進み具合（on_tick へ渡す 1 本ぶん）。
 pub struct Tick<'a> {
@@ -75,9 +81,9 @@ impl Run<'_> {
     pub fn run(
         &self,
         specs: &[RacerSpec],
-        stop_when: &dyn Fn(&[&Map<String, Value>]) -> bool,
+        stop_when: StopWhen,
         cancelled: &dyn Fn() -> bool,
-        on_tick: Option<&dyn Fn(f64, &[Tick])>,
+        on_tick: OnTick,
     ) -> Result<Vec<Map<String, Value>>, String> {
         self.run_for(time_limit(self.timeout), specs, stop_when, cancelled, on_tick)
     }
@@ -87,9 +93,9 @@ impl Run<'_> {
         &self,
         limit_time: Duration,
         specs: &[RacerSpec],
-        stop_when: &dyn Fn(&[&Map<String, Value>]) -> bool,
+        stop_when: StopWhen,
         cancelled: &dyn Fn() -> bool,
-        on_tick: Option<&dyn Fn(f64, &[Tick])>,
+        on_tick: OnTick,
     ) -> Result<Vec<Map<String, Value>>, String> {
         let started = Instant::now();
         // limit が 0・省略なら全部いっぺんに（Python の `if not limit`）
