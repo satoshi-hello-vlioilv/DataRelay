@@ -21,7 +21,7 @@ pub const FILE_THREADS: usize = 32;
 
 /// 同時にいくつ進めるか（値の数と FILE_THREADS の小さいほう）。
 pub fn file_lines(n: usize) -> usize {
-    n.min(FILE_THREADS).max(1)
+    n.clamp(1, FILE_THREADS)
 }
 
 /// 値ごとのファイルを作る段の進み具合（_variant_percent）。変換と公開の帯（80〜100%）を値の数で等分する。
