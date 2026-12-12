@@ -1041,7 +1041,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 11).and_then(|d| d.and_hms_opt(9, 5, 7)).unwrap_or_default();
             let mut log = Vec::new();
             let r = match s(a, "fn") {
-                "apply_pending" => pb::apply_pending(&path("dst"), &path("backup_root"), &roots, &opts, now, &mut log)
+                "apply_pending" => pb::apply_pending(&path("dst"), &path("backup_root"), &roots, &opts, now, None, None, &mut log)
                     .map(|x| json!({"applied": x.map(|p| p.to_string_lossy().into_owned())})),
                 _ => pb::publish(
                     &path("src"),
@@ -1581,6 +1581,40 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                     let u = updates.borrow();
                     json!({"result": r, "first": u.first(), "last": u.last()})
                 }
+                Err(_) => json!({"unsure": true}),
+            }
+        }
+        // 値 1 つぶんの 変換 → 公開（variantfile.rs）。通った段の並びも返す
+        "variant_file" => {
+            let mut core = crate::routes::Core::with_program(Path::new(s(a, "base")));
+            if let Ok(t) = std::env::var("DATARELAY_FIXED_NOW") {
+                core.fixed_now = chrono::NaiveDateTime::parse_from_str(&t, "%Y-%m-%dT%H:%M:%S%.f").ok();
+            }
+            let now = core.now();
+            let cfg = a["cfg"].as_object().cloned().unwrap_or_default();
+            let one = a["one"].as_object().cloned().unwrap_or_default();
+            let timing = crate::publish::Timing { grace: 0.0, ..Default::default() };
+            let inp = crate::variantfile::Input {
+                core: &core,
+                one: &one,
+                cfg: &cfg,
+                part_path: Path::new(s(a, "part_path")),
+                part_rows: a["part_rows"].as_i64().unwrap_or(0),
+                backup: Path::new(s(a, "backup")),
+                local_export: Path::new(s(a, "local_export")),
+                stamp: s(a, "stamp"),
+                expected_cols: a["expected_cols"].as_i64().unwrap_or(0),
+                line: s(a, "line"),
+                now,
+                timing,
+            };
+            let stages = std::cell::RefCell::new(Vec::<String>::new());
+            let turns = crate::gates::TurnGate::new();
+            let share = crate::gates::ShareGate::new(a["limit"].as_u64().unwrap_or(1) as usize);
+            let turn = turns.turn(0);
+            let mut log = vec![];
+            match crate::variantfile::variant_file(&inp, &|st| stages.borrow_mut().push(st.to_string()), &turn, &share, &mut log) {
+                Ok(m) => json!({"result": m, "stages": stages.into_inner()}),
                 Err(_) => json!({"unsure": true}),
             }
         }

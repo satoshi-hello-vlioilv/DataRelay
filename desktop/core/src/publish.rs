@@ -6,11 +6,11 @@
 //! 前回と中身が同じかどうかは、出力ファイル同士では判定できない（SQLite3 の出力には作成日時が入る）ので、抽出結果（中間データ）の指紋で見る。
 //!
 //! 時間の決まり（目印のあとの猶予・粘る長さ・間隔）は `Timing` で渡す（試験では短くする）。
+use crate::gates::Hold;
 use crate::pyish;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 /// 差し替えを何秒粘るか。
@@ -284,19 +284,28 @@ fn pending_files(dst: &Path) -> R<Vec<PathBuf>> {
 }
 
 /// 保留の版を、公開先へ入れる（apply_pending）。→ 入れた保留のファイル。保留が無い・入れられなければ None。
+#[allow(clippy::too_many_arguments)]
 pub fn apply_pending(
     dst: &Path,
     backup_root: &Path,
     roots: &Roots,
     opts: &Opts,
     now: chrono::NaiveDateTime,
+    gate: Option<&dyn Hold>,
+    on_found: Option<&dyn Fn()>,
     log: &mut Vec<String>,
 ) -> R<Option<PathBuf>> {
-    let mut pending = pending_files(dst)?;
+    let mut pending = {
+        let _g = gate.map(|g| g.hold());
+        pending_files(dst)?
+    };
     pending.sort_by_key(|p| std::cmp::Reverse(mtime(p)));
     log.push(format!("PENDING_SCAN dir={} matched={}", dst.parent().unwrap_or(Path::new(".")).display(), pending.len()));
     let Some(newest) = pending.first().cloned() else { return Ok(None) };
-    match publish(&newest, dst, backup_root, roots, opts, true, now, None, log) {
+    if let Some(f) = on_found {
+        f();
+    }
+    match publish(&newest, dst, backup_root, roots, opts, true, now, gate, log) {
         Ok(_) => {
             for old in &pending[1..] {
                 let _ = fs::remove_file(old);
@@ -328,10 +337,10 @@ pub fn publish(
     opts: &Opts,
     from_pending: bool,
     now: chrono::NaiveDateTime,
-    gate: Option<&Mutex<()>>,
+    gate: Option<&dyn Hold>,
     log: &mut Vec<String>,
 ) -> R<Published> {
-    let lock = || gate.map(|g| g.lock().unwrap_or_else(|e| e.into_inner()));
+    let lock = || gate.map(|g| g.hold());
     let dst_dir = dst.parent().unwrap_or(Path::new(".")).to_path_buf();
     fs::create_dir_all(&dst_dir).map_err(io_err)?;
     let (stem, suffix) = (stem_of(dst), suffix_of(dst));

@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.138.0"
+date = "2026-12-12"
+title = "値 1 つぶんの変換と公開・値ごとに同時に作るときの鍵（番の鍵・共有の鍵）を Rust へ移した（まだ呼ばれない部品）"
+notes = [
+  "【内部】値ごとのファイルを作る側の部品を Rust で書きました。(1) desktop/core/src/finish.rs: 取り出した中間データを「変換 → 公開 → 指紋の記録」まで仕上げる部分を、1 本の実行（jobrun.rs）から取り出して共通にしました（_finish_core の同時出力を除いた部分。前回と同じ内容なら何もしない判断も含む）。(2) desktop/core/src/gates.rs: 値ごとに同時に作るときの鍵（_TurnGate＝値の並びの順に 1 本ずつ通す番の鍵、_ShareGate＝共有を触るところを同時に limit 本までにし、保留の確認は枠の半分まで）。公開（publish）と保留の適用（apply_pending）は、この鍵を渡せるようにしました。(3) desktop/core/src/variantfile.rs: 値 1 つぶんの 変換 → 公開（_variant_file）。失敗しても投げず結果に書き、分けた中間 CSV と作業ファイルは終わったら消します。後処理・同時出力がある値は、まだ Python へ回します。いまの実行からは呼びません。",
+  "【確かめ方】1 本の実行（jobrun）は、仕上げを取り出したあとも、Python との突き合わせの試験 9 件が通りました。値 1 つぶんの変換と公開は、Python の本物の _variant_file と、4 つの形式・前回と同じなら更新しない・保留の適用・控えの設定・形式の食い違い・0 件・共有の同時数で比べ、返す辞書・公開先と控えの中身・通った段の並び・作業場所の後始末が一致しました。鍵は Rust の単体試験で、順番・同時数の上限・番を手放す動き・数の戻りを確かめました。",
+  "【確かめられていないこと】複数の値を実際に同時に動かしたときの Python との突き合わせ（鍵は単体試験のみ）、後処理・同時出力を伴う値、「まとめて 1 回」の取り方の残り（_variant_conditions・_finish_variants）、Windows での実際の動作。",
+]
+
+[[release]]
 version = "2.137.0"
 date = "2026-12-11"
 title = "値ごとに分ける取り方（中間 CSV の振り分け・条件の外し判定・結果のまとめ・値ごとにワーカーを起こす親）を Rust へ移した（まだ呼ばれない部品）"
