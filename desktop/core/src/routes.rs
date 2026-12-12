@@ -11,7 +11,7 @@ use crate::{
 };
 use crate::{
     bundle, defaults, defaultsapply, defaultswrite, favicon, inspectroutes, mpreview, navidiag, postpreview, releasepub, releaseset,
-    releasestatus, restart, rnelayout, rnemaster, runsplit, shortcut, usersroot, variantscount, variantsroutes,
+    releasestatus, restart, rnelayout, rnemaster, runsplit, shortcut, usersroot, validate, variantscount, variantsroutes,
 };
 use chrono::{Datelike, Local, NaiveDateTime};
 use serde_json::{json, Value};
@@ -117,6 +117,7 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/freshness", diag::get_freshness),
     ("GET", "/api/machine-paths", diag::get_machine_paths),
     ("POST", "/api/path-check", diag::post_path_check),
+    ("POST", "/api/validate", validate::post_validate),
     ("POST", "/api/apply-path-suggestion", diag::post_apply_path_suggestion),
     // 実行・待機キュー・状態・知らせ（serve.rs）。実行役が Rust のときだけ答える（無ければ Python へ回す）。
     // /api/run/cancel は /api/run/<job_id> より先に（Flask は決まった道を先に当てる）

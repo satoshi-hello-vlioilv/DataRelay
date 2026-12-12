@@ -42,7 +42,7 @@ fn legacy_conf_path(core: &Core, s: &Settings) -> Result<Option<PathBuf>, String
 }
 
 /// 画面「Navigator の接続情報」と事前診断が見る答え（app.login_state）。パスワードは返さない。
-fn login_state(core: &Core) -> Result<Map<String, Value>, Reply> {
+pub(crate) fn login_state(core: &Core) -> Result<Map<String, Value>, Reply> {
     let lr = local_root();
     let s = Settings::open(&settings::local_db(&lr)).map_err(|e| Reply::error(500, &e))?;
     let needed = s.job_kinds().map_err(|e| Reply::error(500, &e))?.iter().any(|(on, src)| *on && *src == "rne");

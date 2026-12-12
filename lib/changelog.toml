@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.142.0"
+date = "2026-12-12"
+title = "事前診断（POST /api/validate）を Rust の中身が答えるようにした"
+notes = [
+  "【内部】画面の「事前診断」（POST /api/validate）を、Rust の中身が答えるようにしました。DLL とランタイム、接続情報、RNE の基本フォルダー、RNE・結合・テキストの対象、同時出力、ACCDB の空テンプレートを、Python と同じ順・同じ文で並べます。クエリの対象がある・RNE が見つからない（近くを探す）ときは、これまでどおり Python が答えます。画面の見た目と答えの形は変わりません。",
+  "【確かめ方】同じ設定の写しを Flask の窓口と Rust の答え口に流し、答えの全体を比べました（RNE・結合・テキストの対象、出力先が在る・無い・別の基準、同時出力、ACCDB テンプレート、接続情報の 5 通り、DLL の bit 数、対象が無い設定）。変異試験 15 件で、効いていなかった確かめを足して塞ぎました（同値の 2 件と、この PC では起きない 1 件を除く）。",
+  "【確かめられていないこと】Visual C++ ランタイムが足りないとき・合わない bit の DLL しか無いとき（この環境では同梱の DLL が見つかるため）、本物の Navigator、Windows での動作。",
+]
+
+[[release]]
 version = "2.141.0"
 date = "2026-12-12"
 title = "値ごとに並列で分けて出す回も、Rust のワーカーが値ごとの子のワーカーを起こして取れるようにした（DATARELAY_JOB_WORKER=rust の申し出をした PC だけ）"
