@@ -15,7 +15,7 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
-version = "2.144.0"
+version = "2.147.0"
 date = "2026-12-12"
 title = "調べもの（POST/GET /api/inspect-task/…）を、Rust の中身が受け持つようにした"
 notes = [
@@ -24,6 +24,18 @@ notes = [
   "【確かめ方】小さなアプリの場所を作り、同じ問い合わせと待ちを Python と Rust に流して、始める前の状態・知らない種類・始めた答え・終わったあとの状態（結果・失敗の文・名前の補い・見込みと実測・3つの歩み）を比べました（時刻は流すたびに違うので外す）。偽の DLL を通る流れ（RNEを調査 → 3つの結果と控え）は Rust だけで流して形を確かめました。辞書でない本文は Python へ回ること、始めるのを Python へ回した種類は読む側も Python へ回ることも確かめました。",
   "【Python のまま残るもの】GET /api/column-split-trial/status は、影実行の状態（Python のメモリ）を読むので、影実行を始める口と一緒に移す段まで Python が答えます。GET /api/background-tasks は、影実行の状態も一緒に出すので、その段で移します。",
   "【確かめられていないこと】Windows の実機での動き（DLL を通る調べものを Python と同じ答えで返すかは、Windows の CI だけが比べます）。",
+]
+
+[[release]]
+version = "2.146.0"
+date = "2026-12-12"
+title = "配る版を読み直す係（GET /api/release/brief・POST /api/release/check）を、Rust の中身が答えるようにした"
+notes = [
+  "【内部】画面の上の帯が見る短い答え（GET /api/release/brief）と、「確かめる」で配る版を読み直す処理（POST /api/release/check）を、Rust の中身が答えるようにしました。最後に読んだ配る版・知らせた版は Rust が持ち、10 分おきの読み直し（起動の 15 秒後から）・各 PC の名乗りの書き込み・窓の読む控え（config\\update.json）への写しも Rust が行います。",
+  "【切り替え】実行役が Rust のときだけ Rust が答えます（新しい版の知らせは実行役の一覧に積むため）。そのとき Python の読み直しの糸は止まり、二重に知らせることはありません。配る版を決めた直後の読み直し（POST /api/release/set）も Rust が行います。",
+  "【確かめ方】置き場に配る版と各 PC の名乗りを置き、同じ問い合わせを Python と Rust に流して、答え・書いた名乗り・控え・知らせの一覧を比べました（変異試験で知らせの重複・作る途中の木の名乗り・控えの書式・名乗りのファイル名の直し方の違いを検出）。",
+  "【Python のまま残るもの】GET /api/instance は、中身（Python）を起こし直したかを窓の自己診断が見分けるのに使う値なので、中身を外す段まで Python が答えます。POST /api/release/dir の保存は、Python の相対パスの基準（navi_paths.set_place）を書き換えるため Python のままです。",
+  "【確かめられていないこと】Windows での実際の動作と、実機で 10 分おきの読み直しが働くこと。",
 ]
 
 [[release]]
