@@ -28,8 +28,8 @@
   },
   "GET /api/background-tasks": {
    "area": "実行・キュー・予定",
-   "to": "python",
-   "note": "実行している Python の中の状態（メモリ）を読む。実行を移す段で一緒に移す"
+   "to": "core",
+   "note": "2.149.0（residency.rs）。調べものは Rust の持ち物、分け方を試す物と設定の書き戻しの件数は中身（Python）へ聞いて合わせる"
   },
   "POST /api/browser-closing": {
    "area": "起動・常駐・終了",
@@ -498,8 +498,8 @@
   },
   "GET /api/residency": {
    "area": "起動・常駐・終了",
-   "to": "python",
-   "note": "常駐を続ける理由。デスクトップ版の窓が × のときに聞く（1.95.0 で追加。心拍の状態とは切り離した）"
+   "to": "core",
+   "note": "2.149.0（residency.rs）。常駐を続ける理由。実行役（Rust）の状態を見て、分け方を試す物は中身へ聞く。実行役が Python のときは回す"
   },
   "POST /api/restart-app": {
    "area": "配布と更新",
