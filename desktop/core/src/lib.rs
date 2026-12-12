@@ -68,6 +68,7 @@ mod releasepub;
 mod releaseset;
 mod releasestatus;
 pub mod releasewatch;
+mod residency;
 mod restart;
 pub mod rnelayout;
 mod rnemaster;

@@ -21,12 +21,7 @@ pub(crate) fn block_reason(core: &Core) -> Result<String, Pass> {
         return Ok(format!("実行キュー {queued}件が待機中です"));
     }
     // 分け方を試している最中（Python の側の状態）。裏で走っている物の一覧に「batch」「trial」が出る
-    let tasks = core.ask_peer("GET", "/api/background-tasks");
-    let trying = tasks
-        .as_ref()
-        .and_then(|v| v.get("tasks"))
-        .and_then(Value::as_array)
-        .is_some_and(|a| a.iter().any(|t| matches!(t.get("type").and_then(Value::as_str), Some("batch" | "trial"))));
+    let trying = crate::residency::trying(core);
     if trying {
         return Ok("分け方を試しています".into());
     }
