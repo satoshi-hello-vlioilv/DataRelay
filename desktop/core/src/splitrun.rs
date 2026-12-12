@@ -54,7 +54,7 @@ fn round2(x: f64) -> f64 {
 }
 
 /// 片へ渡すワーカーの指図（_spawn_racers の payload。パスワードは書かない）。
-fn payload_of(env: &Env, job: &Map<String, Value>, cfg: &Map<String, Value>, user: &str, server: &str, s: &PartSpec) -> Value {
+pub(crate) fn payload_of(env: &Env, job: &Map<String, Value>, cfg: &Map<String, Value>, user: &str, server: &str, s: &PartSpec) -> Value {
     let mut p = json!({
         "job": job, "cfg": cfg, "user": user, "server": server,
         "split_part": {

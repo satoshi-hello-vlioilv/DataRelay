@@ -312,7 +312,7 @@ pub struct Prepared {
 }
 
 /// 直近の出力から、その軸の値ごとの行数を数える（axis_value_weights）。あくまで配り方の目安。出力が無い・その列が無ければ None。
-fn axis_value_weights(
+pub(crate) fn axis_value_weights(
     core: &Core,
     job: &Map<String, Value>,
     cfg: &Map<String, Value>,

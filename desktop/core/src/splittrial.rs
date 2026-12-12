@@ -48,7 +48,7 @@ fn float_str(x: f64) -> String {
 }
 
 /// `float(settings.get(key, default) or default)`。読めなければ Pass。
-fn float_setting(s: &Map<String, Value>, key: &str, default: f64) -> R<f64> {
+pub(crate) fn float_setting(s: &Map<String, Value>, key: &str, default: f64) -> R<f64> {
     match s.get(key) {
         None => Ok(default),
         Some(v) if !pyish::truthy(v) => Ok(default),
@@ -57,7 +57,7 @@ fn float_setting(s: &Map<String, Value>, key: &str, default: f64) -> R<f64> {
 }
 
 /// `int(v or default)`（読めなければ Pass）。
-fn int_setting(v: Option<&Value>, default: i64) -> R<i64> {
+pub(crate) fn int_setting(v: Option<&Value>, default: i64) -> R<i64> {
     match v {
         Some(x) if pyish::truthy(x) => match pyish::int_opt(x) {
             Ok(Some(i)) => Ok(i),
@@ -72,7 +72,7 @@ fn fixed0(x: f64) -> String {
     format!("{}", x.round_ties_even() as i64)
 }
 
-fn find_job(cfg: &Map<String, Value>, id: &str) -> Option<Map<String, Value>> {
+pub(crate) fn find_job(cfg: &Map<String, Value>, id: &str) -> Option<Map<String, Value>> {
     cfg.get("jobs")
         .and_then(Value::as_array)
         .into_iter()
@@ -85,7 +85,7 @@ fn find_job(cfg: &Map<String, Value>, id: &str) -> Option<Map<String, Value>> {
 // ==== 1片にかかる秒数の見積り ====
 
 /// 1片にかかる秒数の見積り式（split_time_model）。
-struct Model {
+pub(crate) struct Model {
     rows: i64,
     total: f64,
     fixed: f64,
@@ -100,7 +100,7 @@ impl Model {
 }
 
 /// 基準になる実測が無ければ None。
-fn time_model(timing: Option<&Map<String, Value>>, settings: &Map<String, Value>) -> R<Option<Model>> {
+pub(crate) fn time_model(timing: Option<&Map<String, Value>>, settings: &Map<String, Value>) -> R<Option<Model>> {
     let Some(t) = timing else { return Ok(None) };
     let rows = int_or_zero(t.get("rows"))?;
     let total = float_setting(t, "total", 0.0)?;
@@ -120,7 +120,7 @@ fn time_model(timing: Option<&Map<String, Value>>, settings: &Map<String, Value>
 }
 
 /// 行分割で毎回かかる「軸の読み直し」の実測（中央値）。実績が無ければ None（split_axis_reload_seconds）。
-fn axis_reload_seconds(conn: &Connection, key: &str) -> Option<f64> {
+pub(crate) fn axis_reload_seconds(conn: &Connection, key: &str) -> Option<f64> {
     let key = rusqlite::types::Value::Text(key.to_string());
     let mut vals: Vec<f64> = config::rows(
         conn,
@@ -223,7 +223,7 @@ fn better_parts(
 }
 
 /// 軸 1 本を「測る対象として選ばせてよいか」。理由と見込みを付けて返す（axis_option）。
-fn axis_option(
+pub(crate) fn axis_option(
     a: &Map<String, Value>,
     score: Option<&rowaxis::Score>,
     parts: i64,
@@ -276,7 +276,7 @@ fn axis_option(
 // ==== 控え ====
 
 /// 覚えておいた軸の一覧。RNEが更新されていたら使わない（load_axis_survey）。
-fn load_axis_survey(core: &Core, rp: &str, key: &str, sig: &(String, i64)) -> R<Option<Vec<Value>>> {
+pub(crate) fn load_axis_survey(core: &Core, rp: &str, key: &str, sig: &(String, i64)) -> R<Option<Vec<Value>>> {
     let rec = read_axis_survey(core, rp, key)?;
     if rec.is_empty() {
         return Ok(None);
@@ -294,7 +294,7 @@ fn load_axis_survey(core: &Core, rp: &str, key: &str, sig: &(String, i64)) -> R<
 }
 
 /// 保存済みの基準（load_split_baseline の meta.json。normal.csv と両方あるときだけ）。
-fn load_baseline(core: &Core, rp: &str, key: &str) -> R<Option<Map<String, Value>>> {
+pub(crate) fn load_baseline(core: &Core, rp: &str, key: &str) -> R<Option<Map<String, Value>>> {
     let dir = crate::rnemaster::baseline_dir(core, rp, key)?;
     let (m, f) = (dir.join("meta.json"), dir.join("normal.csv"));
     if !(m.is_file() && f.is_file()) {
@@ -603,5 +603,5 @@ fn batch(core: &Core, ask: &Ask) -> R<Reply> {
     if n > BATCH_MAX {
         return Ok(ok_false(&format!("一度に測れるのは{BATCH_MAX}本までです（{n}本を指定されました）。軸か分け方を減らしてください")));
     }
-    Err(Pass) // 始める（影実行と進み具合は Python が持つ）
+    crate::splitbatch::start(core, ask)
 }

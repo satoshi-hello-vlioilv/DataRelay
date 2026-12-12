@@ -15,6 +15,18 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.150.0"
+date = "2026-12-12"
+title = "影実行（分け方を試す）の本体と進み具合を、Rust の中身が受け持つようにした"
+notes = [
+  "【内部】画面の「分け方を試す」（POST /api/split-trial-batch の始める部分・GET /api/split-trial-batch/status・POST /api/split-trial-batch/stop・GET /api/column-split-trial/status）と、その本体である影実行（列分割・行分割・行×列を影で動かし、分割なしの結果と1行ずつ突き合わせる処理）を、Rust の中身が受け持つようにしました。走っているか・進み具合（段階・片ごとの進み・見込み）・結果・止める印は、Rust の中身が持ちます。片は、これまでの「分割なし」と同じ別プロセスのワーカーで並列に動かし、結合・突き合わせ・記録（split_trials・split_plans・基準）も Python と同じ文・同じ数で書きます。",
+  "【後の段のために】いま走っている影実行の一覧を返す部品（splitbatch::running・splitbatch::running_entries）を用意しました。形は Python の background_tasks の type が batch・trial のものと同じです。GET /api/residency・GET /api/background-tasks を Rust へ移す段が、これを読みます。",
+  "【実行役が Rust でないとき】窓が Rust の実行役でない（Python が実行役の）ときは、これまでどおり Python が始め、状態も止めるのも Python が答えます（Python のメモリにある状態を、Rust の空の状態で上書いて見せません）。",
+  "【確かめ方】偽の DLL を通して、同じ依頼（基準だけ・列分割・行分割）を Python（_split_trial_run）と Rust に流し、答えの辞書・記録した影実行・保存した割り当てを比べました（秒数と、秒数から決まる値は外す）。答えの1か所を変えると必ず違いが出ること（比べる道具が盲目でないこと）も確かめました。何も始めていないときの3つの状態と止める口は Python と同じ答えです。",
+  "【確かめていないこと】本物の Navigator を通した影実行・Windows の実機での動き・影の実行（DATARELAY_SHADOW=1）での突き合わせは、まだ確かめていません。Python の _split_trial_run には、基準が古いだけの差を見分ける stale_baseline が、存在しない鍵（only_normal・only_merged）を読むため常に偽になる癖があります。Rust は同じ答えにするため、その癖をそのまま写しました（直すのは別の段です）。",
+]
+
+[[release]]
 version = "2.148.0"
 date = "2026-12-12"
 title = "調べもの（POST/GET /api/inspect-task/…）を、Rust の中身が受け持つようにした"

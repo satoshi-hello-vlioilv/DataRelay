@@ -63,8 +63,8 @@
   },
   "GET /api/column-split-trial/status": {
    "area": "RNEの調査・分割",
-   "to": "python",
-   "note": "影実行の状態（split_trial_state）は Python のメモリにあり、影実行を始める口（split-trial-batch）と一緒に移す段までは Python が答える（調べものとは別の状態）"
+   "to": "core",
+   "note": "2.150.0（splitbatch.rs）。速さ測り・影実行の進み具合（split_batch_state・split_trial_state）は Rust の Core が持つ。実行役が Rust のとき Rust が始めて答え、Python が実行役のときは Python が始めるので状態も Python が答える（始めるのを Python へ回したあとは読む側も回す）"
   },
   "GET /api/config": {
    "area": "設定・対象の登録",
@@ -604,17 +604,17 @@
   "POST /api/split-trial-batch": {
    "area": "RNEの調査・分割",
    "to": "core",
-   "note": "2.145.0（splittrial.rs）。始める前に断る 3 つ（対象が無い・測るものが無い・上限超え）だけ Rust が答える。始めてからの本体（影実行 _split_trial_run と、Python のメモリにある進み具合 split_batch_state・split_trial_state）は Python のまま（Rust に影実行が移るまで、進み具合を持つ入れ物を作っても書く者がいない）"
+   "note": "2.145.0（splittrial.rs）＋2.150.0（splitbatch.rs・splittrialrun.rs）。始める前に断る 3 つは Rust が答える。始めたあとの本体（影実行 _split_trial_run）は、窓の実行役が Rust のとき Rust の糸が動かす。実行役が Python のとき・Core が窓に結びついていないとき・辞書でない本文などは Python へ回す（影実行は途中から Python へ回せないので、始める前に決める）。Rust の影実行の途中で決められない形に出会ったときは、失敗の答えにする"
   },
   "GET /api/split-trial-batch/status": {
    "area": "RNEの調査・分割",
-   "to": "python",
-   "note": "Python のメモリにある速さ測りの進み具合（split_batch_state）を読む。影実行を Rust へ移す段で一緒に移す"
+   "to": "core",
+   "note": "2.150.0（splitbatch.rs）。速さ測り・影実行の進み具合（split_batch_state・split_trial_state）は Rust の Core が持つ。実行役が Rust のとき Rust が始めて答え、Python が実行役のときは Python が始めるので状態も Python が答える（始めるのを Python へ回したあとは読む側も回す）"
   },
   "POST /api/split-trial-batch/stop": {
    "area": "RNEの調査・分割",
-   "to": "python",
-   "note": "Python のメモリにある速さ測りの進み具合（split_batch_state）へ止める印を書く。影実行を Rust へ移す段で一緒に移す"
+   "to": "core",
+   "note": "2.150.0（splitbatch.rs）。速さ測り・影実行の進み具合（split_batch_state・split_trial_state）は Rust の Core が持つ。実行役が Rust のとき Rust が始めて答え、Python が実行役のときは Python が始めるので状態も Python が答える（始めるのを Python へ回したあとは読む側も回す）"
   },
   "GET /api/split-trial/options": {
    "area": "RNEの調査・分割",
