@@ -678,8 +678,8 @@
   },
   "POST /api/validate": {
    "area": "設定・対象の登録",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.142.0（validate.rs）。DLL・ランタイム・接続情報・RNE・結合・テキスト・同時出力・ACCDB テンプレート。クエリの対象がある・RNE が見つからない（近くを探す）ときは Python へ回す"
   },
   "POST /api/variants/preview": {
    "area": "設定・対象の登録",

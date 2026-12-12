@@ -51,7 +51,7 @@ fn sqlite_column_limit() -> i64 {
 }
 
 /// その形式が受け取れる列の数。制限が無い形式は None（output_column_limit）。
-fn column_limit(fmt: &str) -> Option<i64> {
+pub(crate) fn column_limit(fmt: &str) -> Option<i64> {
     match fmt {
         "accdb" => Some(255),
         "xlsx" => Some(16384),

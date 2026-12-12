@@ -92,6 +92,7 @@ pub mod splitpart;
 pub mod splitrun;
 pub mod textread;
 mod usersroot;
+mod validate;
 pub mod variantcond;
 pub mod variantfile;
 pub mod variants;
