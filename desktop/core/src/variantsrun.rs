@@ -8,6 +8,7 @@ use crate::racers::{RacerSpec, Run, Tick};
 use crate::routes::Core;
 use crate::{naming, pyish, variantsplit};
 use serde_json::{json, Map, Value};
+use std::path::Path;
 
 /// 画面の行へ進み具合を書く入口（update_parallel_line の、この段が使う項目）。
 pub struct LineUpdate<'a> {
@@ -178,6 +179,7 @@ pub fn variants_in_parallel(
     backup: &str,
     line_name: &str,
     rp: &str,
+    rust_exe: Option<&Path>,
     cancelled: &dyn Fn() -> bool,
     line: Line,
 ) -> Result<Map<String, Value>, String> {
@@ -199,13 +201,14 @@ pub fn variants_in_parallel(
             jobk.insert("_cond_override".into(), Value::Object(ovk));
             jobk.insert("_variant_parts".into(), json!([one]));
             let work = run.work.join(format!("part{k}")).join("work");
-            RacerSpec {
-                index: k as i64,
-                label: format!("{line_name} · {value}"),
-                group: String::new(),
-                payload: json!({"job": jobk, "job_index": job_index, "total_jobs": total_jobs, "cfg": cfg, "user": user, "server": server,
-                                "dde_work": work.to_string_lossy(), "backup": backup}),
+            let mut payload = json!({"job": jobk, "job_index": job_index, "total_jobs": total_jobs, "cfg": cfg, "user": user, "server": server,
+                                     "dde_work": work.to_string_lossy(), "backup": backup});
+            // Rust のワーカーが親のときは、値ごとの子も Rust のワーカー（同じ実行ファイル）で起こす
+            if let Some(exe) = rust_exe {
+                payload["program"] = json!(run.program_root.to_string_lossy());
+                payload["rust_worker"] = json!(exe.to_string_lossy());
             }
+            RacerSpec { index: k as i64, label: format!("{line_name} · {value}"), group: String::new(), payload }
         })
         .collect();
     let waits: Vec<Value> = parts.iter().map(|o| variant_item(&value_of(o), "wait", 0.0, None, "")).collect();

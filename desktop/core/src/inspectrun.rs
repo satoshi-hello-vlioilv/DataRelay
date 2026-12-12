@@ -306,6 +306,7 @@ fn job_main(core: &Core, payload: &Value, result_path: &Path) -> i32 {
                 now: core.now(),
                 timing,
                 line: "ライン 1".into(),
+                exe: std::env::current_exe().ok(),
             };
             crate::jobrun::process(&run, &mut log)
         }

@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.141.0"
+date = "2026-12-12"
+title = "値ごとに並列で分けて出す回も、Rust のワーカーが値ごとの子のワーカーを起こして取れるようにした（DATARELAY_JOB_WORKER=rust の申し出をした PC だけ）"
+notes = [
+  "【内部】Rust のワーカー（DATARELAY_JOB_WORKER=rust を申し出た PC だけ）が、値ごとに並列で分けて出す対象も取れるようにしました。親のワーカーが、値ごとに自分と同じ実行ファイルを --navi-worker で起こし（同時に動かす数は対象に回せるライン数まで）、値ごとの結果と進み具合を 1 つにまとめます。値ごとの子は、親が決めた条件の差し替えを受け取って、まとめて 1 回と同じ道を値 1 つで通ります。後処理・同時出力・ACCESS は、これまでどおり Python のワーカーのままです。申し出ていない PC の動きは変わりません。",
+  "【確かめ方】偽の DLL を使い、Python の本物の process_api_parallel_job（値ごとの子のワーカーも Python）と同じ対象を流して比べました（結果の辞書・公開先と控えの中身・進み具合の板の最後・DLL が記録した呼び出しの順序と引数が一致）。親が Rust のワーカーへ回す決め方の試験も、並列を回すように直しました。",
+  "【確かめられていないこと】本物の Navigator での動き、複数の値が同時に進むときの更新の順序の細部（試験は 1 本ずつ）、時間制限で打ち切るとき、Windows での実際の動作。",
+]
+
+[[release]]
 version = "2.140.0"
 date = "2026-12-12"
 title = "値ごとに分けて出す回（まとめて 1 回）を、Rust のワーカーが最後まで取れるようにした（DATARELAY_JOB_WORKER=rust の申し出をした PC だけ）"

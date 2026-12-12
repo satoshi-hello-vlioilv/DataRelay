@@ -37,9 +37,32 @@ class Fixed(datetime):
  def now(cls,tz=None):return datetime.fromisoformat(os.environ['DATARELAY_FIXED_NOW'])
 P.datetime=Fixed;P.MARK_GRACE_SECONDS=0.0
 app.datetime=Fixed
+if os.environ.get('PAR_SHIM'):   # 値ごとに並列: 値ごとの子のワーカーも、偽の DLL で動かす
+ shim=os.environ['PAR_SHIM'];app.split_worker_command=lambda payload,pp:[sys.executable,shim,str(pp)]
 case=json.loads(sys.stdin.read())
 out=app.process_api_parallel_job(case['job'],case['job_index'],case['total_jobs'],case['cfg'],'ok','pw','',Path(case['dde_work']),Path(case['backup']))
 print(json.dumps(out,ensure_ascii=False,default=str))
+"""
+
+SHIM=r"""
+import os,runpy,sys
+R=os.environ['REPO_ROOT']
+sys.path[:0]=[R,R+'/lib',R+'/tests']
+import test_rust_navi as TN
+import navigator_api as N
+class FakeApi(N.NavigatorApi):
+ def __init__(self,logger=None,dll_path=None,base_dir=None,search_roots=None):
+  a=TN.py_api(os.environ['FAKE_DLL']);self.__dict__.update(a.__dict__)
+N.NavigatorApi=FakeApi
+import app,navi_publish as P
+from datetime import datetime
+class Fixed(datetime):
+ @classmethod
+ def now(cls,tz=None):return datetime.fromisoformat(os.environ['DATARELAY_FIXED_NOW'])
+P.datetime=Fixed;P.MARK_GRACE_SECONDS=0.0
+app.datetime=Fixed
+sys.argv=[R+'/lib/api_worker.py']+sys.argv[1:]
+runpy.run_path(R+'/lib/api_worker.py',run_name='__main__')
 """
 
 SECONDS=('elapsed','execute_seconds','save_seconds','total_seconds','transfer_kbs')
@@ -86,6 +109,7 @@ class JobRunParityTest(unittest.TestCase):
     for n in range(runs):
      case={'job':j,'job_index':1,'total_jobs':1,'cfg':cfg,'dde_work':str(b/'work'),'backup':str(b/'backup')}
      e=self.env(t,side);e['NAVI_WORKER_STATUS']=str(b/'status.json')
+     (t/'shim.py').write_text(SHIM,encoding='utf-8');e['PAR_SHIM']=str(t/'shim.py');e['REPO_ROOT']=str(ROOT)
      if save_csv is not None:e['FAKENAVI_SAVE_FILE']=str(t/'save.csv')
      if side=='py':
       r=subprocess.run([sys.executable,'-c',PY_RUNNER,str(ROOT)],input=json.dumps(case,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=300,env=e)
@@ -205,7 +229,7 @@ class JobRunParityTest(unittest.TestCase):
         'settings':{'backup_generations':3,'backup_enabled':True,'backup_retention_days':30,'backup_mode':'generations'},'jobs':[]}
    base=self.job('csv',rne_path=str(rp),output_folder=str(t/'rs'/'out'))
    var={'enabled':True,'item':'受注日','scope':'listed','values':['A'],'pattern':'{値}','folder':''}
-   cases=[(base,True),(self.job('xlsx',rne_path=str(rp)),True),(self.job('accdb',rne_path=str(rp)),False),(dict(base,variants=var),True),(dict(base,variants=dict(var,method='parallel')),False),
+   cases=[(base,True),(self.job('xlsx',rne_path=str(rp)),True),(self.job('accdb',rne_path=str(rp)),False),(dict(base,variants=var),True),(dict(base,variants=dict(var,method='parallel')),True),
           (dict(base,post={'steps':[{'op':'select','columns':['a']}]}),False),(dict(base,extra_formats=['txt']),False)]
    out=self._parent_call(t,[{'fn':'job_route','args':{'base':str(ROOT),'cfg':cfg,'job':j}} for j,_ in cases])
    for (j,want),o in zip(cases,out):self.assertEqual(o['ok'] and o['result']['rust'],want,(j.get('output_format'),o))
@@ -220,8 +244,7 @@ class JobRunParityTest(unittest.TestCase):
    self.assertTrue((t/'rs'/'out'/'out.csv').is_file())
 
  def test_not_for_rust(self):
-  var={'enabled':True,'item':'受注日','scope':'listed','values':['A'],'pattern':'{値}','folder':'','method':'parallel'}
-  for job in (self.job('accdb'),self.job('csv',variants=var),self.job('csv',post={'steps':[{'op':'select','columns':['a']}]}),self.job('csv',extra_formats=['txt'])):
+  for job in (self.job('accdb'),self.job('csv',post={'steps':[{'op':'select','columns':['a']}]}),self.job('csv',extra_formats=['txt'])):
    self.run_one(job,expect_rust_refusal=True)
 
  def variants_job(self,fmt='csv',**kw):
@@ -240,6 +263,14 @@ class JobRunParityTest(unittest.TestCase):
   self.run_one(self.variants_job('txt'),save_csv=save,rne_items=('営業所',))
   self.run_one(self.variants_job('sqlite3'),save_csv=save,rne_items=('営業所',))
   self.run_one(self.variants_job('xlsx'),save_csv=save,rne_items=('営業所',))        # 直接受信はしない（CSV を通して値ごとに分ける）
+
+ def test_variants_parallel(self):
+  """値ごとに並列: 値ごとに別のワーカーを起こして問い合わせ、まとめる。子のワーカーも Rust（親と同じ実行ファイル）で動く"""
+  save=self.CSV('A,1','B,2','C,3','A,4','D,5')
+  py,_=self.run_one(self.variants_job(var={'method':'parallel'}),save_csv=save,rne_items=('営業所',))
+  r=py[0];self.assertTrue(r['ok'],r);self.assertEqual(len(r['variant_results']),3);self.assertEqual(r['variant_method'] if 'variant_method' in r else 'parallel','parallel')
+  py,_=self.run_one(self.variants_job(var={'method':'parallel','values':['A','X']}),save_csv=save,rne_items=('営業所',))   # 値の行が無い値も 1 本
+  self.assertEqual(len(py[0]['variant_results']),2)
 
  def test_variants_everything(self):
   save=self.CSV('A,1','B,2','C,3','A,4')

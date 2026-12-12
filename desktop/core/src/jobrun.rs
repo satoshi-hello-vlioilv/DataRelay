@@ -88,8 +88,8 @@ pub fn eligible(job: &Map<String, Value>, cfg: &Map<String, Value>) -> Result<()
     }
     if variants::active(job).unwrap_or(false) {
         let settings = cfg.get("settings").and_then(Value::as_object).cloned().unwrap_or_default();
-        if variants::method(job, &settings) != Ok("combined") {
-            return Err("値ごとに並列で分けて出す対象は、Python のワーカー");
+        if !matches!(variants::method(job, &settings), Ok("combined") | Ok("parallel")) {
+            return Err("値ごとに分けて出す取り方を決められない対象は、Python のワーカー");
         }
     }
     if job.get("post").is_some_and(|p| p.as_object().is_some_and(|m| !m.is_empty())) {
@@ -180,6 +180,8 @@ pub struct Run<'a> {
     /// 公開の時間の決まり（試験では短くする）
     pub timing: publish::Timing,
     pub line: String,
+    /// 値ごとに並列で分けるとき、値ごとの子を起こす Rust のワーカーの実行ファイル（--navi-worker を受け付ける物）。無ければ並列は取れない
+    pub exe: Option<PathBuf>,
 }
 
 /// 1 本の実行。→ 結果の辞書（ok・job・…。失敗は ok=false と error）。ログは `log` へ溜める。
@@ -225,6 +227,37 @@ pub fn process(run: &Run, log: &mut Vec<String>) -> Map<String, Value> {
     result
 }
 
+/// 値ごとに並列: 値ごとに別のワーカーを起こして問い合わせ、結果を 1 つにまとめる（_variants_in_parallel）。
+fn in_parallel(run: &Run, board: &Board, j: &Map<String, Value>, p: &Prelude, rp: &str) -> Result<Map<String, Value>, String> {
+    let exe = run.exe.as_deref().ok_or("値ごとの並列は、このワーカーでは取れません")?;
+    let program = run.core.program_root().ok_or("アプリの場所が分かりません")?;
+    let work = run.work.join(format!("variants_{}", run.now.format("%Y%m%d_%H%M%S_%6f")));
+    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+    let racers = crate::racers::Run { python: Path::new(""), program_root: program, work: &work, timeout: 0, limit: None };
+    let line = |u: &crate::variantsrun::LineUpdate| {
+        board.update_with(u.state, u.percent, u.detail, u.phase, u.elapsed, Some(u.variants.clone()));
+    };
+    let backup = run.backup.to_string_lossy();
+    crate::variantsrun::variants_in_parallel(
+        run.core,
+        &racers,
+        j,
+        &p.parts,
+        &p.ov,
+        run.job_index,
+        run.total_jobs,
+        run.cfg,
+        "",
+        "",
+        &backup,
+        &board.line,
+        rp,
+        Some(exe),
+        &|| false,
+        &line,
+    )
+}
+
 fn inner(
     run: &Run,
     board: &Board,
@@ -245,14 +278,18 @@ fn inner(
         match prelude(core, &j, cfg, run.now) {
             Ok(p) => {
                 let every = p.ov.get("all").is_some_and(pyish::truthy);
+                let how = variants::method(&j, &settings).unwrap_or("combined");
                 log.push(format!(
-                    "VARIANTS_START line={} job={name} method=combined item={} values={} rne_keys={} side_index={}",
+                    "VARIANTS_START line={} job={name} method={how} item={} values={} rne_keys={} side_index={}",
                     board.line,
                     text(p.ov.get("item")),
                     if every { "all".to_string() } else { pyish::py_str(&p.ov["values"]) },
                     pyish::py_str(&p.ov["rne_keys"]),
                     pyish::py_str(&p.ov["side_index"])
                 ));
+                if how == "parallel" {
+                    return in_parallel(run, board, &j, &p, &rp.to_string());
+                }
                 j.insert("_cond_override".into(), Value::Object(p.ov.clone()));
                 j.insert("_variant_parts".into(), json!(p.parts));
                 Some(p.ov)
@@ -268,7 +305,8 @@ fn inner(
             }
         }
     } else {
-        None
+        // 値ごとに並列の子のワーカー: 親が決めた条件の差し替えと、値 1 つぶんの対象を受け取って、まとめて 1 回と同じ道を通る
+        j.get("_cond_override").and_then(Value::as_object).cloned()
     };
     // 出力名・形式の確認
     let out_file = naming::resolve_output_filename(&j, Some(&rp), run.now).map_err(|_| "出力ファイル名を決められません".to_string())?;
