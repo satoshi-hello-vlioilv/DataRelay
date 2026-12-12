@@ -38,7 +38,7 @@ class Fixed(datetime):
 P.datetime=Fixed;P.MARK_GRACE_SECONDS=0.0
 app.datetime=Fixed
 case=json.loads(sys.stdin.read())
-out=app._process_api_job_once(case['job'],case['job_index'],case['total_jobs'],case['cfg'],'ok','pw','',Path(case['dde_work']),Path(case['backup']))
+out=app.process_api_parallel_job(case['job'],case['job_index'],case['total_jobs'],case['cfg'],'ok','pw','',Path(case['dde_work']),Path(case['backup']))
 print(json.dumps(out,ensure_ascii=False,default=str))
 """
 
@@ -65,14 +65,15 @@ class JobRunParityTest(unittest.TestCase):
   return dict({'id':'j1','name':'見本','source':'rne','rne':'cats.RNE','output_format':fmt,'output_file':'out'+ext,'table':'仕掛','sheet':'S',
                'naming_mode':'fixed','type':'詳細データ','split_mode':'off','enabled':True},**kw)
 
- def run_one(self,job,runs=1,pre=None,make_rne=True,tweak=None,expect_rust_refusal=False):
+ def run_one(self,job,runs=1,pre=None,make_rne=True,tweak=None,expect_rust_refusal=False,save_csv=None,rne_items=('受注日',)):
   """pre(side_dir) で前もってのファイルを置く。runs 回、続けて流す。→ (結果の並び, 公開先の中身)"""
   with tempfile.TemporaryDirectory() as tmp:
    t=Path(tmp).resolve();(t/'dll').mkdir();(t/'rne').mkdir()
    dll=t/'dll'/'SymNaviA.dll';dll.write_bytes(fake_dll().read_bytes())
    (t/'vault.json').write_text(json.dumps({'user':'ok','password':'pw','server':'','profiles':[],'origin':'form'},ensure_ascii=False),encoding='utf-8')
    rp=t/'rne'/'cats.RNE'
-   if make_rne:cond_rne(rp)
+   if make_rne:cond_rne(rp,rne_items)
+   if save_csv is not None:(t/'save.csv').write_bytes(save_csv)
    res={}
    for side in ('py','rs'):
     b=t/side;(b/'out').mkdir(parents=True);(b/'work').mkdir();(b/'backup').mkdir();(b/'local').mkdir();(b/'data'/'Config').mkdir(parents=True)
@@ -85,6 +86,7 @@ class JobRunParityTest(unittest.TestCase):
     for n in range(runs):
      case={'job':j,'job_index':1,'total_jobs':1,'cfg':cfg,'dde_work':str(b/'work'),'backup':str(b/'backup')}
      e=self.env(t,side);e['NAVI_WORKER_STATUS']=str(b/'status.json')
+     if save_csv is not None:e['FAKENAVI_SAVE_FILE']=str(t/'save.csv')
      if side=='py':
       r=subprocess.run([sys.executable,'-c',PY_RUNNER,str(ROOT)],input=json.dumps(case,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=300,env=e)
       if r.returncode:raise AssertionError(r.stderr[-2500:])
@@ -203,7 +205,7 @@ class JobRunParityTest(unittest.TestCase):
         'settings':{'backup_generations':3,'backup_enabled':True,'backup_retention_days':30,'backup_mode':'generations'},'jobs':[]}
    base=self.job('csv',rne_path=str(rp),output_folder=str(t/'rs'/'out'))
    var={'enabled':True,'item':'受注日','scope':'listed','values':['A'],'pattern':'{値}','folder':''}
-   cases=[(base,True),(self.job('xlsx',rne_path=str(rp)),True),(self.job('accdb',rne_path=str(rp)),False),(dict(base,variants=var),False),
+   cases=[(base,True),(self.job('xlsx',rne_path=str(rp)),True),(self.job('accdb',rne_path=str(rp)),False),(dict(base,variants=var),True),(dict(base,variants=dict(var,method='parallel')),False),
           (dict(base,post={'steps':[{'op':'select','columns':['a']}]}),False),(dict(base,extra_formats=['txt']),False)]
    out=self._parent_call(t,[{'fn':'job_route','args':{'base':str(ROOT),'cfg':cfg,'job':j}} for j,_ in cases])
    for (j,want),o in zip(cases,out):self.assertEqual(o['ok'] and o['result']['rust'],want,(j.get('output_format'),o))
@@ -218,9 +220,48 @@ class JobRunParityTest(unittest.TestCase):
    self.assertTrue((t/'rs'/'out'/'out.csv').is_file())
 
  def test_not_for_rust(self):
-  var={'enabled':True,'item':'受注日','scope':'listed','values':['A'],'pattern':'{値}','folder':''}
+  var={'enabled':True,'item':'受注日','scope':'listed','values':['A'],'pattern':'{値}','folder':'','method':'parallel'}
   for job in (self.job('accdb'),self.job('csv',variants=var),self.job('csv',post={'steps':[{'op':'select','columns':['a']}]}),self.job('csv',extra_formats=['txt'])):
    self.run_one(job,expect_rust_refusal=True)
+
+ def variants_job(self,fmt='csv',**kw):
+  var=dict({'enabled':True,'item':'営業所','scope':'listed','values':['A','B','C'],'pattern':'v_{値}','folder':'','method':'combined'},**kw.pop('var',{}))
+  return self.job(fmt,variants=var,**kw)
+
+ @staticmethod
+ def CSV(*rows,head='営業所'):
+  return (head+',数量\n'+''.join(r+'\n' for r in rows)).encode('cp932')
+
+ def test_variants_combined(self):
+  """値ごとに分けて出す回（まとめて 1 回）: 条件を外し・値ごとに分けて・変換して公開する。進み具合の板の最後まで Python と同じ"""
+  save=self.CSV('A,1','B,2','C,3','A,4','D,5')
+  py,_=self.run_one(self.variants_job(),save_csv=save,rne_items=('営業所',))
+  r=py[0];self.assertTrue(r['ok'],r);self.assertEqual(len(r['variant_results']),3);self.assertEqual(r['rows'],4)
+  self.run_one(self.variants_job('txt'),save_csv=save,rne_items=('営業所',))
+  self.run_one(self.variants_job('sqlite3'),save_csv=save,rne_items=('営業所',))
+  self.run_one(self.variants_job('xlsx'),save_csv=save,rne_items=('営業所',))        # 直接受信はしない（CSV を通して値ごとに分ける）
+
+ def test_variants_everything(self):
+  save=self.CSV('A,1','B,2','C,3','A,4')
+  py,_=self.run_one(self.variants_job(var={'scope':'all','values':[]}),save_csv=save,rne_items=('営業所',))
+  self.assertTrue(py[0]['ok'],py[0]);self.assertEqual(len(py[0]['variant_results']),3)
+  # 名前が衝突する（{値} が無い）
+  py,_=self.run_one(self.variants_job(var={'scope':'all','values':[],'pattern':'same'}),save_csv=save,rne_items=('営業所',))
+  self.assertFalse(py[0]['ok']);self.assertIn('値ごとの出し先を決められません',py[0]['error'])
+
+ def test_variants_failures(self):
+  save=self.CSV('A,1','B,2')
+  py,_=self.run_one(self.variants_job(var={'item':'無い列'}),save_csv=save,rne_items=('営業所',));self.assertFalse(py[0]['ok'])
+  py,_=self.run_one(self.variants_job(),save_csv=self.CSV('x,1'),rne_items=('営業所',));self.assertFalse(py[0]['ok']);self.assertIn('外せず',py[0]['error'])      # RNE のキーの値しか出てこない＝条件を外せなかった
+  py,_=self.run_one(self.variants_job(),save_csv=self.CSV('X,1'),rne_items=('営業所',));self.assertTrue(py[0]['ok'])        # 値の行が 1 つも無くても、空のファイルを出す
+  py,_=self.run_one(self.variants_job(),save_csv=save,make_rne=False);self.assertFalse(py[0]['ok'])
+
+
+ def test_variants_side_axis(self):
+  """表側に同じ名前の管理ポイントがあれば、サーバー側で絞ろうとする（偽の DLL は絞れず、理由が note に残る）"""
+  save=self.CSV('x,1','y,2',head='用途名')
+  py,_=self.run_one(self.variants_job(var={'item':'用途名','values':['x']}),save_csv=save,rne_items=('用途名',))
+  self.assertTrue(py[0]['ok'],py[0]);self.assertNotIn('表側に',json.dumps(py[0]['variant_note'],ensure_ascii=False))
 
 
 if __name__=='__main__':

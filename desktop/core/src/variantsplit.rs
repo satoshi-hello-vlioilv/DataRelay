@@ -204,6 +204,17 @@ pub fn need_relax(values: &[String], rne_keys: &[String], everything: bool) -> b
     values.iter().any(|v| !rne_keys.contains(v))
 }
 
+/// 問い合わせの前に出す一言（query_text。値を絞る段・実行中）。ov は実行時の条件の差し替え。
+pub fn query_text(ov: &serde_json::Map<String, serde_json::Value>) -> String {
+    let item = pyish::text_or_empty(ov.get("item"));
+    if ov.get("all").is_some_and(pyish::truthy) {
+        return format!("{item} の絞り込みを外し、出てきた値すべてを1回で問い合わせます");
+    }
+    let values: Vec<String> =
+        ov.get("values").and_then(serde_json::Value::as_array).map(|a| a.iter().map(pyish::py_str).collect()).unwrap_or_default();
+    format!("{item} を {}値（{}）に絞ります", values.len(), values.join("・"))
+}
+
 /// 外す形の 2 つ目に渡すキー（relax_hint）。指定した値の 1 つ目、無ければ RNE のいまのキー。
 pub fn relax_hint(values: &[String], rne_keys: &[String]) -> String {
     values.first().or_else(|| rne_keys.first()).cloned().unwrap_or_default()

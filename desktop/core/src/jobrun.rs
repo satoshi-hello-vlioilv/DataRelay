@@ -9,7 +9,7 @@ use crate::finish::{self, Finish, Stage};
 use crate::navi::Navi;
 use crate::publish::{self, Roots};
 use crate::routes::Core;
-use crate::{config, inspectrun, joinplan, naming, paths, periodrun, pyish, rnelayout};
+use crate::{config, inspectrun, joinplan, naming, paths, periodrun, pyish, rnelayout, variantcond, variants, variantsplit};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -33,6 +33,19 @@ struct Board {
 
 impl Board {
     fn update(&self, state: &str, percent: f64, detail: &str, phase: Option<&str>, elapsed: Option<f64>) {
+        self.update_with(state, percent, detail, phase, elapsed, None);
+    }
+
+    /// 値ごとの様子（variants）を添えて書く（値ごとに分けて出す回）。
+    fn update_with(
+        &self,
+        state: &str,
+        percent: f64,
+        detail: &str,
+        phase: Option<&str>,
+        elapsed: Option<f64>,
+        variants: Option<Vec<Value>>,
+    ) {
         let Some(path) = &self.path else { return };
         let mut m = Map::new();
         m.insert("line".into(), json!(self.line));
@@ -44,6 +57,9 @@ impl Board {
         m.insert("detail".into(), json!(detail));
         if let Some(p) = phase {
             m.insert("phase".into(), json!(p));
+        }
+        if let Some(v) = variants {
+            m.insert("variants".into(), json!(v));
         }
         m.insert("updated_at".into(), json!(chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%.3f").to_string()));
         m.insert("pid".into(), json!(std::process::id()));
@@ -63,17 +79,17 @@ fn text(v: Option<&Value>) -> String {
 }
 
 /// この対象を、Rust のワーカーで取れるか。取れなければ理由（親は Python のワーカーへ回す）。
-/// 分割で取る・値ごとに分ける・後処理がある・同時出力がある・ACCESS で出す、のどれかなら取れない。
+/// 分割で取る・値ごとに並列で分ける・後処理がある・同時出力がある・ACCESS で出す、のどれかなら取れない（値ごとの「まとめて 1 回」は取れる）。
 /// 分割の要否は、親が保存済みの裏付けから決める（plan_run_split）ので、ここでは見ない（呼ぶ側が、先に見る）。
-pub fn eligible(job: &Map<String, Value>) -> Result<(), &'static str> {
+pub fn eligible(job: &Map<String, Value>, cfg: &Map<String, Value>) -> Result<(), &'static str> {
     let fmt = naming::normalize_output_format(job.get("output_format"), job.get("output_file"));
     if fmt == "accdb" {
         return Err("ACCESS は Access（COM）を起動するので、Python のワーカー");
     }
-    if let Ok(v) = config::normalize_variants(job.get("variants").unwrap_or(&Value::Null)) {
-        let has = v["values"].as_array().is_some_and(|a| !a.is_empty());
-        if v["enabled"] == json!(true) && pyish::truthy(&v["item"]) && (has || v["scope"] == json!("all")) {
-            return Err("値ごとに分けて出す対象は、Python のワーカー");
+    if variants::active(job).unwrap_or(false) {
+        let settings = cfg.get("settings").and_then(Value::as_object).cloned().unwrap_or_default();
+        if variants::method(job, &settings) != Ok("combined") {
+            return Err("値ごとに並列で分けて出す対象は、Python のワーカー");
         }
     }
     if job.get("post").is_some_and(|p| p.as_object().is_some_and(|m| !m.is_empty())) {
@@ -88,8 +104,11 @@ pub fn eligible(job: &Map<String, Value>) -> Result<(), &'static str> {
 /// 親が、この対象を Rust のワーカーへ回してよいかを、起こす前に決める。回せなければ理由（親は Python のワーカーへ回す）。
 /// `eligible` に加えて、分割で取るかどうかも、ワーカーの中と同じ決め方（plan_run_split）で先に見る。
 pub fn route(core: &Core, cfg: &Map<String, Value>, job: &Map<String, Value>) -> Result<(), String> {
-    eligible(job).map_err(String::from)?;
+    eligible(job, cfg).map_err(String::from)?;
     let rp = config::rne_path(core, job, cfg).ok_or("RNEの場所を決められません")?;
+    if variants::active(job).unwrap_or(false) && prelude(core, job, cfg, chrono::Local::now().naive_local()).is_err() {
+        return Err("値ごとの出し先を決められない対象は、Python のワーカー".into());
+    }
     let fmt = naming::normalize_output_format(job.get("output_format"), job.get("output_file"));
     let budget = job.get("_split_budget").filter(|v| pyish::truthy(v)).and_then(Value::as_i64).unwrap_or(1);
     let (_, (plan, _)) = config::read_with(core, |c, conn| {
@@ -106,6 +125,45 @@ pub fn route(core: &Core, cfg: &Map<String, Value>, job: &Map<String, Value>) ->
 fn result_line(name: &str, rows: i64, cols: i64, total: f64, pending: Option<&str>) -> String {
     let hold = pending.map_or(String::new(), |p| format!(" / 更新保留: {p}"));
     format!("{name}: {rows}件/{cols}列 / {total:.1}秒{hold}")
+}
+
+/// 値ごとに分けて出す対象の前置き（process_api_parallel_job の前半）。実行時の条件の差し替え（ov）と、値ごとの「1回ぶんの対象」。
+pub struct Prelude {
+    pub ov: Map<String, Value>,
+    pub parts: Vec<Map<String, Value>>,
+}
+
+/// 出し先・RNE のキー・表側の位置を決める。決められなければ理由（Python が「値ごとの出し先を決められません: …」と返す文）。
+pub fn prelude(core: &Core, job: &Map<String, Value>, cfg: &Map<String, Value>, now: chrono::NaiveDateTime) -> Result<Prelude, String> {
+    let v = config::normalize_variants(job.get("variants").unwrap_or(&Value::Null)).map_err(|_| "variants を読めません".to_string())?;
+    let every = v["scope"] == json!("all");
+    if every {
+        let e = crate::variantsroutes::name_error(&v);
+        if !e.is_empty() {
+            return Err(e);
+        }
+    }
+    let values: Vec<String> = v["values"].as_array().map(|a| a.iter().map(pyish::py_str).collect()).unwrap_or_default();
+    let parts = if every {
+        Vec::new()
+    } else {
+        let made = variants::variant_jobs(core, job, cfg, now, &values)
+            .map_err(|_| "設定を読めません".to_string())?
+            .map_err(|_| "同じファイル名になる値があります".to_string())?;
+        crate::finishvariants::one_jobs(job, made)
+    };
+    let rp = config::rne_path(core, job, cfg).ok_or("RNEの場所を決められません")?;
+    let conds = rnelayout::read_conditions(&rp).ok().flatten().unwrap_or_default();
+    let side = rnelayout::read_layout(&rp).ok().flatten().map(|l| l.side).unwrap_or_default();
+    let item = pyish::text_or_empty(v.get("item"));
+    let rne_keys: Vec<String> = conds.iter().find(|c| c.name == item).map(|c| c.keys.clone()).unwrap_or_default();
+    let mut ov = Map::new();
+    ov.insert("item".into(), json!(item));
+    ov.insert("values".into(), json!(parts.iter().map(|p| pyish::text_or_empty(p.get("_variant_value"))).collect::<Vec<_>>()));
+    ov.insert("all".into(), json!(every));
+    ov.insert("rne_keys".into(), json!(rne_keys));
+    ov.insert("side_index".into(), side.iter().position(|x| *x == item).map_or(Value::Null, |i| json!(i)));
+    Ok(Prelude { ov, parts })
 }
 
 /// 実行の設定（ワーカーへ渡る payload の内側）。
@@ -181,6 +239,37 @@ fn inner(
     let b = core.bases().ok_or("基準の場所を決められません")?;
     let settings = cfg.get("settings").and_then(Value::as_object).cloned().unwrap_or_default();
     let rp = config::rne_path(core, &j, cfg).ok_or("RNEの場所を決められません")?;
+    // 値ごとに分けて出す対象は、出し先・RNE のキー・表側の位置を先に決める（まとめて 1 回で取る）
+    let mut variant_note = Map::new();
+    let override_ov: Option<Map<String, Value>> = if variants::active(&j).unwrap_or(false) {
+        match prelude(core, &j, cfg, run.now) {
+            Ok(p) => {
+                let every = p.ov.get("all").is_some_and(pyish::truthy);
+                log.push(format!(
+                    "VARIANTS_START line={} job={name} method=combined item={} values={} rne_keys={} side_index={}",
+                    board.line,
+                    text(p.ov.get("item")),
+                    if every { "all".to_string() } else { pyish::py_str(&p.ov["values"]) },
+                    pyish::py_str(&p.ov["rne_keys"]),
+                    pyish::py_str(&p.ov["side_index"])
+                ));
+                j.insert("_cond_override".into(), Value::Object(p.ov.clone()));
+                j.insert("_variant_parts".into(), json!(p.parts));
+                Some(p.ov)
+            }
+            Err(e) => {
+                board.update("失敗", 100.0, &e, None, None);
+                let mut m = Map::new();
+                m.insert("ok".into(), json!(false));
+                m.insert("job".into(), json!(name));
+                m.insert("elapsed".into(), json!(started.elapsed().as_secs_f64()));
+                m.insert("error".into(), json!(format!("値ごとの出し先を決められません: {e}")));
+                return Ok(m);
+            }
+        }
+    } else {
+        None
+    };
     // 出力名・形式の確認
     let out_file = naming::resolve_output_filename(&j, Some(&rp), run.now).map_err(|_| "出力ファイル名を決められません".to_string())?;
     j.insert("output_file".into(), json!(out_file));
@@ -210,7 +299,8 @@ fn inner(
     let out_suffix = paths::py_suffix(&out_file);
     let db = local_export.join(format!("{out_stem}_{stamp}{out_suffix}"));
     temps.push(db.clone());
-    let allow_direct_xlsx = fmt == "xlsx" && !crosstab;
+    // 値ごとに分けて出す回は、絞れたかを中身で確かめるため、必ず CSV を通す
+    let allow_direct_xlsx = fmt == "xlsx" && !crosstab && override_ov.is_none();
     board.update("開始", line_percent("session", 0.0), fmt, Some("session"), None);
     log.push(format!(
         "PARALLEL_JOB_START line={} job={name} index={}/{} format={fmt} target={}",
@@ -219,15 +309,24 @@ fn inner(
         run.total_jobs,
         target.display()
     ));
-    // 分割で取るかは、保存済みの裏付けから決める（plan_run_split）。取るなら、この段では受け持たない（親が先に見分けて Python へ回す）
-    let budget = j.get("_split_budget").filter(|v| pyish::truthy(v)).and_then(Value::as_i64).unwrap_or(1);
-    let (_, (plan, split_reason)) = config::read_with(core, |c, conn| {
-        crate::runsplit::plan_run_split(core, conn, &rp, &j, c, fmt, budget).map_err(|_| crate::config::Pass)
-    })
-    .map_err(|_| "分割の要否を決められません".to_string())?;
-    if plan.is_some() {
-        return Err("分割で取る対象は Rust のワーカーでは取れません".into());
+    if override_ov.is_some() && crosstab {
+        return Err("集計表（表頭のある RNE）は、値ごとに分けて出せません".into());
     }
+    // 分割で取るかは、保存済みの裏付けから決める（plan_run_split）。取るなら、この段では受け持たない（親が先に見分けて Python へ回す）。
+    // 値ごとの回は分けない（分割の各パートへ条件の差し替えを配るより、値ごとに 1 本で取るほうが確か）
+    let split_reason = if override_ov.is_some() {
+        "値ごとに分けて出す回のため分割しません".to_string()
+    } else {
+        let budget = j.get("_split_budget").filter(|v| pyish::truthy(v)).and_then(Value::as_i64).unwrap_or(1);
+        let (_, (plan, split_reason)) = config::read_with(core, |c, conn| {
+            crate::runsplit::plan_run_split(core, conn, &rp, &j, c, fmt, budget).map_err(|_| crate::config::Pass)
+        })
+        .map_err(|_| "分割の要否を決められません".to_string())?;
+        if plan.is_some() {
+            return Err("分割で取る対象は Rust のワーカーでは取れません".into());
+        }
+        split_reason
+    };
     log.push(format!("SPLIT_RUN_SKIP line={} job={name} rne={rp} 理由={split_reason}", board.line));
     // ---- DLL ----
     board.update("API接続", line_percent("session", 0.4), "セッション接続", Some("session"), None);
@@ -243,11 +342,20 @@ fn inner(
                 ExportErr::Unsure => "期間を当てられません".into(),
             })?;
     }
+    if let Some(ov) = &override_ov {
+        board.update("値を絞る", line_percent("session", 0.95), &variantsplit::query_text(ov), Some("session"), None);
+        variant_note = variantcond::variant_conditions(api_ref, h, &name, ov, &board.line, log)?;
+    }
     periodrun::ensure_period_before_execute(api_ref, period_spec.as_mut(), &board.line, log).map_err(|e| match e {
         ExportErr::Fail(m) => m,
         ExportErr::Unsure => "期間を確かめられません".into(),
     })?;
-    board.update("問い合わせ実行", line_percent("execute", 0.0), "サーバーへ問い合わせ中", Some("execute"), None);
+    let execute_text = match &override_ov {
+        Some(ov) if ov.get("all").is_some_and(pyish::truthy) => "出てきた値すべてを問い合わせ中（1回）".to_string(),
+        Some(ov) => format!("{}値をまとめて問い合わせ中（1回）", ov.get("values").and_then(Value::as_array).map_or(0, Vec::len)),
+        None => "サーバーへ問い合わせ中".to_string(),
+    };
+    board.update("問い合わせ実行", line_percent("execute", 0.0), &execute_text, Some("execute"), None);
     let t = Instant::now();
     api_ref.execute(h).map_err(|e| e.to_string())?;
     let execute_s = t.elapsed().as_secs_f64();
@@ -285,7 +393,7 @@ fn inner(
         let csv = run.work.join(format!("navi_{}_{stamp}.csv", run.job_index));
         temps.push(csv.clone());
         let t = Instant::now();
-        api_ref.save_csv(h, &csv, crosstab).map_err(|e| e.to_string())?;
+        api_ref.save_csv(h, &csv, crosstab || override_ov.is_some()).map_err(|e| e.to_string())?;
         save_s = t.elapsed().as_secs_f64();
         if !std::fs::metadata(&csv).map(|m| m.len() > 0).unwrap_or(false) {
             return Err(format!("API中間CSVが作成されませんでした: {}", csv.display()));
@@ -293,6 +401,39 @@ fn inner(
         intermediate = csv;
     }
     api_ref.close_catalog();
+    // 値ごとに分けて出す: まとめて受け取った中間 CSV を値ごとに分け、値ごとに 変換 → 公開 する
+    if override_ov.is_some() {
+        let mut metrics = Map::new();
+        metrics.insert("execute_seconds".into(), json!(round2(execute_s)));
+        metrics.insert("save_seconds".into(), json!(round2(save_s)));
+        metrics.insert("query_rows".into(), json!(expected_rows));
+        let rp_s = rp.to_string();
+        let env = crate::finishvariants::Env {
+            core,
+            job: &j,
+            cfg,
+            intermediate: &intermediate,
+            backup: run.backup,
+            local_export: &local_export,
+            stamp: &stamp,
+            fmt,
+            expected_cols,
+            job_started: started,
+            line_name: &board.line,
+            rp: &rp_s,
+            metrics: &metrics,
+            now: run.now,
+            timing: run.timing.clone(),
+        };
+        let line = |u: &crate::variantsrun::LineUpdate| {
+            board.update_with(u.state, u.percent, u.detail, u.phase, u.elapsed, Some(u.variants.clone()));
+        };
+        return match crate::finishvariants::finish_variants(&env, &mut variant_note, &line, log) {
+            Ok(m) => Ok(m),
+            Err(Some(e)) => Err(e),
+            Err(None) => Err("値ごとの仕上げは Rust のワーカーでは取れません".into()),
+        };
+    }
     // ---- 仕上げ ----
     board.update(
         "変換・検証",
