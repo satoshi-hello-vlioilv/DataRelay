@@ -11,8 +11,8 @@ use crate::{
 };
 use crate::{
     bundle, defaults, defaultsapply, defaultswrite, favicon, inspectroutes, inspecttask, mpreview, navidiag, postpreview, releasepub,
-    releaseset, releasestatus, releasewatch, restart, rnelayout, rnemaster, runsplit, shortcut, splitbatch, splittrial, usersroot,
-    validate, variantscount, variantsroutes,
+    releaseset, releasestatus, releasewatch, residency, restart, rnelayout, rnemaster, runsplit, shortcut, splitbatch, splittrial,
+    usersroot, validate, variantscount, variantsroutes,
 };
 use chrono::{Datelike, Local, NaiveDateTime};
 use serde_json::{json, Value};
@@ -31,6 +31,8 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/users-root", places::get_users_root),
     ("GET", "/api/navigator-api-status", navidiag::get_status),
     ("GET", "/api/release/restart-check", restart::get_check),
+    ("GET", "/api/residency", residency::get_residency),
+    ("GET", "/api/background-tasks", residency::get_background_tasks),
     ("POST", "/api/release/inspect", releasepub::post_inspect),
     ("POST", "/api/release/publish", releasepub::post_publish),
     ("GET", "/api/release/progress", releasepub::get_progress),

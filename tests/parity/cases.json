@@ -105,6 +105,8 @@
   "POST /api/defaults/save": "tests/test_rust_defaultswrite.py（試験ごとに小さなアプリの場所と配布の置き場を作り、同じ問い合わせを Python と Rust に流して、答えと置き場に残った defaults フォルダー・手元の印を比べる。全部・選んで作る・取り外し・削除・書けない場合・形が違う選び方は Python へ回すことを確かめる）",
   "POST /api/defaults/remove-items": "tests/test_rust_defaultswrite.py（試験ごとに小さなアプリの場所と配布の置き場を作り、同じ問い合わせを Python と Rust に流して、答えと置き場に残った defaults フォルダー・手元の印を比べる。全部・選んで作る・取り外し・削除・書けない場合・形が違う選び方は Python へ回すことを確かめる）",
   "POST /api/defaults/delete": "tests/test_rust_defaultswrite.py（試験ごとに小さなアプリの場所と配布の置き場を作り、同じ問い合わせを Python と Rust に流して、答えと置き場に残った defaults フォルダー・手元の印を比べる。全部・選んで作る・取り外し・削除・書けない場合・形が違う選び方は Python へ回すことを確かめる）",
+  "GET /api/residency": "tests/test_rust_residency.py（試験ごとに小さなアプリの場所を作り、同じ問い合わせを Python と Rust に流して比べる。予定がある・対象が 0 件・予定が全部無効・予定が無い・対象が無効。実行中・待機・分け方を試している最中の判定は、desktop/core/src/residency.rs の単体の試験）",
+  "GET /api/background-tasks": "tests/test_rust_residency.py（同じ小さなアプリの場所で、何も走っていないときの答えを比べる。分け方を試す物と設定の書き戻しの件数を中身（Python）へ聞いて合わせる部分は、desktop/core/src/residency.rs の単体の試験）",
   "GET /api/release/restart-check": "tests/test_rust_defaults.py（試験ごとに小さなアプリの場所と配布の置き場を作り、同じ問い合わせを Python と Rust に流して比べる。止まっているときの答えと、手元の持ち出しを元にした既定との仕分け。実行中・待機・分け方を試している最中・版を置いている最中の判定は、desktop/core/src/restart.rs の単体の試験）",
   "GET /api/defaults": "tests/test_rust_defaults.py（試験ごとに小さなアプリの場所と配布の置き場を作り、置き場の defaults を置いて、同じ問い合わせを Python と Rust に流して比べる。既定が全部ある・無い・壊れている、置き場に届かない、作る途中の木、配布から写したアプリ（user・pc）の 3 択の判定。3 択を出す場面は Rust が Python へ回すことも確かめる）",
   "GET /api/defaults/offer": "tests/test_rust_defaults.py（試験ごとに小さなアプリの場所と配布の置き場を作り、置き場の defaults を置いて、同じ問い合わせを Python と Rust に流して比べる。既定が全部ある・無い・壊れている、置き場に届かない、作る途中の木、配布から写したアプリ（user・pc）の 3 択の判定。3 択を出す場面は Rust が Python へ回すことも確かめる）",
