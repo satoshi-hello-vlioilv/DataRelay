@@ -603,23 +603,23 @@
   },
   "POST /api/split-trial-batch": {
    "area": "RNEの調査・分割",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.145.0（splittrial.rs）。始める前に断る 3 つ（対象が無い・測るものが無い・上限超え）だけ Rust が答える。始めてからの本体（影実行 _split_trial_run と、Python のメモリにある進み具合 split_batch_state・split_trial_state）は Python のまま（Rust に影実行が移るまで、進み具合を持つ入れ物を作っても書く者がいない）"
   },
   "GET /api/split-trial-batch/status": {
    "area": "RNEの調査・分割",
    "to": "python",
-   "note": ""
+   "note": "Python のメモリにある速さ測りの進み具合（split_batch_state）を読む。影実行を Rust へ移す段で一緒に移す"
   },
   "POST /api/split-trial-batch/stop": {
    "area": "RNEの調査・分割",
    "to": "python",
-   "note": ""
+   "note": "Python のメモリにある速さ測りの進み具合（split_batch_state）へ止める印を書く。影実行を Rust へ移す段で一緒に移す"
   },
   "GET /api/split-trial/options": {
    "area": "RNEの調査・分割",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.145.0（splittrial.rs）。控え（列・軸の調査・速さ・実績・使えない軸・基準）と直近の出力だけで答える。サーバーへは問い合わせない。辞書でない控え・数でない値は Python へ回す"
   },
   "GET /api/status": {
    "area": "実行・キュー・予定",
