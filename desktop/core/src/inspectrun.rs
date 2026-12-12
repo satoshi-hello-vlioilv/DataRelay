@@ -285,7 +285,7 @@ fn job_main(core: &Core, payload: &Value, result_path: &Path) -> i32 {
         timing.grace = g;
     }
     let mut log = Vec::new();
-    let out = match crate::jobrun::eligible(&job) {
+    let out = match crate::jobrun::eligible(&job, &cfg) {
         Err(why) => {
             let mut m = Map::new();
             m.insert("ok".into(), json!(false));

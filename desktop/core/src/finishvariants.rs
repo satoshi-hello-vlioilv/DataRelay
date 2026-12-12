@@ -79,6 +79,26 @@ fn cut(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
+/// 値ごとの「1回ぶんの対象」（variant_jobs の戻り）。
+pub fn one_jobs(j: &Map<String, Value>, made: Vec<variants::OneJob>) -> Vec<Map<String, Value>> {
+    made.into_iter()
+        .map(|o| {
+            let mut one = j.clone();
+            for (k, v) in [
+                ("naming_mode", json!("fixed")),
+                ("output_pattern", json!("")),
+                ("output_file", json!(o.file)),
+                ("output_folder", json!(o.folder)),
+                ("variants", json!({})),
+                ("_variant_value", json!(o.value)),
+            ] {
+                one.insert(k.into(), v);
+            }
+            one
+        })
+        .collect()
+}
+
 /// 呼ぶ側が渡すもの。
 pub struct Env<'a> {
     pub core: &'a Core,
@@ -185,23 +205,7 @@ pub fn finish_variants(
             }
             let made =
                 variants::variant_jobs(env.core, j, env.cfg, env.now, &sp.found).map_err(|_| None)?.map_err(|e| Some(format!("{e:?}")))?;
-            parts = made
-                .into_iter()
-                .map(|o| {
-                    let mut one = j.clone();
-                    for (k, v) in [
-                        ("naming_mode", json!("fixed")),
-                        ("output_pattern", json!("")),
-                        ("output_file", json!(o.file)),
-                        ("output_folder", json!(o.folder)),
-                        ("variants", json!({})),
-                        ("_variant_value", json!(o.value)),
-                    ] {
-                        one.insert(k.into(), v);
-                    }
-                    one
-                })
-                .collect();
+            parts = one_jobs(j, made);
             values = sp.found.clone();
             cols_ov.insert("values".into(), json!(values));
             *slots.lock().unwrap() = vec![Slot::Wait; parts.len()];

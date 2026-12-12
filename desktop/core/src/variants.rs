@@ -124,6 +124,23 @@ pub fn variant_jobs(
     }))
 }
 
+/// navi_variants.method（この対象を実際にどちらの取り方で動かすか）。対象で選んでいればそれ、「既定に従う」なら共通設定の既定。
+/// 出てきた値すべてで分けるときは、値が問い合わせるまで分からないので、いつもまとめて 1 回。
+pub fn method(job: &Map<String, Value>, settings: &Map<String, Value>) -> R<&'static str> {
+    let v = config::normalize_variants(job.get("variants").unwrap_or(&Value::Null))?;
+    if v["scope"] == json!("all") {
+        return Ok("combined");
+    }
+    Ok(match v["method"].as_str() {
+        Some("combined") => "combined",
+        Some("parallel") => "parallel",
+        _ => match settings.get("variant_method").and_then(Value::as_str) {
+            Some("parallel") => "parallel",
+            _ => "combined",
+        },
+    })
+}
+
 /// navi_variants.active（値ごとに分けて出すか）。
 pub fn active(job: &Map<String, Value>) -> R<bool> {
     let v = config::normalize_variants(job.get("variants").unwrap_or(&Value::Null))?;

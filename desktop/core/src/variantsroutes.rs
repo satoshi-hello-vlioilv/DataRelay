@@ -68,7 +68,7 @@ fn method(v: &Value, settings: &Map<String, Value>) -> &'static str {
 }
 
 /// navi_variants.name_error（出てきた値すべてのとき、実行する前に分かる名前の衝突。無ければ ''）。
-fn name_error(v: &Value) -> String {
+pub(crate) fn name_error(v: &Value) -> String {
     let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
     let (pattern, folder) = (text("pattern"), text("folder"));
     if v["scope"] != json!("all") || pattern.is_empty() || variants::has_token(&pattern) || variants::has_token(&folder) {
