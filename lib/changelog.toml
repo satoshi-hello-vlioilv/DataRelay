@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.137.0"
+date = "2026-12-11"
+title = "値ごとに分ける取り方（中間 CSV の振り分け・条件の外し判定・結果のまとめ・値ごとにワーカーを起こす親）を Rust へ移した（まだ呼ばれない部品）"
+notes = [
+  "【内部】値ごとに分けて出す取り方の、親の側を Rust で書きました。(1) desktop/core/src/variantsplit.rs: まとめて受け取った中間 CSV を値ごとの CSV に振り分ける（split_csv。cp932・BOM 付き UTF-8・UTF-8 の順に読み、空のマスは上の値を引き継ぎ、指定した値は 1 行も無くても空のファイルを作り、出てきた値すべてでは上限を超えたら失敗）・RNE の条件を外す必要と外せたかの判定（need_relax・relax_hint・relaxed）・結果の 1 行の要約（summary）。(2) desktop/core/src/variantsrun.rs: 値ごとに別のワーカーを起こして集める親（_variants_in_parallel。同時数は対象に回せるライン数まで、時間制限は設定の分）と、値ごとの結果のまとめ（_variants_result・_variant_item・_variant_state）。ワーカーはこの段では Python のまま。いまの実行からは呼びません。",
+  "【確かめ方】振り分けは Python の本物の関数と、乱数で作った CSV（3 つの文字コード・空のマス・空の行・引用符と改行・短い行・上限）でも丸ごと比べ、書いたファイルのバイトまで一致しました。親は見本のワーカーで、返す辞書・進み具合の最初と最後・実績の内訳を Python と比べて一致しました。変異試験で、効いていない確かめが無いことを確認しました。",
+  "【確かめられていないこと】失敗したときに途中まで書いたファイル（呼ぶ側が作業の置き場ごと消すので比べていません）、読み違えた文字コードで途中まで書いたファイルの名前、「まとめて 1 回」の取り方（_finish_variants・_variant_conditions。公開の鍵とスレッドを含む）、Windows での実際の動作。",
+]
+
+[[release]]
 version = "2.136.0"
 date = "2026-12-11"
 title = "分割した片を同時に起こして集める道（分割で取る道・競争）を Rust へ移した（まだ呼ばれない部品）"

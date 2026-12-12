@@ -1509,6 +1509,81 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 Err(crate::splitrun::SplitErr::Unsure) => json!({"unsure": true}),
             }
         }
+        // 値ごとに分ける取り方の振り分けと判定（variantsplit.rs）
+        "variant_split" => {
+            use crate::variantsplit as vs;
+            let strs = |k: &str| -> Vec<String> {
+                a[k].as_array().map(|v| v.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default()
+            };
+            let (values, keys, found) = (strs("values"), strs("keys"), strs("found"));
+            let every = a["every"].as_bool().unwrap_or(false);
+            match s(a, "op") {
+                "need_relax" => json!({"v": vs::need_relax(&values, &keys, every)}),
+                "relax_hint" => json!({"v": vs::relax_hint(&values, &keys)}),
+                "relaxed" => json!({"v": vs::relaxed(&found, &keys, &values, every)}),
+                "summary" => json!({"v": vs::summary(a["results"].as_array().map(Vec::as_slice).unwrap_or(&[]))}),
+                _ => {
+                    let want = if a["values"].is_null() { None } else { Some(values.as_slice()) };
+                    match vs::split_csv(
+                        Path::new(s(a, "path")),
+                        s(a, "item"),
+                        want,
+                        Path::new(s(a, "out")),
+                        a["limit"].as_i64().unwrap_or(300),
+                    ) {
+                        Ok(r) => json!({"v": r.to_json()}),
+                        Err(e) => json!({"error": e}),
+                    }
+                }
+            }
+        }
+        // 値ごとに別のワーカーを起こす親（variantsrun.rs）。進み具合の最初と最後の更新も返す
+        "variants_parallel" => {
+            let core = crate::routes::Core::with_program(Path::new(s(a, "base")));
+            let cfg = a["cfg"].as_object().cloned().unwrap_or_default();
+            let job = a["job"].as_object().cloned().unwrap_or_default();
+            let ov = a["ov"].as_object().cloned().unwrap_or_default();
+            let parts: Vec<Map<String, Value>> =
+                a["parts"].as_array().map(|v| v.iter().filter_map(|x| x.as_object().cloned()).collect()).unwrap_or_default();
+            let run = crate::racers::Run {
+                python: Path::new(s(a, "python")),
+                program_root: Path::new(s(a, "base")),
+                work: Path::new(s(a, "work")),
+                timeout: 1800,
+                limit: None,
+            };
+            let updates = std::cell::RefCell::new(Vec::<Value>::new());
+            let line = |u: &crate::variantsrun::LineUpdate| {
+                updates
+                    .borrow_mut()
+                    .push(json!({"state": u.state, "percent": u.percent, "phase": u.phase, "detail": u.detail, "variants": u.variants,
+                                                  "has_elapsed": u.elapsed.is_some()}));
+            };
+            let cancel = a["cancel"].as_bool().unwrap_or(false);
+            match crate::variantsrun::variants_in_parallel(
+                &core,
+                &run,
+                &job,
+                &parts,
+                &ov,
+                a["job_index"].as_i64().unwrap_or(0),
+                a["total_jobs"].as_i64().unwrap_or(1),
+                &cfg,
+                s(a, "user"),
+                s(a, "server"),
+                s(a, "backup"),
+                s(a, "line"),
+                s(a, "rne"),
+                &|| cancel,
+                &line,
+            ) {
+                Ok(r) => {
+                    let u = updates.borrow();
+                    json!({"result": r, "first": u.first(), "last": u.last()})
+                }
+                Err(_) => json!({"unsure": true}),
+            }
+        }
         // 行の片の割り当ての準備（axisnow.rs の prepare_row_parts）
         "prepare_row" => {
             let core = crate::routes::Core::with_program(Path::new(s(a, "base")));

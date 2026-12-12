@@ -21,7 +21,7 @@ const ENCODINGS: [&str; 3] = ["cp932", "utf-8-sig", "utf-8"];
 const FIELD_LIMIT_MESSAGE: &str = "field larger than field limit (131072)";
 
 /// 文字コードごとに、全体を読む（Python の `open(..., encoding=enc)` の読み。読めなければ None）。
-fn decode_all(buf: &[u8], enc: &str) -> Option<String> {
+pub(crate) fn decode_all(buf: &[u8], enc: &str) -> Option<String> {
     match enc {
         "utf-8-sig" => std::str::from_utf8(buf.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(buf)).ok().map(String::from),
         "utf-8" => std::str::from_utf8(buf).ok().map(String::from),

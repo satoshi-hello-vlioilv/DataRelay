@@ -687,7 +687,7 @@ dependencies = [
 
 [[package]]
 name = "datarelay-desktop"
-version = "2.136.0"
+version = "2.137.0"
 dependencies = [
  "datarelay-core",
  "serde",
