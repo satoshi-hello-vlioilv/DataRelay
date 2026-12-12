@@ -6,13 +6,13 @@
 use crate::http::{Ask, Reply};
 use crate::paths::{self, Bases};
 use crate::{
-    accdb, applog, config, diag, edits, folderquery, joinplan, joinrun, login, masters, mqueries, period, places, post, poststeps,
+    accdb, applog, cleanup, config, diag, edits, folderquery, joinplan, joinrun, login, masters, mqueries, period, places, post, poststeps,
     schedule, serve, textread, version, viewer, writer,
 };
 use crate::{
-    bundle, defaults, defaultsapply, defaultswrite, favicon, inspectroutes, inspecttask, mpreview, navidiag, postpreview, releasepub,
-    releaseset, releasestatus, releasewatch, residency, restart, rnelayout, rnemaster, runsplit, shortcut, splitbatch, splittrial,
-    usersroot, validate, variantscount, variantsroutes,
+    bundle, defaults, defaultsapply, defaultswrite, favicon, inspectroutes, inspecttask, instance, mpreview, navidiag, postpreview,
+    releasepub, releaseset, releasestatus, releasewatch, residency, restart, rnelayout, rnemaster, runsplit, shortcut, splitbatch,
+    splittrial, usersroot, validate, variantscount, variantsroutes,
 };
 use chrono::{Datelike, Local, NaiveDateTime};
 use serde_json::{json, Value};
@@ -32,6 +32,8 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/navigator-api-status", navidiag::get_status),
     ("GET", "/api/release/restart-check", restart::get_check),
     ("GET", "/api/residency", residency::get_residency),
+    ("POST", "/api/app-cleanup", cleanup::post_cleanup),
+    ("GET", "/api/instance", instance::get_instance),
     ("GET", "/api/background-tasks", residency::get_background_tasks),
     ("POST", "/api/release/inspect", releasepub::post_inspect),
     ("POST", "/api/release/publish", releasepub::post_publish),
@@ -165,6 +167,8 @@ pub type Peer = Box<dyn Fn(&str, &str, &[u8]) -> Option<(u16, Value)> + Send + S
 pub struct Core {
     /// 中身（Python）へ聞く口。窓が渡す。無ければ（試験・中身なし）、Python だけが持つ状態は「無い」とみなす
     peer: OnceLock<Peer>,
+    /// 中身（Python）がいま生きているか（窓が渡す。止まった中身を問い合わせで起こし直さないために使う）。渡されなければ、口があれば生きているとみなす
+    peer_alive: OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
     /// いまの日時を決め打ちにする（試験用）。None なら PC の時刻
     pub fixed_now: Option<NaiveDateTime>,
     /// アプリの場所（Python の BASE。app.py のあるフォルダー）。None なら場所を使うルートは答えない（Python へ回す）
@@ -210,6 +214,19 @@ impl Core {
     /// 中身（Python）へ聞く口を渡す（1度だけ）。
     pub fn set_peer(&self, p: Peer) {
         let _ = self.peer.set(p);
+    }
+
+    /// 中身（Python）が生きているかを知る口を渡す（1度だけ）。
+    pub fn set_peer_alive(&self, f: Box<dyn Fn() -> bool + Send + Sync>) {
+        let _ = self.peer_alive.set(f);
+    }
+
+    /// 中身（Python）が居るか。居なければ、Python のメモリにある状態を使わずに Rust だけで答えてよい。
+    pub fn peer_alive(&self) -> bool {
+        match self.peer_alive.get() {
+            Some(f) => f(),
+            None => self.peer.get().is_some(),
+        }
     }
 
     /// 中身（Python）へ聞く。口が無い・答えが読めない・200 でなければ None。

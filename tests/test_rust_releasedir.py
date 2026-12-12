@@ -1,9 +1,9 @@
 """置き場を変える前の確かめ（POST /api/release/dir の dry。desktop/core/src/releaseset.rs・段 R8）が、
 Python（lib/navi_web.py の release_dir・lib/navi_release.py の release_root・reachable）と同じ答えになるか。
 
-保存（dry でないとき）は、Python の側だけが持つ「相対パスの基準」（navi_paths.set_place）を書き換えるので Python が答える。
-ここでは、dry の答え（置き場の根への直し方・直した理由・届くか・既定へ戻したときの置き場・versions の場所）と、
-Rust が答えずに Python へ回す形（dry でない・辞書でない本文・文字でない値）を比べる。
+保存（dry でないとき）は、中身（Python）が居るあいだは Python が答える（Python のメモリにある相対パスの基準 navi_paths.PLACE_ROOT を書き換えるため）。
+Python が居ない中身の保存は tests/test_rust_exit.py。ここでは、dry の答え（置き場の根への直し方・直した理由・届くか・既定へ戻したときの置き場・versions の場所）と、
+Rust が答えずに Python へ回す形（辞書でない本文・文字でない値）を比べる。
 配る版を読み直す状態（Watch。brief・check）は知らせ（add_alert）と一緒に Python のメモリにあるので、Python が答えるまま。
 実行: python -m unittest tests.test_rust_releasedir -v
 """
@@ -72,13 +72,11 @@ class ReleaseDirParityTest(P.ReleasePubParityTest):
   r,_=self.go('rd3',[post('/api/release/dir',{'value':'','dry':True})],pre=pre)
   self.assertNotEqual(Path(r[0]['dir']),self.shared())
 
- def test_not_dry_or_odd_go_to_python(self):
-  s=self.shared()
-  reqs=[post('/api/release/dir',{'value':str(s)}),post('/api/release/dir',{'value':str(s),'dry':False}),post('/api/release/dir',{'value':str(s),'dry':0}),
-        post('/api/release/dir','[1]'),post('/api/release/dir',{'value':['x'],'dry':True}),post('/api/release/dir',{'value':{'a':1},'dry':True})]
+ def test_odd_go_to_python(self):
+  reqs=[post('/api/release/dir','[1]'),post('/api/release/dir',{'value':['x'],'dry':True}),post('/api/release/dir',{'value':{'a':1},'dry':True})]
   (self.t/'rdo').mkdir();app,place=self.app_tree('rdo');self.py_make('rdo')
   out=self.rust('rdo',reqs,app)
-  self.assertEqual([x['status'] for x in out],[0]*len(reqs),'保存と、決められない形は、Python へ回す')
+  self.assertEqual([x['status'] for x in out],[0]*len(reqs),'決められない形は、Python へ回す')
 
 
 if __name__=='__main__':

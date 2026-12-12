@@ -2,11 +2,12 @@
 //!   POST /api/release/set            … 配る版を決める（前の版へ戻すのも同じ）。配る入口と新しい PC へ渡す設定も置く
 //!   POST /api/release/remove-version … 置いた版を消す（配る版は消せない）
 //!
-//!   POST /api/release/dir（dry のときだけ） … 置き場を変える前の確かめ（画面が入力のたびに聞く。書かない）
+//!   POST /api/release/dir … 置き場を変える。dry なら変える前の確かめ（画面が入力のたびに聞く。書かない）
 //!
-//! `POST /api/release/dir` の保存（dry でないとき）は、Python の側だけが持つ「相対パスの基準」（navi_paths.set_place）を書き換えるので、まだ Python が答える。
-//! 配る版を読み直す状態（Watch。brief・check）も、知らせ（add_alert）と一緒に Python のメモリにあるので、まだ Python が答える。
-//! 配る版を決めたあとの「配る版を読み直す」（Python の Watch）は、中身（Python）へ口を通して頼む。
+//! `POST /api/release/dir` の保存（dry でないとき）は、中身（Python）が居るあいだは Python が答える（Python のメモリにある「相対パスの基準」
+//! navi_paths.PLACE_ROOT を書き換えるため）。Python が居なければ、Rust が設定へ書き、窓の読む控え（config\update.json）へ写す
+//! （Rust は相対パスの基準の置き場を毎回この控えから決めるので、別に持つ基準は無い）。
+//! 配る版を決めたあとの「配る版を読み直す」は releasewatch.rs。
 
 use crate::config::Pass;
 use crate::http::{Ask, Reply};
@@ -214,17 +215,32 @@ fn pcs_on(base: &Path, version: &str) -> R<Vec<Value>> {
 }
 
 /// POST /api/release/remove-version
-/// POST /api/release/dir。確かめ（dry）だけ答える。保存は Python（相対パスの基準を書き換えるため）。
+/// POST /api/release/dir。確かめ（dry）は常に答える。保存は、中身（Python）が居ないときだけ答える
+/// （Python が居るあいだは、Python のメモリにある相対パスの基準 navi_paths.PLACE_ROOT を書き換えるので Python が答える）。
 pub(crate) fn post_dir(core: &Core, ask: &Ask, _: &[String]) -> Reply {
-    dir_dry(core, ask).unwrap_or_else(|_| Reply::pass())
+    dir_answer(core, ask).unwrap_or_else(|_| Reply::pass())
 }
 
-fn dir_dry(core: &Core, ask: &Ask) -> R<Reply> {
-    let data = body_object(ask)?;
-    if !data.get("dry").is_some_and(pyish::truthy) {
-        return Err(Pass);
+/// 置き場の入力の見せ方（value・note・実際の置き場・versions の場所）。
+struct DirView {
+    value: String,
+    note: String,
+    effective: String,
+    versions: String,
+}
+
+impl DirView {
+    fn json(&self) -> Map<String, Value> {
+        let mut m = Map::new();
+        m.insert("value".into(), json!(self.value));
+        m.insert("note".into(), json!(self.note));
+        m.insert("dir".into(), json!(self.effective));
+        m.insert("versionsDir".into(), json!(self.versions));
+        m
     }
-    let program = core.program_root().ok_or(Pass)?;
+}
+
+fn dir_view(program: &Path, data: &Map<String, Value>) -> R<DirView> {
     let raw = pyish::strip(&defaults::text_of(data.get("value"))?).to_string();
     // versions そのもの・versions\<版> を選んでも、versions が直下に並ぶ場所へ直す
     let (value, note) = if raw.is_empty() {
@@ -240,12 +256,63 @@ fn dir_dry(core: &Core, ask: &Ask) -> R<Reply> {
         paths::py_path(&paths::expand(&value))
     };
     let versions = paths::py_path(&Path::new(&effective).join(VERSIONS).to_string_lossy());
-    let (ok, why) = crate::release::reachable(&effective, 1.5);
-    Ok(Reply::json(
-        200,
-        &json!({"ok": true, "dry": true, "reachable": ok, "why": why, "value": value, "note": note, "dir": effective, "versionsDir": versions}),
-    ))
+    Ok(DirView { value, note, effective, versions })
 }
+
+fn dir_answer(core: &Core, ask: &Ask) -> R<Reply> {
+    let data = body_object(ask)?;
+    let dry = data.get("dry").is_some_and(pyish::truthy);
+    if !dry && core.peer_alive() {
+        return Err(Pass);
+    }
+    let program = core.program_root().ok_or(Pass)?;
+    let view = dir_view(program, &data)?;
+    let mut out = Map::new();
+    if dry {
+        // 保存する前に見せる（画面が入力のたびに聞く）。届くかどうかも添える
+        let (ok, why) = crate::release::reachable(&view.effective, 1.5);
+        out.insert("ok".into(), json!(true));
+        out.insert("dry".into(), json!(true));
+        out.insert("reachable".into(), json!(ok));
+        out.insert("why".into(), json!(why));
+        out.extend(view.json());
+        return Ok(Reply::json(200, &Value::Object(out)));
+    }
+    if !view.value.is_empty() {
+        let (ok, why) = crate::release::reachable(&view.effective, DIR_REACH_SEC);
+        if !ok {
+            return Ok(Reply::json(400, &json!({"ok": false, "error": why})));
+        }
+    }
+    // 設定を読んで、同じ値なら書かない（Python の `str(c.get('update_dir') or '') == value`）
+    let mut cfg = crate::config::read(core)?;
+    let current = match cfg.get("update_dir") {
+        Some(v) if pyish::truthy(v) => pyish::py_str(v),
+        _ => String::new(),
+    };
+    out.insert("ok".into(), json!(true));
+    if current == view.value {
+        out.insert("changed".into(), json!(false));
+        out.extend(view.json());
+        return Ok(Reply::json(200, &Value::Object(out)));
+    }
+    cfg.insert("update_dir".into(), json!(view.value));
+    let rev = match crate::writer::save(core, &cfg, None, true)? {
+        crate::writer::Saved::Ok(rev) => rev,
+        crate::writer::Saved::Conflict(_) => return Err(Pass),
+    };
+    crate::writer::flush_soon(core, "config-save");
+    // 窓の読む控え（config\update.json）へ写す。相対パスの基準（置き場）は、Rust は毎回この控えから決めるので、これで新しい置き場になる
+    crate::releasewatch::remember(program, &view.value);
+    core.log(&format!("RELEASE_DIR value={} note={}", if view.value.is_empty() { "(既定)" } else { &view.value }, view.note));
+    out.insert("changed".into(), json!(true));
+    out.insert("settings_revision".into(), json!(rev));
+    out.extend(view.json());
+    Ok(Reply::json(200, &Value::Object(out)))
+}
+
+/// 置き場に届くかを待つ長さ（navi_release.REACH_SEC）。
+const DIR_REACH_SEC: f64 = 3.0;
 
 pub(crate) fn post_remove(core: &Core, ask: &Ask, _: &[String]) -> Reply {
     remove(core, ask).unwrap_or_else(|_| Reply::pass())
@@ -330,5 +397,30 @@ mod tests {
         let r = finish(&core, "1.0.0", &json!({"ok": false, "error": "x"}));
         assert_eq!(r.status, 400);
         assert!(calls.lock().unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod peer_tests {
+    use super::*;
+
+    /// 保存（dry でない）は、中身（Python）が居るあいだは Python が答える。確かめ（dry）は居ても Rust が答える。
+    #[test]
+    fn save_goes_to_python_while_it_is_alive() {
+        let dir = std::env::temp_dir().join(format!("dr-dirsave-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("config")).unwrap();
+        let core = Core::with_program(&dir);
+        core.set_peer_alive(Box::new(|| true));
+        let ask = |body: &'static [u8]| Ask {
+            method: "POST",
+            path: "/api/release/dir",
+            query: "",
+            headers: vec![("Content-Type".into(), "application/json".into())],
+            body,
+        };
+        assert!(core.handle(&ask(br#"{"value": ""}"#)).is_none(), "Python が居れば保存は回す");
+        let dry = core.handle(&ask(br#"{"value": "", "dry": true}"#));
+        assert!(dry.is_some_and(|r| r.status == 200), "確かめは常に Rust が答える");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

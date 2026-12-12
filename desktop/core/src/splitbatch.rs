@@ -292,6 +292,23 @@ pub fn running(core: &Core) -> bool {
     g.batch.as_ref().is_some_and(|b| truthy(b.get("running"))) || g.trial.as_ref().is_some_and(|t| truthy(t.get("running")))
 }
 
+/// 終わる前の後始末（app.prepare_exit の、分け方を試す分）。まとめて測っていれば次の 1 本へ進む前に止まる印を立て、
+/// 測り終えるまで（最大 wait_seconds 秒）待つ。待ち切っても走っていたか、を返す。
+pub fn stop_for_exit(core: &Core, wait_seconds: f64) -> bool {
+    if !running(core) {
+        return false;
+    }
+    if let Some(b) = core.splits.lock().batch.as_mut().filter(|b| truthy(b.get("running"))) {
+        b.insert("stop".into(), json!(true));
+    }
+    core.log("APP_EXIT_PREPARE_SPLIT 速さ測りを止める印を立てました");
+    let until = Instant::now() + std::time::Duration::from_secs_f64(wait_seconds.max(0.0));
+    while running(core) && Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    running(core)
+}
+
 /// いま裏で走っている速さ測り（`/api/background-tasks` の `type: "batch"` と `"trial"` の要素。まとめて測っているあいだは、まとめた 1 件だけ）。
 pub fn running_entries(core: &Core) -> Vec<Value> {
     let g = core.splits.lock();
