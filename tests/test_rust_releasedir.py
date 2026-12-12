@@ -43,7 +43,7 @@ class ReleaseDirParityTest(P.ReleasePubParityTest):
   vals+=vals2;reqs+=[dry(v) for v in vals2]
   r,_=self.go('rd',reqs)
   n0=len(vals)-len(vals2);by=dict(zip(vals[:n0]+vals2,r[:n0]+r[n0+3:]))
-  self.assertTrue(by[str(s)]['reachable'] and by[str(s)]['why']=='' and by[str(s)]['note']=='')
+  self.assertTrue(by[str(s)]['reachable'] and by[str(s)]['why']=='' and by[str(s)]['note']=='',f'置き場 {s} の答え: {by[str(s)]!r}')
   self.assertEqual(by[str(s/'versions')]['dir'],str(s));self.assertIn('その親',by[str(s/'versions')]['note'])
   self.assertEqual(by[str(s/'versions'/'1.0.0')]['dir'],str(s));self.assertIn('2つ上',by[str(s/'versions'/'1.0.0')]['note'])
   self.assertFalse(by[str(s/'none')]['reachable']);self.assertIn('置き場を開けません',by[str(s/'none')]['why'])
