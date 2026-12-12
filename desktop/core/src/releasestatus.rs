@@ -3,7 +3,7 @@
 //!
 //! 置き場に届かなければ 3 秒で打ち切る。置き場が読めるときは、置いている最中に終わった古い書きかけも片付ける（Python と同じ）。
 //! 進み具合は、Rust で置いた物があればそれ、無ければ中身（Python）が持つ物を口で聞く。口が無ければ「何も置いていない」。
-//! 配る版を読み直す状態（Watch）は Python の側にあるので、brief・check はまだ Python が答える。
+//! 配る版を読み直す状態（Watch）は releasewatch.rs が持つ（brief・check）。
 
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
@@ -54,7 +54,7 @@ fn read_obj(p: &Path) -> Option<Map<String, Value>> {
 }
 
 /// 配る版（release.json）。決めていなければ None（navi_release.release）。
-fn release_of(base: &Path) -> Option<Map<String, Value>> {
+pub(crate) fn release_of(base: &Path) -> Option<Map<String, Value>> {
     read_obj(&base.join("release.json")).filter(|m| m.get("version").is_some_and(pyish::truthy))
 }
 

@@ -713,7 +713,10 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
     let runner_on = runner_wanted();
     if runner_on {
         match start_runner(&core, &py, &program) {
-            Ok(()) => rlog("RUNNER started mode=rust"),
+            Ok(()) => {
+                rlog("RUNNER started mode=rust");
+                datarelay_core::releasewatch::spawn_loop(core.clone());
+            }
             Err(e) => {
                 rlog(&format!("RUNNER_FAILED error={e}"));
                 notify(&app, &format!("{TITLE}: 実行役を起こせません"), &e);
