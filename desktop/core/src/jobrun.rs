@@ -79,11 +79,11 @@ fn text(v: Option<&Value>) -> String {
 }
 
 /// この対象を、Rust のワーカーで取れるか。取れなければ理由（親は Python のワーカーへ回す）。
-/// 分割で取る・値ごとに並列で分ける・後処理がある・同時出力がある・ACCESS で出す、のどれかなら取れない（値ごとの「まとめて 1 回」は取れる）。
+/// 分割で取る・値ごとに並列で分ける・後処理がある・同時出力がある・ACCESS で出す（DATARELAY_ACCDB=rust でないとき）、のどれかなら取れない（値ごとの「まとめて 1 回」は取れる）。
 /// 分割の要否は、親が保存済みの裏付けから決める（plan_run_split）ので、ここでは見ない（呼ぶ側が、先に見る）。
 pub fn eligible(job: &Map<String, Value>, cfg: &Map<String, Value>) -> Result<(), &'static str> {
     let fmt = naming::normalize_output_format(job.get("output_format"), job.get("output_file"));
-    if fmt == "accdb" {
+    if fmt == "accdb" && !crate::accdb::rust_enabled() {
         return Err("ACCESS は Access（COM）を起動するので、Python のワーカー");
     }
     if variants::active(job).unwrap_or(false) {
@@ -315,6 +315,11 @@ fn inner(
         ExportErr::Fail(m) => m,
         ExportErr::Unsure => "出力形式を確認できません".into(),
     })?;
+    // ACCESS の空テンプレートの場所（親が決める物。Python の parent の `_accdb_template`）
+    if fmt == "accdb" && !j.contains_key("_accdb_template") {
+        let raw = naming::text_or(cfg.get("accdb_template"), r".\assets\empty.accdb");
+        j.insert("_accdb_template".into(), json!(b.resolve_path(Some(&raw), None)));
+    }
     let out_dir = PathBuf::from(joinplan::output_folder(&b, &j, cfg));
     let target = out_dir.join(&out_file);
     let roots = Roots { local_root: paths::local_root(), local_backup: paths::local_root().join("backup") };

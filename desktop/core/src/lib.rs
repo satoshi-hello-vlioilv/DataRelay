@@ -20,6 +20,7 @@ mod casefold_tables;
 mod cleanup;
 pub mod commands;
 pub mod config;
+mod cp932_diff;
 mod defaults;
 mod defaultsapply;
 mod defaultswrite;

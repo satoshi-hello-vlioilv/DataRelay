@@ -144,7 +144,7 @@ fn quote_ident(s: &str) -> String {
 
 /// csv.writer（QUOTE_MINIMAL・行の終わりは \r\n）の 1 行。区切り・引用符・改行を含む物だけ引用符で囲む。
 /// 項目が 1 つだけで空のときは、行が空に見えないよう "" と書く。
-fn csv_row(fields: &[String], delim: char, out: &mut Vec<u8>) {
+pub(crate) fn csv_row(fields: &[String], delim: char, out: &mut Vec<u8>) {
     if fields.len() == 1 && fields[0].is_empty() {
         out.extend_from_slice(b"\"\"\r\n");
         return;
@@ -557,7 +557,15 @@ pub fn export_data(
                 };
             }
         }
-        // ACCESS は Access（COM）を起動して書くので、Python が受け持つ
+        // ACCESS は COM（ADODB）で書く。DATARELAY_ACCDB=rust のときだけ Rust が書く（既定は Python。実機で確かめるまで切り替えない）
+        "accdb" if crate::accdb::rust_enabled() => {
+            let template = match job.get("_accdb_template") {
+                Some(Value::String(t)) if !t.is_empty() => t.clone(),
+                _ => return Err(ExportErr::Unsure),
+            };
+            let table = pyish::text_or_empty(job.get("table"));
+            crate::accdb::write(dst, Path::new(&template), &table, headers, body, &kinds).map_err(ExportErr::Fail)?;
+        }
         _ => return Err(ExportErr::Unsure),
     }
     if !std::fs::metadata(dst).map(|m| m.len() > 0).unwrap_or(false) {
