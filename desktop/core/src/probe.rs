@@ -1574,6 +1574,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 s(a, "backup"),
                 s(a, "line"),
                 s(a, "rne"),
+                a["rust_exe"].as_str().map(Path::new),
                 &|| cancel,
                 &line,
             ) {
