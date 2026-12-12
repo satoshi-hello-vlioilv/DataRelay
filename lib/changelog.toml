@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.149.0"
+date = "2026-12-12"
+title = "常駐の理由（GET /api/residency）と、裏で走っているもの（GET /api/background-tasks）を、Rust の中身が答えるようにした"
+notes = [
+  "【内部】窓が × を押されたとき・通知領域の文言を更新するときに聞く「常駐を続ける理由」（GET /api/residency）と、画面が「いま裏で走っているもの」を知るための一覧（GET /api/background-tasks）を、Rust の中身が答えるようにしました。理由は、実行中・実行キューの待ち・有効な自動実行の予定・分け方を試している最中、の順です（実行役の状態は Rust が持つ）。調べものの走行は Rust の持ち物を、分け方を試す物と設定の裏の書き戻しの件数は、まだ中身（Python）のメモリにあるので、中身へ聞いて合わせます（中身が居なければ、走っていない物として扱います）。",
+  "【確かめ方】小さなアプリの場所を作り、同じ問い合わせを Python と Rust に流して、予定がある・対象が 0 件・予定が全部無効・予定が無い・対象が無効、の場面で答えが同じなことを比べました。実行中・待っている・分け方を試している、は実行役の状態が要るので、Rust の単体試験で確かめました。",
+  "【Python のまま残るもの】実行役が Python のとき（DATARELAY_RUNNER=python）の GET /api/residency は、実行の状態が Python のメモリにあるので、これまでどおり Python が答えます。POST /api/app-cleanup は、後始末の本体（prepare_exit）がまだ Python にあるので移していません。",
+]
+
+[[release]]
 version = "2.148.0"
 date = "2026-12-12"
 title = "調べもの（POST/GET /api/inspect-task/…）を、Rust の中身が受け持つようにした"
