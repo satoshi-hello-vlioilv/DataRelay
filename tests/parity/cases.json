@@ -87,6 +87,8 @@
   "GET /api/shortcut": "tests/test_rust_shortcut.py（.lnk の中身が行き先の字だけの偽のシェルを Python と Rust に同じように渡し、同じ問い合わせの答えと残った物を比べる。本物の .lnk の相互の読み書きは Windows の CI だけで流す）",
   "POST /api/shortcut/make": "tests/test_rust_shortcut.py（.lnk の中身が行き先の字だけの偽のシェルを Python と Rust に同じように渡し、同じ問い合わせの答えと残った物を比べる。本物の .lnk の相互の読み書きは Windows の CI だけで流す）",
   "POST /api/shortcut/decline": "tests/test_rust_shortcut.py（.lnk の中身が行き先の字だけの偽のシェルを Python と Rust に同じように渡し、同じ問い合わせの答えと残った物を比べる。本物の .lnk の相互の読み書きは Windows の CI だけで流す）",
+  "GET /api/release/brief": "tests/test_rust_releasewatch.py（置き場に配る版と各 PC の名乗りを置き、まだ読んでいない brief → check → brief を同じ問い合わせで Python と Rust に流して比べる。読んだ時刻・知らせの id と時刻は印にする。名乗りの書き込み・config/update.json の控え・知らせの一覧も比べ、実行役が Rust でなければ Python へ回ることも確かめる）",
+  "POST /api/release/check": "tests/test_rust_releasewatch.py（brief と同じ試験。配る版が無い・置き場に届かない・作る途中の木〈名乗らない〉・同じ版〈知らせない〉・同じ版を 2 回確かめても知らせは 1 回）",
   "POST /api/release/dir": "tests/test_rust_releasedir.py（確かめ〈dry〉だけ。置き場の根への直し方・直した理由・自分のプロファイルの下を %USERPROFILE% へ直す・届くか・空にしたときの置き場・versions の場所を、同じ問い合わせを Python と Rust に流して比べる。保存と決められない形は Python へ回ることも確かめる）",
   "POST /api/release/set": "tests/test_rust_releaseset.py（版を数個置いた置き場を作り、同じ問い合わせを Python と Rust に流して、答えと置き場に残った release.json・入口・install.json・versions を比べる。決めたあとの読み直しを中身へ頼むことは単体の試験）",
   "POST /api/release/remove-version": "tests/test_rust_releaseset.py（版を数個置いた置き場を作り、同じ問い合わせを Python と Rust に流して、答えと置き場に残った release.json・入口・install.json・versions を比べる。決めたあとの読み直しを中身へ頼むことは単体の試験）",

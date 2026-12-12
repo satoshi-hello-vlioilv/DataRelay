@@ -76,7 +76,7 @@ fn sha256_of(p: &Path) -> std::io::Result<String> {
 }
 
 /// 途中のファイルへ書いてから名前を替える（navi_release._write_text）。
-fn write_text(target: &Path, text: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_text(target: &Path, text: &[u8]) -> std::io::Result<()> {
     if let Some(up) = target.parent() {
         std::fs::create_dir_all(up)?;
     }
@@ -177,8 +177,10 @@ fn finish(core: &Core, version: &str, out: &Value) -> Reply {
         pyish::py_str(&json!(ok))
     ));
     if ok {
-        // 配る版を読み直す（Python の Watch が覚えている「最後に読んだ配る版」を新しくする）
-        let _ = core.ask_peer("POST", "/api/release/check");
+        // 配る版を読み直す（「最後に読んだ配る版」を新しくする）。実行役が Rust でなければ、Watch は Python が持つ
+        if crate::releasewatch::check(core).is_err() {
+            let _ = core.ask_peer("POST", "/api/release/check");
+        }
     }
     Reply::json(if ok { 200 } else { 400 }, out)
 }
