@@ -27,6 +27,7 @@ pub mod export;
 pub mod extract;
 mod favicon;
 pub mod finish;
+pub mod finishvariants;
 mod folderquery;
 pub mod gates;
 pub mod http;

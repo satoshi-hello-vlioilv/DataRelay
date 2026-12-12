@@ -1631,6 +1631,47 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 Err(e) => json!({"error": e}),
             }
         }
+        // まとめて受け取った中間 CSV を値ごとに分けて 変換 → 公開（finishvariants.rs）。進み具合の更新の全部も返す
+        "finish_variants" => {
+            let mut core = crate::routes::Core::with_program(Path::new(s(a, "base")));
+            if let Ok(t) = std::env::var("DATARELAY_FIXED_NOW") {
+                core.fixed_now = chrono::NaiveDateTime::parse_from_str(&t, "%Y-%m-%dT%H:%M:%S%.f").ok();
+            }
+            let now = core.now();
+            let cfg = a["cfg"].as_object().cloned().unwrap_or_default();
+            let job = a["job"].as_object().cloned().unwrap_or_default();
+            let metrics = a["metrics"].as_object().cloned().unwrap_or_default();
+            let mut note = a["note"].as_object().cloned().unwrap_or_default();
+            let updates = std::sync::Mutex::new(Vec::<Value>::new());
+            let line = |u: &crate::variantsrun::LineUpdate| {
+                updates.lock().unwrap().push(
+                    json!({"state": u.state, "percent": u.percent, "phase": u.phase, "detail": u.detail, "variants": u.variants, "has_elapsed": u.elapsed.is_some()}),
+                );
+            };
+            let env = crate::finishvariants::Env {
+                core: &core,
+                job: &job,
+                cfg: &cfg,
+                intermediate: Path::new(s(a, "intermediate")),
+                backup: Path::new(s(a, "backup")),
+                local_export: Path::new(s(a, "local_export")),
+                stamp: s(a, "stamp"),
+                fmt: s(a, "fmt"),
+                expected_cols: a["expected_cols"].as_i64().unwrap_or(0),
+                job_started: std::time::Instant::now(),
+                line_name: s(a, "line"),
+                rp: s(a, "rp"),
+                metrics: &metrics,
+                now,
+                timing: crate::publish::Timing { grace: 0.0, ..Default::default() },
+            };
+            let mut log = vec![];
+            match crate::finishvariants::finish_variants(&env, &mut note, &line, &mut log) {
+                Ok(r) => json!({"result": r, "note": note, "updates": updates.into_inner().unwrap(), "log": log}),
+                Err(None) => json!({"unsure": true}),
+                Err(Some(e)) => json!({"error": e, "note": note, "updates": updates.into_inner().unwrap()}),
+            }
+        }
         // 行の片の割り当ての準備（axisnow.rs の prepare_row_parts）
         "prepare_row" => {
             let core = crate::routes::Core::with_program(Path::new(s(a, "base")));
