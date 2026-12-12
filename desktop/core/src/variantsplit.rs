@@ -242,7 +242,7 @@ pub fn summary(results: &[Value]) -> String {
 }
 
 /// f'{n:,}'（3 桁区切り）。
-fn group3(n: i64) -> String {
+pub fn group3(n: i64) -> String {
     let s = n.abs().to_string();
     let mut out = String::new();
     for (k, c) in s.chars().enumerate() {
