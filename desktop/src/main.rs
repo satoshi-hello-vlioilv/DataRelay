@@ -270,23 +270,20 @@ fn quit_or_restart(app: &AppHandle, shell: &Arc<Shell>, source: &str, restart: b
     shell.set_tooltip(&format!("{TITLE}（{}しています…）", if restart { "開き直" } else { "終了" }));
     let (app, shell, source) = (app.clone(), shell.clone(), source.to_string());
     std::thread::spawn(move || {
-        // 実行役が Rust なら、先に実行を止める（待機キューを空にし、走っていれば中断してワーカーごと止める）
+        // 後始末は Rust の中身が一括で行う（実行役を止め・分け方を試す測りを止め・中身（Python）が居ればその分を頼み・設定の書き戻しを待つ）
         if let Some(r) = shell.router.get() {
-            if let Some(run) = r.core.runner() {
-                let still = run.prepare_exit(&r.core, CLEANUP_WAIT as f64);
+            let still = r.core.cleanup(&format!("desktop-{source}"), CLEANUP_WAIT as f64);
+            rlog(&format!("CLEANUP done still_running={still}"));
+            if r.core.runner().is_some() {
                 rlog(&format!("RUNNER_CLEANUP done still_running={still}"));
             }
-        }
-        if shell.backend().map(|b| b.is_alive()).unwrap_or(false) {
+        } else if shell.backend().map(|b| b.is_alive()).unwrap_or(false) {
+            // 窓がまだ振り分けを組む前（起動の途中）に終わるときは、これまでどおり中身（Python）へ頼む
             let body = json!({"source": format!("desktop-{source}"), "wait_seconds": CLEANUP_WAIT}).to_string();
             match shell.ask_json("POST", "/api/app-cleanup", body.as_bytes()) {
                 Ok(v) => rlog(&format!("CLEANUP done still_running={}", v["still_running"])),
                 Err(e) => rlog(&format!("CLEANUP failed error={e}")),
             }
-        }
-        // Rust の中身が保存した設定の、裏の書き戻しを待つ（残っていれば書き戻す）
-        if let Some(r) = shell.router.get() {
-            r.core.settle_writes(&format!("desktop-{source}"));
         }
         if restart {
             match install::relaunch(&own_exe(), "") {
@@ -699,6 +696,7 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
     let core = Arc::new(datarelay_core::Core::with_program(&program));
     // 中身（Python）へ聞く口。分け方を試している最中・版を置いている最中は、まだ Python が持つ状態なので、開き直してよいかの判定が聞く
     {
+        let alive = sup.clone();
         let sup = sup.clone();
         core.set_peer(Box::new(move |method, path, body| {
             let headers = if body.is_empty() { vec![] } else { vec![("Content-Type".into(), "application/json".into())] };
@@ -706,6 +704,8 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
             let r = Backend::ask(&sup, &ask);
             serde_json::from_slice(&r.body).ok().map(|v| (r.status, v))
         }));
+        // 止まっている中身を、問い合わせで起こし直さないための見張り（後始末・名乗り・置き場の保存が使う）
+        core.set_peer_alive(Box::new(move || alive.is_alive()));
         core.bind();
     }
     let runner_on = runner_wanted();

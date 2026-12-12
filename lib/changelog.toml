@@ -15,6 +15,17 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.152.0"
+date = "2026-12-12"
+title = "Python を外す準備として、終わる前の後始末・中身の名乗り・置き場の保存を Rust が答えるようにした"
+notes = [
+  "【内部】Python を外す準備として、3 つの受け口を Rust の中身が答えるようにしました。終わる前の後始末（POST /api/app-cleanup）、中身の名乗り（GET /api/instance）、配布の置き場を変える保存（POST /api/release/dir の dry でないとき）です。",
+  "【後始末】窓が終わる前に頼む後始末は、Rust が一括で行います。待機キューを空にして予定を受けなくし、走っている実行を中断して止まるまで待ち、分け方を試す測りに止める印を立て、中身（Python）が居ればその持つ分を頼み、最後に裏の書き戻しを待ちます。Python が居なくても成り立ちます。調べものと影実行の子のプロセスを止める口は、Rust にまだ無いので、止めていません。",
+  "【名乗りと置き場の保存】名乗りの instance_id は、Rust の中身が起きるたびに変わる値を持ちます。置き場の保存は、設定へ書いて、窓の読む控え（config\\update.json）へ写します。Rust は相対パスの基準の置き場をこの控えから毎回決めるので、別に持つ基準はありません。どちらも、中身（Python）が居るあいだは、これまでどおり Python が答えます（Python だけの起こし直しを見分けるため・Python のメモリの基準を書き換えるため）。",
+  "【確かめていないこと】Windows の実機での終了・開き直しの動き。Python が居ない形での窓全体の動きは、まだ作っていないので確かめていません。",
+]
+
+[[release]]
 version = "2.151.0"
 date = "2026-12-12"
 title = "出力が使えるかの答え（GET /api/output-capabilities）を Rust が返すようにし、ACCESS 出力の下準備を入れた"
