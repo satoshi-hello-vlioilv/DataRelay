@@ -65,7 +65,7 @@ fn snapshot(core: &Core, version: &str) -> Map<String, Value> {
 }
 
 /// 共有の設定（置き場）を窓の読む控え（config\update.json）へ写す。変わったときだけ書く（navi_release.remember）。
-fn remember(program: &Path, shared: &str) {
+pub(crate) fn remember(program: &Path, shared: &str) {
     let target = program.join("config").join(paths::MIRROR);
     let quoted = serde_json::to_string(shared).unwrap_or_else(|_| "\"\"".into());
     let text = format!("{{\"update_dir\": {quoted}}}");

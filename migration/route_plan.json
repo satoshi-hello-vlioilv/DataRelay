@@ -18,8 +18,8 @@
   },
   "POST /api/app-cleanup": {
    "area": "起動・常駐・終了",
-   "to": "python",
-   "note": "終わる前の後始末（prepare_exit）。デスクトップ版の窓が終わる前に頼む。プロセスは終わらせない（1.95.0 で追加）"
+   "to": "core",
+   "note": "終わる前の後始末（prepare_exit）。デスクトップ版の窓が終わる前に頼む。プロセスは終わらせない（1.95.0 で追加）。2.152.0（cleanup.rs）: Rust が答える。実行役の中断・分け方を試す測りの停止・裏の書き戻しは Rust が行い、中身（Python）が居ればその持つ分（Python の実行役・Python の調べもの）を頼む。調べものと影実行の子のプロセスを止める口は Rust にまだ無い"
   },
   "POST /api/apply-path-suggestion": {
    "area": "設定・対象の登録",
@@ -183,8 +183,8 @@
   },
   "GET /api/instance": {
    "area": "起動・常駐・終了",
-   "to": "python",
-   "note": "2.146.0 に確かめた: Rust へ移さない。instance_id は Python の中身が起こされるたびに変わる値で、窓の自己診断（selftest.js の restart の型）が「中身が起こし直されたか」を見分けるのに使う。窓の Rust が答えると中身の起こし直しが見えなくなる。中身（Python）を外す段で、窓自身の名乗りへ替える。中身の名乗り（版・instance_id）。窓の自己診断が起こし直しを見分けるのに使う。ポートの確認と CORS は 1.96.0 で外した"
+   "to": "core",
+   "note": "2.152.0（instance.rs）: 中身（Python）が居ないときだけ Rust が答える（instance_id はこのプロセスが起きるたびに変わる値）。Python が居るあいだは Python が答える。2.146.0 に確かめた事情: instance_id は Python の中身が起こされるたびに変わる値で、窓の自己診断（selftest.js の restart の型）が「中身が起こし直されたか」を見分けるのに使う。窓の Rust が答えると中身の起こし直しが見えなくなる。中身（Python）を外す段で、窓自身の名乗りへ替える。中身の名乗り（版・instance_id）。窓の自己診断が起こし直しを見分けるのに使う。ポートの確認と CORS は 1.96.0 で外した"
   },
   "GET /api/job-trend/<job_id>": {
    "area": "実行・キュー・予定",
@@ -459,7 +459,7 @@
   "POST /api/release/dir": {
    "area": "配布と更新",
    "to": "core",
-   "note": "1.98.0 で足した。置き場を変える（共有の設定）。2.143.0（releaseset.rs）: 確かめ（dry）だけ Rust が答える。保存は Python の「相対パスの基準」（navi_paths.set_place）を書き換えるので Python のまま"
+   "note": "1.98.0 で足した。置き場を変える（共有の設定）。2.143.0（releaseset.rs）: 確かめ（dry）は Rust が答える。2.152.0: 保存は、中身（Python）が居ないときだけ Rust が答える（設定へ書き、窓の読む控え config\\update.json へ写す）。Python が居るあいだは Python のメモリにある相対パスの基準（navi_paths.PLACE_ROOT）を書き換えるので Python が答える"
   },
   "POST /api/release/inspect": {
    "area": "配布と更新",
