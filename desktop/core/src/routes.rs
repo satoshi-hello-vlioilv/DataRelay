@@ -6,8 +6,8 @@
 use crate::http::{Ask, Reply};
 use crate::paths::{self, Bases};
 use crate::{
-    applog, config, diag, edits, folderquery, joinplan, joinrun, login, masters, mqueries, period, places, post, poststeps, schedule,
-    serve, textread, version, viewer, writer,
+    accdb, applog, config, diag, edits, folderquery, joinplan, joinrun, login, masters, mqueries, period, places, post, poststeps,
+    schedule, serve, textread, version, viewer, writer,
 };
 use crate::{
     bundle, defaults, defaultsapply, defaultswrite, favicon, inspectroutes, inspecttask, mpreview, navidiag, postpreview, releasepub,
@@ -122,6 +122,7 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/join-source", joinplan::post_source),
     ("GET", "/api/freshness", diag::get_freshness),
     ("GET", "/api/machine-paths", diag::get_machine_paths),
+    ("GET", "/api/output-capabilities", accdb::get_capabilities),
     ("POST", "/api/path-check", diag::post_path_check),
     ("POST", "/api/validate", validate::post_validate),
     // 調べもの（inspecttask.rs）。all は <kind> より先に（Flask は決まった道を先に当てる）

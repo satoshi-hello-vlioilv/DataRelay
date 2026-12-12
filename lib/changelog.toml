@@ -15,6 +15,17 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.151.0"
+date = "2026-12-12"
+title = "出力が使えるかの答え（GET /api/output-capabilities）を Rust が返すようにし、ACCESS 出力の下準備を入れた"
+notes = [
+  "【内部】出力の形式が使えるかの答え（GET /api/output-capabilities）を、Rust の中身が返すようにしました。SQLite・CSV・TXT・XLSX は exe が内蔵で書くので、いつも使えると答えます。ACCESS（.accdb）は、ACCESS の出力が使う COM の部品（ADODB.Connection）を起こせて、空のテンプレートが置いてあるときだけ使えると答えます。これまでは Python の中身が openpyxl と pywin32 の有無を見て答えていたので、Python を外しても答えが変わらないようにするための準備です。",
+  "【ACCESS 出力の下準備】ACCESS へ書く作業そのものは、これまでどおり Python の中身（pywin32 の COM）が行います。Rust へ移すときの土台として、書き出す中身の決まり（列の型の対応・テーブルを作る DDL・取り込み定義 schema.ini の行）を、COM から切り離した関数にしました（desktop/core/src/accdb.rs）。COM の薄い層は Windows だけで動き、Windows 以外では「使えません」と答えます。",
+  "【確かめ方】型の対応は、Python の関数が返す値を表（tests/parity/accdb_types.json）にして、Rust の試験と Python の試験の両方が同じ表と比べます。output-capabilities は、同じ問い合わせを Python と Rust に流して、形式の並びと、SQLite・CSV・TXT の ok、テンプレートが無いときの accdb を比べました。答えの文は、Rust の側の言い方になるので比べません。",
+  "【確かめていないこと】Windows の実機で ACCESS が起こせること、COM で実際に .accdb へ書けること。Rust の COM で書く本体はまだ入れていません（実機で確かめられるまで、既定は Python のままです）。",
+]
+
+[[release]]
 version = "2.148.0"
 date = "2026-12-12"
 title = "調べもの（POST/GET /api/inspect-task/…）を、Rust の中身が受け持つようにした"

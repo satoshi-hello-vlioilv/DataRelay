@@ -414,7 +414,7 @@ pub fn normalize_post(d: &Value) -> R<Value> {
 const COLUMN_TYPES: [&str; 6] = ["text", "integer", "numeric", "real", "date", "datetime"];
 
 /// navi_output.normalize_column_type。
-fn normalize_column_type(v: Option<&Value>) -> &'static str {
+pub(crate) fn normalize_column_type(v: Option<&Value>) -> &'static str {
     let v = txt(v).to_lowercase();
     let v = match v.as_str() {
         "str" | "string" | "char" => "text",
