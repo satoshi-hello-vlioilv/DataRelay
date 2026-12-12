@@ -190,12 +190,39 @@ pub fn ansi_encode(s: &str) -> Result<Vec<u8>, String> {
     }
 }
 
+/// cp932 へ（`errors='strict'`）。Python の cp932 と同じバイト列にする。encoding_rs（WHATWG の Shift_JIS）が Python と食い違う文字
+/// （PUA・IBM 拡張・全角のチルダ・¥ など。表は cp932_diff.rs）は、表のとおりに書く（コード 0 は Python が書けない文字）。
 pub fn cp932_encode(s: &str) -> Result<Vec<u8>, String> {
-    let (bytes, _, had_errors) = encoding_rs::SHIFT_JIS.encode(s);
-    if had_errors {
-        return Err(format!("'cp932' codec can't encode characters in {s:?}"));
+    let fail = || format!("'cp932' codec can't encode characters in {s:?}");
+    let mut out: Vec<u8> = Vec::with_capacity(s.len());
+    let mut run = String::new();
+    let flush = |run: &mut String, out: &mut Vec<u8>| -> Result<(), String> {
+        if !run.is_empty() {
+            let (bytes, _, had_errors) = encoding_rs::SHIFT_JIS.encode(run);
+            if had_errors {
+                return Err(format!("'cp932' codec can't encode characters in {s:?}"));
+            }
+            out.extend_from_slice(&bytes);
+            run.clear();
+        }
+        Ok(())
+    };
+    for c in s.chars() {
+        match crate::cp932_diff::DIFF.binary_search_by_key(&(c as u32), |e| e.0) {
+            Ok(i) => {
+                flush(&mut run, &mut out)?;
+                let code = crate::cp932_diff::DIFF[i].1;
+                match code {
+                    0 => return Err(fail()),
+                    1..=0xff => out.push(code as u8),
+                    _ => out.extend_from_slice(&code.to_be_bytes()),
+                }
+            }
+            Err(_) => run.push(c),
+        }
     }
-    Ok(bytes.into_owned())
+    flush(&mut run, &mut out)?;
+    Ok(out)
 }
 
 /// cp932 で字へ（`errors='strict'`）。Python の cp932 は、単独の 0x80・0xA0・0xFD〜0xFF も読む（U+0080・U+F8F0・U+F8F1〜U+F8F3）。

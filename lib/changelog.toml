@@ -15,6 +15,18 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.153.0"
+date = "2026-12-12"
+title = "ACCESS（.accdb）出力を Rust の COM（ADODB）で書けるようにした（DATARELAY_ACCDB=rust のときだけ。既定は Python のまま）"
+notes = [
+  "【内部】ACCESS（.accdb）への書き出し本体を、Rust から Windows の COM（ADODB）で行えるようにしました（desktop/core/src/accdb.rs の write）。環境変数 DATARELAY_ACCDB=rust を付けて起こしたときだけ使います。付けないときは、これまでどおり Python の中身（pywin32）が書きます。実機で確かめるまで、既定は切り替えません。",
+  "【中身】Python と同じ流れです。空のテンプレートを複製し、取り込み用の bulk.csv（cp932）と schema.ini を書き、ADODB（ACE の OLEDB。16.0、無ければ 12.0）で表を作り直して、一括で取り込み、件数を数えて確かめます。Python は Access.Application を起こして DoCmd.TransferText で取り込みますが、Rust は Access を起こさずに済みます（窓も出ません）。取り込みの件数が合わなければ、ファイルを消して失敗として返します。",
+  "【cp932】Rust の cp932 の書き方を、Python と同じバイト列にそろえました。これまでの書き方（encoding_rs）は、PUA・IBM 拡張の文字・全角のチルダなど 2,264 文字で Python と食い違い、¥ と ‾ は Python では書けないのに書いていました。0〜U+2FFFF の全部の文字で Python と突き合わせています。",
+  "【確かめ方】bulk.csv・schema.ini・表を作る文は、Python と同じ式を試験の中で書き、乱数のデータ 300 通りでバイト列まで比べました。Windows の CI では、ACE の OLEDB が入っていれば実際に .accdb へ書いて件数を確かめます（入っていなければ、入っていないと書いて抜けます）。",
+  "【確かめていないこと】利用者の PC での実際の動き（ACE が入っていること、DataRelay の出力先〈共有フォルダーなど〉への書き込み、長い文字の列、列が多い表）。ACCESS 出力を Rust へ切り替えるのは、実機で確かめてからにします。",
+]
+
+[[release]]
 version = "2.151.0"
 date = "2026-12-12"
 title = "出力が使えるかの答え（GET /api/output-capabilities）を Rust が返すようにし、ACCESS 出力の下準備を入れた"
