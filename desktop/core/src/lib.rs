@@ -89,12 +89,15 @@ pub mod shadow;
 pub mod shortcut;
 #[cfg(windows)]
 mod shortcut_win;
+pub mod splitbatch;
 pub mod splitdata;
+pub mod splitfiles;
 pub mod splitmerge;
 pub mod splitmodel;
 pub mod splitpart;
 pub mod splitrun;
 mod splittrial;
+pub mod splittrialrun;
 pub mod textread;
 mod usersroot;
 mod validate;

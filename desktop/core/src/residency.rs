@@ -15,9 +15,12 @@ use serde_json::{json, Value};
 
 /// Python が持つ「裏で走っている物」のうち、分け方を試す物（batch・trial）の一覧と、設定の書き戻しの件数。
 /// 中身（Python）が居ない・答えない・形が違うときは、無いものとして扱う。
+///
+/// Rust が影実行を動かしている間（splitbatch）は、その一覧を先に載せる（実行役が Rust のとき、状態は Rust の Core が持つ）。
 pub(crate) fn python_tasks(core: &Core) -> (Vec<Value>, i64) {
-    let Some(v) = core.ask_peer("GET", "/api/background-tasks") else { return (Vec::new(), 0) };
-    let tasks = v
+    let mut tasks = crate::splitbatch::running_entries(core);
+    let Some(v) = core.ask_peer("GET", "/api/background-tasks") else { return (tasks, 0) };
+    let from_python: Vec<Value> = v
         .get("tasks")
         .and_then(Value::as_array)
         .into_iter()
@@ -25,6 +28,7 @@ pub(crate) fn python_tasks(core: &Core) -> (Vec<Value>, i64) {
         .filter(|t| matches!(t.get("type").and_then(Value::as_str), Some("batch" | "trial")))
         .cloned()
         .collect();
+    tasks.extend(from_python);
     (tasks, v.get("settings_flush").and_then(Value::as_i64).unwrap_or(0))
 }
 

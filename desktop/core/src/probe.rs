@@ -1509,6 +1509,22 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 Err(crate::splitrun::SplitErr::Unsure) => json!({"unsure": true}),
             }
         }
+        // 影実行（分け方を試す）の本体 1 本（splittrialrun.rs）。片は Rust のワーカーで動かす
+        "split_trial" => {
+            let core = crate::routes::Core::with_program(Path::new(s(a, "base")));
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let cfg = a["cfg"].as_object().cloned().unwrap_or_default();
+            let job = a["job"].as_object().cloned().unwrap_or_default();
+            let data = a["data"].as_object().cloned().unwrap_or_default();
+            let env = crate::splitrun::Env {
+                core: &core,
+                exe: &exe,
+                python: Path::new(s(a, "python")),
+                program_root: Path::new(s(a, "base")),
+                rust_worker: true,
+            };
+            Value::Object(crate::splittrialrun::run(&env, &data, &cfg, &job))
+        }
         // 値ごとに分ける取り方の振り分けと判定（variantsplit.rs）
         "variant_split" => {
             use crate::variantsplit as vs;
