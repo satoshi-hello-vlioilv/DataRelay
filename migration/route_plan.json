@@ -403,8 +403,8 @@
   },
   "GET /api/output-capabilities": {
    "area": "設定・対象の登録",
-   "to": "python",
-   "note": "Python の部品（openpyxl・pywin32 の COM）が使えるかを答えるので、出力を Rust へ移すまで Python のまま"
+   "to": "core",
+   "note": "2.151.0（accdb.rs）。SQLite・CSV・TXT・XLSX は exe が内蔵で書くので常に使える。ACCESS は ADODB.Connection を起こせて空のテンプレートが在るときだけ使える（COM の確かめは Windows だけ。Linux は使えない）。答えの文（detail）は Rust の言い方。設定の置き場所が文字でないときは Python へ回す。ACCESS へ書く本体はまだ Python（pywin32）"
   },
   "POST /api/path-check": {
    "area": "設定・対象の登録",

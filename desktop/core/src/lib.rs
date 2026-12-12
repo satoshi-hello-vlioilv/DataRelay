@@ -8,6 +8,7 @@
 //!
 //! 画面の JS は fetch('/api/...') のまま変えない。答えの形（JSON の鍵と値）も Python と同じにする。
 
+pub mod accdb;
 pub mod applog;
 pub mod axisblock;
 pub mod axisnow;
