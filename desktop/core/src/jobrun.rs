@@ -7,7 +7,7 @@
 use crate::export::{self, ExportErr};
 use crate::finish::{self, Finish, Stage};
 use crate::navi::Navi;
-use crate::publish::{self, Opts, Roots};
+use crate::publish::{self, Roots};
 use crate::routes::Core;
 use crate::{config, inspectrun, joinplan, naming, paths, periodrun, pyish, rnelayout};
 use serde_json::{json, Map, Value};
@@ -180,8 +180,6 @@ fn inner(
     let name = text(j.get("name"));
     let b = core.bases().ok_or("基準の場所を決められません")?;
     let settings = cfg.get("settings").and_then(Value::as_object).cloned().unwrap_or_default();
-    let setting = |k: &str| settings.get(k).cloned().unwrap_or(Value::Null);
-    let int_setting = |k: &str, d: i64| -> i64 { setting(k).as_i64().unwrap_or(d) };
     let rp = config::rne_path(core, &j, cfg).ok_or("RNEの場所を決められません")?;
     // 出力名・形式の確認
     let out_file = naming::resolve_output_filename(&j, Some(&rp), run.now).map_err(|_| "出力ファイル名を決められません".to_string())?;
@@ -193,14 +191,7 @@ fn inner(
     let out_dir = PathBuf::from(joinplan::output_folder(&b, &j, cfg));
     let target = out_dir.join(&out_file);
     let roots = Roots { local_root: paths::local_root(), local_backup: paths::local_root().join("backup") };
-    let mut opts = Opts::new(int_setting("backup_generations", 3));
-    opts.backup_enabled = settings.get("backup_enabled").is_none_or(pyish::truthy);
-    opts.retention_days = int_setting("backup_retention_days", 30);
-    opts.backup_mode = text(settings.get("backup_mode"));
-    if opts.backup_mode.is_empty() {
-        opts.backup_mode = "generations".into();
-    }
-    opts.timing = run.timing.clone();
+    let opts = finish::opts_of(&settings, run.timing.clone());
     // 保留ファイルの確認・適用は、公開先（ネットワーク共有）への操作。抽出前の待ちとして先に行う
     publish::apply_pending(&target, run.backup, &roots, &opts, run.now, None, None, log)
         .map_err(|_| "保留ファイルを確認できません".to_string())?;
@@ -329,6 +320,7 @@ fn inner(
         name: &name,
         started,
         gate: None,
+        convert_gate: None,
         stamp_now: core.now().format("%Y-%m-%dT%H:%M:%S").to_string(),
     };
     let publish_text = format!("{} へ公開中", paths::py_name(&target_s));
@@ -345,6 +337,7 @@ fn inner(
             Stage::Unchanged => {
                 board.update("変更なし", 100.0, "前回と同じ内容のため更新しませんでした", None, Some((total * 10.0).round() / 10.0))
             }
+            Stage::Convert => {}
             Stage::Publish => board.update("公開", line_percent("publish", 0.0), &publish_text, Some("publish"), None),
         },
         log,

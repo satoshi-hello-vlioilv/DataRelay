@@ -20,6 +20,8 @@ pub enum Stage {
     ConvertStart,
     /// 前回と同じ内容だったので、変換も公開もしない
     Unchanged,
+    /// 変換の直前
+    Convert,
     /// 公開の直前
     Publish,
 }
@@ -43,7 +45,10 @@ pub struct Finish<'a> {
     pub line: &'a str,
     pub name: &'a str,
     pub started: Instant,
+    /// 公開へ渡す共有の鍵
     pub gate: Option<&'a dyn Hold>,
+    /// 中間データの解析と変換をその鍵の中で行う（値ごとのファイルを同時に作るとき、変換だけ 1 本ずつにする）
+    pub convert_gate: Option<&'a dyn Hold>,
     /// 進めた日時（指紋の記録に使う）
     pub stamp_now: String,
 }
@@ -100,6 +105,8 @@ pub fn finish(f: &Finish, say: &mut dyn FnMut(Stage, f64), log: &mut Vec<String>
         });
     }
     let reject = f.settings.get("reject_zero_rows").is_some_and(pyish::truthy);
+    let _turn = f.convert_gate.map(|g| g.hold());
+    say(Stage::Convert, 0.0);
     let (nr, nc);
     let mut headers: Option<Vec<String>> = None;
     if f.direct {
@@ -115,6 +122,7 @@ pub fn finish(f: &Finish, say: &mut dyn FnMut(Stage, f64), log: &mut Vec<String>
         nc = c as i64;
         headers = Some(ex.headers);
     }
+    drop(_turn);
     say(Stage::Publish, 0.0);
     let pubd = publish::publish(f.db, f.target, f.backup, f.roots, f.opts, false, f.now, f.gate, log).map_err(|e| match e {
         publish::PublishErr::Permission(m) | publish::PublishErr::Io(m) => m,
@@ -132,4 +140,18 @@ pub fn finish(f: &Finish, say: &mut dyn FnMut(Stage, f64), log: &mut Vec<String>
     }
     let total = f.started.elapsed().as_secs_f64();
     Ok(Done { unchanged: false, rows: nr, cols: nc, published, pending, reason, waited, attempts, advice, total, digest, headers })
+}
+
+/// 設定（settings）から公開の設定を作る（バックアップの世代・日数・方式）。
+pub fn opts_of(settings: &Map<String, Value>, timing: publish::Timing) -> Opts {
+    let int = |k: &str, d: i64| settings.get(k).and_then(Value::as_i64).unwrap_or(d);
+    let mut opts = Opts::new(int("backup_generations", 3));
+    opts.backup_enabled = settings.get("backup_enabled").is_none_or(pyish::truthy);
+    opts.retention_days = int("backup_retention_days", 30);
+    opts.backup_mode = pyish::text_or_empty(settings.get("backup_mode"));
+    if opts.backup_mode.is_empty() {
+        opts.backup_mode = "generations".into();
+    }
+    opts.timing = timing;
+    opts
 }
