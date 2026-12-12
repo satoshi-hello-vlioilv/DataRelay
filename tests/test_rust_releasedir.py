@@ -1,0 +1,73 @@
+"""置き場を変える前の確かめ（POST /api/release/dir の dry。desktop/core/src/releaseset.rs・段 R8）が、
+Python（lib/navi_web.py の release_dir・lib/navi_release.py の release_root・reachable）と同じ答えになるか。
+
+保存（dry でないとき）は、Python の側だけが持つ「相対パスの基準」（navi_paths.set_place）を書き換えるので Python が答える。
+ここでは、dry の答え（置き場の根への直し方・直した理由・届くか・既定へ戻したときの置き場・versions の場所）と、
+Rust が答えずに Python へ回す形（dry でない・辞書でない本文・文字でない値）を比べる。
+配る版を読み直す状態（Watch。brief・check）は知らせ（add_alert）と一緒に Python のメモリにあるので、Python が答えるまま。
+実行: python -m unittest tests.test_rust_releasedir -v
+"""
+import json,os,sys,unittest
+from pathlib import Path
+
+sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import test_rust_releasepub as P  # noqa: E402
+
+post=P.post
+
+
+class ReleaseDirParityTest(P.ReleasePubParityTest):
+ test_inspect=test_odd_inputs_go_to_python=test_publish_and_progress=test_progress_when_nothing_was_placed_here=None
+
+ def env(self,name):
+  """利用者のプロファイルを試験用の場所にそろえる（%USERPROFILE% の展開と、プロファイルの下を %USERPROFILE% へ直す動きを見る）。"""
+  e=super().env(name);home=str(self.t/'Users'/'me')
+  e.update(HOME=home,USERPROFILE=home);return e
+
+ def shared(self):
+  """両方の側が同じ道で見る置き場（versions の下に版が並ぶ）。"""
+  s=self.t/'shared'
+  for v in ('1.0.0','2.0.0'):(s/'versions'/v).mkdir(parents=True,exist_ok=True)
+  return s
+
+ def test_dry(self):
+  s=self.shared()
+  dry=lambda v:post('/api/release/dir',{'value':v,'dry':True})
+  vals=[str(s),str(s)+os.sep,str(s/'versions'),str(s/'versions')+os.sep,str(s/'versions'/'1.0.0'),str(s/'versions'/'2.0.0'/''),
+        str(s/'versions'/'x y'),str(s/'versions'/'1.0.0'/'sub'),str(s/'none'),str(s/'none'/'versions'),str(s/'none'/'versions'/'3.0.0'),
+        '  '+str(s)+'  ','',' ','%USERPROFILE%\\no-such-place-xyz','.',str(s/'a'/'..'/'versions'),str(s/'VERSIONS')]
+  reqs=[dry(v) for v in vals]
+  reqs+=[post('/api/release/dir',{'value':str(s),'dry':1}),post('/api/release/dir',{'dry':True}),post('/api/release/dir',{'value':None,'dry':'yes'})]
+  home=self.t/'Users'/'me';(home/'Box'/'place'/'versions').mkdir(parents=True,exist_ok=True)
+  vals2=[str(home/'Box'/'place'),str(home/'Box'/'place'/'versions'),str(home/'Box'/'none'),'%USERPROFILE%\\Box\\place','%USERPROFILE%/Box/place/versions/1.0.0',str(self.t/'Users'/'other'/'Box')]
+  vals+=vals2;reqs+=[dry(v) for v in vals2]
+  r,_=self.go('rd',reqs)
+  n0=len(vals)-len(vals2);by=dict(zip(vals[:n0]+vals2,r[:n0]+r[n0+3:]))
+  self.assertTrue(by[str(s)]['reachable'] and by[str(s)]['why']=='' and by[str(s)]['note']=='')
+  self.assertEqual(by[str(s/'versions')]['dir'],str(s));self.assertIn('その親',by[str(s/'versions')]['note'])
+  self.assertEqual(by[str(s/'versions'/'1.0.0')]['dir'],str(s));self.assertIn('2つ上',by[str(s/'versions'/'1.0.0')]['note'])
+  self.assertFalse(by[str(s/'none')]['reachable']);self.assertIn('置き場を開けません',by[str(s/'none')]['why'])
+  self.assertEqual(by['']['value'],'');self.assertTrue(by['']['dir'])
+  last=r[n0+2];self.assertTrue(last['dry'] and last['value']=='')
+  self.assertEqual(by[str(home/'Box'/'place')]['value'],'%USERPROFILE%\\Box\\place','自分のプロファイルの下は %USERPROFILE% へ直す')
+  self.assertEqual(by[str(self.t/'Users'/'other'/'Box')]['value'],str(self.t/'Users'/'other'/'Box'),'ほかの人のプロファイルは直さない')
+
+ def test_default_ignores_the_shared_setting(self):
+  """空にしたときの置き場は、共有の設定を見ない（local → このPCを入れた元 → アプリのフォルダー）。控え（update.json）があっても同じ。"""
+  def pre(place):
+   conf=place.parent/'app'/'config';(conf/'local.json').unlink()
+   (conf/'update.json').write_text(json.dumps({'update_dir':str(self.shared())}),encoding='utf-8')
+  r,_=self.go('rd3',[post('/api/release/dir',{'value':'','dry':True})],pre=pre)
+  self.assertNotEqual(Path(r[0]['dir']),self.shared())
+
+ def test_not_dry_or_odd_go_to_python(self):
+  s=self.shared()
+  reqs=[post('/api/release/dir',{'value':str(s)}),post('/api/release/dir',{'value':str(s),'dry':False}),post('/api/release/dir',{'value':str(s),'dry':0}),
+        post('/api/release/dir','[1]'),post('/api/release/dir',{'value':['x'],'dry':True}),post('/api/release/dir',{'value':{'a':1},'dry':True})]
+  (self.t/'rdo').mkdir();app,place=self.app_tree('rdo');self.py_make('rdo')
+  out=self.rust('rdo',reqs,app)
+  self.assertEqual([x['status'] for x in out],[0]*len(reqs),'保存と、決められない形は、Python へ回す')
+
+
+if __name__=='__main__':
+ unittest.main()

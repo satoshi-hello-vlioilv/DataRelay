@@ -458,8 +458,8 @@
   },
   "POST /api/release/dir": {
    "area": "配布と更新",
-   "to": "python",
-   "note": "1.98.0 で足した。置き場を変える（共有の設定）"
+   "to": "core",
+   "note": "1.98.0 で足した。置き場を変える（共有の設定）。2.143.0（releaseset.rs）: 確かめ（dry）だけ Rust が答える。保存は Python の「相対パスの基準」（navi_paths.set_place）を書き換えるので Python のまま"
   },
   "POST /api/release/inspect": {
    "area": "配布と更新",

@@ -85,6 +85,7 @@
   "GET /api/shortcut": "tests/test_rust_shortcut.py（.lnk の中身が行き先の字だけの偽のシェルを Python と Rust に同じように渡し、同じ問い合わせの答えと残った物を比べる。本物の .lnk の相互の読み書きは Windows の CI だけで流す）",
   "POST /api/shortcut/make": "tests/test_rust_shortcut.py（.lnk の中身が行き先の字だけの偽のシェルを Python と Rust に同じように渡し、同じ問い合わせの答えと残った物を比べる。本物の .lnk の相互の読み書きは Windows の CI だけで流す）",
   "POST /api/shortcut/decline": "tests/test_rust_shortcut.py（.lnk の中身が行き先の字だけの偽のシェルを Python と Rust に同じように渡し、同じ問い合わせの答えと残った物を比べる。本物の .lnk の相互の読み書きは Windows の CI だけで流す）",
+  "POST /api/release/dir": "tests/test_rust_releasedir.py（確かめ〈dry〉だけ。置き場の根への直し方・直した理由・自分のプロファイルの下を %USERPROFILE% へ直す・届くか・空にしたときの置き場・versions の場所を、同じ問い合わせを Python と Rust に流して比べる。保存と決められない形は Python へ回ることも確かめる）",
   "POST /api/release/set": "tests/test_rust_releaseset.py（版を数個置いた置き場を作り、同じ問い合わせを Python と Rust に流して、答えと置き場に残った release.json・入口・install.json・versions を比べる。決めたあとの読み直しを中身へ頼むことは単体の試験）",
   "POST /api/release/remove-version": "tests/test_rust_releaseset.py（版を数個置いた置き場を作り、同じ問い合わせを Python と Rust に流して、答えと置き場に残った release.json・入口・install.json・versions を比べる。決めたあとの読み直しを中身へ頼むことは単体の試験）",
   "POST /api/release/inspect": "tests/test_rust_releasepub.py（本物の形の ZIP を作り、同じ問い合わせを Python と Rust に流して、答えと置き場に残った versions の中身・目録を比べる。置く作業は裏の糸なので待ちを挟む。読めない形・壊れた ZIP は Python へ回すことと、同時に 2 つは置かないことは単体の試験）",

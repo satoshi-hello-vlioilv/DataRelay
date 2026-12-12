@@ -2,7 +2,10 @@
 //!   POST /api/release/set            … 配る版を決める（前の版へ戻すのも同じ）。配る入口と新しい PC へ渡す設定も置く
 //!   POST /api/release/remove-version … 置いた版を消す（配る版は消せない）
 //!
-//! `POST /api/release/dir`（置き場を変える）は、Python の側だけが持つ「相対パスの基準」（navi_paths.set_place）を書き換えるので、まだ Python が答える。
+//!   POST /api/release/dir（dry のときだけ） … 置き場を変える前の確かめ（画面が入力のたびに聞く。書かない）
+//!
+//! `POST /api/release/dir` の保存（dry でないとき）は、Python の側だけが持つ「相対パスの基準」（navi_paths.set_place）を書き換えるので、まだ Python が答える。
+//! 配る版を読み直す状態（Watch。brief・check）も、知らせ（add_alert）と一緒に Python のメモリにあるので、まだ Python が答える。
 //! 配る版を決めたあとの「配る版を読み直す」（Python の Watch）は、中身（Python）へ口を通して頼む。
 
 use crate::config::Pass;
@@ -209,6 +212,39 @@ fn pcs_on(base: &Path, version: &str) -> R<Vec<Value>> {
 }
 
 /// POST /api/release/remove-version
+/// POST /api/release/dir。確かめ（dry）だけ答える。保存は Python（相対パスの基準を書き換えるため）。
+pub(crate) fn post_dir(core: &Core, ask: &Ask, _: &[String]) -> Reply {
+    dir_dry(core, ask).unwrap_or_else(|_| Reply::pass())
+}
+
+fn dir_dry(core: &Core, ask: &Ask) -> R<Reply> {
+    let data = body_object(ask)?;
+    if !data.get("dry").is_some_and(pyish::truthy) {
+        return Err(Pass);
+    }
+    let program = core.program_root().ok_or(Pass)?;
+    let raw = pyish::strip(&defaults::text_of(data.get("value"))?).to_string();
+    // versions そのもの・versions\<版> を選んでも、versions が直下に並ぶ場所へ直す
+    let (value, note) = if raw.is_empty() {
+        (String::new(), String::new())
+    } else {
+        let given = PathBuf::from(paths::py_path(&paths::expand(&raw)));
+        let root = paths::release_root(&given);
+        (paths::portable(&paths::py_path(&root.to_string_lossy()), None), paths::release_root_note(&given))
+    };
+    let effective = if value.is_empty() {
+        paths::py_path(&paths::update_dir_with(program, Some("")).0.to_string_lossy())
+    } else {
+        paths::py_path(&paths::expand(&value))
+    };
+    let versions = paths::py_path(&Path::new(&effective).join(VERSIONS).to_string_lossy());
+    let (ok, why) = crate::release::reachable(&effective, 1.5);
+    Ok(Reply::json(
+        200,
+        &json!({"ok": true, "dry": true, "reachable": ok, "why": why, "value": value, "note": note, "dir": effective, "versionsDir": versions}),
+    ))
+}
+
 pub(crate) fn post_remove(core: &Core, ask: &Ask, _: &[String]) -> Reply {
     remove(core, ask).unwrap_or_else(|_| Reply::pass())
 }
