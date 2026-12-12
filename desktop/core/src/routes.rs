@@ -11,8 +11,8 @@ use crate::{
 };
 use crate::{
     bundle, defaults, defaultsapply, defaultswrite, favicon, inspectroutes, inspecttask, mpreview, navidiag, postpreview, releasepub,
-    releaseset, releasestatus, releasewatch, residency, restart, rnelayout, rnemaster, runsplit, shortcut, splittrial, usersroot, validate,
-    variantscount, variantsroutes,
+    releaseset, releasestatus, releasewatch, residency, restart, rnelayout, rnemaster, runsplit, shortcut, splitbatch, splittrial,
+    usersroot, validate, variantscount, variantsroutes,
 };
 use chrono::{Datelike, Local, NaiveDateTime};
 use serde_json::{json, Value};
@@ -40,6 +40,9 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/run-split-state", runsplit::post_state),
     ("GET", "/api/split-trial/options", splittrial::get_options),
     ("POST", "/api/split-trial-batch", splittrial::post_batch),
+    ("GET", "/api/split-trial-batch/status", splitbatch::get_batch_status),
+    ("POST", "/api/split-trial-batch/stop", splitbatch::post_stop),
+    ("GET", "/api/column-split-trial/status", splitbatch::get_trial_status),
     ("POST", "/api/period-control-points", inspectroutes::post_period_control_points),
     ("POST", "/api/column-plan", inspectroutes::post_column_plan),
     ("POST", "/api/row-split-plan", inspectroutes::post_row_split_plan),
@@ -179,6 +182,8 @@ pub struct Core {
     pub(crate) shadow: crate::shadow::Tally,
     /// 調べものの状態（inspecttask.rs。裏の糸が使うので、自分への弱い参照 `me` も要る）
     pub(crate) inspect: crate::inspecttask::State,
+    /// 分け方を試す状態（splitbatch.rs）
+    pub(crate) splits: crate::splitbatch::State,
     me: OnceLock<std::sync::Weak<Core>>,
     /// 配る版を読み直す係の状態（最後に読んだ結果・知らせた版。releasewatch.rs）
     pub(crate) watch: Mutex<releasewatch::Watch>,

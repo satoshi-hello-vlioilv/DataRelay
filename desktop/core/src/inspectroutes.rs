@@ -202,7 +202,7 @@ pub fn read_header_names(path: &str, job: &Map<String, Value>) -> R<Vec<String>>
 }
 
 /// 同じ名前が 2 回以上現れる列（duplicate_columns。最初に出た順）。
-fn duplicate_columns(cols: &[String]) -> Vec<Value> {
+pub(crate) fn duplicate_columns(cols: &[String]) -> Vec<Value> {
     let mut seen: Vec<(String, i64)> = Vec::new();
     for c in cols {
         match seen.iter_mut().find(|(n, _)| n == c) {
