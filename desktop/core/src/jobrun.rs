@@ -5,9 +5,9 @@
 //! 流れ: 準備（出力名・形式の確認・保留の適用・RNE の確認・配置） → DLL（セッション・接続・RNE を開く・期間・実行・件数・保存） → 仕上げ
 //! （前回と同じなら何もしない／中間 CSV を読む・書き出す・公開・指紋）。進み具合は NAVI_WORKER_STATUS へ書く（Python の update_parallel_line と同じ形）。
 use crate::export::{self, ExportErr};
-use crate::extract;
+use crate::finish::{self, Finish, Stage};
 use crate::navi::Navi;
-use crate::publish::{self, Opts, Published, Roots};
+use crate::publish::{self, Opts, Roots};
 use crate::routes::Core;
 use crate::{config, inspectrun, joinplan, naming, paths, periodrun, pyish, rnelayout};
 use serde_json::{json, Map, Value};
@@ -202,7 +202,8 @@ fn inner(
     }
     opts.timing = run.timing.clone();
     // 保留ファイルの確認・適用は、公開先（ネットワーク共有）への操作。抽出前の待ちとして先に行う
-    publish::apply_pending(&target, run.backup, &roots, &opts, run.now, log).map_err(|_| "保留ファイルを確認できません".to_string())?;
+    publish::apply_pending(&target, run.backup, &roots, &opts, run.now, None, None, log)
+        .map_err(|_| "保留ファイルを確認できません".to_string())?;
     if !std::fs::metadata(&rp).map(|m| m.is_file()).unwrap_or(false) {
         let value = if pyish::truthy(j.get("rne_path").unwrap_or(&Value::Null)) { text(j.get("rne_path")) } else { text(j.get("rne")) };
         let folder = naming::text_or(cfg.get("rne_folder"), r".\rne");
@@ -309,15 +310,47 @@ fn inner(
         Some("convert"),
         None,
     );
-    let digest = if pyish::truthy(j.get("skip_if_unchanged").unwrap_or(&Value::Null)) {
-        publish::intermediate_fingerprint(&intermediate)
-    } else {
-        String::new()
+    let target_s = target.to_string_lossy().to_string();
+    let fin = Finish {
+        job: &j,
+        settings: &settings,
+        layout: layout.as_ref(),
+        roots: &roots,
+        opts: &opts,
+        now: run.now,
+        backup: run.backup,
+        intermediate: &intermediate,
+        db: &db,
+        target: &target,
+        direct,
+        expected_rows,
+        expected_cols,
+        line: &board.line,
+        name: &name,
+        started,
+        gate: None,
+        stamp_now: core.now().format("%Y-%m-%dT%H:%M:%S").to_string(),
     };
-    if !digest.is_empty() && publish::unchanged_since_last(&roots, &target, &digest) {
-        let total = started.elapsed().as_secs_f64();
-        log.push(format!("PUBLISH_SKIPPED_UNCHANGED line={} job={name} target={} elapsed={total:.2}s", board.line, target.display()));
-        board.update("変更なし", 100.0, "前回と同じ内容のため更新しませんでした", None, Some((total * 10.0).round() / 10.0));
+    let publish_text = format!("{} へ公開中", paths::py_name(&target_s));
+    let done = finish::finish(
+        &fin,
+        &mut |stage, total| match stage {
+            Stage::ConvertStart => board.update(
+                "変換・検証",
+                line_percent("convert", 0.0),
+                &format!("{}へ変換中 · {expected_rows}件", fmt.to_uppercase()),
+                Some("convert"),
+                None,
+            ),
+            Stage::Unchanged => {
+                board.update("変更なし", 100.0, "前回と同じ内容のため更新しませんでした", None, Some((total * 10.0).round() / 10.0))
+            }
+            Stage::Publish => board.update("公開", line_percent("publish", 0.0), &publish_text, Some("publish"), None),
+        },
+        log,
+    )?;
+    if done.unchanged {
+        let total = done.total;
         let mut m = Map::new();
         for (k, v) in [
             ("ok", json!(true)),
@@ -326,7 +359,7 @@ fn inner(
             ("rows", json!(expected_rows)),
             ("columns", json!(expected_cols)),
             ("elapsed", json!(total)),
-            ("target", json!(target.to_string_lossy())),
+            ("target", json!(target_s)),
             ("unchanged", json!(true)),
             ("result", json!(format!("{name}: 前回と同じ内容のため更新しませんでした / {total:.1}秒"))),
             ("column_names", json!([])),
@@ -350,43 +383,10 @@ fn inner(
         }
         return Ok(m);
     }
-    let reject = settings.get("reject_zero_rows").is_some_and(pyish::truthy);
-    let (nr, nc);
-    // 作業ファイルの見出し（列名）。書き出した見出しが、そのまま読み戻した見出しになる
-    let mut written_headers: Option<Vec<String>> = None;
-    if direct {
-        nr = expected_rows;
-        nc = expected_cols;
-    } else {
-        let shape = extract::header_shape(j.get("type"), layout.as_ref());
-        let enc = text(j.get("_intermediate_encoding"));
-        let ex = extract::read_extract(&intermediate, &shape, &enc, reject, Some(expected_rows), Some(expected_cols)).map_err(fail_text)?;
-        let (r, c) = export::export_data(&db, &j, &ex.headers, &ex.body, run.now).map_err(fail_text)?;
-        nr = r as i64;
-        nc = c as i64;
-        written_headers = Some(ex.headers);
-    }
-    board.update(
-        "公開",
-        line_percent("publish", 0.0),
-        &format!("{} へ公開中", paths::py_name(&target.to_string_lossy())),
-        Some("publish"),
-        None,
-    );
-    let pubd = publish::publish(&db, &target, run.backup, &roots, &opts, false, run.now, None, log).map_err(|e| match e {
-        publish::PublishErr::Permission(m) | publish::PublishErr::Io(m) => m,
-        publish::PublishErr::Unsure => "公開できません".into(),
-    })?;
-    let (published, pending, reason, waited, attempts, advice) = match pubd {
-        Published::Done { .. } => (true, String::new(), String::new(), Value::Null, Value::Null, Vec::new()),
-        Published::Pending { pending, reason, waited, attempts, advice, .. } => {
-            (false, pending, reason, json!(waited), json!(attempts), advice)
-        }
-    };
-    // 差し替えられなかった回の指紋を覚えると、次の実行が「前回と同じ」と判断して公開しない。公開できた回だけ覚える
-    if !digest.is_empty() && published {
-        publish::remember_published(&roots, &target, &digest, nr, nc, &core.now().format("%Y-%m-%dT%H:%M:%S").to_string());
-    }
+    let (nr, nc) = (done.rows, done.cols);
+    let (published, pending, reason, waited, attempts, advice) =
+        (done.published, done.pending.clone(), done.reason.clone(), done.waited.clone(), done.attempts.clone(), done.advice.clone());
+    let written_headers = done.headers.clone();
     let total = started.elapsed().as_secs_f64();
     board.update("完了", 100.0, &format!("{nr}件/{nc}列"), None, Some((total * 10.0).round() / 10.0));
     // 列名は、ここでしか分からない（作業ファイルの見出しだけ読んで持ち帰る。書き込みは親が行う）
@@ -441,11 +441,4 @@ fn inner(
     put("merge_seconds", json!(0));
     put("transfer_kbs", if save_s > 0.0 { json!((tbytes as f64 / 1024.0 / save_s * 10.0).round() / 10.0) } else { Value::Null });
     Ok(m)
-}
-
-fn fail_text(e: ExportErr) -> String {
-    match e {
-        ExportErr::Fail(m) => m,
-        ExportErr::Unsure => "書き出せません".into(),
-    }
 }

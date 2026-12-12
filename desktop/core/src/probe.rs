@@ -1041,7 +1041,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 11).and_then(|d| d.and_hms_opt(9, 5, 7)).unwrap_or_default();
             let mut log = Vec::new();
             let r = match s(a, "fn") {
-                "apply_pending" => pb::apply_pending(&path("dst"), &path("backup_root"), &roots, &opts, now, &mut log)
+                "apply_pending" => pb::apply_pending(&path("dst"), &path("backup_root"), &roots, &opts, now, None, None, &mut log)
                     .map(|x| json!({"applied": x.map(|p| p.to_string_lossy().into_owned())})),
                 _ => pb::publish(
                     &path("src"),
