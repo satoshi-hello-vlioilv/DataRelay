@@ -78,7 +78,7 @@ mod tests {
     }
 
     fn peer(tasks: Value, progress: Value) -> crate::Peer {
-        Box::new(move |_, path| Some(if path == "/api/background-tasks" { tasks.clone() } else { progress.clone() }))
+        Box::new(move |_, path, _| Some((200, if path == "/api/background-tasks" { tasks.clone() } else { progress.clone() })))
     }
 
     #[test]

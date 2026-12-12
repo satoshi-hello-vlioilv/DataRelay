@@ -87,12 +87,19 @@ class DefaultsParityTest(U.UsersRootParityTest):
   for i,(q,p,x) in enumerate(zip(reqs,py,rs)):
    what=f'{i}: {q["method"]} {q["path"]}'
    if i in expect_pass:self.assertEqual(x['status'],0,what);continue
-   self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {what}')
+   self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {what}'+('' if x['status'] else self.why_passed(apps['rs'],name+'rs',p)))
    self.assertEqual(self.mask((x['status'],json.loads(x['body'])),name,'rs'),self.mask((p['status'],json.loads(p['body'])),name,'py'),what)
   def body(x):
    try:return json.loads(x['body'])
    except ValueError:return {'_status':x['status']}   # Python が落ちた（HTML の 500）
   return [body(x) for x in py]
+
+ def why_passed(self,app,name,py_answer):
+  """Rust が答えなかった（Python へ回した）ときの手がかり。置き場の既定の中身（名前・大きさ）と Python の答えの頭を添える（Windows の CI だけで出る揺れの原因をつかむため）。"""
+  place=app[1]
+  try:files=sorted(f'{f.relative_to(place).as_posix()}:{f.stat().st_size}' for f in (place/'defaults').rglob('*') if f.is_file())
+  except OSError as e:files=[f'一覧できません: {e}']
+  return f' / 置き場の defaults: {files} / Python の答え: {str(py_answer.get("body"))[:300]} / rust stderr: {getattr(self,"rust_stderr","")[-500:]}'
 
  def py_make(self,name,cfg=None,sql=()):
   import subprocess

@@ -15,6 +15,18 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.148.0"
+date = "2026-12-12"
+title = "調べもの（POST/GET /api/inspect-task/…）を、Rust の中身が受け持つようにした"
+notes = [
+  "【内部】画面の「中身を読む」「列の分け方を探す」「行の分け方を探す」「出てきた値を数える」「RNEを調査」が裏で走らせる調べものの受け口（POST /api/inspect-task/<種類>・POST /api/inspect-task/all・GET /api/inspect-task/<種類>）を、Rust の中身が受け持つようにしました。走っているか・進み具合・結果・失敗の文・対象と RNE の名前・「RNEを調査」の3つの歩みと控え（master）は、Rust の中身が持ちます。調べる作業そのものは、これまでどおり登録済みの口（中身を読む・列・行・値の数）を呼びます。その口が Python へ回す形のときは、中身（Python）の同じ口へ聞き直します。",
+  "【後の段のために】いま裏で走っている調べものの一覧を返す部品（inspecttask::running_entries）を用意しました。GET /api/background-tasks を Rust へ移す段が、これを読みます。",
+  "【確かめ方】小さなアプリの場所を作り、同じ問い合わせと待ちを Python と Rust に流して、始める前の状態・知らない種類・始めた答え・終わったあとの状態（結果・失敗の文・名前の補い・見込みと実測・3つの歩み）を比べました（時刻は流すたびに違うので外す）。偽の DLL を通る流れ（RNEを調査 → 3つの結果と控え）は Rust だけで流して形を確かめました。辞書でない本文は Python へ回ること、始めるのを Python へ回した種類は読む側も Python へ回ることも確かめました。",
+  "【Python のまま残るもの】GET /api/column-split-trial/status は、影実行の状態（Python のメモリ）を読むので、影実行を始める口と一緒に移す段まで Python が答えます。GET /api/background-tasks は、影実行の状態も一緒に出すので、その段で移します。",
+  "【確かめられていないこと】Windows の実機での動き（DLL を通る調べものを Python と同じ答えで返すかは、Windows の CI だけが比べます）。",
+]
+
+[[release]]
 version = "2.147.0"
 date = "2026-12-12"
 title = "「分け方を試す」の選択肢と、測り始める前の断りを、Rust の中身が答えるようにした"

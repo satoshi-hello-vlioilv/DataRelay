@@ -700,15 +700,13 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
     // 中身（Python）へ聞く口。分け方を試している最中・版を置いている最中は、まだ Python が持つ状態なので、開き直してよいかの判定が聞く
     {
         let sup = sup.clone();
-        core.set_peer(Box::new(move |method, path| {
-            let ask = Ask { method, path, query: "", headers: vec![], body: b"" };
+        core.set_peer(Box::new(move |method, path, body| {
+            let headers = if body.is_empty() { vec![] } else { vec![("Content-Type".into(), "application/json".into())] };
+            let ask = Ask { method, path, query: "", headers, body };
             let r = Backend::ask(&sup, &ask);
-            if r.status == 200 {
-                serde_json::from_slice(&r.body).ok()
-            } else {
-                None
-            }
+            serde_json::from_slice(&r.body).ok().map(|v| (r.status, v))
         }));
+        core.bind();
     }
     let runner_on = runner_wanted();
     if runner_on {
