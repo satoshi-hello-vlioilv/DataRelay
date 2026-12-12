@@ -233,7 +233,7 @@ pub(crate) fn baseline_dir(core: &Core, rp: &str, key: &str) -> R<PathBuf> {
 }
 
 /// read_axis_survey_raw（軸の調査の控えをそのまま読む）。
-fn read_axis_survey(core: &Core, rp: &str, key: &str) -> R<Map<String, Value>> {
+pub(crate) fn read_axis_survey(core: &Core, rp: &str, key: &str) -> R<Map<String, Value>> {
     let f = baseline_dir(core, rp, key)?.join("axes.json");
     if !f.is_file() {
         return Ok(Map::new());

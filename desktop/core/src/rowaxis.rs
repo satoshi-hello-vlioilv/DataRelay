@@ -82,7 +82,7 @@ pub fn row_filter_cost(axis: &Map<String, Value>, parts: i64) -> R<(i64, i64)> {
 }
 
 /// 3 桁ごとの区切り（`{n:,}`）。
-fn commas(n: i64) -> String {
+pub(crate) fn commas(n: i64) -> String {
     let s = n.abs().to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
