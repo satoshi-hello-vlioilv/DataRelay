@@ -20,9 +20,13 @@ class ReleaseDirParityTest(P.ReleasePubParityTest):
  test_inspect=test_odd_inputs_go_to_python=test_publish_and_progress=test_progress_when_nothing_was_placed_here=None
 
  def env(self,name):
-  """利用者のプロファイルを試験用の場所にそろえる（%USERPROFILE% の展開と、プロファイルの下を %USERPROFILE% へ直す動きを見る）。"""
-  e=super().env(name);home=str(self.t/'Users'/'me')
-  e.update(HOME=home,USERPROFILE=home);return e
+  """fake_home のときだけ、利用者のプロファイルを試験用の場所にそろえる（プロファイルの下を %USERPROFILE% へ直す動きを見る）。
+  Windows の一時フォルダーは実際のプロファイル（C:\\Users\\名前）の下にあり、偽のホームもその下になるので、一時フォルダー全体が「自分のプロファイルの下」になる。
+  そのため、ほかの確かめは差し替えない（実際のプロファイルのまま。直した値も同じ場所へ展開される）。"""
+  e=super().env(name)
+  if getattr(self,'fake_home',False):
+   home=str(self.t/'Users'/'me');e.update(HOME=home,USERPROFILE=home)
+  return e
 
  def shared(self):
   """両方の側が同じ道で見る置き場（versions の下に版が並ぶ）。"""
@@ -38,17 +42,25 @@ class ReleaseDirParityTest(P.ReleasePubParityTest):
         '  '+str(s)+'  ','',' ','%USERPROFILE%\\no-such-place-xyz','.',str(s/'a'/'..'/'versions'),str(s/'VERSIONS')]
   reqs=[dry(v) for v in vals]
   reqs+=[post('/api/release/dir',{'value':str(s),'dry':1}),post('/api/release/dir',{'dry':True}),post('/api/release/dir',{'value':None,'dry':'yes'})]
-  home=self.t/'Users'/'me';(home/'Box'/'place'/'versions').mkdir(parents=True,exist_ok=True)
-  vals2=[str(home/'Box'/'place'),str(home/'Box'/'place'/'versions'),str(home/'Box'/'none'),'%USERPROFILE%\\Box\\place','%USERPROFILE%/Box/place/versions/1.0.0',str(self.t/'Users'/'other'/'Box')]
-  vals+=vals2;reqs+=[dry(v) for v in vals2]
   r,_=self.go('rd',reqs)
-  n0=len(vals)-len(vals2);by=dict(zip(vals[:n0]+vals2,r[:n0]+r[n0+3:]))
+  by=dict(zip(vals,r[:len(vals)]));n0=len(vals)
   self.assertTrue(by[str(s)]['reachable'] and by[str(s)]['why']=='' and by[str(s)]['note']=='',f'置き場 {s} の答え: {by[str(s)]!r}')
   self.assertEqual(by[str(s/'versions')]['dir'],str(s));self.assertIn('その親',by[str(s/'versions')]['note'])
   self.assertEqual(by[str(s/'versions'/'1.0.0')]['dir'],str(s));self.assertIn('2つ上',by[str(s/'versions'/'1.0.0')]['note'])
   self.assertFalse(by[str(s/'none')]['reachable']);self.assertIn('置き場を開けません',by[str(s/'none')]['why'])
   self.assertEqual(by['']['value'],'');self.assertTrue(by['']['dir'])
   last=r[n0+2];self.assertTrue(last['dry'] and last['value']=='')
+
+ def test_dry_profile(self):
+  """プロファイルの下の置き場は %USERPROFILE% へ直す。偽のホームを使うので、一時フォルダーが実際のプロファイルの下にある環境（Windows の CI）では確かめない。"""
+  import ntpath
+  tmp=str(self.t).replace('/','\\')
+  if os.name=='nt' and ntpath.splitdrive(tmp)[1].lower().startswith('\\users\\'):self.skipTest('一時フォルダーが実際のプロファイルの下にあり、偽のホームと区別できない')
+  self.fake_home=True
+  home=self.t/'Users'/'me';(home/'Box'/'place'/'versions').mkdir(parents=True,exist_ok=True)
+  vals=[str(home/'Box'/'place'),str(home/'Box'/'place'/'versions'),str(home/'Box'/'none'),'%USERPROFILE%\\Box\\place','%USERPROFILE%/Box/place/versions/1.0.0',str(self.t/'Users'/'other'/'Box')]
+  r,_=self.go('rdp',[post('/api/release/dir',{'value':v,'dry':True}) for v in vals])
+  by=dict(zip(vals,r))
   self.assertEqual(by[str(home/'Box'/'place')]['value'],'%USERPROFILE%\\Box\\place','自分のプロファイルの下は %USERPROFILE% へ直す')
   self.assertEqual(by[str(self.t/'Users'/'other'/'Box')]['value'],str(self.t/'Users'/'other'/'Box'),'ほかの人のプロファイルは直さない')
 
