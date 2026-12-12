@@ -297,7 +297,7 @@ mod tests {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let c2 = calls.clone();
         let core = Core::new();
-        core.set_peer(Box::new(move |m, p| {
+        core.set_peer(Box::new(move |m, p, _| {
             c2.lock().unwrap().push((m.to_string(), p.to_string()));
             None
         }));

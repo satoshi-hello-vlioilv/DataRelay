@@ -84,6 +84,7 @@ fn answer() -> ExitCode {
         core.fixed_now = chrono::NaiveDateTime::parse_from_str(&t, "%Y-%m-%dT%H:%M:%S%.f").ok();
     }
     let core = std::sync::Arc::new(core);
+    core.bind();
     // 実行役を載せる（窓と同じ組み立て）
     let background = (std::env::var("DATARELAY_RUNNER").is_ok_and(|v| v.eq_ignore_ascii_case("rust"))).then(|| {
         let base = args.iter().position(|a| a == "--base").and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| ".".into());

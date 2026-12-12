@@ -327,7 +327,7 @@ fn modified_text(p: &str) -> String {
 }
 
 /// rne_master_view（この RNE について控えてあるもの一式）。
-fn master_view(core: &Core, conn: &Connection, job: &Map<String, Value>, cfg: &Map<String, Value>) -> R<Value> {
+pub(crate) fn master_view(core: &Core, conn: &Connection, job: &Map<String, Value>, cfg: &Map<String, Value>) -> R<Value> {
     let rp = config::rne_path(core, job, cfg).ok_or(Pass)?;
     let sig = runs::rne_signature(&rp);
     let key = runs::rne_key(&rp);

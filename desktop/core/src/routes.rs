@@ -10,8 +10,8 @@ use crate::{
     serve, textread, version, viewer, writer,
 };
 use crate::{
-    bundle, defaults, defaultsapply, defaultswrite, favicon, inspectroutes, mpreview, navidiag, postpreview, releasepub, releaseset,
-    releasestatus, restart, rnelayout, rnemaster, runsplit, shortcut, usersroot, validate, variantscount, variantsroutes,
+    bundle, defaults, defaultsapply, defaultswrite, favicon, inspectroutes, inspecttask, mpreview, navidiag, postpreview, releasepub,
+    releaseset, releasestatus, restart, rnelayout, rnemaster, runsplit, shortcut, usersroot, validate, variantscount, variantsroutes,
 };
 use chrono::{Datelike, Local, NaiveDateTime};
 use serde_json::{json, Value};
@@ -119,6 +119,10 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/machine-paths", diag::get_machine_paths),
     ("POST", "/api/path-check", diag::post_path_check),
     ("POST", "/api/validate", validate::post_validate),
+    // 調べもの（inspecttask.rs）。all は <kind> より先に（Flask は決まった道を先に当てる）
+    ("POST", "/api/inspect-task/all", inspecttask::post_all),
+    ("POST", "/api/inspect-task/<kind>", inspecttask::post_kind),
+    ("GET", "/api/inspect-task/<kind>", inspecttask::get_kind),
     ("POST", "/api/apply-path-suggestion", diag::post_apply_path_suggestion),
     // 実行・待機キュー・状態・知らせ（serve.rs）。実行役が Rust のときだけ答える（無ければ Python へ回す）。
     // /api/run/cancel は /api/run/<job_id> より先に（Flask は決まった道を先に当てる）
@@ -142,7 +146,8 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
 
 /// 中身（Python）へ聞く口（窓が、中身を起こしたあとに 1 度だけ渡す）。Rust へ移していない状態（分け方を試している最中・版を置いている最中）を、
 /// 開き直してよいかの判定が知るために使う。→ 答えの JSON（200 でなければ None）。
-pub type Peer = Box<dyn Fn(&str, &str) -> Option<Value> + Send + Sync>;
+/// 引数は（メソッド, 道筋, 本文）。答えは（状態の番号, 答えの JSON）。JSON に読めない答えは None。
+pub type Peer = Box<dyn Fn(&str, &str, &[u8]) -> Option<(u16, Value)> + Send + Sync>;
 
 /// 中身（Rust の側）。アプリの場所から、置き場・データの基準を Python と同じ決まりで知る。
 #[derive(Default)]
@@ -165,6 +170,9 @@ pub struct Core {
     fallbacks: Mutex<std::collections::HashMap<String, u64>>,
     /// 並べて比べた結果の数（shadow.rs）
     pub(crate) shadow: crate::shadow::Tally,
+    /// 調べものの状態（inspecttask.rs。裏の糸が使うので、自分への弱い参照 `me` も要る）
+    pub(crate) inspect: crate::inspecttask::State,
+    me: OnceLock<std::sync::Weak<Core>>,
 }
 
 /// Rust が答えなかった理由。
@@ -189,9 +197,23 @@ impl Core {
         let _ = self.peer.set(p);
     }
 
-    /// 中身（Python）へ聞く。口が無い・答えが読めなければ None。
+    /// 中身（Python）へ聞く。口が無い・答えが読めない・200 でなければ None。
     pub(crate) fn ask_peer(&self, method: &str, path: &str) -> Option<Value> {
-        self.peer.get().and_then(|f| f(method, path))
+        self.peer.get().and_then(|f| f(method, path, b"")).filter(|(status, _)| *status == 200).map(|(_, v)| v)
+    }
+
+    /// 中身（Python）へ、本文つきで聞く（状態の番号がどれでも、読めた答えを返す）。口が無ければ None。
+    pub(crate) fn ask_peer_body(&self, method: &str, path: &str, body: &[u8]) -> Option<Value> {
+        self.peer.get().and_then(|f| f(method, path, body)).map(|(_, v)| v)
+    }
+
+    /// 自分への弱い参照を持たせる（1度だけ。裏の糸が、自分を借りて動くため）。窓・試験の入口が、Arc に入れたあとに呼ぶ。
+    pub fn bind(self: &std::sync::Arc<Self>) {
+        let _ = self.me.set(std::sync::Arc::downgrade(self));
+    }
+
+    pub(crate) fn me(&self) -> Option<std::sync::Arc<Core>> {
+        self.me.get().and_then(std::sync::Weak::upgrade)
     }
 
     /// 実行役を載せる（1度だけ）。載せたあと、実行・待機キュー・状態・知らせの受け口を Rust が答える。

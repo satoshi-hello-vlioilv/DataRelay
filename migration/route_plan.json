@@ -64,7 +64,7 @@
   "GET /api/column-split-trial/status": {
    "area": "RNEの調査・分割",
    "to": "python",
-   "note": ""
+   "note": "影実行の状態（split_trial_state）は Python のメモリにあり、影実行を始める口（split-trial-batch）と一緒に移す段までは Python が答える（調べものとは別の状態）"
   },
   "GET /api/config": {
    "area": "設定・対象の登録",
@@ -168,18 +168,18 @@
   },
   "GET /api/inspect-task/<kind>": {
    "area": "RNEの調査・分割",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.144.0（inspecttask.rs）。調べものの状態（走っているか・進み・結果）は Rust の Core が持つ。調べる中身は登録済みの口（period-control-points・column-plan・row-split-plan・variants/count）を呼び、その口が Python へ回す形のときは中身（Python）の同じ口へ聞き直す。辞書でない本文は Python へ回し、その種類は次に始めるまで読む側も Python へ回す。"
   },
   "POST /api/inspect-task/<kind>": {
    "area": "RNEの調査・分割",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.144.0（inspecttask.rs）。調べものの状態（走っているか・進み・結果）は Rust の Core が持つ。調べる中身は登録済みの口（period-control-points・column-plan・row-split-plan・variants/count）を呼び、その口が Python へ回す形のときは中身（Python）の同じ口へ聞き直す。辞書でない本文は Python へ回し、その種類は次に始めるまで読む側も Python へ回す。"
   },
   "POST /api/inspect-task/all": {
    "area": "RNEの調査・分割",
-   "to": "python",
-   "note": ""
+   "to": "core",
+   "note": "2.144.0（inspecttask.rs）。調べものの状態（走っているか・進み・結果）は Rust の Core が持つ。調べる中身は登録済みの口（period-control-points・column-plan・row-split-plan・variants/count）を呼び、その口が Python へ回す形のときは中身（Python）の同じ口へ聞き直す。辞書でない本文は Python へ回し、その種類は次に始めるまで読む側も Python へ回す。"
   },
   "GET /api/instance": {
    "area": "起動・常駐・終了",
