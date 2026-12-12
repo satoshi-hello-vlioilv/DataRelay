@@ -48,7 +48,7 @@ fn min_speedup(s: &Map<String, Value>) -> R<f64> {
 }
 
 /// crosstab_split_reason（集計表なら、分割を使えない理由）。
-fn crosstab_reason(rp: &str) -> R<String> {
+pub(crate) fn crosstab_reason(rp: &str) -> R<String> {
     match rnelayout::read_layout(rp)? {
         Some(lay) if lay.crosstab => Ok(format!(
             "集計表（表頭: {}）は見出しが段になり、表頭のカテゴリも片ごとに揃う保証が無いため、分割しません",
@@ -59,7 +59,7 @@ fn crosstab_reason(rp: &str) -> R<String> {
 }
 
 /// duplicate_columns（同じ名前が 2 回以上現れる列の名前。現れた順）。字でない列名は Python の読み方が決まらないので回す。
-fn duplicate_names(columns: &[Value]) -> R<Vec<String>> {
+pub(crate) fn duplicate_names(columns: &[Value]) -> R<Vec<String>> {
     let mut seen: Vec<(String, usize)> = Vec::new();
     for c in columns {
         let Value::String(name) = c else { return Err(Pass) };

@@ -92,6 +92,7 @@ pub mod splitmerge;
 pub mod splitmodel;
 pub mod splitpart;
 pub mod splitrun;
+mod splittrial;
 pub mod textread;
 mod usersroot;
 mod validate;
