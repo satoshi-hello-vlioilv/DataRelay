@@ -44,6 +44,7 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/rne-master/clear-blocks", rnemaster::post_clear_blocks),
     ("GET", "/api/release/status", releasestatus::get_status),
     ("POST", "/api/release/set", releaseset::post_set),
+    ("POST", "/api/release/dir", releaseset::post_dir),
     ("POST", "/api/release/remove-version", releaseset::post_remove),
     ("GET", "/api/shortcut", shortcut::get_state),
     ("POST", "/api/shortcut/make", shortcut::post_make),

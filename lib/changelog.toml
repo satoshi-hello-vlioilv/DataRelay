@@ -15,6 +15,17 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.143.0"
+date = "2026-12-12"
+title = "置き場を変える前の確かめ（POST /api/release/dir の dry）を、Rust の中身が答えるようにした"
+notes = [
+  "【内部】配布と更新の画面で置き場を入力しているあいだ、入力のたびに聞く「置き場の確かめ」（POST /api/release/dir の dry）を、Rust の中身が答えるようにしました。入力した場所を versions が直下に並ぶ置き場の根へ直す（versions そのもの・版のフォルダーを選んだ場合は、直した理由も添える）・自分のプロファイルの下は %USERPROFILE% へ直して見せる・置き場に届くか・空にしたときの置き場（このPCの設定→入れた元→アプリのフォルダー）・versions の場所を返します。置き場の保存は、Python の側だけが持つ相対パスの基準を書き換えるので、これまでどおり Python が答えます。",
+  "【確かめ方】小さなアプリの場所と置き場を作り、同じ問い合わせを Python と Rust に流して答えを比べました（置き場・末尾の区切り・versions・版のフォルダー・無い場所・前後の空白・空・%USERPROFILE%・ほかの人のプロファイル・共有の設定の控えがあっても空のときは見ない）。dry でない・文字でない値・辞書でない本文は Python へ回ることも確かめました。変異試験 9 件を、すべて検出しました。",
+  "【Python のまま残るもの】配る版を読み直す状態（GET /api/release/brief・POST /api/release/check）は、新しい版を知らせる処理（知らせの一覧）と一緒に Python のメモリにあるので、それらを移す段で一緒に移します。置き場の保存（POST /api/release/dir の dry でない呼び出し）も同じ段までは Python です。",
+  "【確かめられていないこと】Windows での実際の動作（置き場が共有フォルダーで届かないときの 1.5 秒の打ち切りの実測を含む）。",
+]
+
+[[release]]
 version = "2.142.0"
 date = "2026-12-12"
 title = "事前診断（POST /api/validate）を Rust の中身が答えるようにした"
