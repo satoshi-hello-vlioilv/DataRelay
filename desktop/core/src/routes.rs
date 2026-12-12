@@ -11,7 +11,7 @@ use crate::{
 };
 use crate::{
     bundle, defaults, defaultsapply, defaultswrite, favicon, inspectroutes, mpreview, navidiag, postpreview, releasepub, releaseset,
-    releasestatus, restart, rnelayout, rnemaster, runsplit, shortcut, usersroot, validate, variantscount, variantsroutes,
+    releasestatus, releasewatch, restart, rnelayout, rnemaster, runsplit, shortcut, usersroot, validate, variantscount, variantsroutes,
 };
 use chrono::{Datelike, Local, NaiveDateTime};
 use serde_json::{json, Value};
@@ -45,6 +45,8 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/release/status", releasestatus::get_status),
     ("POST", "/api/release/set", releaseset::post_set),
     ("POST", "/api/release/dir", releaseset::post_dir),
+    ("GET", "/api/release/brief", releasewatch::get_brief),
+    ("POST", "/api/release/check", releasewatch::post_check),
     ("POST", "/api/release/remove-version", releaseset::post_remove),
     ("GET", "/api/shortcut", shortcut::get_state),
     ("POST", "/api/shortcut/make", shortcut::post_make),
@@ -165,6 +167,8 @@ pub struct Core {
     fallbacks: Mutex<std::collections::HashMap<String, u64>>,
     /// 並べて比べた結果の数（shadow.rs）
     pub(crate) shadow: crate::shadow::Tally,
+    /// 配る版を読み直す係の状態（最後に読んだ結果・知らせた版。releasewatch.rs）
+    pub(crate) watch: Mutex<releasewatch::Watch>,
 }
 
 /// Rust が答えなかった理由。

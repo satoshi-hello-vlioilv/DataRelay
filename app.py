@@ -5048,10 +5048,12 @@ def release_check():
 def release_watch_loop():
  time.sleep(RELEASE_FIRST_CHECK_SEC)
  while True:
-  try:
-   snap=release_check()
-   if snap.get('pending'):log.info('RELEASE_PENDING want=%s have=%s dir=%s',snap.get('want'),APP_VERSION,snap.get('dir'))
-  except Exception:log.exception('RELEASE_WATCH_FAILED')
+  # 実行役が Rust のときは、配る版の読み直し（と知らせ）も Rust の窓が持つ（desktop/core/src/releasewatch.rs）。二重に知らせない
+  if not RUNNER_RUST:
+   try:
+    snap=release_check()
+    if snap.get('pending'):log.info('RELEASE_PENDING want=%s have=%s dir=%s',snap.get('want'),APP_VERSION,snap.get('dir'))
+   except Exception:log.exception('RELEASE_WATCH_FAILED')
   # 既定の設定（2.0.0）: 新しく写したPCへ既定を入れる・開き直す前に選んだ当て方を当てる（聞かずに済むこと）
   try:
    if not WORKER_MODE:navi_web.defaults_tick()
