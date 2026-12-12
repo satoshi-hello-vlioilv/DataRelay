@@ -91,6 +91,7 @@ pub mod splitpart;
 pub mod splitrun;
 pub mod textread;
 mod usersroot;
+pub mod variantcond;
 pub mod variantfile;
 pub mod variants;
 pub mod variantscount;

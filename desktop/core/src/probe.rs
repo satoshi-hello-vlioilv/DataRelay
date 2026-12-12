@@ -1618,6 +1618,19 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 Err(_) => json!({"unsure": true}),
             }
         }
+        // 値ごとに分けて出す回の問い合わせ条件（variantcond.rs）。偽の DLL へ、セッション・カタログを開いてから当てる
+        "variant_conditions" => {
+            use crate::navi::{Codec, Navi};
+            let mut api = Navi::load(Path::new(s(a, "dll"))).map_err(|e| e.to_string())?.with_encoding(Codec::CP932);
+            api.open_session("ok", "pw", "").map_err(|e| e.to_string())?;
+            let (h, _) = api.open_catalog(Path::new(s(a, "rne"))).map_err(|e| e.to_string())?;
+            let ov = a["ov"].as_object().cloned().unwrap_or_default();
+            let mut log = vec![];
+            match crate::variantcond::variant_conditions(&api, h, "見本", &ov, "ライン 1", &mut log) {
+                Ok(note) => json!({"note": note, "log": log}),
+                Err(e) => json!({"error": e}),
+            }
+        }
         // 行の片の割り当ての準備（axisnow.rs の prepare_row_parts）
         "prepare_row" => {
             let core = crate::routes::Core::with_program(Path::new(s(a, "base")));
