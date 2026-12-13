@@ -74,7 +74,13 @@ class JikkiCheckTest(unittest.TestCase):
   self.dll=t/'dll'/'SymNaviA.dll';self.dll.write_bytes(fake_dll().read_bytes())
   (t/'vault.json').write_text(json.dumps({'user':'ok','password':'pw','server':'','profiles':[],'origin':'form'},ensure_ascii=False),encoding='utf-8')
   (t/'shim.py').write_text(SHIM,encoding='utf-8')
-  fp=t/'fakepy';fp.write_text(FAKEPY.replace('{py}',sys.executable),encoding='utf-8');fp.chmod(fp.stat().st_mode|stat.S_IEXEC)
+  # Python のワーカーを動かす役。POSIX は #! 付きのスクリプトをそのまま、Windows は実行形式でないものを直接起こせない
+  # （os error 193）ので、.cmd から python で呼ぶ（本番は実在の python.exe を起こすので、この問題は試験の用意だけ）
+  body=t/'fakepy.py';body.write_text(FAKEPY.replace('{py}',sys.executable),encoding='utf-8')
+  if os.name=='nt':
+   fp=t/'fakepy.cmd';fp.write_text('@"%s" "%s" %%*\r\n'%(sys.executable,body),encoding='utf-8')
+  else:
+   fp=body;fp.chmod(fp.stat().st_mode|stat.S_IEXEC)
   self.env=dict(os.environ,DATARELAY_NO_BOOT='1',PYTHONIOENCODING='utf-8',NAVI_LOCAL_ROOT=str(t/'local'),NAVI_DATA_ROOT=str(t/'data'),
                 NAVI_CONFIG_DIR=str(t/'data'/'Config'),NAVI_SECRET_FILE=str(t/'vault.json'),NAVI_TEST_CODEPAGE='cp932',
                 FAKE_DLL=str(fake_dll()),REPO_ROOT=str(ROOT),SHIM=str(t/'shim.py'),COUNTER=str(t/'counter'),DATARELAY_PYTHON=str(fp),
