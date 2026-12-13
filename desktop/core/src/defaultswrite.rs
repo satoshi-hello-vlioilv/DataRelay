@@ -305,15 +305,21 @@ fn rne_name(job: &Map<String, Value>) -> R<String> {
     Ok(raw.replace('\\', "/").rsplit('/').next().unwrap_or("").to_string())
 }
 
+/// Pass（Python へ回す）になった段を記録に残す（Pass は値を持たないので、残さないと、どこで回ったか後から分からない）。
+fn at<T>(core: &Core, route: &str, stage: &str, r: R<T>) -> R<T> {
+    r.inspect_err(|_| core.log(&format!("DEFAULTS_PASSED route={route} stage={stage}")))
+}
+
 /// POST /api/defaults/remove-items
 pub(crate) fn post_remove_items(core: &Core, ask: &Ask, _: &[String]) -> Reply {
     remove_items(core, ask).unwrap_or_else(|_| Reply::pass())
 }
 
 fn remove_items(core: &Core, ask: &Ask) -> R<Reply> {
-    let data = body_object(ask)?;
-    let cfg = config::read(core)?;
-    let part = defaults::text_of(data.get("part"))?;
+    const ROUTE: &str = "remove-items";
+    let data = at(core, ROUTE, "body", body_object(ask))?;
+    let cfg = at(core, ROUTE, "config", config::read(core))?;
+    let part = at(core, ROUTE, "part", defaults::text_of(data.get("part")))?;
     let names: Vec<String> = match data.get("names") {
         None | Some(Value::Null) => vec![],
         // [str(x) for x in names]。並び・辞書の字の書き方は Python の鍵の順が決まらないので Pass
@@ -327,17 +333,17 @@ fn remove_items(core: &Core, ask: &Ask) -> R<Reply> {
     if !bundle::PARTS.contains(&part.as_str()) && part != "settings" && part != "rne" {
         return Ok(fail(&format!("部分が分かりません: {}", pyish::repr_str(&part))));
     }
-    let (base, source) = defaults::where_of(core, &cfg)?;
-    let why = defaults::write_block(core, &base, source)?;
+    let (base, source) = at(core, ROUTE, "where", defaults::where_of(core, &cfg))?;
+    let why = at(core, ROUTE, "write_block", defaults::write_block(core, &base, source))?;
     if !why.is_empty() {
         return Ok(fail(&why));
     }
-    let (d, why) = defaults::read_checked(&base)?;
+    let (d, why) = at(core, ROUTE, "read_checked", defaults::read_checked(&base))?;
     let Some(d) = d else { return Ok(fail(&if why.is_empty() { "既定の設定がありません".to_string() } else { why })) };
-    let (payloads, settings, rne) = without(core, &cfg, &d, &part, &names, &base)?;
+    let (payloads, settings, rne) = at(core, ROUTE, "without", without(core, &cfg, &d, &part, &names, &base))?;
     let mut counts = Map::new();
     for p in bundle::PARTS {
-        counts.insert(p.to_string(), json!(defaults::names_of(p, &payloads[p])?.len()));
+        counts.insert(p.to_string(), json!(at(core, ROUTE, "names_of", defaults::names_of(p, &payloads[p]))?.len()));
     }
     counts.insert("rne".into(), json!(rne.len()));
     let note = note_text(d.manifest.get("note").or(Some(&json!(""))))?;
@@ -346,7 +352,7 @@ fn remove_items(core: &Core, ask: &Ask) -> R<Reply> {
         Err(e) => return Ok(fail(&format!("置き場へ書けません: {e}"))),
     };
     core.log(&format!("DEFAULTS_ITEMS_REMOVED part={} names={} id={}", part, masters::py_list(&names), pyish::py_str(&man["id"])));
-    Ok(Reply::json(200, &json!({"ok": true, "defaults": reread(&base)?})))
+    Ok(Reply::json(200, &json!({"ok": true, "defaults": at(core, ROUTE, "reread", reread(&base))?})))
 }
 
 type Without = (Map<String, Value>, Option<Map<String, Value>>, Vec<(String, PathBuf)>);

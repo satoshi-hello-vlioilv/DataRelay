@@ -99,7 +99,10 @@ class DefaultsParityTest(U.UsersRootParityTest):
   place=app[1]
   try:files=sorted(f'{f.relative_to(place).as_posix()}:{f.stat().st_size}' for f in (place/'defaults').rglob('*') if f.is_file())
   except OSError as e:files=[f'一覧できません: {e}']
-  return f' / 置き場の defaults: {files} / Python の答え: {str(py_answer.get("body"))[:300]} / rust stderr: {getattr(self,"rust_stderr","")[-500:]}'
+  # Rust が Python へ回した理由（CONFIG_READ_PASSED・DEFAULTS_PASSED など。applog に残る）
+  try:why=[x for x in (self.t/name/'local'/'logs'/'app.log').read_text(encoding='utf-8',errors='replace').splitlines() if 'PASSED' in x][-8:]
+  except OSError as e:why=[f'記録を読めません: {e}']
+  return f' / 置き場の defaults: {files} / Python の答え: {str(py_answer.get("body"))[:300]} / rust stderr: {getattr(self,"rust_stderr","")[-500:]} / 回った理由: {why}'
 
  def py_make(self,name,cfg=None,sql=()):
   import subprocess
