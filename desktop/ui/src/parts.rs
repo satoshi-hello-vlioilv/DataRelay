@@ -7,7 +7,8 @@
 
 use crate::theme::{self, c, ca, size};
 use gpui::{
-    div, prelude::*, px, relative, AnyElement, Div, FontWeight, IntoElement, ParentElement, ScrollHandle, SharedString, Stateful, Styled,
+    canvas, div, point, prelude::*, px, relative, AnyElement, Bounds, Div, FontWeight, IntoElement, ParentElement, PathBuilder, Pixels,
+    Point, Rgba, ScrollHandle, SharedString, Stateful, Styled,
 };
 use std::cell::Cell;
 
@@ -372,62 +373,14 @@ pub fn checkbox(label: &str, on: bool) -> Div {
 }
 
 /// アプリの外枠（`.appbar`・`main`・`footer`）。上の帯（題名・版・面の切り替え）、本文、下の帯の 3 段。
-/// 帯の右の道具（実行の状態・全件実行・終了）は、面ごとに変わらないが、まだ写していない（段 5 の窓と一緒に作る）。
+/// 上の帯は `screens::appbar::bar` が作る（右の道具: 実行の状態・全件実行・終了ほか）。
 pub const APPBAR_H: f32 = 46.0;
 pub const FOOTER_H: f32 = 30.0;
 pub const MAIN_PAD: f32 = 16.0;
 pub const TABS: [(&str, &str); 5] =
     [("jobs", "対象ファイル"), ("calendar", "カレンダー"), ("viewer", "データビュワー"), ("paths", "共通設定"), ("logs", "ログ・診断")];
 
-pub fn app_frame(active: &str, version: &str, status: &str, body: impl IntoElement) -> Div {
-    let nav = div().flex().h_full().gap(px(2.0)).ml(px(6.0)).pl(px(10.0)).border_l_1().border_color(ca(0xffffff22)).children(
-        TABS.iter().map(|(id, name)| {
-            let on = *id == active;
-            div()
-                .flex()
-                .items_center()
-                .h_full()
-                .px(px(14.0))
-                .border_t_3()
-                .border_color(gpui::transparent_black())
-                .when(on, |d| d.bg(ca(0xffffff14)).border_b_3().border_color(c(0x3fd0c9)))
-                .when(!on, |d| d.border_b_3())
-                .text_size(px(13.0))
-                .font_weight(FontWeight::BOLD)
-                .text_color(c(if on { 0xffffff } else { 0xa9c7d2 }))
-                .whitespace_nowrap()
-                .child(*name)
-        }),
-    );
-    let bar = keep(div())
-        .flex()
-        .items_center()
-        .gap(px(12.0))
-        .h(px(APPBAR_H))
-        .px(px(20.0))
-        .bg(gpui::linear_gradient(115.0, gpui::linear_color_stop(c(0x153247), 0.0), gpui::linear_color_stop(c(0x1e6079), 1.0)))
-        .text_color(c(0xffffff))
-        .child(
-            keep(div())
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(div().text_size(px(17.0)).font_weight(FontWeight::BOLD).child("DataRelay"))
-                .child(
-                    div()
-                        .px(px(8.0))
-                        .py(px(2.0))
-                        .rounded(px(999.0))
-                        .border_1()
-                        .border_color(ca(0xffffff35))
-                        .bg(ca(0xffffff14))
-                        .text_size(px(10.0))
-                        .font_weight(FontWeight::BLACK)
-                        .text_color(c(0xd9f0f2))
-                        .child(sh(format!("ver {version}"))),
-                ),
-        )
-        .child(nav);
+pub fn app_frame(bar: impl IntoElement, status: &str, body: impl IntoElement) -> Div {
     let foot = keep(div())
         .flex()
         .items_center()
@@ -482,4 +435,54 @@ pub fn tool_button(label: &str, kind: Kind) -> Div {
 /// 等幅の字の並び（ログの行・時刻。app.css の `Consolas,"MS Gothic",monospace`）。環境変数 DATARELAY_UI_MONO で替えられる。
 pub fn mono_font() -> String {
     std::env::var("DATARELAY_UI_MONO").ok().filter(|f| !f.trim().is_empty()).unwrap_or_else(|| "Consolas".to_string())
+}
+
+/// 線で描く小さな絵（SVG の `<path>` に当たる）。`draw` は、絵の左上を原点にした座標（`at(x, y)`）で線を引く。
+/// 太さ・色・大きさは SVG の `stroke-width`・`stroke`・`width` に当たる。
+pub fn stroke_icon<F>(size_px: f32, width: f32, color: Rgba, draw: F) -> impl IntoElement
+where
+    F: Fn(&mut PathBuilder, &dyn Fn(f32, f32) -> Point<Pixels>) + 'static,
+{
+    canvas(
+        |_, _, _| (),
+        move |b: Bounds<Pixels>, _, window, _| {
+            let o = b.origin;
+            let at = move |x: f32, y: f32| o + point(px(x), px(y));
+            let mut pb = PathBuilder::stroke(px(width));
+            draw(&mut pb, &at);
+            if let Ok(path) = pb.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .size(px(size_px))
+    .flex_none()
+}
+
+/// 下向きの山形（SVG `M6 9.5l6 6 6-6`・24 の枠・太さ 2.4）。`size_px` は枠の大きさ。
+pub fn chevron_down(size_px: f32, color: Rgba) -> impl IntoElement {
+    let k = size_px / 24.0;
+    stroke_icon(size_px, 2.4 * k, color, move |pb, at| {
+        pb.move_to(at(6.0 * k, 9.5 * k));
+        pb.line_to(at(12.0 * k, 15.5 * k));
+        pb.line_to(at(18.0 * k, 9.5 * k));
+    })
+}
+
+/// 電源の印（SVG `M12 3.5v8` と `M6.8 6.3a7.5 7.5 0 1 0 10.4 0`・24 の枠・太さ 2.1）。15px 前提。
+pub fn power_icon(color: Rgba) -> impl IntoElement {
+    stroke_icon(15.0, 2.1 * 15.0 / 24.0, color, |pb, at| {
+        let k = 15.0 / 24.0;
+        pb.move_to(at(12.0 * k, 3.5 * k));
+        pb.line_to(at(12.0 * k, 11.5 * k));
+        pb.move_to(at(6.8 * k, 6.3 * k));
+        pb.arc_to(point(px(7.5 * k), px(7.5 * k)), px(0.0), true, false, at(17.2 * k, 6.3 * k));
+    })
+}
+
+/// 止める印（二本の縦棒。SVG `<rect x=6.5 y=5 width=3.6 height=14 rx=1>` と `<rect x=13.9 …>`・24 の枠）。
+pub fn pause_icon(size_px: f32, color: Rgba) -> Div {
+    let k = size_px / 24.0;
+    let bar = move |x: f32| div().absolute().left(px(x * k)).top(px(5.0 * k)).w(px(3.6 * k)).h(px(14.0 * k)).rounded(px(k)).bg(color);
+    div().relative().flex_none().size(px(size_px)).child(bar(6.5)).child(bar(13.9))
 }

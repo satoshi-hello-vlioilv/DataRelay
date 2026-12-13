@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.172.0"
+date = "2026-12-13"
+title = "GPUI 化の第 4 段として、アプリバー（右の実行の状態・自動実行の停止・失敗の知らせ・終了ほか）を Web と 1:1 で描く"
+notes = [
+  "【内部】GPUI 化の第 4 段の一部。上の帯（アプリバー）の右の道具〈自動実行を 1 時間止める／止めている札〈再開の時刻と残り〉・実行の状態・裏の調べもの・失敗の知らせ・全件実行・終了〉を、Web と同じ寸法・色・文言で描く（desktop/ui/src/screens/appbar.rs）。まだ窓には出ない（段 5）ので、画面の見た目と操作は変わらない。",
+  "【同じ答え】実行の状態の文・再開の時刻の言い方〈本日／明日／M/D(曜)・残り N分〉・失敗の知らせの札・裏の調べものの 2 行目・秒の言い方は、Web 版 app.js の同じ関数と同じ決まりで、単体の試験で見張る。/api/status・/api/alerts・/api/schedule-preview・/api/background-tasks・/api/release/brief・/api/version の読み直しをつないだ。",
+  "【まだ】日付の詳細の窓・停止中の予定のしるし・対象の絞り込み・ログの絞り込みと「消す」・「その他」・監視の小窓・入力欄の入力は未移植（docs/GPUI_PLAN.md の「段 4 の結果」）。Windows での描画と字体は未確認。",
+]
+
+[[release]]
 version = "2.169.0"
 date = "2026-12-13"
 title = "ふつうの 1 本の実行で、同時出力（主の形式のあと、同じ中間データから残りの形式も作って公開）を Rust のワーカーが受け持つ（既定は Python のまま）"
