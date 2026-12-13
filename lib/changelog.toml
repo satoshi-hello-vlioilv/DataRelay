@@ -15,6 +15,18 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.167.0"
+date = "2026-12-13"
+title = "ふつうの 1 本の実行で、同時出力（主の形式のあと、同じ中間データから残りの形式も作って公開）を Rust のワーカーが受け持つ（既定は Python のまま）"
+notes = [
+  "【内部】「ふつうの 1 本」の実行のうち、同時出力（主の形式を公開したあと、同じ中間データから残りの形式〈CSV・TXT・SQLite3・EXCEL・ACCESS〉も作って公開する）を、Rust のワーカーが受け持てるようにした（desktop/core/src/finish.rs の publish_extras）。DATARELAY_JOB_WORKER=rust のときだけで、既定は Python のまま。画面の見た目と操作は変わらない。",
+  "【同じ答え】取り直しはしない（問い合わせは 1 回のまま）。形式ごとに 保留の適用 → 変換 → 公開。1 つ転んでも、主の出力と残りは続ける（結果の 1 行に「失敗 ○○」）。公開先が使用中で差し替えられなかった形式は「更新保留 ○○」。結果の 1 行・同時出力の行〈format・file・target・ok・published・pending・error・rows・columns〉・公開先と控えのファイル・進み具合の板・偽の DLL の呼び出しが Python と同じになることを、突き合わせの試験で確かめている。",
+  "【同じ決まり】同時出力があるときは、XLSX を直接受信せず中間 CSV を通す。「前回と同じなら更新しない」は、同時出力があるときは止めない（Python と同じ）。ACCESS の形式は DATARELAY_ACCDB=rust のときだけ Rust が書く（そうでなければ Python のワーカー）。",
+  "【まだ Python】値ごとに分けて出す対象の同時出力、後処理のある対象、分割で取る対象、ACCESS（DATARELAY_ACCDB=rust でないとき）は、これまでどおり Python のワーカー。",
+  "【確かめていないこと】本物の Navigator の DLL・共有フォルダー・Windows 実機での動き、ACCESS を同時出力にしたときの書き出し（Windows の Access が要る）。OS の失敗の文〈[Errno 21] … など〉は Rust と言い方が違う（試験では、あるかないかだけ比べている）。",
+]
+
+[[release]]
 version = "2.165.0"
 date = "2026-12-13"
 title = "実機チェックを足した（登録した対象を Python と Rust の両方で流して、出力の中身を自動で比べる）"

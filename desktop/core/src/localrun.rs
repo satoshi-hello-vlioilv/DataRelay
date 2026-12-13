@@ -273,6 +273,7 @@ fn finish_text(
         gate: None,
         convert_gate: None,
         stamp_now: run.core.now().format("%Y-%m-%dT%H:%M:%S").to_string(),
+        extras: None,
     };
     let (convert_at, publish_at): (Cell<Option<Instant>>, Cell<Option<Instant>>) = (Cell::new(None), Cell::new(None));
     let elapsed = || (job_started.elapsed().as_secs_f64() * 10.0).round() / 10.0;
@@ -290,6 +291,7 @@ fn finish_text(
                 publish_at.set(Some(Instant::now()));
                 board.update("公開", 90.0, "", None, Some(elapsed()));
             }
+            Stage::Extras => {}
         },
         log,
     )?;

@@ -102,6 +102,7 @@ pub fn variant_file(
             gate: Some(share),
             convert_gate: Some(turn),
             stamp_now: inp.core.now().format("%Y-%m-%dT%H:%M:%S").to_string(),
+            extras: None,
         };
         let done = finish::finish(
             &fin,
@@ -111,6 +112,7 @@ pub fn variant_file(
                     Stage::Convert => "convert",
                     Stage::Unchanged => "unchanged",
                     Stage::Publish => "publish",
+                    Stage::Extras => "extras",
                 })
             },
             log,
