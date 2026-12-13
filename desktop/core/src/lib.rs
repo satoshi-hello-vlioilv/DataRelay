@@ -44,6 +44,7 @@ pub mod joinplan;
 pub mod joinrun;
 pub mod lane;
 pub mod localcopy;
+pub mod localrun;
 mod login;
 pub mod masters;
 pub mod mlang;
