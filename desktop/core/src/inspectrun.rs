@@ -251,6 +251,10 @@ pub fn worker_main(payload_path: &Path) -> i32 {
     if let Some(sp) = payload.get("split_part").filter(|v| pyish::truthy(v)) {
         return split_part_main(&core, &payload, sp, &result_path);
     }
+    // 手元のファイルから作る対象 1 件（lib/api_worker.py の `local`）
+    if let Some(lc) = payload.get("local").filter(|v| pyish::truthy(v)) {
+        return local_main(&core, &payload, lc, &result_path);
+    }
     // 対象 1 件の実行（lib/api_worker.py の既定の道。job_index・dde_work・backup が付く）
     if payload.get("job_index").is_some() && payload.get("dde_work").is_some() && payload.get("inspect").is_none() {
         return job_main(&core, &payload, &result_path);
@@ -309,6 +313,55 @@ fn job_main(core: &Core, payload: &Value, result_path: &Path) -> i32 {
                 exe: std::env::current_exe().ok(),
             };
             crate::jobrun::process(&run, &mut log)
+        }
+    };
+    for line in &log {
+        core.log(line);
+    }
+    let ok = out.get("ok").is_some_and(pyish::truthy);
+    let _ = write_atomic(result_path, &Value::Object(out));
+    if ok {
+        0
+    } else {
+        2
+    }
+}
+
+/// 手元のファイルから作る対象 1 件（lib/api_worker.py の `local`）。→ 終了コード（成功 0・失敗 2）。
+fn local_main(core: &Core, payload: &Value, lc: &Value, result_path: &Path) -> i32 {
+    let obj = |k: &str| payload.get(k).and_then(Value::as_object).cloned().unwrap_or_default();
+    let (job, cfg) = (obj("job"), obj("cfg"));
+    let path = |k: &str| PathBuf::from(pyish::text_or_empty(payload.get(k)));
+    let int = |k: &str, d: i64| payload.get(k).and_then(Value::as_i64).unwrap_or(d);
+    let mut timing = crate::publish::Timing::default();
+    if let Some(g) = std::env::var("DATARELAY_PUBLISH_GRACE").ok().and_then(|v| v.parse::<f64>().ok()) {
+        timing.grace = g;
+    }
+    let mut log = Vec::new();
+    let out = match crate::localrun::route(&cfg, &job) {
+        Err(why) => {
+            let mut m = Map::new();
+            m.insert("ok".into(), json!(false));
+            m.insert("job".into(), json!(pyish::text_or_empty(job.get("name"))));
+            m.insert("error".into(), json!(format!("この対象は Rust のワーカーでは取れません（{why}）")));
+            m
+        }
+        Ok(()) => {
+            let (work, backup) = (path("work"), path("backup"));
+            let run = crate::localrun::Run {
+                core,
+                job: &job,
+                cfg: &cfg,
+                job_index: int("job_index", 1),
+                total_jobs: int("total_jobs", 1),
+                work: &work,
+                backup: &backup,
+                now: core.now(),
+                timing,
+                line: "ライン 1".into(),
+                waited: lc.get("held").and_then(|h| h.get("waited")).and_then(Value::as_f64),
+            };
+            crate::localrun::process(&run, &mut log)
         }
     };
     for line in &log {
