@@ -48,7 +48,7 @@
 
 | # | 内容 | 場所・根拠 | 見積り |
 |---|---|---|---|
-| B-1 | **手元の対象（テキスト・結合・クエリ）の実行**（`local` ワーカー）。中間 CSV を作る・材料を待つ・実行の記録を作る | `textread.rs` の先頭「実行は、まだ Python が受け持つ」。読む側（プレビュー）は Rust にある。`navi_textrun.py` 324 行・`navi_mrun.py` 983 行・`navi_orderrun.py` | L |
+| B-1 | **手元の対象（テキスト・結合・クエリ）の実行**（`local` ワーカー）。※テキストは 2.157.0 で `localrun.rs` に移した（`DATARELAY_LOCAL_WORKER=rust` のとき。既定は Python）。残りは結合・クエリ・後処理・同時出力。中間 CSV を作る・材料を待つ・実行の記録を作る | `textread.rs` の先頭「実行は、まだ Python が受け持つ」。読む側（プレビュー）は Rust にある。`navi_textrun.py` 324 行・`navi_mrun.py` 983 行・`navi_orderrun.py` | L |
 | B-2 | **対象 1 件のワーカーの置き換え**: 後処理がある対象・同時出力がある対象・分割で取る対象・値ごとの取り方が決まらない対象を、Rust のワーカーで流す | `jobrun::eligible`/`route` の `Err(…)` 4 か所。後処理の評価（`poststeps.rs`）と仕上げ（`finish.rs`）の一部は Rust にある。**どこまで足りないかは未調査**（分からない） | L |
 | B-3 | **DLL の診断**（`diag` ワーカー） | `navidiag.rs` の `run_worker`。`process_api_diag` を Rust に移す | M |
 | B-4 | **クエリの材料の場所**（`query_inputs`） | `runner.rs` の `mquery_inputs`・`navi_mrun.job_inputs`。M の式の処理系（`mlang`）は既にある | M（分からない部分あり） |

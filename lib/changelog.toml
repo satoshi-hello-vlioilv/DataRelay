@@ -15,7 +15,7 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
-version = "2.156.0"
+version = "2.160.0"
 date = "2026-12-13"
 title = "GPUI 化を始めた（計画と、窓を出さずに画面を描く土台。いまの窓は変えていない）"
 notes = [
@@ -23,6 +23,17 @@ notes = [
   "【土台】desktop/ui は別の Cargo の作業場で（GPUI は Rust 1.100 以上が要るため）、中身（datarelay-core）を HTTP を通さず関数で呼ぶ口（Backend）・色と大きさ（theme。app.css の値を写した物）・最初の画面「版と更新履歴」・窓を出さずに描く道具（examples/shoot.rs）を入れました。CI には、Linux で組み立て・試験・描画を確かめる手順（ui）を足しました。",
   "【計画】画面（8 つの面と 16 のダイアログ）・窓が持つ物・移す順番（6 段）・各段の確かめ方を docs/GPUI_PLAN.md に書きました。見た目は Web 版と同じ意味で 1 対 1 に写す方針で、見た目を変える改良に踏み込むときだけ CLAUDE.md の §3 の手順を使います。",
   "【確かめていないこと】Windows での GPUI の組み立てと描画、Windows 実機での速さと見た目。通知領域・ファイル選択・トースト通知を GPUI でどう置き換えるかは、まだ選んでいません。",
+]
+
+[[release]]
+version = "2.157.0"
+date = "2026-12-13"
+title = "手元のテキストから作る対象を、環境変数で選ぶと Rust のワーカーでも実行できるようにした"
+notes = [
+  "【内部】手元のテキストファイルから作る対象（`local` ワーカーのうちテキスト）を、Rust のワーカー（desktop/core/src/localrun.rs）でも実行できるようにしました。環境変数 DATARELAY_LOCAL_WORKER=rust を付けた PC だけで働き、既定は今までどおり Python です。",
+  "【Python のまま】結合・クエリの対象、後処理や同時出力がある対象、正規表現の区切りの読取マスタ、ACCESS（DATARELAY_ACCDB=rust でないとき）は、Rust が断って Python のワーカーが動かします。app.log に LOCAL_WORKER_PYTHON と理由が残ります。",
+  "【確かめたこと】Python のワーカーと同じ payload を流して、結果・実行の記録・出力ファイル・控え・失敗の文が同じになることを tests/test_rust_localrun.py で確かめています（CSV・TXT・SQLite3、見出し・読み飛ばし、控えと保留、読取マスタなし・ファイルなし・0 件）。",
+  "【確かめていないこと】実機での動き。所要秒数の内訳（変換・公開の秒）は近い値で、Python の計測とは少し違います。実機で試すには、DATARELAY_LOCAL_WORKER=rust を付けて起動し、テキストの対象を 1 件流して、app.log に WORKER_SPAWN mode=local by=rust が出ることと出力ファイルを確かめてください。",
 ]
 
 [[release]]

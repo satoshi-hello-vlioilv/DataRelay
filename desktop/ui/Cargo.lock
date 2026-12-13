@@ -1350,7 +1350,7 @@ dependencies = [
 
 [[package]]
 name = "datarelay-ui"
-version = "2.156.0"
+version = "2.160.0"
 dependencies = [
  "datarelay-core",
  "gpui-kit-assets",

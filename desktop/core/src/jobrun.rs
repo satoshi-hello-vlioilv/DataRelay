@@ -24,15 +24,25 @@ fn line_percent(phase: &str, progress: f64) -> f64 {
 }
 
 /// 進み具合の板（update_parallel_line）。親がこのファイルを読んで画面へ渡す。
-struct Board {
+pub(crate) struct Board {
     path: Option<PathBuf>,
-    line: String,
+    pub(crate) line: String,
     job: String,
     job_id: String,
 }
 
 impl Board {
-    fn update(&self, state: &str, percent: f64, detail: &str, phase: Option<&str>, elapsed: Option<f64>) {
+    /// 環境変数（NAVI_WORKER_STATUS・NAVI_WORKER_LINE）から作る。無ければ default_line。
+    pub(crate) fn from_env(job: &Map<String, Value>, default_line: &str) -> Board {
+        Board {
+            path: std::env::var_os("NAVI_WORKER_STATUS").filter(|p| !p.is_empty()).map(PathBuf::from),
+            line: std::env::var("NAVI_WORKER_LINE").ok().filter(|l| !l.is_empty()).unwrap_or_else(|| default_line.to_string()),
+            job: text(job.get("name")),
+            job_id: text(job.get("id")),
+        }
+    }
+
+    pub(crate) fn update(&self, state: &str, percent: f64, detail: &str, phase: Option<&str>, elapsed: Option<f64>) {
         self.update_with(state, percent, detail, phase, elapsed, None);
     }
 

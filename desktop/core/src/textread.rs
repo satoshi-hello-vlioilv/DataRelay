@@ -899,6 +899,24 @@ pub(crate) fn text_rows(path: &str, l: &Value, limit: usize) -> Result<Table, R<
     Ok((r.headers.iter().map(pyish::py_str).collect(), r.body))
 }
 
+/// 全件を読んだ結果（navi_text.read_text_rows の見出し・本体・読んだ数の内訳）。手元の対象の実行（localrun）が中間 CSV にする。
+pub(crate) struct Full {
+    pub headers: Vec<String>,
+    pub body: Vec<Vec<String>>,
+    pub stat: Map<String, Value>,
+}
+
+/// 読取マスタで、テキスト 1 本を最後まで読む（大きさの上限なし。プレビューと違い、実行は丸ごと読む）。
+/// Err(Ok(文)) は Python の ValueError の文、Err(Err(Pass)) は決められない形。ファイルが読めないときは Err(Ok(文)) に OS の文を入れる。
+pub(crate) fn read_all(path: &str, l: &Value) -> Result<Full, R<String>> {
+    if columns(l).is_empty() {
+        return Err(Ok("読取マスタに列がありません".into()));
+    }
+    let bytes = std::fs::read(path).map_err(|e| Ok(format!("テキストファイルを読めません: {e}")))?;
+    let r = read_rows(&bytes, l, usize::MAX).map_err(Err)?;
+    Ok(Full { headers: r.headers.iter().map(pyish::py_str).collect(), body: r.body, stat: r.stat })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

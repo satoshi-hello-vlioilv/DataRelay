@@ -454,6 +454,23 @@ impl Board {
         }
     }
 
+    /// 手元の対象を Rust のワーカーで動かすなら、その実行ファイル。環境変数 DATARELAY_LOCAL_WORKER=rust を申し出た PC だけ。
+    /// テキスト以外・後処理・同時出力・ACCESS の対象は、いつも Python のワーカー（localrun::route）。
+    fn rust_local_worker(&self, core: &Core, job: &Map<String, Value>) -> Option<PathBuf> {
+        if !crate::localrun::enabled() {
+            return None;
+        }
+        let exe = std::env::current_exe().ok().filter(|p| p.is_file())?;
+        let cfg = self.s.cfg.as_object()?;
+        match crate::localrun::route(cfg, job) {
+            Ok(()) => Some(exe),
+            Err(why) => {
+                core.log(&format!("LOCAL_WORKER_PYTHON job={} 理由={why}", name_of(job)));
+                None
+            }
+        }
+    }
+
     /// 同時に流している対象の数（動いている・材料を待っている）。
     fn live_count(&self) -> usize {
         self.active.len() + self.waiting.len()
@@ -559,8 +576,12 @@ impl Board {
         let index = self.seq;
         let dir = self.s.work.join(format!("local_{slot}_{index}"));
         let trig = self.trigger_of(id);
-        let payload = json!({"local": {"trigger": trig, "slot": slot, "held": {"waited": held}}, "job": job, "cfg": self.s.cfg,
+        let mut payload = json!({"local": {"trigger": trig, "slot": slot, "held": {"waited": held}}, "job": job, "cfg": self.s.cfg,
                              "job_index": index, "total_jobs": self.plan.len(), "work": self.s.work, "backup": self.s.backup});
+        if let Some(exe) = self.rust_local_worker(core, &job) {
+            payload["rust_worker"] = json!(exe.to_string_lossy());
+            payload["program"] = json!(self.s.program_root.to_string_lossy());
+        }
         self.launch(core, slot, id, "local", index, &dir, &payload);
     }
 
