@@ -3,7 +3,7 @@
 //! 答えの形は GET /api/alerts: `{alerts:[{kind,title,detail,at}], retries:[{jobs,due_at,attempt}]}`。
 //! アプリのフォルダーを持つ中身（実行の管理）が要る問い合わせなので、場面の見本は同じ形の JSON から作る（段 3 で窓の中身につなぐ）。
 
-use crate::parts::{self, button, modal, sh, Kind};
+use crate::parts::{self, button, sh, Kind};
 use crate::scene::Scene;
 use crate::theme::{self, c, size};
 use gpui::{div, prelude::*, px, AnyElement, AnyView, App, Context, FontWeight, IntoElement, Render, Window};
@@ -175,8 +175,10 @@ fn retry_box(r: &[Retry]) -> impl IntoElement {
         .child(div().flex().child(button("取り直しをやめる", Kind::Secondary, true)))
 }
 
+impl gpui::EventEmitter<crate::parts::Closed> for AlertView {}
+
 impl Render for AlertView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = &self.model;
         let body = div().flex().flex_col().gap(px(12.0)).children((!m.retries.is_empty()).then(|| retry_box(&m.retries))).child(
             if m.alerts.is_empty() {
@@ -189,7 +191,14 @@ impl Render for AlertView {
             button("すべて確認済みにする", Kind::Secondary, false).into_any_element(),
             button("閉じる", Kind::Primary, false).into_any_element(),
         ]);
-        parts::dialog(modal(760.0, "実行の知らせ", "確認が必要なこと", body, Some(foot)))
+        parts::dialog(parts::modal_with_close(
+            760.0,
+            "実行の知らせ",
+            "確認が必要なこと",
+            body,
+            Some(foot),
+            Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(parts::Closed)))),
+        ))
     }
 }
 

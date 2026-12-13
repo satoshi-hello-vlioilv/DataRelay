@@ -2,7 +2,7 @@
 //!
 //! 使う問い合わせ: GET /api/login（保存の有無・保存先・共有の symnavim.conf の見つかり方）。入れる 3 欄は段 5 で本物の入力欄にする。
 
-use crate::parts::{self, button, field, modal, sh, Kind};
+use crate::parts::{self, button, field, sh, Kind};
 use crate::scene::Scene;
 use crate::theme::{self, c};
 use gpui::{div, prelude::*, px, AnyView, App, Context, FontWeight, IntoElement, Render, Window};
@@ -89,8 +89,10 @@ pub struct LoginView {
     model: Model,
 }
 
+impl gpui::EventEmitter<crate::parts::Closed> for LoginView {}
+
 impl Render for LoginView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = &self.model;
         let (server, user) = m.prefill();
         let lead = if m.first {
@@ -164,7 +166,14 @@ impl Render for LoginView {
         }
         foot.push(button(m.later_label(), Kind::Secondary, false).into_any_element());
         foot.push(button("このPCに保存", Kind::Primary, false).into_any_element());
-        parts::dialog(modal(560.0, "Navigator への接続", m.title(), body, Some(parts::foot_row(foot))))
+        parts::dialog(parts::modal_with_close(
+            560.0,
+            "Navigator への接続",
+            m.title(),
+            body,
+            Some(parts::foot_row(foot)),
+            Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(parts::Closed)))),
+        ))
     }
 }
 

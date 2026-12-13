@@ -22,6 +22,11 @@ impl Backend {
         Backend { core: Core::new() }
     }
 
+    /// アプリのフォルダー（app.py のある場所）を持つ中身。設定・予定・実施の記録・ログなど、フォルダーを読む問い合わせが答えられる。
+    pub fn with_program(program_root: &std::path::Path) -> Self {
+        Backend { core: Core::with_program(program_root) }
+    }
+
     pub fn get(&self, path: &str) -> Result<Value, String> {
         self.call("GET", path, b"")
     }
@@ -32,7 +37,9 @@ impl Backend {
     }
 
     fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Value, String> {
-        let ask = Ask { method, path, query: "", headers: vec![], body };
+        // `/api/calendar?year=2026&month=12` のように、問い合わせの文字は「?」より後ろを別に渡す
+        let (path, query) = path.split_once('?').unwrap_or((path, ""));
+        let ask = Ask { method, path, query, headers: vec![], body };
         let reply = self.core.handle(&ask).ok_or_else(|| format!("中身が答えません: {method} {path}"))?;
         serde_json::from_slice(&reply.body).map_err(|e| format!("答えを読めません: {e}"))
     }
@@ -47,6 +54,13 @@ mod tests {
         let v = Backend::new().get("/api/version").expect("版は答えられる");
         assert!(v["version"].as_str().is_some_and(|s| !s.is_empty()));
         assert!(v["changelog"].as_array().is_some_and(|a| !a.is_empty()));
+    }
+
+    #[test]
+    fn the_query_after_the_question_mark_is_passed_separately() {
+        // 「?」つきでも、道筋の照合が壊れないこと
+        let r = Backend::new().get("/api/version?x=1").expect("版は答えられる");
+        assert!(r["version"].as_str().is_some());
     }
 
     #[test]
