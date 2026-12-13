@@ -97,3 +97,11 @@ GPUI は Rust 1.100 以上が要り（手引き）、窓（`desktop/`）は `rus
 - 共通の部品 `desktop/ui/src/parts.rs`: ボタン 4 種（主・副・字だけ・取り消せない操作。`small` は表の中の小さい物）・閉じる ×・札・入力欄の見た目・見出し/中身/足元の枠（`modal`）・背面つきの置き方（`dialog`）。縮み方は `squeeze`（縮んでよい）・`keep`（縮めない）・`ellipsis`（字を … で縮める）の 3 つ。縦の送りの棒は `VBar`（はみ出すときだけ幅 8px を取る。描くたびに `settle` ではみ出しの変化を見て描き直す）。
 - 小さな画面 5 つ（`screens/` の `alert`・`group`・`waiting`・`login`・`diagnostic`）と、版の画面の作り直し。読み取り（model）は GPUI なしで試験する。Web 版との並べ画像は `tests/ui-compare/gpui-stage2/`（左が Web、右が GPUI。1728×1152・倍率 1.25）。
 - 差（意図した物・環境の物）: Linux の撮影は IPAGothic で、太字が出ない・字の幅が Web（Chromium の代替字体）と少し違う。待ちの輪は止めた絵。入力欄は見た目だけ（入力は段 5）。知らせ・事前診断・接続の中身は、アプリのフォルダーを持つ中身（`Core` に runner が要る問い合わせ）につなぐ段 3 まで見本の JSON から描く。
+
+## 段 3 の結果（2.168.0）
+
+- 移した画面: 「ログ・診断」の実行の記録（`screens/logs.rs`）と「カレンダー」（`screens/calendar.rs`）。Web との並べ画像は `tests/ui-compare/gpui-stage3/shots/`（`web-*` が Web、`gpui-*` が GPUI。1728×1152 と 1536×864、倍率 1.25）。Web 側の撮り方は `web_shoot.mjs`（見本の JSON は `fixtures/`）。
+- ログの読み分けは `screens/logmodel.rs`（app.js の `logparse` の写し）。GPUI なしで試験でき、Web 版の JS が出した答え（`tests/parity/gpui_logmodel.json`。作り直しは `UPDATE_GOLDEN=1 python -m unittest tests.test_gpui_logmodel`）と同じことを見張る。
+- 窓につないだ物: 待ちの輪の回転（`with_animation`）・閉じる ×（`parts::Closed` の通知）・カレンダーの ‹ 今日 › と表示の切り替え（`/api/calendar?year=&month=` を読み直す）・ログの「報告用にコピー」「全文コピー」・実行の選択と「失敗だけ」。`Backend` は `path?query` を分けて渡し、`Backend::with_program` でアプリのフォルダーを持つ `Core` を使える。
+- まだ移していない物: 日付の詳細の窓、停止中の予定のしるし、対象の絞り込み、ログの「消す」・種類／レベル／検索の絞り込みの動き・「その他」、診断と監視の小窓、入力欄の入力、ログ行の仮想化（今は 2000 行まで）、アプリバー右の実行ボタン群。
+- 差（環境の物）: Linux の撮影は IPAGothic で太字が出ない。枠の中の札・チップの高さが Web より少し高い。**Windows での描画と字体は未確認**。

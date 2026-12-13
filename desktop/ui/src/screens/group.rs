@@ -2,7 +2,7 @@
 //!
 //! 中身は、あるグループの札（1 回で選べる）と、名前の入力欄。道筋は「親/子」のように `/` で区切り、5 階層まで。
 
-use crate::parts::{self, button, field, hint, modal, sh, Kind};
+use crate::parts::{self, button, field, hint, sh, Kind};
 use crate::scene::Scene;
 use crate::theme::{self, c};
 use gpui::{div, prelude::*, px, rgb, AnyView, App, Context, IntoElement, Render, Window};
@@ -80,8 +80,10 @@ fn pick(path: &str, tops: &[&str]) -> impl IntoElement {
         )
 }
 
+impl gpui::EventEmitter<crate::parts::Closed> for GroupView {}
+
 impl Render for GroupView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = &self.model;
         let tops: Vec<&str> = {
             let mut t: Vec<&str> = Vec::new();
@@ -108,7 +110,14 @@ impl Render for GroupView {
         foot.push(parts::spacer());
         foot.push(button("キャンセル", Kind::Secondary, false).into_any_element());
         foot.push(button(&m.ok, Kind::Primary, false).into_any_element());
-        parts::dialog(modal(520.0, "グループ", &m.title, body, Some(parts::foot_row(foot))))
+        parts::dialog(parts::modal_with_close(
+            520.0,
+            "グループ",
+            &m.title,
+            body,
+            Some(parts::foot_row(foot)),
+            Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(parts::Closed)))),
+        ))
     }
 }
 

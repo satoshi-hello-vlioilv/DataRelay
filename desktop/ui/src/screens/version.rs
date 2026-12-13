@@ -239,6 +239,8 @@ fn entry_row(e: &Entry, latest: bool, open: bool) -> impl IntoElement {
         .children(body)
 }
 
+impl gpui::EventEmitter<crate::parts::Closed> for VersionView {}
+
 impl Render for VersionView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.bar.settle(cx);
@@ -285,7 +287,10 @@ impl Render for VersionView {
                             .child(vchip("ビルド", &m.build_version)),
                     ),
             )
-            .child(close_x().text_color(c(0xcfe6ec)));
+            .child(parts::clickable_x(
+                close_x().text_color(c(0xcfe6ec)),
+                Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(parts::Closed)))),
+            ));
         let bar = div()
             .flex()
             .items_center()

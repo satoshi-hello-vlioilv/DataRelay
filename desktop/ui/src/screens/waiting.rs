@@ -1,11 +1,13 @@
 //! 待ち（Web の `#waiting-dialog`。static/app.js の showWaiting・waitingEngineLabel を写す）。
 //!
-//! 背面は薄い（#18333d55）で、枠は透明な `<dialog>` の中の白いカード。回る輪は、止めた絵では上の 1 点の色つき弧で示す（動かす段は段 5）。
+//! 背面は薄い（#18333d55）で、枠は透明な `<dialog>` の中の白いカード。回る輪は、上の 1 点の色つきの印が 0.8 秒で 1 周する（`@keyframes waiting-spin`）。
+//! 窓を出さずに撮るときは、動き始めの形（印が上）で止まる。経過の秒を進めるのは、窓の時計を持つ段 5。
 
 use crate::parts::{self, sh};
 use crate::scene::Scene;
 use crate::theme::{self, c};
-use gpui::{div, prelude::*, px, rgba, AnyView, App, Context, FontWeight, IntoElement, Render, Window};
+use gpui::{div, prelude::*, px, rgba, Animation, AnimationExt as _, AnyView, App, Context, FontWeight, IntoElement, Render, Window};
+use std::time::Duration;
 
 /// 呼び出しの文脈 → 札の字（waitingEngineLabel）。
 pub fn engine_label(context: &str) -> &'static str {
@@ -30,14 +32,18 @@ pub struct WaitingView {
 
 impl Render for WaitingView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let spinner = div()
-            .relative()
-            .flex_none()
-            .size(px(34.0))
-            .rounded(px(17.0))
-            .border_4()
-            .border_color(c(0xd7e8ec))
-            .child(div().absolute().top(px(-4.0)).left(px(9.0)).w(px(8.0)).h(px(8.0)).rounded(px(4.0)).bg(c(0x13899b)));
+        // 輪（34px・太さ 4px）の縁の上を、印（8px）が 1 周する。中心から縁の中央までの半径は 15px
+        let spinner = div().relative().flex_none().size(px(34.0)).rounded(px(17.0)).border_4().border_color(c(0xd7e8ec)).child(
+            div().absolute().left(px(9.0)).top(px(-4.0)).w(px(8.0)).h(px(8.0)).rounded(px(4.0)).bg(c(0x13899b)).with_animation(
+                "waiting-spin",
+                Animation::new(Duration::from_millis(800)).repeat(),
+                |dot, t| {
+                    let a = t * std::f32::consts::TAU;
+                    // 印の中心（輪の中心 17px から半径 15px）。左上の座標は、中心から印の半分（4px）を引き、縁の太さ（4px）を引く
+                    dot.left(px(17.0 + 15.0 * a.sin() - 4.0 - 4.0)).top(px(17.0 - 15.0 * a.cos() - 4.0 - 4.0))
+                },
+            ),
+        );
         let card = div()
             .flex()
             .flex_col()

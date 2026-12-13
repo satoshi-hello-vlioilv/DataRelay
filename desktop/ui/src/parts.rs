@@ -74,6 +74,25 @@ pub fn close_x() -> Div {
     keep(div()).px(px(7.0)).text_size(px(25.0)).text_color(c(0x5c6d78)).child("×")
 }
 
+/// 閉じる × を押した知らせ。持ち主の画面が `cx.emit(Closed)` し、窓（段 5）が受けて枠を閉じる。
+pub struct Closed;
+
+/// 押したときの動き（`cx.listener(…)` をそのまま渡せる）。
+pub type OnClick = Box<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static>;
+
+/// 押せる閉じる ×。動きが無ければ（試験・撮影のとき）、押せない見た目のまま。
+pub fn close_x_with(on_click: Option<OnClick>) -> AnyElement {
+    clickable_x(close_x(), on_click)
+}
+
+/// 色などを変えた閉じる × に、押す動きを付ける。
+pub fn clickable_x(x: Div, on_click: Option<OnClick>) -> AnyElement {
+    match on_click {
+        Some(f) => x.id("close-x").cursor_pointer().on_click(f).into_any_element(),
+        None => x.into_any_element(),
+    }
+}
+
 /// 札（`.chip`）。字と地の色を渡す。
 pub fn tag(label: &str, fg: u32, bg: u32) -> Div {
     keep(div())
@@ -135,6 +154,18 @@ pub fn dialog(card: impl IntoElement) -> Div {
 /// 見出し・中身・足元の 3 段の枠（`.modal`）。幅は `min(width px, 94vw)`、高さは 91vh まで。
 /// 中身は縮めて足元と見出しを残す（`.modalbody{overflow:auto}`）。足元が要らなければ `None`。
 pub fn modal(width: f32, small: &str, title: &str, body: impl IntoElement, foot: Option<AnyElement>) -> Div {
+    modal_with_close(width, small, title, body, foot, None)
+}
+
+/// [`modal`] に、閉じる × を押したときの動きを足した物。
+pub fn modal_with_close(
+    width: f32,
+    small: &str,
+    title: &str,
+    body: impl IntoElement,
+    foot: Option<AnyElement>,
+    on_close: Option<OnClick>,
+) -> Div {
     let head = div()
         .flex()
         .items_center()
@@ -150,7 +181,7 @@ pub fn modal(width: f32, small: &str, title: &str, body: impl IntoElement, foot:
                 .child(div().text_size(px(size::BASE)).font_weight(FontWeight::BOLD).text_color(c(theme::BLUE)).child(sh(small)))
                 .child(ellipsis(div()).mt(px(2.0)).text_size(px(size::TITLE)).font_weight(FontWeight::BOLD).child(sh(title))),
         )
-        .child(close_x());
+        .child(close_x_with(on_close));
     let card = div()
         .flex()
         .flex_col()
@@ -244,4 +275,211 @@ impl VBar {
             .child(div().id("vbar-scroll").flex_1().min_w(px(0.0)).overflow_y_scroll().track_scroll(&self.handle).child(child))
             .children(bar)
     }
+}
+
+// ---- 段 3 で足した共通部品（面を 1 つ組むときに、どの面も使う物） ----
+
+/// `.pill` の色（`is-ok`・`is-ng`・`is-warn`・`is-run`・`is-n`。何も付かない既定は `Plain`）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tone {
+    Plain,
+    Ok,
+    Ng,
+    Warn,
+    Run,
+    N,
+}
+
+impl Tone {
+    /// ログの読み解きの色の名前（`ok`・`ng`・`warn`・`run`・`n`）から。
+    pub fn from_name(s: &str) -> Tone {
+        match s {
+            "ok" => Tone::Ok,
+            "ng" => Tone::Ng,
+            "warn" => Tone::Warn,
+            "run" => Tone::Run,
+            "n" => Tone::N,
+            _ => Tone::Plain,
+        }
+    }
+
+    /// (地, 字)
+    pub fn colors(self) -> (u32, u32) {
+        match self {
+            Tone::Plain => (0xe7f4f6, 0x216177),
+            Tone::Ok => (0xe1f3ea, 0x0a6a4a),
+            Tone::Ng => (0xfde5e1, 0xa5372c),
+            Tone::Warn => (0xfbefd7, 0x8a5a00),
+            Tone::Run => (0xe2f2f5, 0x0b6f7f),
+            Tone::N => (0xeef2f4, 0x6d8088),
+        }
+    }
+}
+
+/// 状態の札（`.pill`: 11px・余白 5×9・丸み 13）。`small` は一覧の中の小さい物（10.5px）。縮めない。
+pub fn pill(label: &str, tone: Tone, small: bool) -> Div {
+    let (bg, fg) = tone.colors();
+    keep(div())
+        .px(px(9.0))
+        .py(px(5.0))
+        .rounded(px(13.0))
+        .bg(c(bg))
+        .text_color(c(fg))
+        .text_size(px(if small { 10.5 } else { size::SMALL }))
+        .whitespace_nowrap()
+        .child(sh(label))
+}
+
+/// 選ぶ欄の見た目（`select`: 高さ 30〜35・枠 #aebdc6・右に ▾）。選ぶ動きそのものは段 5（gpui-component）で足す。
+pub fn select_box(text: &str, width: Option<f32>, height: f32) -> Div {
+    let b = div()
+        .h(px(height))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(6.0))
+        .px(px(8.0))
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(c(theme::FIELD_LINE))
+        .bg(c(theme::SURFACE))
+        .text_size(px(12.0))
+        .text_color(c(theme::TEXT))
+        .child(ellipsis(div()).child(sh(text)))
+        .child(keep(div()).text_size(px(10.0)).text_color(c(0x425661)).child("▾"));
+    match width {
+        Some(w) => keep(b).w(px(w)),
+        None => b,
+    }
+}
+
+/// チェック欄（`input[type=checkbox]` と字）。
+pub fn checkbox(label: &str, on: bool) -> Div {
+    let boxed = keep(div())
+        .size(px(14.0))
+        .rounded(px(3.0))
+        .border_1()
+        .border_color(c(if on { theme::BLUE } else { 0x6f7f89 }))
+        .bg(c(if on { theme::BLUE } else { theme::SURFACE }))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(10.0))
+        .font_weight(FontWeight::BOLD)
+        .text_color(c(theme::SURFACE))
+        .child(if on { "✓" } else { "" });
+    div().flex().items_center().gap(px(5.0)).child(boxed).child(sh(label))
+}
+
+/// アプリの外枠（`.appbar`・`main`・`footer`）。上の帯（題名・版・面の切り替え）、本文、下の帯の 3 段。
+/// 帯の右の道具（実行の状態・全件実行・終了）は、面ごとに変わらないが、まだ写していない（段 5 の窓と一緒に作る）。
+pub const APPBAR_H: f32 = 46.0;
+pub const FOOTER_H: f32 = 30.0;
+pub const MAIN_PAD: f32 = 16.0;
+pub const TABS: [(&str, &str); 5] =
+    [("jobs", "対象ファイル"), ("calendar", "カレンダー"), ("viewer", "データビュワー"), ("paths", "共通設定"), ("logs", "ログ・診断")];
+
+pub fn app_frame(active: &str, version: &str, status: &str, body: impl IntoElement) -> Div {
+    let nav = div().flex().h_full().gap(px(2.0)).ml(px(6.0)).pl(px(10.0)).border_l_1().border_color(ca(0xffffff22)).children(
+        TABS.iter().map(|(id, name)| {
+            let on = *id == active;
+            div()
+                .flex()
+                .items_center()
+                .h_full()
+                .px(px(14.0))
+                .border_t_3()
+                .border_color(gpui::transparent_black())
+                .when(on, |d| d.bg(ca(0xffffff14)).border_b_3().border_color(c(0x3fd0c9)))
+                .when(!on, |d| d.border_b_3())
+                .text_size(px(13.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(c(if on { 0xffffff } else { 0xa9c7d2 }))
+                .whitespace_nowrap()
+                .child(*name)
+        }),
+    );
+    let bar = keep(div())
+        .flex()
+        .items_center()
+        .gap(px(12.0))
+        .h(px(APPBAR_H))
+        .px(px(20.0))
+        .bg(gpui::linear_gradient(115.0, gpui::linear_color_stop(c(0x153247), 0.0), gpui::linear_color_stop(c(0x1e6079), 1.0)))
+        .text_color(c(0xffffff))
+        .child(
+            keep(div())
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(div().text_size(px(17.0)).font_weight(FontWeight::BOLD).child("DataRelay"))
+                .child(
+                    div()
+                        .px(px(8.0))
+                        .py(px(2.0))
+                        .rounded(px(999.0))
+                        .border_1()
+                        .border_color(ca(0xffffff35))
+                        .bg(ca(0xffffff14))
+                        .text_size(px(10.0))
+                        .font_weight(FontWeight::BLACK)
+                        .text_color(c(0xd9f0f2))
+                        .child(sh(format!("ver {version}"))),
+                ),
+        )
+        .child(nav);
+    let foot = keep(div())
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .h(px(FOOTER_H))
+        .px(px(20.0))
+        .bg(c(theme::SURFACE))
+        .border_t_1()
+        .border_color(c(theme::LINE))
+        .text_size(px(12.0))
+        .text_color(c(theme::MUTED))
+        .child(div().size(px(10.0)).rounded(px(5.0)).bg(c(theme::OK)))
+        .child(sh(status));
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .bg(c(theme::BACKGROUND))
+        .font_family(theme::font_family())
+        .text_size(px(size::BASE))
+        .text_color(c(theme::TEXT))
+        .child(bar)
+        .child(squeeze(div()).flex().flex_col().flex_1().min_h(px(0.0)).overflow_hidden().px(px(MAIN_PAD)).child(body))
+        .child(foot)
+}
+
+/// 面の道具の列のボタン（`.lg-dh button` ほか: 高さ 30・余白 0×12・12px・太字）。
+pub fn tool_button(label: &str, kind: Kind) -> Div {
+    let (bg, fg, line) = match kind {
+        Kind::Primary => (theme::BLUE, theme::SURFACE, theme::BLUE),
+        Kind::Secondary => (theme::SECONDARY_BG, theme::SECONDARY_TEXT, theme::SECONDARY_LINE),
+        Kind::Text => (theme::SURFACE, theme::BLUE, theme::SURFACE),
+        Kind::Danger => (theme::DANGER_BG, theme::BAD, theme::DANGER_BG),
+    };
+    keep(div())
+        .h(px(30.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .px(px(12.0))
+        .rounded(px(7.0))
+        .border_1()
+        .border_color(c(line))
+        .bg(c(bg))
+        .text_color(c(fg))
+        .text_size(px(12.0))
+        .font_weight(FontWeight::BOLD)
+        .whitespace_nowrap()
+        .child(sh(label))
+}
+
+/// 等幅の字の並び（ログの行・時刻。app.css の `Consolas,"MS Gothic",monospace`）。環境変数 DATARELAY_UI_MONO で替えられる。
+pub fn mono_font() -> String {
+    std::env::var("DATARELAY_UI_MONO").ok().filter(|f| !f.trim().is_empty()).unwrap_or_else(|| "Consolas".to_string())
 }
