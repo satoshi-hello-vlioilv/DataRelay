@@ -49,7 +49,7 @@
 | # | 内容 | 場所・根拠 | 見積り |
 |---|---|---|---|
 | B-1 | **手元の対象（テキスト・結合・クエリ）の実行**（`local` ワーカー）。※テキストは 2.157.0、**結合・クエリは 2.166.0** で `localrun.rs`（結合は `joinrun::write_intermediate`、クエリは `queryrun.rs`）に移した（`DATARELAY_LOCAL_WORKER=rust` のとき。既定は Python）。EXCEL・ACCESS の材料の結合、「どちらも全部残す」、固定長の相対の場所、正規表現の区切り、64MB 超の CSV、Rust の M が読めない式は Python のワーカーのまま。残りは後処理・同時出力（B-2）。中間 CSV を作る・材料を待つ・実行の記録を作る | `textread.rs` の先頭「実行は、まだ Python が受け持つ」。読む側（プレビュー）は Rust にある。`navi_textrun.py` 324 行・`navi_mrun.py` 983 行・`navi_orderrun.py` | L |
-| B-2 | **対象 1 件のワーカーの置き換え**: 後処理がある対象・同時出力がある対象・分割で取る対象・値ごとの取り方が決まらない対象を、Rust のワーカーで流す | `jobrun::eligible`/`route` の `Err(…)` 4 か所。後処理の評価（`poststeps.rs`）と仕上げ（`finish.rs`）の一部は Rust にある。**どこまで足りないかは未調査**（分からない） | L |
+| B-2 | **対象 1 件のワーカーの置き換え**: 後処理がある対象・分割で取る対象・値ごとの取り方が決まらない対象を、Rust のワーカーで流す。※同時出力（値ごとでない対象）は 2.169.0 で `finish.rs` に移した（`DATARELAY_JOB_WORKER=rust` のとき。既定は Python）。残りは、値ごとに分けて出す対象の同時出力・後処理・分割 | `jobrun::eligible`/`route` の `Err(…)` 4 か所。後処理の評価（`poststeps.rs`）と仕上げ（`finish.rs`）の一部は Rust にある。**どこまで足りないかは未調査**（分からない） | L |
 | B-3 | **DLL の診断**（`diag` ワーカー） | **済（2.158.0。`DATARELAY_DIAG_WORKER=rust` で選ぶ。既定は Python）**。`diagworker.rs`。残り: 実機で本物の DLL を使って確かめ、既定を Rust にする（段 5） | 済 |
 | B-4 | **クエリの材料の場所**（`query_inputs`） | **済（2.158.0。`DATARELAY_QUERY_WORKER=rust` で選ぶ。既定は Python）**。`queryinputs.rs`。`mlang` だけで返せた。Rust が読めない式（`DocErr::Unsupported`）は Python のワーカーへ聞き直す。残り: 実機で確かめ、既定を Rust にする（段 5） | 済 |
 | B-5 | **EXCEL（.xlsx）の書き出し・見出しの読み取り**（`openpyxl` の `navi_book.py`・`app.py` の 2 か所） | `viewer.rs`（EXCEL の書き出しは Python）・`masters.rs`（書き出しの EXCEL）・`joinrun.rs`（EXCEL の材料）・`inspectroutes.rs`（出力が XLSX のときの見出し）。素の XLSX を書く部分は `export.rs` に既にある | M〜L（見た目の整え方〈`openpyxl.styles`〉の再現が大きい） |

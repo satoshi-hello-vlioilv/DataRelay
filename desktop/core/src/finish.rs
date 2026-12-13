@@ -1,4 +1,4 @@
-//! 取り出した中間データを、変換 → 公開 → 指紋の記録 まで仕上げる（app.py の _finish_core の同時出力を除いた部分）。
+//! 取り出した中間データを、変換 → 公開 → 指紋の記録 → 同時出力 まで仕上げる（app.py の _finish_core と publish_extra_formats）。
 //!
 //! 直列の 1 本（jobrun）も、値ごとのファイル（まとめて 1 回の取り方）も、ここを通る。
 //! 方式によって違うのは進み具合の見せ方だけなので、そこは `say` に預ける（Python の report と同じ）。
@@ -6,6 +6,8 @@
 use crate::export::{self, ExportErr};
 use crate::extract;
 use crate::gates::Hold;
+use crate::naming;
+use crate::paths;
 use crate::publish::{self, Opts, Published, Roots};
 use crate::pyish;
 use crate::rnelayout::Layout;
@@ -24,6 +26,17 @@ pub enum Stage {
     Convert,
     /// 公開の直前
     Publish,
+    /// 同時出力の直前
+    Extras,
+}
+
+/// 同時出力（主の形式を公開したあと、同じ中間データから残りの形式も作って公開する）。
+pub struct Extras<'a> {
+    /// 主と重ならない形式（job_extra_formats）
+    pub formats: &'a [&'static str],
+    /// 変換の作業場所（作業ファイルは `<名前>_<stamp><拡張子>`）
+    pub work_dir: &'a Path,
+    pub stamp: &'a str,
 }
 
 /// 仕上げに渡すもの。
@@ -51,6 +64,8 @@ pub struct Finish<'a> {
     pub convert_gate: Option<&'a dyn Hold>,
     /// 進めた日時（指紋の記録に使う）
     pub stamp_now: String,
+    /// 同時出力（無ければ None）。あるときは「前回と同じなら更新しない」で止めない（Python と同じ）
+    pub extras: Option<Extras<'a>>,
 }
 
 /// 仕上げの結果。
@@ -68,6 +83,8 @@ pub struct Done {
     pub digest: String,
     /// 書き出した見出し（中間 CSV から書いたときだけ。直接 XLSX は None）
     pub headers: Option<Vec<String>>,
+    /// 同時出力の結果（形式ごと。Python の extra_results）
+    pub extra_results: Vec<Value>,
 }
 
 pub fn fail_text(e: ExportErr) -> String {
@@ -85,7 +102,8 @@ pub fn finish(f: &Finish, say: &mut dyn FnMut(Stage, f64), log: &mut Vec<String>
     } else {
         String::new()
     };
-    if !digest.is_empty() && publish::unchanged_since_last(f.roots, f.target, &digest) {
+    let has_extras = f.extras.as_ref().is_some_and(|x| !x.formats.is_empty());
+    if !digest.is_empty() && !has_extras && publish::unchanged_since_last(f.roots, f.target, &digest) {
         let total = f.started.elapsed().as_secs_f64();
         log.push(format!("PUBLISH_SKIPPED_UNCHANGED line={} job={} target={} elapsed={total:.2}s", f.line, f.name, f.target.display()));
         say(Stage::Unchanged, total);
@@ -102,6 +120,7 @@ pub fn finish(f: &Finish, say: &mut dyn FnMut(Stage, f64), log: &mut Vec<String>
             total,
             digest,
             headers: None,
+            extra_results: Vec::new(),
         });
     }
     let reject = f.settings.get("reject_zero_rows").is_some_and(pyish::truthy);
@@ -109,6 +128,8 @@ pub fn finish(f: &Finish, say: &mut dyn FnMut(Stage, f64), log: &mut Vec<String>
     say(Stage::Convert, 0.0);
     let (nr, nc);
     let mut headers: Option<Vec<String>> = None;
+    // 同時出力があるとき、解析した中間データは全形式で使い回す（読み直さない）
+    let mut shared: Option<extract::Extract> = None;
     if f.direct {
         nr = f.expected_rows;
         nc = f.expected_cols;
@@ -120,7 +141,10 @@ pub fn finish(f: &Finish, say: &mut dyn FnMut(Stage, f64), log: &mut Vec<String>
         let (r, c) = export::export_data(f.db, f.job, &ex.headers, &ex.body, f.now).map_err(fail_text)?;
         nr = r as i64;
         nc = c as i64;
-        headers = Some(ex.headers);
+        headers = Some(ex.headers.clone());
+        if has_extras {
+            shared = Some(ex);
+        }
     }
     drop(_turn);
     say(Stage::Publish, 0.0);
@@ -138,8 +162,149 @@ pub fn finish(f: &Finish, say: &mut dyn FnMut(Stage, f64), log: &mut Vec<String>
     if !digest.is_empty() && published {
         publish::remember_published(f.roots, f.target, &digest, nr, nc, &f.stamp_now);
     }
+    // 同時出力: 主の形式を公開したあと、同じ中間データから残りの形式も作って公開する（取り直しはしない）
+    let mut extra_results: Vec<Value> = Vec::new();
+    if let (Some(x), Some(ex)) = (f.extras.as_ref(), shared.as_ref()) {
+        say(Stage::Extras, 0.0);
+        extra_results = publish_extras(f, x, ex, log);
+    }
     let total = f.started.elapsed().as_secs_f64();
-    Ok(Done { unchanged: false, rows: nr, cols: nc, published, pending, reason, waited, attempts, advice, total, digest, headers })
+    Ok(Done {
+        unchanged: false,
+        rows: nr,
+        cols: nc,
+        published,
+        pending,
+        reason,
+        waited,
+        attempts,
+        advice,
+        total,
+        digest,
+        headers,
+        extra_results,
+    })
+}
+
+/// 同時出力（publish_extra_formats）。1 つ転んでも残りは続ける（主の出力まで落とすと本末転倒になるため）。
+fn publish_extras(f: &Finish, x: &Extras, ex: &extract::Extract, log: &mut Vec<String>) -> Vec<Value> {
+    let out_dir = f.target.parent().unwrap_or(Path::new("."));
+    let mut made = Vec::new();
+    for fmt in x.formats {
+        let started = Instant::now();
+        let name = naming::canonical_output_file(f.job.get("output_file"), fmt);
+        let target = out_dir.join(&name);
+        let work = x.work_dir.join(format!("{}_{}{}", paths::py_stem(&name), x.stamp, paths::py_suffix(&name)));
+        let mut row = Map::new();
+        for (k, v) in [
+            ("format", json!(fmt)),
+            ("file", json!(name)),
+            ("target", json!(target.to_string_lossy())),
+            ("ok", json!(false)),
+            ("published", json!(false)),
+            ("error", json!("")),
+        ] {
+            row.insert(k.into(), v);
+        }
+        let one = (|| -> Result<(Published, usize, usize), String> {
+            let mut sub = f.job.clone();
+            sub.insert("output_format".into(), json!(fmt));
+            sub.insert("output_file".into(), json!(name));
+            publish::apply_pending(&target, f.backup, f.roots, f.opts, f.now, f.gate, None, log).map_err(publish_text)?;
+            let (r, c) = export::export_data(&work, &sub, &ex.headers, &ex.body, f.now).map_err(fail_text)?;
+            let pubd = publish::publish(&work, &target, f.backup, f.roots, f.opts, false, f.now, f.gate, log).map_err(publish_text)?;
+            Ok((pubd, r, c))
+        })();
+        match one {
+            Ok((pubd, r, c)) => {
+                let (published, pending) = match pubd {
+                    Published::Done { .. } => (true, String::new()),
+                    Published::Pending { pending, .. } => (false, pending),
+                };
+                let elapsed = started.elapsed().as_secs_f64();
+                for (k, v) in [
+                    ("ok", json!(true)),
+                    ("published", json!(published)),
+                    ("pending", json!(pending)),
+                    ("rows", json!(r)),
+                    ("columns", json!(c)),
+                    ("elapsed", json!((elapsed * 100.0).round() / 100.0)),
+                ] {
+                    row.insert(k.into(), v);
+                }
+                log.push(format!(
+                    "EXTRA_FORMAT_PUBLISHED line={} job={} format={fmt} rows={r} columns={c} elapsed={elapsed:.2}s target={} published={}",
+                    f.line,
+                    f.name,
+                    target.display(),
+                    py_bool(published)
+                ));
+            }
+            Err(e) => {
+                log.push(format!(
+                    "EXTRA_FORMAT_FAILED line={} job={} format={fmt} error={e}（主の出力は公開済みのため実行は続けます）",
+                    f.line, f.name
+                ));
+                row.insert("error".into(), json!(e));
+            }
+        }
+        let _ = std::fs::remove_file(&work);
+        made.push(Value::Object(row));
+    }
+    made
+}
+
+fn py_bool(b: bool) -> &'static str {
+    if b {
+        "True"
+    } else {
+        "False"
+    }
+}
+
+fn publish_text(e: publish::PublishErr) -> String {
+    match e {
+        publish::PublishErr::Permission(m) | publish::PublishErr::Io(m) => m,
+        publish::PublishErr::Unsure => "公開できません".into(),
+    }
+}
+
+/// 形式の名前（画面と結果の 1 行に出す言い方。navi_output.OUTPUT_FORMAT_LABEL）。
+fn format_label(fmt: &str) -> &str {
+    match fmt {
+        "sqlite3" => "SQLite3",
+        "txt" => "TXT",
+        "csv" => "CSV",
+        "xlsx" => "EXCEL",
+        "accdb" => "ACCESS",
+        other => other,
+    }
+}
+
+/// 結果の 1 行に足す、同時出力のまとめ（extra_format_note）。
+pub fn extra_format_note(extras: &[Value]) -> String {
+    if extras.is_empty() {
+        return String::new();
+    }
+    let truthy = |x: &Value, k: &str| x.get(k).is_some_and(pyish::truthy);
+    let label = |x: &Value| format_label(&pyish::text_or_empty(x.get("format"))).to_string();
+    let done: Vec<&Value> = extras.iter().filter(|x| truthy(x, "ok")).collect();
+    let bad: Vec<&Value> = extras.iter().filter(|x| !truthy(x, "ok")).collect();
+    let mut text = String::new();
+    if !done.is_empty() {
+        let names: Vec<String> = done.iter().map(|x| label(x)).collect();
+        text = format!(" / 同時出力 {}/{}形式（{}）", done.len(), extras.len(), names.join("・"));
+    }
+    if !bad.is_empty() {
+        let names: Vec<String> = bad.iter().map(|x| label(x)).collect();
+        text.push_str(&format!(" / 失敗 {}", names.join("・")));
+    }
+    // 公開先が使用中で差し替えられなかったものは、作るところまでは成功している（ok=true）
+    let held: Vec<String> = done.iter().filter(|x| x.get("published") == Some(&Value::Bool(false))).map(|x| label(x)).collect();
+    if !held.is_empty() {
+        text.push_str(&format!(" / 更新保留 {}", held.join("・")));
+    }
+    text
 }
 
 /// 設定（settings）から公開の設定を作る（バックアップの世代・日数・方式）。
