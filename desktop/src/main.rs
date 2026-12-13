@@ -305,11 +305,12 @@ fn own_exe() -> PathBuf {
     }
 }
 
-/// 通知領域のアイコン。左クリックで開く。右のメニューに「画面を開く」「終了」。
+/// 通知領域のアイコン。左クリックで開く。右のメニューに「画面を開く」「実機チェック」「終了」。
 fn build_tray(app: &AppHandle, shell: Arc<Shell>) -> tauri::Result<TrayIcon> {
     let open = MenuItem::with_id(app, "open", "画面を開く", true, None::<&str>)?;
+    let check = MenuItem::with_id(app, "jikki", "実機チェック（Python と Rust を比べる）", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "終了", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &check, &quit])?;
     let (s1, s2) = (shell.clone(), shell);
     TrayIconBuilder::with_id("main")
         .icon(app.default_window_icon().cloned().expect("icon"))
@@ -318,6 +319,7 @@ fn build_tray(app: &AppHandle, shell: Arc<Shell>) -> tauri::Result<TrayIcon> {
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, e| match e.id().as_ref() {
             "open" => show_main(app, &s1),
+            "jikki" => start_jikki_check(app),
             "quit" => quit_app(app, &s1, "tray"),
             _ => {}
         })
@@ -954,11 +956,75 @@ fn self_update() -> Option<i32> {
     }
 }
 
+/// 実機チェックを、別のプロセス（この exe の `--jikki-check`）で始める。窓は止めない。終わると結果のページが開く。
+fn start_jikki_check(app: &AppHandle) {
+    let started = locate::exe().and_then(|exe| {
+        let mut cmd = std::process::Command::new(exe);
+        cmd.arg("--jikki-check");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        cmd.spawn().map(drop).map_err(|e| e.to_string())
+    });
+    match started {
+        Ok(()) => {
+            rlog("JIKKI_CHECK_START");
+            notify(
+                app,
+                "実機チェックを始めました",
+                "登録した対象を Python と Rust で流して比べます。数分かかります。終わると結果のページが開きます。",
+            );
+        }
+        Err(e) => {
+            rlog(&format!("JIKKI_CHECK_START_FAILED error={e}"));
+            notify(app, "実機チェックを始められませんでした", &e);
+        }
+    }
+}
+
+/// 実機チェック（`--jikki-check`）。窓は作らず、登録した対象を Python と Rust のワーカーで流して比べ、結果のページを開く（jikki.rs）。
+/// 流せなかったときは、理由を結果のファイル（last.txt）へ書いて開く（この exe は窓の無い作りで、画面に出す所が無いため）。
+fn jikki_check(args: &[String]) -> i32 {
+    let fail = |msg: String| {
+        rlog(&format!("JIKKI_CHECK_FAILED {msg}"));
+        let dir = datarelay_core::paths::local_root().join("jikki_check");
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("last.txt");
+        let _ = std::fs::write(&file, format!("実機チェックを流せませんでした。\r\n{msg}\r\n"));
+        #[cfg(windows)]
+        {
+            let _ = std::process::Command::new("notepad").arg(&file).spawn();
+        }
+        2
+    };
+    let program = match locate::program_dir() {
+        Ok((p, _)) => p,
+        Err(e) => return fail(format!("アプリの場所が分かりません: {e}")),
+    };
+    let python = match locate::python() {
+        Ok(p) => p.exe,
+        Err(e) => return fail(e.message),
+    };
+    let exe = match locate::exe() {
+        Ok(e) => e,
+        Err(e) => return fail(e),
+    };
+    let core = datarelay_core::Core::with_program(&program);
+    datarelay_core::jikki::main(&core, &program, &python, &exe, args, true)
+}
+
 fn main() {
     // Navigator の DLL を呼ぶ別プロセス（落ちても窓を巻き込まない）。窓の仕組み（入れ替え・前の窓の待ち・窓の錠）には一切触れずに動く
     if std::env::args().nth(1).as_deref() == Some("--navi-worker") {
         let payload = std::env::args().nth(2).unwrap_or_default();
         std::process::exit(datarelay_core::inspectrun::worker_main(std::path::Path::new(&payload)));
+    }
+    // 実機チェック（窓を作らず、Python と Rust のワーカーを流して比べる）。窓の仕組みには一切触れない
+    if std::env::args().nth(1).as_deref() == Some("--jikki-check") {
+        let rest: Vec<String> = std::env::args().skip(2).collect();
+        std::process::exit(jikki_check(&rest));
     }
     if let Some(code) = early() {
         std::process::exit(code);

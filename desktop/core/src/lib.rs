@@ -40,6 +40,8 @@ pub mod inspectroutes;
 pub mod inspectrun;
 pub mod inspecttask;
 mod instance;
+pub mod jikki;
+mod jikkicmp;
 pub mod jobrun;
 pub mod joinplan;
 pub mod joinrun;
