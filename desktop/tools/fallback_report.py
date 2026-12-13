@@ -11,6 +11,9 @@
   4. 並べて比べた結果（DATARELAY_SHADOW=1 で起動したときだけ）: ルートごとの一致の回数と、食い違った回数・最初の食い違いの場所
      （`SHADOW_MATCH route=GET /api/x count=N`・`SHADOW_DIFF route=… count=N path=$.a rust=… python=…`）
      食い違いが 0 のまま十分な回数を重ねたルートは、Rust を既定にしてよい根拠になる
+  5. 起こされたワーカー（`WORKER_SPAWN mode=job by=python count=N`。2.155.0〜）: 種類（mode）ごとに Python と Rust のどちらで動いたか。
+     Python のワーカーが 0 回の種類は、Python を外しても困らない。種類: job（対象 1 件）・local（テキスト・結合・クエリ）・split_part・
+     inspect・diag（DLL の診断）・query_inputs（クエリの材料の場所）
 使い方: python desktop/tools/fallback_report.py <app.log ...> [--plan migration/route_plan.json]
         （app.log は <このPC>\\logs\\app.log と、付け替えた古い app.log.1 など）
 """
@@ -18,6 +21,7 @@ import argparse,json,re,sys
 from pathlib import Path
 
 SHADOW=re.compile(r'\[pid (?P<pid>\d+)\] SHADOW_(?P<kind>MATCH|DIFF) route=(?P<route>.+?) count=(?P<count>\d+)(?: (?P<detail>path=.*))?$')
+WORKER=re.compile(r'\[pid (?P<pid>\d+)\] WORKER_SPAWN mode=(?P<mode>\S+) by=(?P<by>\S+) count=(?P<count>\d+)')
 LINE=re.compile(r'\[pid (?P<pid>\d+)\] FALLBACK_TO_PYTHON method=(?P<method>\S+) route=(?P<route>\S+) kind=(?P<kind>\S+) count=(?P<count>\d+)')
 
 
@@ -49,11 +53,24 @@ def parse_shadow(lines):
   return out
 
 
+def parse_workers(lines):
+  """→ {(mode, by): 回数}。数はプロセスごとの最後の値を足す（FALLBACK_TO_PYTHON と同じ）。"""
+  last={}
+  for ln in lines:
+    m=WORKER.search(ln)
+    if m:
+      key=(m['pid'],m['mode'],m['by'])
+      last[key]=max(last.get(key,0),int(m['count']))
+  out={}
+  for (pid,mode,by),n in last.items():out[(mode,by)]=out.get((mode,by),0)+n
+  return out
+
+
 def pattern_re(pattern):
  return re.compile('^'+re.sub(r'<[^>]+>','[^/]+',re.escape(pattern).replace('\\<','<').replace('\\>','>'))+'$')
 
 
-def report(counts,plan,shadow=None):
+def report(counts,plan,shadow=None,workers=None):
  """→ 文字の並び。plan は migration/route_plan.json の中身。shadow は parse_shadow の答え。"""
  routes=plan.get('routes',plan)
  python=sorted(k for k,v in routes.items() if isinstance(v,dict) and v.get('to')=='python')
@@ -77,6 +94,14 @@ def report(counts,plan,shadow=None):
   out.append(f'4. 並べて比べた結果（{len(shadow)} 種）― 食い違った {len(bad)} 種・食い違い無し {len(good)} 種')
   for r in bad:out.append(f"   食い違い {shadow[r]['diff']:5d} 回 / 一致 {shadow[r]['match']:5d} 回  {r}\n        最初: {shadow[r]['first']}")
   for r in good:out.append(f"   食い違い無し  一致 {shadow[r]['match']:5d} 回  {r}")
+ if workers is not None:
+  modes=sorted({m for (m,_b) in workers})
+  py=sorted((m for m in modes if workers.get((m,'python'))),key=lambda m:-workers[(m,'python')])
+  out.append(f'5. 起こされたワーカー（{len(modes)} 種）― Python のワーカーで動いた種類 {len(py)} 種')
+  for m in py:out.append(f"   Python {workers[(m,'python')]:6d} 回 / Rust {workers.get((m,'rust'),0):6d} 回  {m}")
+  for m in modes:
+    if m not in py:out.append(f"   Python      0 回 / Rust {workers.get((m,'rust'),0):6d} 回  {m}")
+  if not modes:out.append('   （記録に出ていません。2.155.0 より前の窓では記録されません）')
  return out
 
 
@@ -86,7 +111,7 @@ def main(argv=None):
  lines=[]
  for p in a.logs:lines+=Path(p).read_text(encoding='utf-8',errors='replace').splitlines()
  plan=json.loads(Path(a.plan).read_text(encoding='utf-8'))
- print('\n'.join(report(parse(lines),plan,parse_shadow(lines))))
+ print('\n'.join(report(parse(lines),plan,parse_shadow(lines),parse_workers(lines))))
 
 
 if __name__=='__main__':main()

@@ -9,9 +9,47 @@
 //! Navigator の DLL はワーカーの中だけで呼ぶ（同じプロセスで呼ぶと保存が約10倍遅くなり、DLL が落ちると親ごと消えるため）。
 //! 分割・競争ではワーカーがさらにワーカーを起こすので、止めるときは子ごと止める（Windows は taskkill /T）。
 use serde_json::{Map, Value};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// ワーカーの種類（lib/api_worker.py が payload を見分ける順と同じ）。Python を外す前に、どの種類がまだ Python のワーカーで動いているかを
+/// 記録（`WORKER_SPAWN`）から数えるために使う。
+pub fn worker_mode(payload: &Value) -> &'static str {
+    let on = |k: &str| payload.get(k).is_some_and(crate::pyish::truthy);
+    if on("diag") {
+        "diag"
+    } else if on("inspect") {
+        "inspect"
+    } else if on("split_part") {
+        "split_part"
+    } else if on("query_inputs") {
+        "query_inputs"
+    } else if on("local") {
+        "local"
+    } else {
+        "job"
+    }
+}
+
+/// 起こしたワーカーを、種類と担当（Python か Rust か）ごとに数える。最初の 1 回と、その後は 100 回ごとに記録へ残す
+/// （`WORKER_SPAWN mode=job by=python count=N`。desktop/tools/fallback_report.py が集める）。記録のために本業は止めない。
+fn note_spawn(mode: &str, by: &str) {
+    static SEEN: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+    let key = format!("mode={mode} by={by}");
+    let n = {
+        let mut guard = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        let seen = guard.get_or_insert_with(HashMap::new);
+        let n = seen.entry(key.clone()).or_insert(0);
+        *n += 1;
+        *n
+    };
+    if n == 1 || n.is_multiple_of(100) {
+        crate::applog::write(&crate::paths::local_root(), "INFO", &format!("WORKER_SPAWN {key} count={n}"));
+    }
+}
 
 /// 起こすワーカー1本の決め事。
 pub struct Spawn<'a> {
@@ -91,6 +129,7 @@ impl Worker {
         let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
         // payload に rust_worker（窓の実行ファイル）があれば、Python ではなく Rust のワーカー（--navi-worker）で動かす
         let rust = s.payload.get("rust_worker").and_then(Value::as_str).filter(|p| !p.is_empty());
+        note_spawn(worker_mode(s.payload), if rust.is_some() { "rust" } else { "python" });
         let mut cmd = match rust {
             Some(exe) => {
                 let mut c = Command::new(exe);
@@ -209,5 +248,19 @@ mod tests {
         assert_eq!(minutes_g(0.025), "0.025");
         assert_eq!(minutes_g(1234567.0), "1.23457e+06");
         assert_eq!(minutes_g(0.00001), "1e-05");
+    }
+
+    #[test]
+    fn mode_follows_the_order_of_api_worker_py() {
+        use serde_json::json;
+        // lib/api_worker.py は diag → inspect → split_part → query_inputs → local → 既定（対象 1 件）の順に見分ける
+        assert_eq!(worker_mode(&json!({"job": {}, "job_index": 1})), "job");
+        assert_eq!(worker_mode(&json!({"local": {"slot": 1}, "job": {}})), "local");
+        assert_eq!(worker_mode(&json!({"query_inputs": true, "local": {"slot": 1}})), "query_inputs");
+        assert_eq!(worker_mode(&json!({"split_part": {"out_csv": "x"}, "query_inputs": true})), "split_part");
+        assert_eq!(worker_mode(&json!({"inspect": {"want": []}, "split_part": {"out_csv": "x"}})), "inspect");
+        assert_eq!(worker_mode(&json!({"diag": true, "inspect": {"want": []}})), "diag");
+        // 偽（空・false・null）の鍵は見ない（Python の `if payload.get(...)` と同じ）
+        assert_eq!(worker_mode(&json!({"diag": false, "inspect": {}, "split_part": null, "local": {}})), "job");
     }
 }

@@ -1,0 +1,148 @@
+# Python を外すための棚卸し（2.155.0）
+
+全 141 本のルートは Rust（`desktop/core` と窓）が受け持つようになった（`migration/route_plan.json` に `python` は 0 本）。
+それでも Python は次の形で今も動いている。ここでは **Python が居なくなると何が困るか** を、漏れなく数えて分け、外す手順の案を書く。
+
+この文書は **棚卸し（現状の把握）と手順の案** で、Python はまだ外していない。「分からない」と書いた所は、推測で埋めていない。
+
+## 0. 読み方と数え方の注意
+
+- 区分
+  - **A** … 通常の使い方では起きない。Python が落ちる（500）・Python 固有の例外の文・Python と同じ字を作れない値、のための分岐。Python が居なくなると「Python の答えと同じ」を目指す理由が消えるので、**Rust が自分で決めた失敗の答え（400 など）を返す**だけでよい。
+  - **B** … Rust に足せば Python への回りを消せる。見積り（S: 半日〜1 日／M: 数日／L: 1 週間以上。**私見**で、測ってはいない）を付けた。
+  - **C** … 実機のデータ・実物（Navigator の DLL・ACCESS の COM・共有フォルダー）が無いと、決められない・確かめられない。
+- `Pass`/`Unsure` の文字は、`desktop/core/src` の **64 ファイル・951 か所**（`grep -c 'Pass\b\|Unsure'`）に出る。ただし**説明の文（`//`・`//!`）や、`Pass` を返す関数の名前の出現も含む**ので、「Python へ回る分岐が 951 本ある」ではない。分岐の数は、実機で実際に回った回数を数えるのが確かだ（8 節）。
+- 分類は、各ファイルの先頭の説明（`//!`）と、`Pass` の行の説明（`//`）を読んで付けた**推定**。分岐を 1 本ずつ実行して確かめてはいない。
+- `Pass` は値を持たない型（`config::Pass`）なので、**どの理由で回ったかは記録に残らない**。記録に残るのは「どのルートが回ったか」（`FALLBACK_TO_PYTHON … kind=passed`）まで。
+
+## 1. 結論（先に）
+
+| 区分 | 内容 | 件数・大きさ |
+|---|---|---|
+| **最大の依存** | Python の**ワーカー**（`lib/api_worker.py`）。対象の実行は既定でこれを起こす | 6 種のうち、Rust に同じ物があるのは 3 種（job・split_part・inspect）。**既定では Rust は使われない**（2 節） |
+| B（機能が無い） | 手元の対象（テキスト・結合・クエリ）の**実行**、後処理・同時出力・分割・ACCESS を含む対象のワーカー、EXCEL の書き出し、DLL 診断、クエリの材料の場所 | 9 件（3 節） |
+| A（Python 固有の値） | 設定・予定・登録の読み方、数の読み方、辞書でない本文 など | 大半（4 節）。**確かめれば消せる** |
+| C（実機が要る） | Navigator の DLL を Rust のワーカーで動かす・ACCESS の COM・共有フォルダー | 4 件（5 節） |
+| 窓・配布・試験 | Python を探す・pip・配る zip・退避口・CI・試験 | 6 節 |
+
+**Python を外す最短の道は、ワーカーの置き換え**（3 節の B-1〜B-4）。ルートの `Pass` は大半が A で、ワーカーが片づけば残りは小さい。
+
+## 2. Python のワーカー（最大の依存）
+
+`lib/api_worker.py` は payload を見て 6 種の作業をする。Rust の側（`--navi-worker` を持つ窓の exe）に同じ物があるかを調べた。
+
+| 種類（`WORKER_SPAWN mode=`） | 起こす所 | Rust の同じ物 | 既定でどちらが動くか |
+|---|---|---|---|
+| `job`（対象 1 件） | `board.rs`（launch）・`racers.rs` | `inspectrun::job_main`（`jobrun.rs`） | **Python**。Rust は環境変数 `DATARELAY_JOB_WORKER=rust` のときだけ。さらに `jobrun::route` が断る対象は Python（後処理・同時出力・分割で取る対象・値ごとの出し分けのうち並列でもまとめて 1 回でもない取り方・ACCESS で `DATARELAY_ACCDB=rust` が無いとき）。断ると `JOB_WORKER_PYTHON job=… 理由=…` を記録する |
+| `split_part`（分割の 1 パート） | `splitrun.rs`・`splitbatch.rs`・`racers.rs` | `inspectrun::split_part_main` | **Python**。Rust は `DATARELAY_SPLIT_WORKER=rust` のとき |
+| `inspect`（RNE の読み取り） | `inspectroutes.rs`・`inspecttask.rs` ほか | `inspectrun::worker_main` | **Rust**（窓の exe を `current_exe()` で起こす。Python のワーカーは使わない） |
+| `local`（テキスト・結合・クエリの手元の対象 1 件） | `board.rs`（launch_local） | **無い**（`navi_textrun.run_local_in_worker`・`navi_mrun`・`navi_orderrun` に当たる物が Rust に無い。`grep` で確かめた） | **Python のみ** |
+| `diag`（DLL の診断） | `navidiag.rs`（run_worker） | **無い**（`app.process_api_diag` に当たる物が無い） | **Python のみ** |
+| `query_inputs`（クエリの対象が読む材料の場所） | `runner.rs`（mquery_inputs） | **無い**（`navi_mrun.job_inputs`。M の式の処理系は `core/src/mlang` にあるが、材料の場所を返す口は無い。**移せるかは分からない**） | **Python のみ** |
+
+> Python のワーカーは `from app import …`（`app.py`）を読む。Python を外すなら、ワーカーが借りている `app.py` の関数（`process_api_parallel_job`・`process_split_part`・`process_catalog_inspect`・`process_api_diag`・`navi_login` など）の Rust 版が、すべて要る。
+
+この棚卸しで足した記録 **`WORKER_SPAWN mode=<種類> by=python|rust count=N`**（`worker.rs`。最初の 1 回と、その後は 100 回ごと）で、実機でどの種類が Python で動いたかを数えられる。`desktop/tools/fallback_report.py` の 5 番目の節に出る。
+
+## 3. B: Rust に足せば消せる（見積りは私見）
+
+| # | 内容 | 場所・根拠 | 見積り |
+|---|---|---|---|
+| B-1 | **手元の対象（テキスト・結合・クエリ）の実行**（`local` ワーカー）。中間 CSV を作る・材料を待つ・実行の記録を作る | `textread.rs` の先頭「実行は、まだ Python が受け持つ」。読む側（プレビュー）は Rust にある。`navi_textrun.py` 324 行・`navi_mrun.py` 983 行・`navi_orderrun.py` | L |
+| B-2 | **対象 1 件のワーカーの置き換え**: 後処理がある対象・同時出力がある対象・分割で取る対象・値ごとの取り方が決まらない対象を、Rust のワーカーで流す | `jobrun::eligible`/`route` の `Err(…)` 4 か所。後処理の評価（`poststeps.rs`）と仕上げ（`finish.rs`）の一部は Rust にある。**どこまで足りないかは未調査**（分からない） | L |
+| B-3 | **DLL の診断**（`diag` ワーカー） | `navidiag.rs` の `run_worker`。`process_api_diag` を Rust に移す | M |
+| B-4 | **クエリの材料の場所**（`query_inputs`） | `runner.rs` の `mquery_inputs`・`navi_mrun.job_inputs`。M の式の処理系（`mlang`）は既にある | M（分からない部分あり） |
+| B-5 | **EXCEL（.xlsx）の書き出し・見出しの読み取り**（`openpyxl` の `navi_book.py`・`app.py` の 2 か所） | `viewer.rs`（EXCEL の書き出しは Python）・`masters.rs`（書き出しの EXCEL）・`joinrun.rs`（EXCEL の材料）・`inspectroutes.rs`（出力が XLSX のときの見出し）。素の XLSX を書く部分は `export.rs` に既にある | M〜L（見た目の整え方〈`openpyxl.styles`〉の再現が大きい） |
+| B-6 | **設定の取り込み・移行を Python が先にした形**（`config::settled` が偽のとき） | `config.rs`・`writer.rs`。`settings_init.rs`（`init_settings_db` の Rust 版）が読む前に `ensure` するので、通常は偽にならないはず。**偽になる残りの場面は分からない** → 実機の記録で確かめる | S（要確認） |
+| B-7 | **3 択の既定**（手元との違いを添える・開き直してよいか）と、**設定の移行**（共有の設定から手元へ移す） | `defaults.rs`・`defaultsapply.rs` の先頭の説明 | M |
+| B-8 | **標本抽出**（値の種類が 5000 を超える列は `Random(20260808)` で抽出。再現は未実装） | `rowplan.rs`（Mersenne Twister の再現） | S〜M |
+| B-9 | **近くを探す**（`find_nearby_file` の歩く順）・**正規表現の区切り**（Python の `re`）・**FULL OUTER JOIN**（Python の SQLite の版）・**期間指定つきの値ごとの数え**・**出力ファイルから後処理の見本を読む道** | `validate.rs`・`diag.rs`・`textread.rs`・`masters.rs`・`joinrun.rs`・`variantscount.rs`・`postpreview.rs` | 各 S〜M |
+
+## 4. A: Python 固有の値（Python が居なければ、決めて断るだけ）
+
+`Pass` の大半は、次の形。Python が落ちる（500）・例外の文が決まらない・同じ字を作れない場合に、決められないので Python へ回している。
+
+| ふるまい | 例（場所） |
+|---|---|
+| 64 ビットに収まらない数・`NaN`・19 桁以上の数字 | `config.rs`（`Json::Unsure`）・`runs.rs`・`post.rs`・`variantsroutes.rs` |
+| 全角・上付き・丸数字などの Unicode の数字（`isdigit`/`int`） | `rnelayout.rs`・`bundle.rs`・`textread.rs`・`axisplan.rs` |
+| 本文が辞書でない・鍵が字でない・辞書の鍵にできない値（Python は `.get` や `dict()` で落ちる） | `usersroot.rs`・`variantsroutes.rs`・`defaultswrite.rs`・`masters.rs`・`diag.rs`・`schedule.rs` |
+| `csv.Error`（1 欄が 131072 字を超える）・SQLite のバイト列・数でない小数 | `viewer.rs`・`splitdata.rs` |
+| cp932 で読めない・書けない・ファイルが開けない（例外の文） | `splitmerge.rs`・`textread.rs` |
+| `Path('')`・OS の言い方の違いで時刻や文を作れない | `viewer.rs`・`defaultswrite.rs` |
+
+Python が居ない世界では、これらは「Python と同じ答えを返す」目標が無くなる。**手順の案**: ① 実機の記録（`FALLBACK_TO_PYTHON … kind=passed`）で、通常の使い方で回っていないルートを確かめる → ② `Pass` を「400/500 とそれらしい文」に置き換える（ルートごとに試験を足す）→ ③ 最後に `Pass` の型そのものを消す。
+
+## 5. C: 実機が要る
+
+| # | 内容 | 確かめ方 |
+|---|---|---|
+| C-1 | Rust のワーカー（`DATARELAY_JOB_WORKER=rust`・`DATARELAY_SPLIT_WORKER=rust`）が本物の Navigator の DLL で動くか。偽の DLL（`fakenavi`）では確かめてある | 実機で環境変数を付けて実行し、`JOB_WORKER_PYTHON` と結果を比べる |
+| C-2 | ACCESS（`DATARELAY_ACCDB=rust`）の COM での書き込み。CI の Windows ランナーに ACE があったかは**ログから分からない**（2.153.0 の報告） | 実機で出力して `.accdb` が開けるか |
+| C-3 | 共有フォルダー（UNC）への書き込み・読み取り・配布の置き場 | 実機の運用 |
+| C-4 | `DATARELAY_SHADOW=1` での Rust と Python の答えの食い違い（読み取りのルートのみ） | 8 節 |
+
+## 6. 窓・配布・試験の Python 前提
+
+| 場所 | 内容 | 外すとき |
+|---|---|---|
+| `desktop/src/locate.rs` | Python を探す（`python_candidates`・`python`）・`requirements_file`・`install_requirements`（pip・最大 900 秒） | 不要になる |
+| `desktop/src/main.rs` | `find_python`（見つからないと画面に出して止まる）→ `Supervisor`（`sidecar.rs`）で `sidecar.py` を子プロセスとして起こす | Python が無くても起動する形にする |
+| `desktop/src/sidecar.rs` | パイプの枠で Python に問い合わせる。`runner_wanted()`（`DATARELAY_RUNNER=python` の退避口） | 退避口ごと消す |
+| `desktop/src/router.rs`・`core/src/routes.rs` | Rust が答えなかった問い合わせ（`Reason::Unported`・`Passed`）を Python へ回す。回りは `FALLBACK_TO_PYTHON` に記録 | 回り先が無くなる → A の置き換え後に消す |
+| `desktop/core/src/cleanup.rs`・`instance.rs`・`releasepub.rs`・`releasestatus.rs`・`releaseset.rs`・`residency.rs`・`restart.rs`・`inspecttask.rs` | `ask_peer`（Python に聞く）。`cleanup.rs`・`instance.rs`・`releaseset.rs` は、Python が居なければ Rust だけで答える形にした（2.154.0）。ほかは Python が持つ状態を読む部分（リリースの進み具合・裏で走っている物・調べものを Python へ聞き直す形）で、**Python が居ないときの答えを 1 つずつは確かめていない** | Python を外すと読み先が無くなる。置いている最中の状態などを Rust だけに持てているか、1 つずつ確かめる |
+| `config/requirements.txt` | Flask・pywin32（Windows）・openpyxl | 不要になる |
+| `.github/scripts/release.py` | 配る zip を作る（アプリのフォルダー一式＋exe）。zip に `app.py`・`lib/`・`sidecar.py` などが入る | zip から Python 一式を外す |
+| `.github/workflows/desktop.yml` | `setup-python`・`pip install -r config/requirements.txt`・`python -m unittest discover`・自己診断 | 試験を Rust へ移すまで残す |
+| `install_local.cmd`・`desktop/selftest_runner.py` | Python 前提（自己診断の runner は Python） | 同上 |
+| `tests/` | Python の試験は `tests/*.py` で 148 ファイル。このうち `datarelay-core` を呼ぶ（Rust との突き合わせの）ファイルは 14（`grep -l datarelay-core`）。残りは Python の中身（`app`・`lib`）だけを試す物（数は `grep` で数えただけで、1 本ずつ確かめてはいない） | 突き合わせの基準が Python なので、**Python を外す前に「期待値」を固定（記録）する**必要がある（9 節） |
+
+## 7. 退避口と並べて比べる仕組みの現状
+
+- `DATARELAY_RUNNER=python`（`sidecar.rs`）: 実行役を Python に戻す。既定は Rust。自己診断に `python` の型がある。
+- `DATARELAY_JOB_WORKER=rust`・`DATARELAY_SPLIT_WORKER=rust`: ワーカーを Rust にする（実機で確かめてから既定にする方針。2 節）。
+- `DATARELAY_ACCDB=rust`: ACCESS の書き込みを Rust の COM にする（同上）。
+- `DATARELAY_SHADOW=1`（`desktop/tools/shadow_on.cmd`・`shadow.rs`）: Rust が答えた**読み取りだけ**の問い合わせ（GET と、プレビュー系の POST）を Python にも聞き、食い違いを `SHADOW_MATCH`/`SHADOW_DIFF` に残す。書き込み・実行は 2 度流さないので比べない。`/api/instance`・`/api/background-tasks` などの変わる物と、`core-only` のルートは比べない。
+- 集計: `python desktop/tools/fallback_report.py <app.log …>`（2.155.0 で、ワーカーの節を足した）。
+
+## 8. 実機でお願いすること
+
+**ふだんどおり使うだけ**で足りる。次の順で、Python を外す根拠が溜まる。
+
+1. `desktop\tools\shadow_on.cmd` を実行して、DataRelay を開き直す（食い違いの記録を始める。画面は遅くならない。止めるのは `shadow_off.cmd`）。
+2. いつもどおり、対象の実行（できれば 後処理・同時出力・分割・値ごと・テキスト・結合・クエリ・ACCESS を含む物を 1 回ずつ）と、画面の操作をする。
+3. 数日〜1 週間後、`<この PC>\logs\app.log`（と `app.log.1` など）を渡す、または次を実行して出力を渡す。
+   `python desktop\tools\fallback_report.py <この PC>\logs\app.log`
+4. 見る所:
+   - 1・2 節: **実際に Python へ回ったルート**（A の分岐が通常の使い方で起きるか）
+   - 4 節: **食い違いが 0 のまま回数を重ねたルート**（Rust を既定にしてよい根拠）
+   - 5 節（新）: **Python のワーカーで動いた種類**（`WORKER_SPAWN`。0 回の種類は、Python を外しても困らない）
+   - `JOB_WORKER_PYTHON` の行（`grep JOB_WORKER_PYTHON app.log`。どの対象がなぜ Python のワーカーへ回ったか）
+
+別に、**実機で試して知らせてほしいこと**（C）: ① `DATARELAY_JOB_WORKER=rust` を付けて普通の対象を 1 つ実行し、結果が同じか ② `DATARELAY_ACCDB=rust` を付けて ACCESS 出力が開けるか（手順は PR #199）。
+
+## 9. Python を外す手順の案（段）
+
+| 段 | 内容 | 確かめ方 |
+|---|---|---|
+| 1 | **実機の記録を溜める**（8 節）。この文書の分類を、記録で確定する（A/B/C の組み替え） | 実機 |
+| 2 | B-3（DLL 診断）・B-4（クエリの材料）を移す。`diag`・`query_inputs` ワーカーを Rust にする | CI（偽の DLL で突き合わせ）＋実機 |
+| 3 | B-1（手元の対象の実行）を移す。`local` ワーカーを Rust にする（最大の塊。テキスト・結合・クエリを分けて 3 PR 程度） | CI（Python との突き合わせ）＋実機 |
+| 4 | B-2（後処理・同時出力・分割・値ごとを含む対象を Rust のワーカーで）と B-5（EXCEL）を移す | CI＋実機 |
+| 5 | **ワーカーの既定を Rust に切り替える**（`DATARELAY_JOB_WORKER`・`DATARELAY_SPLIT_WORKER`・`DATARELAY_ACCDB` の既定を `rust` に。退避口は残す）。`JOB_WORKER_PYTHON` が実機で 0 になるのを確かめてから | 実機（数日） |
+| 6 | **A の置き換え**: `Pass` を、Rust が決めた失敗の答えに替える。試験は「Python の答え」ではなく「決めた答え」で固定 | CI |
+| 7 | **窓から Python を外す**: `find_python`・pip・`Supervisor`・`sidecar.py` の起動をやめ、Python が居ない形で全部の自己診断（full・close・restart・local・update・release）を通す。`DATARELAY_RUNNER=python` の退避口を消す | CI（自己診断）＋実機 |
+| 8 | **配る zip から Python 一式を外す**（`app.py`・`lib/*.py`・`sidecar.py`・`config/requirements.txt`・`install_local.cmd` の Python 前提）。`.github` の `setup-python`・pip を外す | CI＋実機（新しい PC で入れる） |
+| 9 | **試験の整理**: Python との突き合わせの基準（`app.py`）が無くなるので、期待値を記録（固定）して残し、Python 側の試験を外す。突き合わせの道具（`probe`・`parity`）の扱いを決める | CI |
+| 10 | 起動画面を作り直す（CLAUDE.md の 3） | 画面の評価 |
+
+段 5 までは Python が居るまま戻せる。段 7 から先は戻しにくいので、**段 5 の実機の確認が通るまで進めない**。
+
+## 10. 分からないこと
+
+- B-2 で、後処理・同時出力・分割・値ごとの対象を Rust のワーカーへ流すのに、足りない部品がどれだけあるか（`jobrun::eligible` が断る理由の裏にある、`poststeps`・`finish`・`variantsrun` の足りない所）。
+- B-4（クエリの材料の場所）を、`mlang` だけで返せるか。
+- B-6（`config::settled` が偽のまま残る場面）が、実際にあるか。
+- A の分岐が、通常の使い方で一度も回らないか（実機の記録が要る）。
+- Python を外した後の、リリースの進み具合・「裏で走っている物」の状態（Python が持っていた分）の持ち方。
+- CI の Windows ランナーに ACE（ACCESS のデータベースエンジン）があるか（ACCESS の試験の出力が CI のログに残らないため。2.153.0 の報告）。
