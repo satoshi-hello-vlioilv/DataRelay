@@ -899,6 +899,12 @@ pub(crate) fn text_rows(path: &str, l: &Value, limit: usize) -> Result<Table, R<
     Ok((r.headers.iter().map(pyish::py_str).collect(), r.body))
 }
 
+/// text_rows の、最後まで読む版（read_text_rows の limit=None。結合の実行の材料）。
+pub(crate) fn text_rows_all(path: &str, l: &Value) -> Result<Table, R<String>> {
+    let full = read_all(path, l)?;
+    Ok((full.headers, full.body))
+}
+
 /// 全件を読んだ結果（navi_text.read_text_rows の見出し・本体・読んだ数の内訳）。手元の対象の実行（localrun）が中間 CSV にする。
 pub(crate) struct Full {
     pub headers: Vec<String>,

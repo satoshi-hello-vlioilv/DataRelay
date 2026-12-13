@@ -19,13 +19,18 @@ import json,os,sys
 sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib']
 import app
 from navi_textrun import save_text_layout
-for l in json.loads(sys.stdin.read()):save_text_layout(l)
+from navi_joinrun import save_join_recipe
+from navi_mrun import save_m_query
+d=json.loads(sys.stdin.read())
+for l in d['layouts']:save_text_layout(l)
+for r in d['recipes']:save_join_recipe(r)
+for q in d['queries']:save_m_query(q)
 """
 VOLATILE=('elapsed','started_at','finished_at','duration','seconds')
 
 
 def strip(v):
- if isinstance(v,dict):return {k:strip(x) for k,x in v.items() if not (k in VOLATILE or k.endswith('_seconds') or k.endswith('_at') or k=='wait_seconds')}
+ if isinstance(v,dict):return {k:strip(x) for k,x in v.items() if not (k in VOLATILE or k.endswith('_seconds') or k.endswith('_at') or k in ('wait_seconds','m_elapsed'))}
  if isinstance(v,list):return [strip(x) for x in v]
  return v
 
@@ -41,12 +46,15 @@ class LocalRunParityTest(unittest.TestCase):
  LAYOUT={'id':'L1','name':'見本','encoding':'cp932','unit':'byte','trim':'both','skip_head':0,'skip_tail':0,'skip_blank':True,'header_row':False,
          'mode':'delimited','delimiter':'comma','columns':[{'name':'コード','field':1,'type':'text'},{'name':'数量','field':2,'type':'integer'}]}
 
- def run_both(self,job=None,text=b'A,1\r\nB,2\r\nC,x\r\n',layouts=None,pre=None,make_text=True,settings=None):
+ def run_both(self,job=None,text=b'A,1\r\nB,2\r\nC,x\r\n',layouts=None,pre=None,make_text=True,settings=None,recipes=None,queries=None,files=None):
   layouts=[self.LAYOUT] if layouts is None else layouts
   out={}
   with tempfile.TemporaryDirectory() as tmp:
    t=Path(tmp).resolve()
    (t/'in.txt').write_bytes(text) if make_text else None
+   for fname,data in (files or {}).items():(t/fname).write_bytes(data)
+   fill=lambda x:json.loads(json.dumps(x).replace('<T>',str(t).replace('\\','\\\\')))   # 材料の場所（<T> を一時フォルダーに）
+   recipes=fill(recipes or []);queries=fill(queries or [])
    for side in ('py','rs'):
     b=t/side
     for d in ('out','work','backup','local','data/Config'):(b/d).mkdir(parents=True)
@@ -55,11 +63,11 @@ class LocalRunParityTest(unittest.TestCase):
             'output_folder':str(b/'out'),'naming_mode':'fixed','enabled':True},**(job or {}))
     st={'backup_generations':3,'backup_enabled':True,'backup_retention_days':30,'backup_mode':'generations','reject_zero_rows':False}
     st.update(settings or {})
-    cfg={'default_output_folder':str(b/'out'),'text_folder':str(t),'settings':st,'jobs':[],'text_layouts':layouts}
+    cfg={'default_output_folder':str(b/'out'),'text_folder':str(t),'settings':st,'jobs':[],'text_layouts':layouts,'join_recipes':recipes,'m_queries':queries}
     case={'local':{'trigger':'manual','slot':1,'held':{'waited':0.0}},'job':j,'cfg':cfg,'work':str(b/'work'),'backup':str(b/'backup'),'job_index':1,'total_jobs':1}
     e=self.env(t,side);payload=b/'payload.json';payload.write_text(json.dumps(dict(case,program=str(ROOT)) if side=='rs' else case,ensure_ascii=False),encoding='utf-8')
     if side=='py':
-     r=subprocess.run([sys.executable,'-c',SEED,str(ROOT)],input=json.dumps(layouts,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',env=e,timeout=300)
+     r=subprocess.run([sys.executable,'-c',SEED,str(ROOT)],input=json.dumps({'layouts':layouts,'recipes':recipes,'queries':queries},ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',env=e,timeout=300)
      if r.returncode:raise AssertionError(r.stderr[-2000:])
      r=subprocess.run([sys.executable,str(ROOT/'lib'/'api_worker.py'),str(payload)],capture_output=True,text=True,encoding='utf-8',env=e,timeout=300)
     else:
@@ -112,7 +120,107 @@ class LocalRunParityTest(unittest.TestCase):
 
  def test_refusals(self):
   """Rust のワーカーで取れない対象は、Rust が断る（親は Python のワーカーへ回す）"""
-  for job in ({'source':'join'},{'source':'mquery'},{'post':{'kind':'x','enabled':True}},{'extra_formats':['txt']}):
+  for job in ({'post':{'kind':'x','enabled':True}},{'extra_formats':['txt']}):
    o=self.run_both(job=job)
    self.assertFalse(o['rs'][2]['ok'],job)
    self.assertIn('Rust のワーカーでは取れません',o['rs'][2]['error'],job)
+
+ # ---- 結合（source=join）----------------------------------------------------
+ AB={'a.csv':'コード,品名\r\nA,りんご\r\nB,みかん\r\nC,ぶどう\r\n'.encode('cp932'),
+     'b.csv':'コード,数量\r\nA,10\r\nA,11\r\nB,20\r\nD,40\r\n'.encode('cp932')}
+
+ def recipe(self,srcs,joins=None,columns=None,rid='R1',name='結合1'):
+  s=[dict({'alias':'ABCDEFGH'[i],'name':'','path':'','format':'csv','table':'','sheet':'','layout_id':''},**x) for i,x in enumerate(srcs)]
+  j=joins or [{'type':'inner','keys':[{'left':'コード','right':'コード'}]} for _ in s[1:]]
+  return {'id':rid,'name':name,'description':'','sources':s,'joins':j,'columns':columns or [],'updated_at':''}
+
+ def join(self,recipe,job=None,**kw):
+  return self.same(job=dict({'source':'join','recipe_id':recipe['id']},**(job or {})),recipes=[recipe],**kw)
+
+ def two(self,**kw):
+  return self.recipe([{'path':'<T>/a.csv'},{'path':'<T>/b.csv'}],**kw)
+
+ def test_join_types(self):
+  for kind in ('inner','left'):
+   r=self.join(self.two(joins=[{'type':kind,'keys':[{'left':'コード','right':'コード'}]}]),files=self.AB)
+   self.assertTrue(r['ok'],r)
+   self.assertEqual(r['record']['rows'],3 if kind=='inner' else 4,r)       # 右に同じキーが 2 件ある A は 2 行になる
+   self.assertEqual(r['record']['metrics']['join_sources'],2)
+
+ def test_join_columns_and_formats(self):
+  cols=[{'source':'A','name':'品名','as':'名前'},{'source':'B','name':'数量','as':''}]
+  for fmt,ext in (('csv','.csv'),('txt','.txt'),('sqlite3','.sqlite3')):
+   r=self.join(self.two(columns=cols),job={'output_format':fmt,'output_file':'j'+ext,'table':'結合'},files=self.AB)
+   self.assertTrue(r['ok'],r)
+
+ def test_join_three_and_two_keys(self):
+  files=dict(self.AB,**{'c.csv':'コード,品名,色\r\nA,りんご,赤\r\nB,みかん,橙\r\n'.encode('utf-8-sig')})
+  rec=self.recipe([{'path':'<T>/a.csv'},{'path':'<T>/b.csv'},{'path':'<T>/c.csv'}],
+                  joins=[{'type':'left','keys':[{'left':'コード','right':'コード'}]},
+                         {'type':'left','keys':[{'left':'コード','right':'コード'},{'left':'品名','right':'品名'}]}])
+  self.assertTrue(self.join(rec,files=files)['ok'])
+
+ def test_join_sqlite_and_fixed_sources(self):
+  import sqlite3
+  con=sqlite3.connect(':memory:');con.execute('CREATE TABLE 在庫 (コード TEXT, 在庫 INTEGER)');con.executemany('INSERT INTO 在庫 VALUES(?,?)',[('A',5),('B',6),('Z',9)])
+  blob=con.serialize();con.close()
+  rec=self.recipe([{'path':'<T>/a.csv'},{'path':'<T>/z.sqlite3','format':'sqlite3','table':'在庫'},{'path':'<T>/in.txt','format':'fixed','layout_id':'L1'}],
+                  joins=[{'type':'left','keys':[{'left':'コード','right':'コード'}]},{'type':'left','keys':[{'left':'コード','right':'コード'}]}])
+  r=self.join(rec,files=dict(self.AB,**{'z.sqlite3':blob}))
+  self.assertTrue(r['ok'],r)
+
+ def test_join_failures(self):
+  for kw in ({'recipes':[]},{'files':{'a.csv':self.AB['a.csv']}},{'job':{'recipe_id':''}},{'files':self.AB,'settings':{'reject_zero_rows':True},'nomatch':True}):
+   rec=self.two(joins=[{'type':'inner','keys':[{'left':'コード','right':'品名'}]}]) if kw.pop('nomatch',False) else self.two()
+   job=dict({'source':'join','recipe_id':'R1'},**kw.pop('job',{}))
+   kw.setdefault('recipes',[rec])
+   o=self.run_both(job=job,**kw)
+   self.assertEqual(o['rs'][0],o['py'][0],kw)
+   self.assertFalse(o['py'][2]['ok'],kw)
+
+ def test_join_refusals(self):
+  """EXCEL の材料・「どちらも全部残す」・相対の固定長は Python のワーカー"""
+  for rec in (self.recipe([{'path':'<T>/a.csv'},{'path':'<T>/x.xlsx','format':'xlsx'}]),
+              self.two(joins=[{'type':'full','keys':[{'left':'コード','right':'コード'}]}]),
+              self.recipe([{'path':'<T>/a.csv'},{'path':'in.txt','format':'fixed','layout_id':'L1'}])):
+   o=self.run_both(job={'source':'join','recipe_id':'R1'},recipes=[rec],files=dict(self.AB,**{'x.xlsx':b'x'}))
+   self.assertFalse(o['rs'][2]['ok'])
+   self.assertIn('Rust のワーカーでは取れません',o['rs'][2]['error'])
+
+ # ---- クエリ（source=mquery）------------------------------------------------
+ def query(self,code,qid='Q1',name='見本',output=''):
+  return {'id':qid,'name':name,'description':'','code':code,'output':output,'updated_at':''}
+
+ def mq(self,code,job=None,**kw):
+  return self.same(job=dict({'source':'mquery','query_id':'Q1'},**(job or {})),queries=[self.query(code)],**kw)
+
+ def test_query_basic_and_types(self):
+  r=self.mq('let S = #table({"コード","数量","価格","日"},{{"A","1","1.5","2026-01-05"},{"B","2",null,"2026-02-06"}}), T = Table.TransformColumnTypes(S,{{"数量",Int64.Type},{"価格",type number},{"日",type date}}) in T')
+  self.assertTrue(r['ok'] and r['record']['rows']==2,r)
+  self.assertEqual(r['record']['metrics']['m_query'],'見本')
+
+ def test_query_csv_source_and_formats(self):
+  code='let S = Table.PromoteHeaders(Csv.Document(File.Contents("<T>/a.csv"),[Delimiter=",",Encoding=932]),[PromoteAllScalars=true]) in S'
+  for fmt,ext in (('csv','.csv'),('sqlite3','.sqlite3')):
+   r=self.mq(code,job={'output_format':fmt,'output_file':'q'+ext,'table':'結果'},files=self.AB)
+   self.assertTrue(r['ok'] and r['record']['rows']==3,r)
+
+ def test_query_error_cells_and_nested(self):
+  r=self.mq('let S = #table({"A","B"},{{"1","2"},{"3","4"}}), E = Table.AddColumn(S,"C",each Number.From("x")), N = Table.AddColumn(E,"D",each S) in N')
+  self.assertTrue(r['ok'],r)
+  self.assertIn('誤りのセル',r['detail'])
+
+ def test_query_choice_and_failures(self):
+  two='let A = #table({"x"},{{"1"}}), B = #table({"y"},{{"2"},{"3"}}) in A'
+  for job in ({'query_out':'B'},{'query_out':'ありません'},{}):
+   o=self.run_both(job=dict({'source':'mquery','query_id':'Q1'},**job),queries=[self.query(two)])
+   self.assertEqual(o['rs'][0],o['py'][0],job)
+  for kw in ({'queries':[]},{'queries':[self.query('let S = #table({"A"},{}) in S')],'settings':{'reject_zero_rows':True}},
+             {'queries':[self.query('let S = (x) => x in S')]}):
+   o=self.run_both(job={'source':'mquery','query_id':'Q1'},**kw)
+   self.assertEqual(o['rs'][0],o['py'][0],kw)
+   self.assertFalse(o['py'][2]['ok'],kw)
+
+ def test_query_refusals(self):
+  o=self.run_both(job={'source':'mquery','query_id':'Q1','post':{'kind':'x','enabled':True}},queries=[self.query('let S=#table({"A"},{{"1"}}) in S')])
+  self.assertIn('Rust のワーカーでは取れません',o['rs'][2]['error'])

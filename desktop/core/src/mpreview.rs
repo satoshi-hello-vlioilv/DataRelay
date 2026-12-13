@@ -119,7 +119,7 @@ pub(crate) fn column_type(t: Option<&MType>, values: &[&MV]) -> &'static str {
 }
 
 /// 型名の頭だけ大文字（str.capitalize。ほかは小文字）。
-fn capitalize(s: &str) -> String {
+pub(crate) fn capitalize(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {
         Some(f) => f.to_uppercase().collect::<String>() + &c.as_str().to_lowercase(),

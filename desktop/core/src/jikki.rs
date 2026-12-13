@@ -302,7 +302,7 @@ fn pre_check(
     if !job.get("enabled").is_some_and(pyish::truthy) {
         return Some(Verdict::Skip("無効にしている対象です".into()));
     }
-    let routed = if kind == "rne" { jobrun::route(core, cfg, job) } else { localrun::route(cfg, job) };
+    let routed = if kind == "rne" { jobrun::route(core, cfg, job) } else { localrun::route(core, cfg, job) };
     if let Err(why) = routed {
         return Some(Verdict::RustNo(why));
     }

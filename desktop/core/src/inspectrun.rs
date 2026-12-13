@@ -367,7 +367,7 @@ fn local_main(core: &Core, payload: &Value, lc: &Value, result_path: &Path) -> i
         timing.grace = g;
     }
     let mut log = Vec::new();
-    let out = match crate::localrun::route(&cfg, &job) {
+    let out = match crate::localrun::route(core, &cfg, &job) {
         Err(why) => {
             let mut m = Map::new();
             m.insert("ok".into(), json!(false));

@@ -104,7 +104,7 @@ fn sampled_recipe(core: &Core, b: &Bases, recipe: &Value, c: &Map<String, Value>
 // ==== 読み込み ==============================================================
 
 /// read_source（1つのファイルを (見出し, 本体) で読む。CSV・TXT・SQLite3 はデータビュワーと同じ読み手、固定長は読取マスタ）。
-fn read_source(b: &Bases, c: &Map<String, Value>, src: &Value, limit: usize) -> F<textread::Table> {
+fn read_source(b: &Bases, c: &Map<String, Value>, src: &Value, limit: usize, full: bool) -> F<textread::Table> {
     let alias = s(&src["alias"]);
     let raw = s(&src["path"]);
     if s(&src["format"]) == "fixed" {
@@ -121,7 +121,9 @@ fn read_source(b: &Bases, c: &Map<String, Value>, src: &Value, limit: usize) -> 
             return Err(Fail::Pass);
         }
         let l = config::normalize_layout(lay)?;
-        return textread::text_rows(raw, &l, limit).map_err(|e| match e {
+        // 実行（full）は固定長を最後まで読む（read_text_rows の limit=None）。下読みは先頭の limit 行だけ
+        let read = if full { textread::text_rows_all(raw, &l) } else { textread::text_rows(raw, &l, limit) };
+        return read.map_err(|e| match e {
             Ok(m) => Fail::Message(m),
             Err(_) => Fail::Pass,
         });
@@ -163,11 +165,11 @@ struct Meta {
 }
 
 /// load_sources（全部のファイルをメモリ上の DB へ置く）。
-fn load_sources(b: &Bases, c: &Map<String, Value>, recipe: &Value, limit: usize) -> F<(rusqlite::Connection, Vec<Meta>)> {
+fn load_sources(b: &Bases, c: &Map<String, Value>, recipe: &Value, limit: usize, full: bool) -> F<(rusqlite::Connection, Vec<Meta>)> {
     let conn = rusqlite::Connection::open_in_memory().map_err(|_| Pass)?;
     let mut meta = Vec::new();
     for src in recipe["sources"].as_array().into_iter().flatten() {
-        let (headers, rows) = read_source(b, c, src, limit)?;
+        let (headers, rows) = read_source(b, c, src, limit, full)?;
         let alias = s(&src["alias"]).to_string();
         let path = s(&src["path"]);
         if headers.is_empty() {
@@ -322,7 +324,7 @@ fn run_recipe(
     limit: usize,
     source_limit: usize,
 ) -> F<(Vec<String>, Vec<Vec<String>>, Value)> {
-    let (conn, meta) = load_sources(b, c, recipe, source_limit)?;
+    let (conn, meta) = load_sources(b, c, recipe, source_limit, false)?;
     let (sql, names) = build_sql(recipe, &meta, Some(limit))?;
     let mut rows = Vec::new();
     {
@@ -344,6 +346,130 @@ fn run_recipe(
     let stats = json!({"sources": sources, "joins": join_stats(&conn, recipe, &meta), "rows": total, "shown": rows.len(),
                        "columns": names.len(), "sql": sql});
     Ok((names, rows, stats))
+}
+
+// ==== 実行（中間 CSV を作る） ===============================================
+
+/// 実行で 1 つのファイルから読む行の上限（navi_joinrun.JOIN_SOURCE_MAX_ROWS）。固定長は上限なし。
+const SOURCE_MAX_ROWS: usize = 2_000_000;
+
+/// Rust のワーカーでは読めないときの文（Python のワーカーなら読めるかもしれない）。
+const NOT_HERE: &str = "この結合は Rust のワーカーでは読めません";
+
+fn fail_text(e: Fail) -> String {
+    match e {
+        Fail::Message(m) => m,
+        Fail::Pass => NOT_HERE.to_string(),
+    }
+}
+
+/// navi_join.write_intermediate_csv（結合の結果を、変換に渡す中間 CSV［UTF-8 BOM 付き］へ書く）。→ (件数, 列数, 内訳)。
+/// 失敗は Python の例外の文と同じ。決められないときは「Rust のワーカーでは読めません」。ログは `log` へ溜める。
+pub(crate) fn write_intermediate(
+    b: &Bases,
+    c: &Map<String, Value>,
+    recipe: &Value,
+    reject_zero: bool,
+    dst: &std::path::Path,
+    log: &mut Vec<String>,
+) -> Result<(i64, i64, Value), String> {
+    let (conn, meta) = load_sources(b, c, recipe, SOURCE_MAX_ROWS, true).map_err(fail_text)?;
+    let (sql, names) = build_sql(recipe, &meta, None).map_err(fail_text)?;
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    {
+        let mut st = conn.prepare(&sql).map_err(|e| fail_text(sql_fail(e)))?;
+        let n = st.column_count();
+        let mut it = st.query([]).map_err(|e| fail_text(sql_fail(e)))?;
+        while let Some(r) = it.next().map_err(|e| fail_text(sql_fail(e)))? {
+            rows.push((0..n).map(|i| cell(r.get_ref(i).map_err(|_| Fail::Pass)?)).collect::<F<Vec<String>>>().map_err(fail_text)?);
+        }
+    }
+    if reject_zero && rows.is_empty() {
+        return Err("結合の結果が0件のため出力を中止しました".into());
+    }
+    let joins = join_stats(&conn, recipe, &meta);
+    let sources: Vec<Value> =
+        meta.iter().map(|m| json!({"alias": m.alias, "name": m.name, "rows": m.rows, "columns": m.columns, "format": m.format})).collect();
+    let stats = json!({"sources": sources, "joins": joins, "rows": rows.len(), "shown": rows.len(), "columns": names.len(), "sql": sql});
+    if let Some(dir) = dst.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let mut out: Vec<u8> = vec![0xEF, 0xBB, 0xBF];
+    crate::export::csv_row(&names, ',', &mut out);
+    for r in &rows {
+        crate::export::csv_row(r, ',', &mut out);
+    }
+    std::fs::write(dst, out).map_err(|e| e.to_string())?;
+    let files: Vec<String> =
+        meta.iter().map(|m| format!("({}, {}, {})", pyish::repr_str(&m.alias), pyish::repr_str(&m.name), m.rows)).collect();
+    log.push(format!("JOIN_READ ファイル=[{}] 行={} 列={} 中間CSV={}", files.join(", "), rows.len(), names.len(), dst.display()));
+    for j in &joins {
+        let n = |k: &str| if j[k].is_null() { "None".to_string() } else { pyish::py_str(&j[k]) };
+        let why = pyish::py_str(&j["why"]);
+        log.push(format!(
+            "JOIN_MATCH {}→{} 種類={} 両方={} 左だけ={} 右だけ={} 結合後={} {}",
+            n("left"),
+            n("right"),
+            n("type"),
+            n("both"),
+            n("left_only"),
+            n("right_only"),
+            n("paired"),
+            why
+        ));
+        if j["both"] == json!(0) {
+            log.push(format!("JOIN_NO_MATCH {}→{} キーが1組も一致していません", n("left"), n("right")));
+        }
+    }
+    Ok((rows.len() as i64, names.len() as i64, stats))
+}
+
+/// この結合を、Rust のワーカーで取れるか。取れなければ理由（親は Python のワーカーへ回す）。
+/// EXCEL・ACCESS の材料と「どちらも全部残す」は取れない。固定長の材料は、読取マスタの区切りが正規表現でなく、場所が絶対で見つかること。
+/// 区切りの文字のファイルは、大きすぎない（64MB まで。丸ごと読む）こと。見つからないファイルは、実行の中で Python と同じ文で断る。
+pub(crate) fn route(b: &Bases, c: &Map<String, Value>, recipe: &Value) -> Result<(), String> {
+    if crate::masters::validate_recipe(recipe).is_err() {
+        return Err("「どちらも全部残す」結合は、Python のワーカー".into());
+    }
+    for src in recipe["sources"].as_array().into_iter().flatten() {
+        if foreign(src) {
+            return Err("EXCEL・ACCESS の材料がある結合は、Python のワーカー".into());
+        }
+        let raw = s(&src["path"]);
+        if s(&src["format"]) == "fixed" {
+            let lid = s(&src["layout_id"]);
+            let lay = c
+                .get("text_layouts")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .find(|x| x.get("id").and_then(Value::as_str) == Some(lid));
+            if let Some(l) = lay {
+                if crate::masters::validate_layout(l).is_err() {
+                    return Err("正規表現の区切りの読取マスタを使う結合は、Python のワーカー".into());
+                }
+            }
+            if !paths::is_absolute(raw) || !is_file(raw) {
+                return Err("固定長の材料の場所が絶対でない・見つからない結合は、Python のワーカー".into());
+            }
+            continue;
+        }
+        let path = joinplan::join_path(b, c, &json!(raw));
+        if !is_file(&path) {
+            continue;
+        }
+        let fmt = naming::normalize_output_format(Some(&src["format"]), Some(&json!(paths::py_name(&path))));
+        match fmt {
+            "sqlite3" => {}
+            "csv" | "txt" => {
+                if std::fs::metadata(&path).map(|m| m.len() > 64 << 20).unwrap_or(true) {
+                    return Err("大きな材料（64MB 超）の結合は、Python のワーカー".into());
+                }
+            }
+            _ => return Err("CSV・TXT・SQLite3・固定長テキスト以外の材料がある結合は、Python のワーカー".into()),
+        }
+    }
+    Ok(())
 }
 
 // ==== キーの見当 ============================================================
@@ -523,7 +649,8 @@ fn answer_keys(core: &Core, ask: &Ask) -> R<Reply> {
     if i + 1 >= srcs.len() {
         return Ok(Reply::json(400, &json!({"ok": false, "error": "つなぎ目がありません"})));
     }
-    let both = read_source(&b, &c, &srcs[i], KEY_SAMPLE_ROWS).and_then(|l| Ok((l, read_source(&b, &c, &srcs[i + 1], KEY_SAMPLE_ROWS)?)));
+    let both = read_source(&b, &c, &srcs[i], KEY_SAMPLE_ROWS, false)
+        .and_then(|l| Ok((l, read_source(&b, &c, &srcs[i + 1], KEY_SAMPLE_ROWS, false)?)));
     let ((lh, lr), (rh, rr)) = match both {
         Ok(x) => x,
         Err(Fail::Message(m)) => return Ok(Reply::json(400, &json!({"ok": false, "error": format!("読み取れませんでした: {m}")}))),
