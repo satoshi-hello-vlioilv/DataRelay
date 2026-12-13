@@ -568,7 +568,11 @@ impl Render for Framed {
 }
 
 fn framed_entity(v: &gpui::Entity<LogsView>) -> impl IntoElement {
-    parts::app_frame("logs", "2.165.0", "設定を読み込みました／変更はすべて自動で保存されます", v.clone())
+    parts::app_frame(
+        crate::screens::appbar::bar(&crate::screens::appbar::Appbar::idle("2.165.0", "logs"), None),
+        "設定を読み込みました／変更はすべて自動で保存されます",
+        v.clone(),
+    )
 }
 
 fn build(_: &mut Window, cx: &mut App) -> AnyView {

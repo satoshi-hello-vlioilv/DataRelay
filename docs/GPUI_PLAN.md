@@ -103,5 +103,13 @@ GPUI は Rust 1.100 以上が要り（手引き）、窓（`desktop/`）は `rus
 - 移した画面: 「ログ・診断」の実行の記録（`screens/logs.rs`）と「カレンダー」（`screens/calendar.rs`）。Web との並べ画像は `tests/ui-compare/gpui-stage3/shots/`（`web-*` が Web、`gpui-*` が GPUI。1728×1152 と 1536×864、倍率 1.25）。Web 側の撮り方は `web_shoot.mjs`（見本の JSON は `fixtures/`）。
 - ログの読み分けは `screens/logmodel.rs`（app.js の `logparse` の写し）。GPUI なしで試験でき、Web 版の JS が出した答え（`tests/parity/gpui_logmodel.json`。作り直しは `UPDATE_GOLDEN=1 python -m unittest tests.test_gpui_logmodel`）と同じことを見張る。
 - 窓につないだ物: 待ちの輪の回転（`with_animation`）・閉じる ×（`parts::Closed` の通知）・カレンダーの ‹ 今日 › と表示の切り替え（`/api/calendar?year=&month=` を読み直す）・ログの「報告用にコピー」「全文コピー」・実行の選択と「失敗だけ」。`Backend` は `path?query` を分けて渡し、`Backend::with_program` でアプリのフォルダーを持つ `Core` を使える。
-- まだ移していない物: 日付の詳細の窓、停止中の予定のしるし、対象の絞り込み、ログの「消す」・種類／レベル／検索の絞り込みの動き・「その他」、診断と監視の小窓、入力欄の入力、ログ行の仮想化（今は 2000 行まで）、アプリバー右の実行ボタン群。
+- まだ移していない物（段 4 の一部で、アプリバー右の実行ボタン群は移した）: 日付の詳細の窓、停止中の予定のしるし、対象の絞り込み、ログの「消す」・種類／レベル／検索の絞り込みの動き・「その他」、診断と監視の小窓、入力欄の入力、ログ行の仮想化（今は 2000 行まで）、アプリバー右の実行ボタン群。
 - 差（環境の物）: Linux の撮影は IPAGothic で太字が出ない。枠の中の札・チップの高さが Web より少し高い。**Windows での描画と字体は未確認**。
+
+## 段 4 の結果（2.172.0。一部）
+
+- 移した物: アプリバー（`screens/appbar.rs`。Web の `header.appbar` と `loadStatus`・`paintSchedPause`・`renderBgTasks`・`loadAlerts`・`paintUpdateBadge`・`paintExitMode` の写し）。題名・版の札・「更新 休止中」・面の切り替え、右の道具〈自動実行を 1 時間止める／止めている札（再開の時刻・残り・止める長さ・再開）・実行の状態・裏の調べもの（輪が回る）・失敗の知らせ・全件実行・終了とその選択〉。窓の幅が 1600px 以下なら止めている札の「（残り N分）」を出さない（app.css と同じ）。`parts::app_frame` は帯を受け取る形にし、カレンダー・ログの撮影用の枠も本物の帯を使う。
+- つないだ物: `Appbar::reload(&Backend, now)` が `/api/schedule-preview`・`/api/status`・`/api/alerts`・`/api/background-tasks`・`/api/release/brief`・`/api/version` を読み直す。押したことは `AppbarEvent`（`cx.emit`）で知らせ、窓（段 5）が受けて面の切り替え・実行・終了をする。文言と時刻の言い方の決まりは単体の試験（`appbar::tests`。Web の `nextRunLabel`・`pauseWhenText`・`fmtSeconds` と同じ決まりを手で写して確認）で見張る。
+- Web との並べ画像: `tests/ui-compare/gpui-stage4/shots/`（`web-appbar-pc.png`・`gpui-appbar*-{pc,fhd}.png`。1728×1152 と 1536×864、倍率 1.25）。
+- **今回は移していない**（段 4 の残り。優先順は Web の使う頻度の見立て）: カレンダーの日付の詳細の窓・停止中の予定のしるしと凡例・対象の絞り込み、ログの「消す」と種類／レベル／検索の絞り込みの動き・「その他」・アプリ監視と診断の小窓、入力欄の入力（gpui-component の採否を先に決める）。
+- 差（環境の物）: Linux の撮影は IPAGothic で太字が出ない。**Windows での描画と字体は未確認**。裏の調べものの輪の回りかた（アニメーション）は静止画では確かめていない。

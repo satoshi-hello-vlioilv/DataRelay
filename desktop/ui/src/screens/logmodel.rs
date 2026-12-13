@@ -224,7 +224,7 @@ fn parse_float_prefix(s: &str) -> Option<f64> {
     t.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
@@ -497,7 +497,7 @@ pub fn thousands(v: f64) -> String {
 }
 
 /// JS の `x.toFixed(1)`。ちょうど真ん中（2.25 など）は大きいほうへ丸める（Rust の `{:.1}` は偶数へ丸めるので、そのままは使えない）。
-fn fixed1(v: f64) -> String {
+pub(crate) fn fixed1(v: f64) -> String {
     let neg = v < 0.0;
     // 2 進数の値の正確な 10 進展開（Rust は正確に出す）。小数 1 桁目の次の桁が 5 以上なら繰り上げる
     let exact = format!("{:.25}", v.abs());

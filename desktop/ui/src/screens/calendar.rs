@@ -526,7 +526,11 @@ struct Framed(gpui::Entity<CalendarView>);
 
 impl Render for Framed {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        parts::app_frame("calendar", "2.165.0", "設定を読み込みました／変更はすべて自動で保存されます", self.0.clone())
+        parts::app_frame(
+            crate::screens::appbar::bar(&crate::screens::appbar::Appbar::idle("2.165.0", "calendar"), None),
+            "設定を読み込みました／変更はすべて自動で保存されます",
+            self.0.clone(),
+        )
     }
 }
 
