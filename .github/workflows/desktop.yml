@@ -68,9 +68,60 @@ jobs:
           path: desktop/target/release/DataRelay.exe
           if-no-files-found: warn
 
+  # GPUI の画面（desktop/ui。別の Cargo の作業場・Rust 1.100.1）を Linux で確かめる。窓を出さずに描いた PNG も取る。
+  # 手順の名前に「: 」を入れない（YAML として読めなくなる。docs/GPUI_PORTING_GUIDE.md）。
+  ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: desktop/ui
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: "GPUI を組む部品と、描くための部品（Vulkan の lavapipe・日本語の字・Xvfb）"
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb-xkb-dev libvulkan-dev mesa-vulkan-drivers libasound2-dev libfontconfig1-dev libfreetype-dev pkg-config xvfb fonts-ipafont
+
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/ui
+
+      - name: 整形
+        run: cargo fmt --check
+
+      - name: 組み立て
+        run: cargo build --locked --all-targets
+
+      - name: clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: 試験
+        run: cargo test --locked
+
+      - name: "窓を出さずに描く（PNG を撮る。撮れなければ失敗）"
+        env:
+          DATARELAY_UI_FONT: IPAGothic
+        run: |
+          xvfb-run -a cargo run --locked --example shoot -- shots
+          test "$(ls shots/*.png | wc -l)" -ge 4
+          for f in shots/*.png; do test "$(stat -c %s "$f")" -gt 20000 || { echo "小さすぎる PNG: $f"; exit 1; }; done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DataRelay-ui-shots
+          path: desktop/ui/shots/*.png
+          if-no-files-found: error
+
   # main に入ったものだけ配る。Windows の試験・自己診断が全部通ったときだけ進む（needs）。
   release:
-    needs: windows
+    needs: [windows, ui]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
