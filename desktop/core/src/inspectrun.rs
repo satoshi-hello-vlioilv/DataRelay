@@ -57,15 +57,29 @@ fn codec() -> Codec {
     }
 }
 
+/// 読み込めた DLL と、候補を試した記録（NavigatorApi.attempts）。
+pub struct Opened {
+    pub navi: Navi,
+    pub attempts: Vec<Value>,
+}
+
 /// SymNaviA.dll を探して読み込む（NavigatorApi.__init__ の探し方）。候補は読み込む優先順に並べ、断る・bit 数が違う・無い物は飛ばす。
 /// 1 つも読み込めなければ、必要な条件と探した範囲、飛ばした理由を並べた文で失敗する。
 pub fn open_navi(core: &Core, cfg: &Map<String, Value>) -> Result<Navi, String> {
-    let bases = core.bases().ok_or("基準になる場所が分かりません")?;
-    let program = core.program_root().ok_or("アプリの場所が分かりません")?.to_path_buf();
+    open_navi_traced(core, cfg).map(|o| o.navi).map_err(|e| e.0)
+}
+
+/// `open_navi` と同じ探し方で、候補ごとの結果（attempts）も返す。失敗でも、そこまでの記録を添える。
+pub fn open_navi_traced(core: &Core, cfg: &Map<String, Value>) -> Result<Opened, (String, Vec<Value>)> {
+    let mut attempts: Vec<Value> = Vec::new();
+    let fail = |m: String, a: &Vec<Value>| (m, a.clone());
+    let bases = core.bases().ok_or_else(|| fail("基準になる場所が分かりません".into(), &attempts))?;
+    let program = core.program_root().ok_or_else(|| fail("アプリの場所が分かりません".into(), &attempts))?.to_path_buf();
     let configured = text(cfg.get("navigator_api_dll"));
     let configured = (!configured.is_empty()).then(|| bases.resolve_path(Some(&configured), None));
     let extra = [program.join("Config").join("NAVIAP"), program.join("NAVIAP")];
-    let roots: Vec<String> = crate::navidiag::search_roots(core, cfg).map_err(|_| "DLL を探す範囲を決められません".to_string())?;
+    let roots: Vec<String> =
+        crate::navidiag::search_roots(core, cfg).map_err(|_| fail("DLL を探す範囲を決められません".into(), &attempts))?;
     let root_paths: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
     let pybits = ns::process_bits();
     let mut errors: Vec<String> = Vec::new();
@@ -73,20 +87,27 @@ pub fn open_navi(core: &Core, cfg: &Map<String, Value>) -> Result<Navi, String> 
         let shown = ns::path_text(&cand);
         let refusal = ns::dll_refusal(&shown);
         if !refusal.is_empty() {
+            attempts.push(json!({"path": shown, "exists": Value::Null, "dll_bits": Value::Null, "python_bits": pybits, "result": "refused", "error": refusal}));
             errors.push(format!("{shown}: {refusal}"));
             continue;
         }
         let bits = if cand.is_file() { ns::pe_bits(&cand) } else { None };
         if let Some(b) = bits.filter(|b| *b != pybits) {
+            attempts.push(json!({"path": shown, "exists": true, "dll_bits": b, "python_bits": pybits, "result": "bit_mismatch"}));
             errors.push(format!("{shown}: DLL={b}bit / Python={pybits}bit のため対象外"));
             continue;
         }
         if cand.is_absolute() && !cand.is_file() {
+            attempts.push(json!({"path": shown, "exists": false, "dll_bits": Value::Null, "python_bits": pybits, "result": "not_found"}));
             errors.push(format!("{shown}: ファイルがありません"));
             continue;
         }
         match Navi::load(&cand) {
-            Ok(n) => return Ok(n.with_encoding(codec())),
+            Ok(n) => {
+                attempts
+                    .push(json!({"path": shown, "exists": cand.is_file(), "dll_bits": bits, "python_bits": pybits, "result": "loaded"}));
+                return Ok(Opened { navi: n.with_encoding(codec()), attempts });
+            }
             Err(e) => {
                 let mut detail = e.to_string();
                 if cand.is_file() {
@@ -100,6 +121,7 @@ pub fn open_navi(core: &Core, cfg: &Map<String, Value>) -> Result<Navi, String> 
                         )
                     };
                 }
+                attempts.push(json!({"path": shown, "exists": cand.is_file(), "dll_bits": bits, "python_bits": pybits, "result": "load_error", "error": detail}));
                 errors.push(format!("{shown}: {detail}"));
             }
         }
@@ -116,7 +138,7 @@ pub fn open_navi(core: &Core, cfg: &Map<String, Value>) -> Result<Navi, String> 
     if !missing.is_empty() {
         hint.push_str(&format!(" / Visual C++ ランタイム不足: {}", missing.join(", ")));
     }
-    Err(format!("SymNaviA.dllを読み込めません。{hint} | {}", errors.join(" | ")))
+    Err((format!("SymNaviA.dllを読み込めません。{hint} | {}", errors.join(" | ")), attempts))
 }
 
 /// セッションを開き、データソースへ接続し、RNE を読み込む（open_api_catalog）。呼び出し側で閉じること。
@@ -215,7 +237,7 @@ pub fn process_catalog_inspect(
     }
 }
 
-fn write_atomic(path: &Path, v: &Value) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, v: &Value) -> std::io::Result<()> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }
@@ -248,8 +270,19 @@ pub fn worker_main(payload_path: &Path) -> i32 {
         core.fixed_now = chrono::NaiveDateTime::parse_from_str(&t, "%Y-%m-%dT%H:%M:%S%.f").ok();
     }
     let obj = |k: &str| payload.get(k).and_then(Value::as_object).cloned().unwrap_or_default();
+    // 診断の道は、DLL を読み込む前に分ける（lib/api_worker.py と同じ順: diag → inspect → split_part → query_inputs → job）
+    if payload.get("diag").is_some_and(pyish::truthy) {
+        return crate::diagworker::main(&core, &payload, &result_path);
+    }
     if let Some(sp) = payload.get("split_part").filter(|v| pyish::truthy(v)) {
         return split_part_main(&core, &payload, sp, &result_path);
+    }
+    if payload.get("query_inputs").is_some_and(pyish::truthy) && payload.get("inspect").is_none() {
+        return crate::queryinputs::main(&core, &payload, &result_path);
+    }
+    // 手元のファイルから作る対象 1 件（lib/api_worker.py の `local`）
+    if let Some(lc) = payload.get("local").filter(|v| pyish::truthy(v)) {
+        return local_main(&core, &payload, lc, &result_path);
     }
     // 対象 1 件の実行（lib/api_worker.py の既定の道。job_index・dde_work・backup が付く）
     if payload.get("job_index").is_some() && payload.get("dde_work").is_some() && payload.get("inspect").is_none() {
@@ -309,6 +342,55 @@ fn job_main(core: &Core, payload: &Value, result_path: &Path) -> i32 {
                 exe: std::env::current_exe().ok(),
             };
             crate::jobrun::process(&run, &mut log)
+        }
+    };
+    for line in &log {
+        core.log(line);
+    }
+    let ok = out.get("ok").is_some_and(pyish::truthy);
+    let _ = write_atomic(result_path, &Value::Object(out));
+    if ok {
+        0
+    } else {
+        2
+    }
+}
+
+/// 手元のファイルから作る対象 1 件（lib/api_worker.py の `local`）。→ 終了コード（成功 0・失敗 2）。
+fn local_main(core: &Core, payload: &Value, lc: &Value, result_path: &Path) -> i32 {
+    let obj = |k: &str| payload.get(k).and_then(Value::as_object).cloned().unwrap_or_default();
+    let (job, cfg) = (obj("job"), obj("cfg"));
+    let path = |k: &str| PathBuf::from(pyish::text_or_empty(payload.get(k)));
+    let int = |k: &str, d: i64| payload.get(k).and_then(Value::as_i64).unwrap_or(d);
+    let mut timing = crate::publish::Timing::default();
+    if let Some(g) = std::env::var("DATARELAY_PUBLISH_GRACE").ok().and_then(|v| v.parse::<f64>().ok()) {
+        timing.grace = g;
+    }
+    let mut log = Vec::new();
+    let out = match crate::localrun::route(&cfg, &job) {
+        Err(why) => {
+            let mut m = Map::new();
+            m.insert("ok".into(), json!(false));
+            m.insert("job".into(), json!(pyish::text_or_empty(job.get("name"))));
+            m.insert("error".into(), json!(format!("この対象は Rust のワーカーでは取れません（{why}）")));
+            m
+        }
+        Ok(()) => {
+            let (work, backup) = (path("work"), path("backup"));
+            let run = crate::localrun::Run {
+                core,
+                job: &job,
+                cfg: &cfg,
+                job_index: int("job_index", 1),
+                total_jobs: int("total_jobs", 1),
+                work: &work,
+                backup: &backup,
+                now: core.now(),
+                timing,
+                line: "ライン 1".into(),
+                waited: lc.get("held").and_then(|h| h.get("waited")).and_then(Value::as_f64),
+            };
+            crate::localrun::process(&run, &mut log)
         }
     };
     for line in &log {

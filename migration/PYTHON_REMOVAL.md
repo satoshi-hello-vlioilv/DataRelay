@@ -48,10 +48,10 @@
 
 | # | 内容 | 場所・根拠 | 見積り |
 |---|---|---|---|
-| B-1 | **手元の対象（テキスト・結合・クエリ）の実行**（`local` ワーカー）。中間 CSV を作る・材料を待つ・実行の記録を作る | `textread.rs` の先頭「実行は、まだ Python が受け持つ」。読む側（プレビュー）は Rust にある。`navi_textrun.py` 324 行・`navi_mrun.py` 983 行・`navi_orderrun.py` | L |
+| B-1 | **手元の対象（テキスト・結合・クエリ）の実行**（`local` ワーカー）。※テキストは 2.157.0 で `localrun.rs` に移した（`DATARELAY_LOCAL_WORKER=rust` のとき。既定は Python）。残りは結合・クエリ・後処理・同時出力。中間 CSV を作る・材料を待つ・実行の記録を作る | `textread.rs` の先頭「実行は、まだ Python が受け持つ」。読む側（プレビュー）は Rust にある。`navi_textrun.py` 324 行・`navi_mrun.py` 983 行・`navi_orderrun.py` | L |
 | B-2 | **対象 1 件のワーカーの置き換え**: 後処理がある対象・同時出力がある対象・分割で取る対象・値ごとの取り方が決まらない対象を、Rust のワーカーで流す | `jobrun::eligible`/`route` の `Err(…)` 4 か所。後処理の評価（`poststeps.rs`）と仕上げ（`finish.rs`）の一部は Rust にある。**どこまで足りないかは未調査**（分からない） | L |
-| B-3 | **DLL の診断**（`diag` ワーカー） | `navidiag.rs` の `run_worker`。`process_api_diag` を Rust に移す | M |
-| B-4 | **クエリの材料の場所**（`query_inputs`） | `runner.rs` の `mquery_inputs`・`navi_mrun.job_inputs`。M の式の処理系（`mlang`）は既にある | M（分からない部分あり） |
+| B-3 | **DLL の診断**（`diag` ワーカー） | **済（2.158.0。`DATARELAY_DIAG_WORKER=rust` で選ぶ。既定は Python）**。`diagworker.rs`。残り: 実機で本物の DLL を使って確かめ、既定を Rust にする（段 5） | 済 |
+| B-4 | **クエリの材料の場所**（`query_inputs`） | **済（2.158.0。`DATARELAY_QUERY_WORKER=rust` で選ぶ。既定は Python）**。`queryinputs.rs`。`mlang` だけで返せた。Rust が読めない式（`DocErr::Unsupported`）は Python のワーカーへ聞き直す。残り: 実機で確かめ、既定を Rust にする（段 5） | 済 |
 | B-5 | **EXCEL（.xlsx）の書き出し・見出しの読み取り**（`openpyxl` の `navi_book.py`・`app.py` の 2 か所） | `viewer.rs`（EXCEL の書き出しは Python）・`masters.rs`（書き出しの EXCEL）・`joinrun.rs`（EXCEL の材料）・`inspectroutes.rs`（出力が XLSX のときの見出し）。素の XLSX を書く部分は `export.rs` に既にある | M〜L（見た目の整え方〈`openpyxl.styles`〉の再現が大きい） |
 | B-6 | **設定の取り込み・移行を Python が先にした形**（`config::settled` が偽のとき） | `config.rs`・`writer.rs`。`settings_init.rs`（`init_settings_db` の Rust 版）が読む前に `ensure` するので、通常は偽にならないはず。**偽になる残りの場面は分からない** → 実機の記録で確かめる | S（要確認） |
 | B-7 | **3 択の既定**（手元との違いを添える・開き直してよいか）と、**設定の移行**（共有の設定から手元へ移す） | `defaults.rs`・`defaultsapply.rs` の先頭の説明 | M |
@@ -100,6 +100,7 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
 ## 7. 退避口と並べて比べる仕組みの現状
 
 - `DATARELAY_RUNNER=python`（`sidecar.rs`）: 実行役を Python に戻す。既定は Rust。自己診断に `python` の型がある。
+- `DATARELAY_DIAG_WORKER=rust`・`DATARELAY_QUERY_WORKER=rust`: DLL の診断・クエリの材料の場所のワーカーを Rust にする（2.158.0。既定は Python）。
 - `DATARELAY_JOB_WORKER=rust`・`DATARELAY_SPLIT_WORKER=rust`: ワーカーを Rust にする（実機で確かめてから既定にする方針。2 節）。
 - `DATARELAY_ACCDB=rust`: ACCESS の書き込みを Rust の COM にする（同上）。
 - `DATARELAY_SHADOW=1`（`desktop/tools/shadow_on.cmd`・`shadow.rs`）: Rust が答えた**読み取りだけ**の問い合わせ（GET と、プレビュー系の POST）を Python にも聞き、食い違いを `SHADOW_MATCH`/`SHADOW_DIFF` に残す。書き込み・実行は 2 度流さないので比べない。`/api/instance`・`/api/background-tasks` などの変わる物と、`core-only` のルートは比べない。
@@ -119,14 +120,14 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
    - 5 節（新）: **Python のワーカーで動いた種類**（`WORKER_SPAWN`。0 回の種類は、Python を外しても困らない）
    - `JOB_WORKER_PYTHON` の行（`grep JOB_WORKER_PYTHON app.log`。どの対象がなぜ Python のワーカーへ回ったか）
 
-別に、**実機で試して知らせてほしいこと**（C）: ① `DATARELAY_JOB_WORKER=rust` を付けて普通の対象を 1 つ実行し、結果が同じか ② `DATARELAY_ACCDB=rust` を付けて ACCESS 出力が開けるか（手順は PR #199）。
+別に、**実機で試して知らせてほしいこと**（C）: ① `DATARELAY_JOB_WORKER=rust` を付けて普通の対象を 1 つ実行し、結果が同じか ② `DATARELAY_ACCDB=rust` を付けて ACCESS 出力が開けるか（手順は PR #199） ③ `DATARELAY_DIAG_WORKER=rust` を付けて、設定画面の「DLL を調べる」の結果が、付けないときと同じか ④ `DATARELAY_QUERY_WORKER=rust` を付けて、クエリの対象が別の対象の出力を材料に待つ（結合の待ち合わせ）か。
 
 ## 9. Python を外す手順の案（段）
 
 | 段 | 内容 | 確かめ方 |
 |---|---|---|
 | 1 | **実機の記録を溜める**（8 節）。この文書の分類を、記録で確定する（A/B/C の組み替え） | 実機 |
-| 2 | B-3（DLL 診断）・B-4（クエリの材料）を移す。`diag`・`query_inputs` ワーカーを Rust にする | CI（偽の DLL で突き合わせ）＋実機 |
+| 2 | B-3（DLL 診断）・B-4（クエリの材料）を移す。`diag`・`query_inputs` ワーカーを Rust にする（**2.158.0 で済。既定は Python のまま**） | CI（偽の DLL で突き合わせ）＋実機 |
 | 3 | B-1（手元の対象の実行）を移す。`local` ワーカーを Rust にする（最大の塊。テキスト・結合・クエリを分けて 3 PR 程度） | CI（Python との突き合わせ）＋実機 |
 | 4 | B-2（後処理・同時出力・分割・値ごとを含む対象を Rust のワーカーで）と B-5（EXCEL）を移す | CI＋実機 |
 | 5 | **ワーカーの既定を Rust に切り替える**（`DATARELAY_JOB_WORKER`・`DATARELAY_SPLIT_WORKER`・`DATARELAY_ACCDB` の既定を `rust` に。退避口は残す）。`JOB_WORKER_PYTHON` が実機で 0 になるのを確かめてから | 実機（数日） |
@@ -141,7 +142,6 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
 ## 10. 分からないこと
 
 - B-2 で、後処理・同時出力・分割・値ごとの対象を Rust のワーカーへ流すのに、足りない部品がどれだけあるか（`jobrun::eligible` が断る理由の裏にある、`poststeps`・`finish`・`variantsrun` の足りない所）。
-- B-4（クエリの材料の場所）を、`mlang` だけで返せるか。
 - B-6（`config::settled` が偽のまま残る場面）が、実際にあるか。
 - A の分岐が、通常の使い方で一度も回らないか（実機の記録が要る）。
 - Python を外した後の、リリースの進み具合・「裏で走っている物」の状態（Python が持っていた分）の持ち方。
