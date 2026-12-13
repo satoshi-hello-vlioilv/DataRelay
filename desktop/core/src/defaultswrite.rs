@@ -129,7 +129,10 @@ pub(crate) fn write_mark(core: &Core, data_root: &str, kw: &[(&str, Value)]) -> 
         m.insert((*k).to_string(), v.clone());
     }
     m.insert("updatedAt".into(), json!(now));
-    write_json(&Path::new(data_root).join("data.json"), &Value::Object(m)).map_err(|_| Pass)
+    write_json(&Path::new(data_root).join("data.json"), &Value::Object(m)).map_err(|e| {
+        core.log(&format!("DEFAULTS_PASSED route=write_mark stage=write_json error={e}"));
+        Pass
+    })
 }
 
 fn fail(msg: &str) -> Reply {
@@ -169,14 +172,23 @@ fn reread(base: &str) -> R<Value> {
 
 /// POST /api/defaults/save
 pub(crate) fn post_save(core: &Core, ask: &Ask, _: &[String]) -> Reply {
-    save(core, ask).unwrap_or_else(|_| Reply::pass())
+    let mut stage = "body";
+    save(core, ask, &mut stage).unwrap_or_else(|_| {
+        core.log(&format!("DEFAULTS_PASSED route=save stage={stage}"));
+        Reply::pass()
+    })
 }
 
-fn save(core: &Core, ask: &Ask) -> R<Reply> {
+/// `stage` は、いま何をしているか（Pass で回ったとき、どこで回ったかを記録に残すため）。
+fn save(core: &Core, ask: &Ask, stage: &mut &'static str) -> R<Reply> {
     let data = body_object(ask)?;
+    *stage = "config";
     let cfg = config::read(core)?;
+    *stage = "where";
     let (base, source) = defaults::where_of(core, &cfg)?;
+    *stage = "write_block";
     let why = defaults::write_block(core, &base, source)?;
+    *stage = "parts";
     if !why.is_empty() {
         return Ok(fail(&why));
     }
@@ -214,6 +226,7 @@ fn save(core: &Core, ask: &Ask) -> R<Reply> {
         body.insert(key.into(), Value::Array(kept));
         payloads.insert(part.into(), Value::Object(body));
     }
+    *stage = "rne";
     // RNE を一緒に入れる（名前が重なれば _2 …）
     let mut rne_files: Vec<(String, PathBuf)> = Vec::new();
     let mut notes: Vec<String> = Vec::new();
@@ -270,6 +283,7 @@ fn save(core: &Core, ask: &Ask) -> R<Reply> {
     } else {
         None
     };
+    *stage = "counts";
     let mut counts = Map::new();
     for p in bundle::PARTS {
         let body = payloads.get_mut(p).and_then(Value::as_object_mut).ok_or(Pass)?;
@@ -280,15 +294,18 @@ fn save(core: &Core, ask: &Ask) -> R<Reply> {
     counts.insert("rne".into(), json!(rne_files.len()));
     rne_files.sort_by(|a, b| a.0.cmp(&b.0));
     let note = note_text(data.get("note"))?;
+    *stage = "write_defaults";
     let man = match write_defaults(core, &base, &payloads, &counts, settings.as_ref(), &rne_files, &note) {
         Ok(m) => m,
         Err(e) => return Ok(fail(&format!("置き場へ書けません: {e}"))),
     };
     core.log(&format!("DEFAULTS_SAVED id={} counts={} notes={}", pyish::py_str(&man["id"]), pyish::py_str(&man["counts"]), notes.len()));
     // 作ったPCは、この既定をもう聞かない（自分の今の設定そのものなので）
+    *stage = "write_mark（書いたあと）";
     if HAND_SOURCES.contains(&bases.data_source.as_str()) {
         write_mark(core, &bases.data_root, &[("ack", man["id"].clone())])?;
     }
+    *stage = "reread（書いたあと）";
     Ok(Reply::json(200, &json!({"ok": true, "manifest": man, "notes": notes, "defaults": reread(&base)?})))
 }
 
@@ -346,7 +363,7 @@ fn remove_items(core: &Core, ask: &Ask) -> R<Reply> {
         counts.insert(p.to_string(), json!(at(core, ROUTE, "names_of", defaults::names_of(p, &payloads[p]))?.len()));
     }
     counts.insert("rne".into(), json!(rne.len()));
-    let note = note_text(d.manifest.get("note").or(Some(&json!(""))))?;
+    let note = at(core, ROUTE, "note", note_text(d.manifest.get("note").or(Some(&json!("")))))?;
     let man = match write_defaults(core, &base, &payloads, &counts, settings.as_ref(), &rne, &note) {
         Ok(m) => m,
         Err(e) => return Ok(fail(&format!("置き場へ書けません: {e}"))),

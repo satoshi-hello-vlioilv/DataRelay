@@ -56,7 +56,12 @@ class UsersRootParityTest(unittest.TestCase):
 
  def rust(self,name,reqs,app):
   lines=''.join(json.dumps({'method':q['method'],'path':q['path'],'query':'','body':q.get('body',''),'headers':{'Content-Type':q.get('type','application/json')}},ensure_ascii=False)+'\n' for q in reqs)
+  import time
+  t0=time.time()
   r=subprocess.run([str(self.exe),'answer','--base',str(app)],input=lines,env=dict(self.env(name),DATARELAY_FIXED_NOW=NOW),cwd=str(app),capture_output=True,text=True,encoding='utf-8',timeout=120)
+  # 失敗の文に添える手がかり（Rust の呼び出しの引数・終了コード・実行時間・標準出力の先頭と末尾。挙動は変えない）
+  self.rust_trace=f'引数={[str(self.exe),"answer","--base",str(app)]} 終了コード={r.returncode} 時間={time.time()-t0:.2f}秒 問い={len(reqs)} 標準出力={len(r.stdout)}字 先頭={r.stdout[:200]!r} 末尾={r.stdout[-200:]!r}'
+  self.rust_stderr=r.stderr   # これまで入れておらず、失敗の文の「rust stderr」は常に空だった
   if r.returncode:raise AssertionError(r.stderr[-3000:])
   return [json.loads(x) for x in r.stdout.split('\n') if x.strip()]
 
