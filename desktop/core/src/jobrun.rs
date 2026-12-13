@@ -89,7 +89,7 @@ fn text(v: Option<&Value>) -> String {
 }
 
 /// この対象を、Rust のワーカーで取れるか。取れなければ理由（親は Python のワーカーへ回す）。
-/// 分割で取る・値ごとに並列で分ける・後処理がある・同時出力がある・ACCESS で出す（DATARELAY_ACCDB=rust でないとき）、のどれかなら取れない（値ごとの「まとめて 1 回」は取れる）。
+/// 分割で取る・値ごとに並列で分ける・後処理がある・値ごとに分けて出す対象に同時出力がある・ACCESS で出す（DATARELAY_ACCDB=rust でないとき）、のどれかなら取れない（値ごとの「まとめて 1 回」は取れる。同時出力は、値ごとでなければ取れる）。
 /// 分割の要否は、親が保存済みの裏付けから決める（plan_run_split）ので、ここでは見ない（呼ぶ側が、先に見る）。
 pub fn eligible(job: &Map<String, Value>, cfg: &Map<String, Value>) -> Result<(), &'static str> {
     let fmt = naming::normalize_output_format(job.get("output_format"), job.get("output_file"));
@@ -105,8 +105,18 @@ pub fn eligible(job: &Map<String, Value>, cfg: &Map<String, Value>) -> Result<()
     if job.get("post").is_some_and(|p| p.as_object().is_some_and(|m| !m.is_empty())) {
         return Err("後処理がある対象は、Python のワーカー");
     }
-    if naming::job_extra_formats(job).is_none_or(|e| !e.is_empty()) {
-        return Err("同時出力がある対象は、Python のワーカー");
+    // 同時出力: 主の形式の公開のあと、同じ中間データから残りの形式も作る（値ごとに分けて出す回は、まだ Python のワーカー）
+    match naming::job_extra_formats(job) {
+        None => return Err("同時出力の形式を決められない対象は、Python のワーカー"),
+        Some(e) if !e.is_empty() => {
+            if variants::active(job).unwrap_or(false) {
+                return Err("値ごとに分けて出す対象の同時出力は、Python のワーカー");
+            }
+            if e.contains(&"accdb") && !crate::accdb::rust_enabled() {
+                return Err("ACCESS は Access（COM）を起動するので、Python のワーカー");
+            }
+        }
+        Some(_) => {}
     }
     Ok(())
 }
@@ -326,7 +336,9 @@ fn inner(
         ExportErr::Unsure => "出力形式を確認できません".into(),
     })?;
     // ACCESS の空テンプレートの場所（親が決める物。Python の parent の `_accdb_template`）
-    if fmt == "accdb" && !j.contains_key("_accdb_template") {
+    // 同時出力: 主と重ならない形式の並び（決められない対象は、親が先に Python へ回している）
+    let extra_formats: Vec<&'static str> = naming::job_extra_formats(&j).unwrap_or_default();
+    if (fmt == "accdb" || extra_formats.contains(&"accdb")) && !j.contains_key("_accdb_template") {
         let raw = naming::text_or(cfg.get("accdb_template"), r".\assets\empty.accdb");
         j.insert("_accdb_template".into(), json!(b.resolve_path(Some(&raw), None)));
     }
@@ -353,7 +365,8 @@ fn inner(
     let db = local_export.join(format!("{out_stem}_{stamp}{out_suffix}"));
     temps.push(db.clone());
     // 値ごとに分けて出す回は、絞れたかを中身で確かめるため、必ず CSV を通す
-    let allow_direct_xlsx = fmt == "xlsx" && !crosstab && override_ov.is_none();
+    // 同時に出す形式があるなら、共通の中間データ（CSV）を必ず通す（直接受信した XLSX からは他の形式へ作り直せない）
+    let allow_direct_xlsx = fmt == "xlsx" && extra_formats.is_empty() && !crosstab && override_ov.is_none();
     board.update("開始", line_percent("session", 0.0), fmt, Some("session"), None);
     log.push(format!(
         "PARALLEL_JOB_START line={} job={name} index={}/{} format={fmt} target={}",
@@ -362,6 +375,12 @@ fn inner(
         run.total_jobs,
         target.display()
     ));
+    if !extra_formats.is_empty() {
+        log.push(format!(
+            "MULTI_FORMAT job={name} primary={fmt} extras={} intermediate=CSV note=抽出は1回のまま変換と公開だけを繰り返します",
+            extra_formats.join(",")
+        ));
+    }
     if override_ov.is_some() && crosstab {
         return Err("集計表（表頭のある RNE）は、値ごとに分けて出せません".into());
     }
@@ -516,6 +535,11 @@ fn inner(
         gate: None,
         convert_gate: None,
         stamp_now: core.now().format("%Y-%m-%dT%H:%M:%S").to_string(),
+        extras: if extra_formats.is_empty() {
+            None
+        } else {
+            Some(finish::Extras { formats: &extra_formats, work_dir: &local_export, stamp: &stamp })
+        },
     };
     let publish_text = format!("{} へ公開中", paths::py_name(&target_s));
     let done = finish::finish(
@@ -533,6 +557,13 @@ fn inner(
             }
             Stage::Convert => {}
             Stage::Publish => board.update("公開", line_percent("publish", 0.0), &publish_text, Some("publish"), None),
+            Stage::Extras => board.update(
+                "同時出力",
+                line_percent("publish", 0.6),
+                &format!("あと{}形式を同じデータから作成中", extra_formats.len()),
+                Some("publish"),
+                None,
+            ),
         },
         log,
     )?;
@@ -604,7 +635,9 @@ fn inner(
     put("columns", json!(nc));
     put("elapsed", json!(total));
     put("target", json!(target.to_string_lossy()));
-    put("result", json!(result_line(&name, nr, nc, total, if published { None } else { Some(&pending) })));
+    let result =
+        result_line(&name, nr, nc, total, if published { None } else { Some(&pending) }) + &finish::extra_format_note(&done.extra_results);
+    put("result", json!(result));
     put("published", json!(published));
     put("pending", json!(pending));
     put("hold_reason", json!(reason));
@@ -613,7 +646,7 @@ fn inner(
     put("hold_advice", json!(advice));
     put("column_names", json!(column_names));
     put("rne_path", json!(rp));
-    put("extra_formats", json!([]));
+    put("extra_formats", json!(done.extra_results));
     put("split_parts", json!(0));
     put("split_shape", json!(""));
     put("split_how", json!(""));
