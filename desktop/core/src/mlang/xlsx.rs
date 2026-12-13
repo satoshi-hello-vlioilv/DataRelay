@@ -1273,3 +1273,61 @@ pub fn sheet_titles(data: Rc<Vec<u8>>) -> Option<Vec<String>> {
     let unique: HashSet<&String> = names.iter().collect();
     (b.sheet_elements == names.len() && unique.len() == names.len()).then_some(names)
 }
+
+/// 出力ファイルの見出し（app.read_header_names の XLSX。openpyxl の読み取り専用で、選んだシートの 1 行目の空でないセルを並べる）。
+/// 選ぶシートは、wanted がシート名にあればそれ、無ければ先頭（`wb[job.sheet] if job.sheet in wb.sheetnames else wb[wb.sheetnames[0]]`）。
+/// 同じと言い切れない形は None（親は Python へ回す）。すべて文字のセルで、空・制御文字・`_x` を含む文字（エスケープの読み方が分かれる）が無いときだけ答える。
+/// 数・日付・真偽・誤りのセルがある、1 行目が無い、シートが読めない・名前が重なるブックも None。
+pub fn header_names(data: Rc<Vec<u8>>, wanted: Option<&str>) -> Option<Vec<String>> {
+    let titles = sheet_titles(data.clone())?;
+    let first = titles.first()?;
+    let name = wanted.filter(|w| titles.iter().any(|t| t == w)).unwrap_or(first.as_str());
+    let book = Book::open(data).ok()?;
+    let rows = book.rows(name, Some(1)).ok()?;
+    let row = rows.iter().find(|r| r.0 == 1)?;
+    let mut out = Vec::new();
+    for (_, cell) in &row.1 {
+        match cell {
+            Cell::Null => {}
+            Cell::Str(t) if header_text_is_plain(t) => out.push(t.clone()),
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+/// 見出しの文字を、openpyxl と同じに読めると言える形（空でない・制御文字（タブと改行を除く）と `_x` が無い）。
+fn header_text_is_plain(t: &str) -> bool {
+    !t.is_empty() && !t.contains("_x") && !t.chars().any(|c| c.is_control() && !matches!(c, '\t' | '\n'))
+}
+
+#[cfg(test)]
+mod header_tests {
+    use super::*;
+
+    fn written(name: &str, sheet: &str, headers: &[&str]) -> Rc<Vec<u8>> {
+        let h: Vec<String> = headers.iter().map(|s| s.to_string()).collect();
+        let path = std::env::temp_dir().join(format!("hdr_{}_{name}.xlsx", std::process::id()));
+        crate::export::write_xlsx_direct(&path, sheet, &h, &[vec!["x".to_string(); h.len()]], &vec!["text"; h.len()]).ok().unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        Rc::new(bytes)
+    }
+
+    #[test]
+    fn reads_the_header_this_app_writes() {
+        let b = written("a", "集計", &["受注日", "品番", "数量"]);
+        assert_eq!(header_names(b.clone(), None), Some(vec!["受注日".into(), "品番".into(), "数量".into()]));
+        // 指定のシートが無ければ先頭のシート（1 枚しか無いので同じ）
+        assert_eq!(header_names(b.clone(), Some("無い")), header_names(b, Some("集計")));
+    }
+
+    #[test]
+    fn declines_forms_it_cannot_promise_to_read_like_openpyxl() {
+        assert_eq!(header_names(Rc::new(b"PK\x03\x04dummy".to_vec()), None), None);
+        assert_eq!(header_names(Rc::new(Vec::new()), None), None);
+        assert_eq!(header_names(written("b", "s", &["a_x000D_b"]), None), None);
+        assert_eq!(header_names(written("d", "s", &[""]), None), None);
+        assert!(!header_text_is_plain("a_x005F_b") && !header_text_is_plain("a\u{1}b") && header_text_is_plain("a\tb\nc"));
+    }
+}
