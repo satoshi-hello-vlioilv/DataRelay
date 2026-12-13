@@ -26,6 +26,16 @@ notes = [
 ]
 
 [[release]]
+version = "2.155.0"
+date = "2026-12-12"
+title = "Python を外すための棚卸しを文書にし、起こしたワーカーの種類を記録に残すようにした"
+notes = [
+  "【内部】Python を外す前の棚卸しを migration/PYTHON_REMOVAL.md に書きました。全 141 本のルートが Rust になったあとも、Python のワーカー（対象の実行）・Python へ回る分岐・窓の起動・配る zip・試験が、Python に頼っています。それを分類（A: Python 固有の値／B: Rust に足せば消せる／C: 実機が要る）して数え、外す手順の案（10 段）を書きました。",
+  "【記録】ワーカーを起こすたびに、種類（job・local・split_part・inspect・diag・query_inputs）と担当（python・rust）を数え、app.log に WORKER_SPAWN mode=… by=… count=… を残します（最初の 1 回と 100 回ごと）。どの種類がまだ Python のワーカーで動いているかが、実機の記録から分かります。desktop/tools/fallback_report.py の 5 番目の節に出ます。ふるまいは変わりません。",
+  "【確かめていないこと】文書の分類は、各ファイルの先頭の説明と分岐の説明を読んだ推定で、分岐を 1 本ずつ流して確かめてはいません。見積りは私見です。実機の記録（shadow_on.cmd を入れて使い、app.log を集計）で確定します。",
+]
+
+[[release]]
 version = "2.154.0"
 date = "2026-12-12"
 title = "Python を外す準備として、終わる前の後始末・中身の名乗り・置き場の保存を Rust が答えるようにした"
