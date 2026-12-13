@@ -1107,25 +1107,38 @@ pub(crate) fn owner_text(master: &str) -> String {
 
 /// いま Python が設定を読んでも、写しをそのまま読むか（init_settings_db が写しを替えない・形を直さない・移行しない）。
 pub fn settled(core: &Core, local: &Path, c: &Connection) -> bool {
-    let Some(master) = core.config_dir().map(|d| PathBuf::from(paths::join(&d, "app_settings.sqlite3"))) else { return false };
+    unsettled(core, local, c).is_none()
+}
+
+/// settled が偽のときの理由（真のときは None）。Pass の理由は記録に残らないので、回った理由を `CONFIG_READ_PASSED` に残すのに使う。
+pub(crate) fn unsettled(core: &Core, local: &Path, c: &Connection) -> Option<String> {
+    let Some(master) = core.config_dir().map(|d| PathBuf::from(paths::join(&d, "app_settings.sqlite3"))) else {
+        return Some("設定の置き場（config_dir）が決まらない".into());
+    };
     // マスターがまだ無い → Python が雛形から作り、写しから書き戻す
-    let (Ok(mmeta), Ok(lmeta)) = (std::fs::metadata(&master), std::fs::metadata(local)) else { return false };
+    let (Ok(mmeta), Ok(lmeta)) = (std::fs::metadata(&master), std::fs::metadata(local)) else {
+        return Some("マスターか写しの属性を読めない".into());
+    };
     if !mmeta.is_file() || lmeta.len() == 0 {
-        return false;
+        return Some("マスターがファイルでない・写しが空".into());
     }
     // 写しが別のマスターの物 → Python が退けて取り直す
     let owner = local.with_file_name("app_settings.master.txt");
     if let Ok(raw) = std::fs::read(&owner) {
-        let Ok(had) = String::from_utf8(raw) else { return false };
+        let Ok(had) = String::from_utf8(raw) else { return Some("写しの持ち主の記録が UTF-8 でない".into()) };
         if pyish::strip(&had) != owner_text(&master.to_string_lossy()) {
-            return false;
+            return Some(format!("写しが別のマスターの物 had={} master={}", pyish::strip(&had), owner_text(&master.to_string_lossy())));
         }
     }
     // マスターのほうが新しい → Python が取り込む（版が両側とも無いときは更新時刻）
     let (mrev, lrev) = (core.master_revision(&master, &mmeta, revision), revision(local));
     let newer = if mrev != 0 || lrev != 0 { mrev > lrev } else { matches!((mmeta.modified(), lmeta.modified()), (Ok(m), Ok(l)) if m > l) };
     if newer {
-        return false;
+        return Some(format!(
+            "マスターのほうが新しい mrev={mrev} lrev={lrev} master_mtime={:?} local_mtime={:?}",
+            mmeta.modified().ok(),
+            lmeta.modified().ok()
+        ));
     }
     // 表の形が古い（列を足す）・設定の移行がまだ（値を書き換える）・古い config.json から移す
     let cols = |t: &str| -> Vec<String> {
@@ -1159,11 +1172,11 @@ pub fn settled(core: &Core, local: &Path, c: &Connection) -> bool {
         "split_shape",
     ];
     if need.iter().any(|k| !jobs.iter().any(|x| x == k)) || !cols("text_layouts").iter().any(|x| x == "parse_json") {
-        return false;
+        return Some("表の形が古い（jobs・text_layouts の列が足りない）".into());
     }
     for t in ["app_settings", "schedules", "schema_info", "join_recipes", "m_queries"] {
         if cols(t).is_empty() {
-            return false;
+            return Some(format!("表が無い・読めない: {t}"));
         }
     }
     // 設定値の移行（app.ensure_settings_migrations）が済んでいること。済んでいなければ Python が移行してから読む
@@ -1171,16 +1184,16 @@ pub fn settled(core: &Core, local: &Path, c: &Connection) -> bool {
         .iter()
         .all(|k| c.query_row("SELECT 1 FROM schema_info WHERE key=?", [k], |_| Ok(true)).unwrap_or(false));
     if !migrated {
-        return false;
+        return Some("設定値の移行（schema_info の印）がまだ".into());
     }
     let count: i64 = c.query_row("SELECT COUNT(*) FROM app_settings", [], |r| r.get(0)).unwrap_or(0);
     if count == 0 {
-        let Some(b) = core.bases() else { return false };
+        let Some(b) = core.bases() else { return Some("基準の場所が決まらない".into()) };
         if Path::new(&paths::join(&b.data_root, "config.json")).exists() {
-            return false;
+            return Some("設定が空で、古い config.json から移す前".into());
         }
     }
-    true
+    None
 }
 
 /// GET /api/config。
@@ -1207,17 +1220,23 @@ where
 {
     let local = settings::local_db(Path::new(&paths::py_path(&paths::local_root().to_string_lossy())));
     crate::settings_init::ensure(core);
+    // Python へ回す（Pass）とき、回った理由を記録に残す（Pass は値を持たないので、残さないと後から分からない）
+    let why = |reason: String| {
+        core.log(&format!("CONFIG_READ_PASSED reason={reason} local={}", local.display()));
+        Pass
+    };
     if !local.is_file() {
-        return Err(Pass);
+        return Err(why("写しの設定DBが無い".into()));
     }
-    let c = Connection::open_with_flags(&local, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|_| Pass)?;
-    c.busy_timeout(Duration::from_secs(30)).map_err(|_| Pass)?;
+    let c = Connection::open_with_flags(&local, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+        .map_err(|e| why(format!("設定DBを開けない: {e}")))?;
+    c.busy_timeout(Duration::from_secs(30)).map_err(|e| why(format!("busy_timeout を決められない: {e}")))?;
     // 読むあいだに Python が書いても、ひとそろいの値を読む
-    c.execute_batch("BEGIN").map_err(|_| Pass)?;
-    if !settled(core, &local, &c) {
-        return Err(Pass);
+    c.execute_batch("BEGIN").map_err(|e| why(format!("読み取りの BEGIN に失敗: {e}")))?;
+    if let Some(reason) = unsettled(core, &local, &c) {
+        return Err(why(format!("写しがまだ落ち着いていない: {reason}")));
     }
-    let cfg = load(core, &c)?;
+    let cfg = load(core, &c).inspect_err(|_| core.log("CONFIG_READ_PASSED reason=設定の値を Python と同じに読めない（load が回した）"))?;
     let extra = more(&cfg, &c)?;
     let _ = c.execute_batch("COMMIT");
     Ok((cfg, extra))
