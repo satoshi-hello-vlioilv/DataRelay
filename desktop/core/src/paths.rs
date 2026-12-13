@@ -902,19 +902,6 @@ pub fn base_label(key: &str) -> &'static str {
 }
 
 impl Bases {
-    /// 起動したときと同じ決め方で（アプリの場所から）。置き場は控え（update.json）から読む。
-    pub fn detect(program_root: &Path) -> Bases {
-        let (place, _) = update_dir(program_root);
-        let (data, source) = data_root(program_root, &real_env, Some(&place));
-        Bases {
-            data_root: data.to_string_lossy().into_owned(),
-            data_source: source.into(),
-            local_root: py_path(&local_root().to_string_lossy()),
-            program_root: py_path(&program_root.to_string_lossy()),
-            place: Some(py_path(&place.to_string_lossy())),
-        }
-    }
-
     /// 相対パスを読む基準の順（先頭が主）。同じ場所は1度だけ。
     pub fn rel_bases(&self) -> Vec<String> {
         let (d, p) = (Some(self.data_root.clone()), Some(self.program_root.clone()));

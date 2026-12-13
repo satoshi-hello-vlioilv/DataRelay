@@ -15,6 +15,17 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.161.0"
+date = "2026-12-13"
+title = "要らなくなったファイルの片づけ（棚卸しの記録と、使われていない関数 1 つの削除）"
+notes = [
+  "【内部】追跡している 470 ファイルを調べ、どこからも参照されていない物だけを消した。消したのは Rust の未使用の関数 1 つ（Bases::detect）だけで、ファイルと試験は 1 つも消していない（調べた根拠と、残した物・利用者が決める物は migration/CLEANUP.md）。",
+  "【内部】Python との突き合わせ試験を、Python を外すときに期待値の記録へ置き換える案を migration/PYTHON_REMOVAL.md の 11 節に書いた（実装はしていない）。",
+  "【確かめたこと】試験の本文（`def test` 1017 個。実行数は 1030 件）を突き合わせ、重複・孤立した試験データ・常に skip される試験が無いことを確かめた。",
+  "【確かめていないこと】Python の未使用コード（関数・変数）は、調べる道具が無いので調べていない。",
+]
+
+[[release]]
 version = "2.158.0"
 date = "2026-12-13"
 title = "DLL の診断とクエリの材料の場所を、Rust のワーカーでも行えるようにした（環境変数で選ぶ）"
