@@ -208,7 +208,7 @@ fn run_deps(
 }
 
 /// navi_connection（利用者ID・サーバー。パスワードはワーカーが自分で置き場から読むので持たない）。
-fn login_of(core: &Core, cfg: &Map<String, Value>) -> Result<Option<(String, String)>, String> {
+pub(crate) fn login_of(core: &Core, cfg: &Map<String, Value>) -> Result<Option<(String, String)>, String> {
     let vault = secret::Vault::default_for(&PathBuf::from(crate::paths::py_path(&crate::paths::local_root().to_string_lossy())));
     let pick = |d: &Value| Some((pyish::text_or_empty(d.get("user")), pyish::text_or_empty(d.get("server"))));
     match vault.load() {

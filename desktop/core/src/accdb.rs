@@ -284,22 +284,21 @@ mod com {
         VARIANT::from(BSTR::from(s))
     }
 
-    fn run_in_com(s: &Steps) -> Result<i64, String> {
-        let conn = Obj::create("ADODB.Connection")?;
+    /// ACE の新しい順に接続を開く。
+    fn open(conn: &Obj, dst: &str) -> Result<(), String> {
         let mut errors: Vec<String> = Vec::new();
-        let mut opened = false;
         for p in providers() {
-            match conn.call("Open", &[text(&connection_string(p, &s.dst))]) {
-                Ok(_) => {
-                    opened = true;
-                    break;
-                }
+            match conn.call("Open", &[text(&connection_string(p, dst))]) {
+                Ok(_) => return Ok(()),
                 Err(e) => errors.push(format!("{p}: {e}")),
             }
         }
-        if !opened {
-            return Err(format!("ADO 接続に失敗: {}", errors.join(" | ")));
-        }
+        Err(format!("ADO 接続に失敗: {}", errors.join(" | ")))
+    }
+
+    fn run_in_com(s: &Steps) -> Result<i64, String> {
+        let conn = Obj::create("ADODB.Connection")?;
+        open(&conn, &s.dst)?;
         // 表が無ければ失敗する。それは構わない
         let _ = conn.call("Execute", &[text(&s.drop)]);
         let r = (|| -> Result<i64, String> {
@@ -320,6 +319,27 @@ mod com {
         unsafe {
             let inited = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
             let r = run_in_com(s);
+            if inited {
+                CoUninitialize();
+            }
+            r
+        }
+    }
+
+    /// 1 本の SQL（SELECT … INTO で CSV へ書き出す）を流す。
+    fn dump_in_com(dst: &str, sql: &str) -> Result<(), String> {
+        let conn = Obj::create("ADODB.Connection")?;
+        open(&conn, dst)?;
+        let r = conn.call("Execute", &[text(sql)]).map(|_| ());
+        let _ = conn.call("Close", &[]);
+        r
+    }
+
+    pub fn dump(dst: &str, sql: &str) -> Result<(), String> {
+        // SAFETY: run と同じ（この糸で COM を初期化し、COM の物をすべて手放してから片付ける）
+        unsafe {
+            let inited = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let r = dump_in_com(dst, sql);
             if inited {
                 CoUninitialize();
             }
@@ -351,6 +371,30 @@ pub fn com_probe() -> Result<(), String> {
     })
     .join()
     .unwrap_or_else(|_| Err("COM を確かめる糸が落ちました".into()))
+}
+
+/// ACCESS（.accdb）の表を、ACE（ADO）の `SELECT * INTO` で CSV に書き出す（実機チェックが中身を比べるため。jikki.rs）。
+/// → 書き出した CSV の道。読み出せなければ理由（比べられないだけで、違いではない）。
+#[cfg(windows)]
+pub fn dump_csv(src: &Path, table: &str, out_dir: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
+    let stem = src.file_stem().map(|s| s.to_string_lossy().replace('.', "_")).unwrap_or_else(|| "out".into());
+    let file = format!("{stem}_dump.csv");
+    let _ = std::fs::remove_file(out_dir.join(&file)); // 前に書き出した物があると ACE は断る
+    let sql = format!("SELECT * INTO [Text;HDR=Yes;DATABASE={}].[{file}] FROM {}", out_dir.display(), bracket(table));
+    let (dst, sql) = (src.to_string_lossy().into_owned(), sql);
+    std::thread::spawn(move || com::dump(&dst, &sql)).join().unwrap_or_else(|_| Err("COM の糸が落ちました".into()))?;
+    let out = out_dir.join(&file);
+    if out.is_file() {
+        Ok(out)
+    } else {
+        Err("CSV が書き出されませんでした".into())
+    }
+}
+
+#[cfg(not(windows))]
+pub fn dump_csv(_: &Path, _: &str, _: &Path) -> Result<PathBuf, String> {
+    Err("Windows 以外では Access の COM を使えません".into())
 }
 
 /// Windows 以外には Access も COM も無い。
