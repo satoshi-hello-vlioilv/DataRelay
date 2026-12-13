@@ -1,0 +1,93 @@
+# DataRelay の GPUI 化の計画（第 1 段: 調べと土台）
+
+> 2026-12-13 作成（版 2.156.0）。利用者の指示は「バックエンドが全て Rust になったら、GPUI 化のステップに移行して続ける」。
+> 手引き `docs/GPUI_PORTING_GUIDE.md` の版・設定に従う。数は 2026-12-13 の main（版 2.154.0）を数えた値で、行数は目安。**分からないことは「分からない」と書く。**
+
+## 1. いまの姿（数えた事実）
+
+| 層 | 場所 | 規模 | 役割 |
+|---|---|---|---|
+| 画面（Web） | `templates/index.html` | 443 行 | 8 つの面（section）と 16 のダイアログ（dialog）のひな形 |
+| | `static/app.js` | 7,307 行・`/api/…` 117 本を呼ぶ | 全画面のふるまい（1 ファイル） |
+| | `static/viewer-model.js` | 332 行 | データ表示の計算（絞り込み・集計） |
+| | `static/app.css` | 3,605 行 | 見た目（色は `:root` の 10 色が土台） |
+| 窓（Rust・Tauri） | `desktop/src/*.rs` | 約 3,300 行（main.rs 1,086・release 562・locate 420・router 402・sidecar 374・install 322・shadow 185・update 116・frame 88） | 窓・通知領域の常駐・1 つだけ起動・起動画面・配る版へそろえる・自己更新・ファイル選択・中身の起動と監督 |
+| 中身（Rust） | `desktop/core` | 全 141 ルートを受け持つ（`migration/route_plan.json`。Python が答えるのは 0 本） | 業務の処理 |
+| 自己診断 | `desktop/src/selftest.js` 501 行・`desktop/selftest_runner.py` 292 行 | | 本物の WebView の中から主な操作を流す |
+
+### 面とダイアログ（`templates/index.html`）
+
+| 面（section） | `app.js` の主な範囲（行・目安） | 役割 | 主な `/api/…` | 状態の多さ |
+|---|---|---|---|---|
+| `jobs`（対象の一覧） | 104〜1480（まとめて変更・列・グループ・選択・ドラッグ）ほか | 登録した対象の一覧・実行・グループ・列の設定 | config・run・execution-queue・status・alerts ほか | **多い**（選択・並び・グループ・実行の進み具合） |
+| `calendar` | 2348 前後 | 予定のカレンダー | calendar・schedule-preview | 中 |
+| `viewer`（データ表示） | 3335〜4096 前後＋`viewer-model.js` | データ一覧・集計表・グラフ | data-viewer/… | **多い**（条件・列・ピボット） |
+| `layouts`（読取マスタ） | 4788〜5410 | 固定長テキストの切り方 | text-layouts・text-preview | 多い |
+| `mqueries`（クエリ） | 6620〜 | Power Query（M の式） | m-queries・m-query/… | 多い |
+| `joins`（ファイル結合） | 5410〜6049 | 複数ファイルをキーでつなぐ | join-… | 多い |
+| `paths`（共通設定） | 1497〜1800・1802〜2000・6049〜6620 | 置き場・Navigator API・配布と更新 | machine-paths・navigator-api…・release/… | 中 |
+| `logs`（ログ・診断） | 2001〜2183 | 実行の記録・事前診断・アプリ監視 | log・validate・desktop-status | 中 |
+
+ダイアログ 16: `alert` `login` `def` `def-pick` `mq-adv` `mq-op` `mq-rep` `mq-build` `col` `bulk` `group` `diagnostic` `waiting` `version` `progress` `cal-day`。
+ほかに、実行キュー・失敗の知らせ・データの鮮度・実績の推移・速さを測る統合パネル・RNE の調査（`insp-panel`）・配布の帯（`release-banner`）が、面をまたいで出る。
+
+## 2. 方針
+
+### 2.1 見た目は「同じ意味で 1 対 1 に写す」（案出しは要らない）
+
+CLAUDE.md §3（5 案以上を別のエージェントが採点）は「見た目を**変える**改良」に適用する。この段の GPUI 化は、Web 版と同じ見た目・同じ意味で写す移行なので、**案出しは行わない**。写した結果の確かめは、Web 版の画像と並べて見て、寸法・色・並びが合っているかで行う。
+ただし、GPUI で写せない・写すと崩れる物（`position: sticky`・`overflow:auto` の入れ子・`backdrop-filter` など）は、手引きの「CSS の配置の決まりは見た目で合わせず、同じ意味の書き方に 1 対 1 で写す」に従う。**見た目を変える改良に踏み込む場合だけ**、§3 の手順（5 案以上・別のエージェントが採点・95 点を目指し 80 点以上で決める）を使い、比べた画像を `tests/ui-proposals/` に残す。
+
+### 2.2 画面から中身を呼ぶ口は 1 つ（`Backend`）
+
+画面は `/api/…` と同じ JSON を、HTTP ではなく関数で呼ぶ（`desktop/ui/src/backend.rs`）。中身は同じプロセスの `datarelay-core`（`Core::handle`）。本物の窓も、窓を出さずに描く撮影の道具も、同じ `Backend` を通す。呼ぶのは裏の糸で、画面の糸を止めない。実行・キュー・影実行のように時間のかかる物は、これまでどおり「始めて、進み具合を聞きに行く」形のまま。
+
+### 2.3 画面ごとに「model（答えを読む）」と「view（描く）」を分ける
+
+`desktop/ui/src/screens/<画面>.rs`。model は GPUI を使わない純粋な関数（`parse`・`sections` など）で、`cargo test` で確かめる。view は model を描くだけ。色・字の大きさは `theme.rs`（`app.css` の `:root` を写した値）だけが持つ。
+
+### 2.4 Cargo の分け方（土台で決めたこと）
+
+GPUI は Rust 1.100 以上が要り（手引き）、窓（`desktop/`）は `rust-version = "1.90"` の Tauri。**別の Cargo の作業場（`desktop/ui`、自前の `[workspace]` と `Cargo.lock` と `rust-toolchain.toml`）に分けた**。理由: 窓の版・`Cargo.lock` を巻き込まないこと（窓は動いたまま少しずつ置き換えるため）。窓側の `desktop/Cargo.toml` には `exclude = ["ui"]` を足した。`datarelay-core` は `path = "../core"` で両方から使う（core の最低版は 1.90 のまま、1.100.1 でもそのまま組める）。
+窓を GPUI に置き換え終えたら、窓の側（Tauri）を外して、この分け方を 1 つにまとめる（§3 の段 6）。
+
+## 3. 移す順番（段）
+
+小さく独立していて状態の少ない物から。各段は 1 PR で、既存の Tauri の窓は**動いたまま**（画面は段ごとに 2 つの窓で共存はしない。GPUI の画面が揃うまで本番の窓は Web のまま）。
+
+| 段 | 内容 | 確かめ方 |
+|---|---|---|
+| 1（この PR） | 計画・土台（`desktop/ui`・`Backend`・窓を出さずに描く道具・CI の確かめ）。最初の画面は「版と更新履歴」 | PNG（手元・CI）・`cargo test` |
+| 2 | 共通の部品（見出し帯・札・ボタン・開閉・縮み方の共通書き方 Squeeze・`vbar_auto`・ダイアログの枠）。小さな画面（`alert`・`group`・`waiting`・`login`・`diagnostic`） | PNG を Web 版と並べる |
+| 3 | 中規模の面（`logs`・`calendar`・`paths`） | PNG・自己診断（GPUI 版） |
+| 4 | 大きな面（`jobs`・`viewer`・`layouts`・`mqueries`・`joins`）と、跨る物（実行キュー・進み具合・速さを測る・RNE の調査・配布の帯） | PNG・自己診断 |
+| 5 | 窓: GPUI の窓（通知領域・1 つだけ起動・常駐・ファイル選択・保存・エクスプローラーで開く）と、起動画面（CLAUDE.md §3 の手順で作り直す） | 自己診断（Xvfb）・**実機** |
+| 6 | Tauri・WebView・`static/`・`templates/`・Python の撤去、配る zip・更新・`install_local.cmd`・自己診断の作り替え | CI（Windows）・**実機** |
+
+## 4. 今の窓が持つ物の置き換え先
+
+| 今（Tauri 窓） | GPUI 化のあと | 備考 |
+|---|---|---|
+| 通知領域のアイコン・隠す/出す・常駐（`residency` を聞く） | GPUI（`gpui_platform`）には通知領域の API が見当たらない（**確認していない**）。Windows の API（`windows` crate の `Shell_NotifyIconW`）を `#[cfg(windows)]` で直接呼ぶ案。実機が要る | `#[cfg(windows)]` なので `clippy-windows.sh` も通す |
+| 1 つだけ起動（`tauri-plugin-single-instance`） | 名前付きミューテックス＋既存の窓へ渡す（手引きの「前の窓が印を握ったまま」の事例に注意） | 更新の通しで回数試験（手引きは 6 回） |
+| 起動画面（splash） | GPUI の窓で描く（段 5。§3 の手順で作り直し） | 画面を作り直す依頼は別に出ている |
+| 配る版へそろえる・自己更新・入れ替え | 窓から GPUI を外した後も `release.rs`・`update.rs`・`install.rs` は、そのまま使う（Tauri に依らない部分が多い。**どこまで依存しているかは未確認**） | 段 5 で洗い出す |
+| ファイル/フォルダー選択・保存ダイアログ（`tauri-plugin-dialog`） | `rfd` などで置き換える（**未選定・未確認**） | 実機が要る |
+| エクスプローラーで開く（`tauri-plugin-opener`） | `open` 相当の Windows の API | |
+| 通知（`tauri-plugin-notification`） | Windows のトースト（**未選定**） | 実機が要る |
+| 自己診断（本物の WebView の中から JS で操作） | 窓の中から操作を流して結果ファイルへ書く作りに（手引き: `DATARELAY_SELFTEST=<結果のファイル>` のような環境変数）。`selftest_runner.py` の型（full・close・restart・local・update・release）を保つ | Xvfb の上 |
+| 設定の引き継ぎ（WebView2 の localStorage） | WebView2 の LevelDB（`%LOCALAPPDATA%\local.datarelay.desktop\EBWebView`）から、列の表示・幅などを 1 回だけ新しい置き場へ移す（手引きの `webstore.rs` の例）。**どの鍵を覚えているかは app.js を段 3〜4 で数える** | 本物の LevelDB で試す |
+
+## 5. 土台（この PR で作った物）と、手元で確かめたこと
+
+- `desktop/ui`（`datarelay-ui`）: `backend.rs`（中身を関数で呼ぶ）・`theme.rs`・`scene.rs`・`screens/version.rs`・`examples/shoot.rs`。
+- 手元（Linux・Rust 1.100.1）の確認: `cargo build`・`fmt --check`・`clippy -D warnings`・`test` が通る。`shoot` が窓を出さずに 2160×1440（利用者の PC・125%）と 1920×1080（フル HD・125%）の PNG を撮る。日本語の字は IPAGothic（環境変数 `DATARELAY_UI_FONT`）。
+- 撮った PNG（`/api/version` の本物の答えから描く）は、中身の版・題名・日付・件数・節の見出し・項目が、Web 版の `loadVersion`/`renderChangelog` と同じ並びで出る。**まだ写していない物**: 開閉の操作・「すべて開く／最新だけ開く」のボタン・閉じる ×・ダイアログの枠と背面・寸法の細かい合わせ（Web 版の `.version-modal` の幅など）。段 2 で共通部品といっしょに写す。
+- 未確認: Windows での組み立て（CI に任せる）・Windows 実機での描画の速さと見た目。
+
+## 6. 実機で利用者にお願いすること（段 5 以降）
+
+いまの段では、お願いすることはありません。段 5（GPUI の窓）に入る前に、次を伺う予定です。
+1. 通知領域のアイコンと常駐の動き（隠す・出す・終了）。
+2. ファイル選択・保存ダイアログ・トースト通知。
+3. 日本語入力（IME）の動き（入力欄が多いため）。

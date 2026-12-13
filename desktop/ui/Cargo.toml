@@ -1,0 +1,37 @@
+[package]
+name = "datarelay-ui"
+version = "2.160.0"
+description = "DataRelay の画面（GPUI）。中身（datarelay-core）を関数で直接呼ぶ"
+edition = "2021"
+rust-version = "1.100"
+publish = false
+
+# 窓（desktop/Cargo.toml。Tauri・Rust 1.90〜）とは別の Cargo の作業場（workspace）にする。
+# GPUI は Rust 1.100 以上が要り、窓の版・Cargo.lock を巻き込まないため（docs/GPUI_PLAN.md）。
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+datarelay-core = { path = "../core" }
+serde_json = { version = "1", features = ["preserve_order"] }
+gpui = { package = "gpui-pre", version = "=0.3.16" }
+# 窓（本物の gpui_platform）と部品集（gpui-component）は、窓・入力欄を作る段（docs/GPUI_PLAN.md 段 2・5）で足す
+
+[dev-dependencies]
+gpui-kit-assets = { version = "=0.13.0", default-features = false, features = ["gpui-pre"] }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", default-features = false, features = ["font-kit", "wayland", "x11", "test-support"] }
+gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.16" }
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
