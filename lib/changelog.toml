@@ -15,6 +15,17 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.171.0"
+date = "2026-12-13"
+title = "EXCEL の出力の見出しの読み取りと、集計表の EXCEL への書き出しを Rust が受け持つ（既定の動きは変えない）"
+notes = [
+  "【内部】EXCEL（.xlsx）まわりのうち、出力ファイルの見出しの読み取り（1 行目）と、集計表（データビュワー）の EXCEL への書き出しを、Rust が受け持つようにした（desktop/core/src/mlang/xlsx.rs の header_names・inspectroutes.rs の read_header_names・viewer.rs の pivot_xlsx）。画面の見た目と操作は変わらない。",
+  "【同じ答え】見出しは、選んだシート（対象の sheet がシート名にあればそれ、無ければ先頭）の 1 行目の空でないセルを並べる。文字のセルだけで、空・制御文字・「_x」を含む文字が無いときだけ Rust が答え、数・日付・真偽が混じる形・1 行目の無い形・読めないブックは、これまでどおり Python（openpyxl）へ回す。集計表の EXCEL は、ZIP の中の部品が Python と同じ（名前の並びも中身も）になることを、突き合わせの試験で確かめている。",
+  "【まだ Python】EXCEL の見た目の整え方（openpyxl.styles）を使う読取マスタ・結合マスタの EXCEL 持ち出し・取り込み、EXCEL の材料の結合、EXCEL のプレビュー（行の中身）とシート名の画面は、これまでどおり Python。",
+  "【確かめていないこと】Windows の Excel で開いたときの見え方、本物の共有フォルダーや大きなブック（256MB 超は Python へ回す）での動き。",
+]
+
+[[release]]
 version = "2.170.0"
 date = "2026-12-13"
 title = "後処理と、値ごとに分けて出す対象の同時出力を、Rust のワーカーが受け持つ（既定は Python のまま）"

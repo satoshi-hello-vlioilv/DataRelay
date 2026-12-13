@@ -2,11 +2,11 @@
 Python（lib/navi_web.py の period_control_points）と同じ答えを返すか。
 
   1. 出力ファイルの見出し読み: Python の read_header_names と Rust を、符号化（BOM 付き UTF-8・CP932・UTF-8・どれでもない）・引用符・区切り・
-     空の行・SQLite3 の表の選び方の組み合わせで比べる（どの OS でも）。
+     空の行・SQLite3 の表の選び方・XLSX のシートの選び方と 1 行目の中身の組み合わせで比べる（どの OS でも）。
   2. ルートの手前で終わる場面（RNE の指定が無い・見つからない・接続情報が無い）: Python と同じ問い合わせを流して答えを比べる（どの OS でも）。
   3. DLL を通る場面: Python の NavigatorApi は Windows でしか動かないので、Python との突き合わせは Windows だけ。
      Linux では、同じ偽の DLL（SymNaviA.dll の名前で置く）へ Rust だけで流して、答えの形と、列の控えが残ることを確かめる。
-     XLSX の出力は Rust ではまだ読めないので、Python へ回ること（Rust は答えない）を確かめる。
+     XLSX の出力は、見出しが文字だけで読める形のときは Rust が答え（2.171.0）、読めない形は Python へ回ること（Rust は答えない）を確かめる。
 実行: python -m unittest tests.test_rust_inspectroutes -v
 """
 import contextlib,csv,io,json,os,random,sqlite3,subprocess,sys,tempfile,unittest
@@ -91,7 +91,57 @@ class HeaderParityTest(unittest.TestCase):
    p=Path(tmp)/'x.accdb';p.write_bytes(b'x')
    self.assertEqual(self.check(p,{'output_format':'accdb'}),'same')
    q=Path(tmp)/'x.xlsx';q.write_bytes(b'x')
-   self.assertTrue(rust_headers(q,{'output_format':'xlsx'}).get('pass'))
+   self.assertTrue(rust_headers(q,{'output_format':'xlsx'}).get('pass'),'ZIP でない物は Python へ回す')
+   q.write_bytes(b'PK\x03\x04dummy')
+   self.assertTrue(rust_headers(q,{'output_format':'xlsx'}).get('pass'),'壊れた ZIP は Python へ回す')
+
+ def test_xlsx_headers(self):
+  """XLSX の見出し（2.171.0）。文字だけの 1 行目を読め、Python（openpyxl の読み取り専用）と同じ答えを返す。数・日付などが混じる形・1 行目の無い形は Python へ回す。"""
+  from openpyxl import Workbook
+  from openpyxl.cell.rich_text import CellRichText,TextBlock
+  from openpyxl.cell.text import InlineFont
+  import datetime,navi_xlsx
+  with tempfile.TemporaryDirectory() as tmp:
+   t=Path(tmp)
+   def book(name,sheets,state=None):
+    wb=Workbook();wb.remove(wb.active)
+    for sn,cells in sheets:
+     ws=wb.create_sheet(sn)
+     for (r,c),v in cells.items():ws.cell(row=r,column=c,value=v)
+     if state and sn in state:ws.sheet_state=state[sn]
+    p=t/name;wb.save(p);return p
+   same=pass_=0
+   def chk(p,job,expect):
+    nonlocal same,pass_
+    got=self.check(p,{'output_format':'xlsx',**job});self.assertEqual(got,expect,f'{p.name} {job}')
+    same+=got=='same';pass_+=got=='pass'
+   two=book('two.xlsx',[('データ',{(1,1):'受注日',(1,2):'品番',(1,3):'数量',(2,1):'x'}),('S2',{(1,1):'別',(1,2):'シート'})])
+   for job in ({},{'sheet':'S2'},{'sheet':'データ'},{'sheet':'無い'},{'sheet':None},{'sheet':5},{'sheet':['S2']},{'sheet':''}):chk(two,job,'same')
+   special=['a b',' 先頭空白','末尾空白 ','改行\nあり','タブ\tあり','&<>"\'','😀','ｱｲｳ','Ａ１','日本語'*30,'a','a']
+   chk(book('special.xlsx',[('s',{(1,i+1):v for i,v in enumerate(special)})]),{},'same')
+   chk(book('gap.xlsx',[('s',{(1,3):'c',(1,5):'e',(2,1):'z'})]),{},'same')
+   chk(book('blank1.xlsx',[('s',{(1,1):None,(2,1):'z'})]),{},'same')            # 1 行目は空のセルだけ（見出しは 0 個）
+   chk(book('row2.xlsx',[('s',{(2,1):'z'})]),{},'pass')                              # 1 行目そのものが無い
+   chk(book('none.xlsx',[('s',{})]),{},'pass')                                      # 空のシート
+   chk(book('num.xlsx',[('s',{(1,1):1,(1,2):'a'})]),{},'pass')                      # 数の見出し
+   chk(book('flt.xlsx',[('s',{(1,1):1.5,(1,2):'a'})]),{},'pass')
+   chk(book('bool.xlsx',[('s',{(1,1):True,(1,2):'a'})]),{},'pass')
+   chk(book('date.xlsx',[('s',{(1,1):datetime.date(2026,1,2),(1,2):'a'})]),{},'pass')
+   chk(book('empty.xlsx',[('s',{(1,1):'',(1,2):'a'})]),{},'same')                 # 空の文字は openpyxl が書かない（空のセル）
+   chk(book('esc.xlsx',[('s',{(1,1):'a_x000D_b',(1,2):'a'})]),{},'pass')            # エスケープの読み方が分かれる文字
+   chk(book('hid.xlsx',[('h',{(1,1):'隠れ'}),('v',{(1,1):'見える'})],{'h':'hidden'}),{},'same')
+   chk(book('hid2.xlsx',[('h',{(1,1):'隠れ'}),('v',{(1,1):'見える'})],{'h':'hidden'}),{'sheet':'h'},'same')
+   chk(book('dup.xlsx',[('d',{(1,1):'a'}),('e',{(1,1):'b'})]),{'sheet':'e'},'same')
+   # 飾り文字（リッチテキスト）。openpyxl は読むとき飾りを落として文字をつなぐ
+   wb=Workbook();ws=wb.active;ws['A1']=CellRichText('赤',TextBlock(InlineFont(b=True),'太字'),'普通');ws['B1']='b'
+   rich=t/'rich.xlsx';wb.save(rich);chk(rich,{},'same')
+   # このアプリが書く XLSX（インラインの文字）
+   direct=t/'direct.xlsx';navi_xlsx.write_xlsx_direct(direct,'集計',['受注日','品番','数量','得意先'],[['2026-01-01','A','1','東京']])
+   chk(direct,{},'same')
+   direct2=t/'direct2.xlsx';navi_xlsx.write_xlsx_direct(direct2,'数',['n','d'],[[1,'2026-01-01']],{'n':'int','d':'date'})
+   chk(direct2,{},'same')
+   big=t/'wide.xlsx';chk(book('wide.xlsx',[('w',{(1,i):f'列{i}' for i in range(1,301)})]),{},'same')
+   self.assertGreaterEqual(same,16);self.assertGreaterEqual(pass_,7)
 
 
 class RouteParityTest(M.RneMasterParityTest):
