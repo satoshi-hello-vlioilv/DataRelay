@@ -4,5 +4,5 @@
 changelog.toml（navi_changelog.py が読む）にある ―― 3000行余りの読みものなので、それを必要としない経路
 （抽出ワーカー）が読み込まずに済むように分けてある。
 """
-APP_VERSION='2.157.0'; APP_VERSION_TITLE='手元のテキストから作る対象を、環境変数で選ぶと Rust のワーカーでも実行できるようにした'; APP_RELEASED_AT='2026-12-13'
+APP_VERSION='2.158.0'; APP_VERSION_TITLE='DLL の診断とクエリの材料の場所を、Rust のワーカーでも行えるようにした（環境変数で選ぶ）'; APP_RELEASED_AT='2026-12-13'
 BUILD_VERSION=f'{APP_VERSION}-web'

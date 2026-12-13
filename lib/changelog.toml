@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.158.0"
+date = "2026-12-13"
+title = "DLL の診断とクエリの材料の場所を、Rust のワーカーでも行えるようにした（環境変数で選ぶ）"
+notes = [
+  "【内部】DLL の診断（設定画面の「DLL を調べる」）と、クエリの対象が読む材料の場所を聞く窓口を、Rust のワーカーでも行えるようにしました（desktop/core の diagworker.rs・queryinputs.rs）。環境変数 DATARELAY_DIAG_WORKER=rust・DATARELAY_QUERY_WORKER=rust を付けた PC だけが Rust の側で動き、付けなければこれまでどおり Python のワーカーです。実機で確かめてから既定を替えます。",
+  "【確かめたこと】診断は、偽の DLL を使って、Python の本物の NavigatorApi（探す候補の記録・選んだ理由の文・結んだ関数の名前を含む）と同じ答えになることを突き合わせました。材料の場所は、File.Contents・Folder.Files・Folder.Contents の文字、相対の道、共有の道、環境変数入りの道、読めない式、クエリが無い場合まで、Python の navi_mrun.job_inputs と同じ道が出ることを突き合わせました。Rust が読めない式のときは、Rust のワーカーが「読めない」と答えて、Python のワーカーに聞き直します。",
+  "【確かめていないこと】本物の SymNaviA.dll での診断（読み込めなかった場合の文や、PE の bit 数・書き出し名の読み取り）と、Windows の道の書き方での突き合わせは、実機と Windows の CI だけが確かめます。",
+]
+
+[[release]]
 version = "2.157.0"
 date = "2026-12-13"
 title = "手元のテキストから作る対象を、環境変数で選ぶと Rust のワーカーでも実行できるようにした"
