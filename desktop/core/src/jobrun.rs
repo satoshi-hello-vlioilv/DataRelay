@@ -1,7 +1,7 @@
 //! 対象 1 件を、RNE から取り出して公開するまで行う（app.py の _process_api_job_once。ワーカーの本体。段 N4-6）。
 //!
-//! この段で受け持つのは、ふつうの 1 本の実行だけ: 分割で取らない・値ごとに分けない・後処理なし・同時出力なし・ACCESS ではない。
-//! それ以外（分割・競走・値ごと・後処理・同時出力・ACCESS）は、親が先に見分けて、これまでどおり Python のワーカーへ回す（`eligible`）。
+//! この段で受け持つのは、ふつうの 1 本の実行だけ: 分割で取らない・ACCESS ではない（後処理・同時出力・値ごとに分ける回は、2.170.0 から受け持つ）。
+//! それ以外（分割・競走・ACCESS・Rust の M が読めない後処理）は、親が先に見分けて、これまでどおり Python のワーカーへ回す（`eligible`）。
 //! 流れ: 準備（出力名・形式の確認・保留の適用・RNE の確認・配置） → DLL（セッション・接続・RNE を開く・期間・実行・件数・保存） → 仕上げ
 //! （前回と同じなら何もしない／中間 CSV を読む・書き出す・公開・指紋）。進み具合は NAVI_WORKER_STATUS へ書く（Python の update_parallel_line と同じ形）。
 use crate::export::{self, ExportErr};
@@ -89,7 +89,7 @@ fn text(v: Option<&Value>) -> String {
 }
 
 /// この対象を、Rust のワーカーで取れるか。取れなければ理由（親は Python のワーカーへ回す）。
-/// 分割で取る・値ごとに並列で分ける・後処理がある・値ごとに分けて出す対象に同時出力がある・ACCESS で出す（DATARELAY_ACCDB=rust でないとき）、のどれかなら取れない（値ごとの「まとめて 1 回」は取れる。同時出力は、値ごとでなければ取れる）。
+/// 分割で取る・ACCESS で出す（DATARELAY_ACCDB=rust でないとき）・Rust の M が読めない後処理・同時出力の形式を決められない、のどれかなら取れない（値ごとに分ける回・後処理・同時出力は取れる）。
 /// 分割の要否は、親が保存済みの裏付けから決める（plan_run_split）ので、ここでは見ない（呼ぶ側が、先に見る）。
 pub fn eligible(job: &Map<String, Value>, cfg: &Map<String, Value>) -> Result<(), &'static str> {
     let fmt = naming::normalize_output_format(job.get("output_format"), job.get("output_file"));
@@ -102,16 +102,12 @@ pub fn eligible(job: &Map<String, Value>, cfg: &Map<String, Value>) -> Result<()
             return Err("値ごとに分けて出す取り方を決められない対象は、Python のワーカー");
         }
     }
-    if job.get("post").is_some_and(|p| p.as_object().is_some_and(|m| !m.is_empty())) {
-        return Err("後処理がある対象は、Python のワーカー");
-    }
-    // 同時出力: 主の形式の公開のあと、同じ中間データから残りの形式も作る（値ごとに分けて出す回は、まだ Python のワーカー）
+    // 後処理: 取り出した表に M の式を当ててから変換へ渡す（クエリで選ぶ後処理は、その式を Rust の M が読めるときだけ）
+    crate::postrun::route(job, cfg)?;
+    // 同時出力: 主の形式の公開のあと、同じ中間データから残りの形式も作る（値ごとに分けて出す回も、値ごとに作る）
     match naming::job_extra_formats(job) {
         None => return Err("同時出力の形式を決められない対象は、Python のワーカー"),
         Some(e) if !e.is_empty() => {
-            if variants::active(job).unwrap_or(false) {
-                return Err("値ごとに分けて出す対象の同時出力は、Python のワーカー");
-            }
             if e.contains(&"accdb") && !crate::accdb::rust_enabled() {
                 return Err("ACCESS は Access（COM）を起動するので、Python のワーカー");
             }
@@ -366,7 +362,7 @@ fn inner(
     temps.push(db.clone());
     // 値ごとに分けて出す回は、絞れたかを中身で確かめるため、必ず CSV を通す
     // 同時に出す形式があるなら、共通の中間データ（CSV）を必ず通す（直接受信した XLSX からは他の形式へ作り直せない）
-    let allow_direct_xlsx = fmt == "xlsx" && extra_formats.is_empty() && !crosstab && override_ov.is_none();
+    let allow_direct_xlsx = fmt == "xlsx" && extra_formats.is_empty() && !crosstab && override_ov.is_none() && !crate::postrun::active(&j);
     board.update("開始", line_percent("session", 0.0), fmt, Some("session"), None);
     log.push(format!(
         "PARALLEL_JOB_START line={} job={name} index={}/{} format={fmt} target={}",
@@ -540,6 +536,7 @@ fn inner(
         } else {
             Some(finish::Extras { formats: &extra_formats, work_dir: &local_export, stamp: &stamp })
         },
+        post: Some(crate::postrun::Ctx { core, cfg }),
     };
     let publish_text = format!("{} へ公開中", paths::py_name(&target_s));
     let done = finish::finish(
@@ -556,6 +553,20 @@ fn inner(
                 board.update("変更なし", 100.0, "前回と同じ内容のため更新しませんでした", None, Some((total * 10.0).round() / 10.0))
             }
             Stage::Convert => {}
+            Stage::Post => board.update(
+                "後処理",
+                line_percent("convert", 0.0),
+                &{
+                    let s = crate::postrun::summary(j.get("post").unwrap_or(&Value::Null), "");
+                    if s.is_empty() {
+                        "後処理".to_string()
+                    } else {
+                        s
+                    }
+                },
+                Some("convert"),
+                None,
+            ),
             Stage::Publish => board.update("公開", line_percent("publish", 0.0), &publish_text, Some("publish"), None),
             Stage::Extras => board.update(
                 "同時出力",
@@ -574,8 +585,8 @@ fn inner(
             ("ok", json!(true)),
             ("job", json!(name)),
             ("format", json!(fmt)),
-            ("rows", json!(expected_rows)),
-            ("columns", json!(expected_cols)),
+            ("rows", json!(done.rows)),
+            ("columns", json!(done.cols)),
             ("elapsed", json!(total)),
             ("target", json!(target_s)),
             ("unchanged", json!(true)),
@@ -635,8 +646,9 @@ fn inner(
     put("columns", json!(nc));
     put("elapsed", json!(total));
     put("target", json!(target.to_string_lossy()));
-    let result =
-        result_line(&name, nr, nc, total, if published { None } else { Some(&pending) }) + &finish::extra_format_note(&done.extra_results);
+    let result = result_line(&name, nr, nc, total, if published { None } else { Some(&pending) })
+        + &finish::extra_format_note(&done.extra_results)
+        + &crate::postrun::note(done.post.as_ref());
     put("result", json!(result));
     put("published", json!(published));
     put("pending", json!(pending));

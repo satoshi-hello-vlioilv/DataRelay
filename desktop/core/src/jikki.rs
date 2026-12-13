@@ -6,8 +6,8 @@
 //!   - 出力・控え・作業の置き場は、毎回新しい手元のフォルダー（`<このPCの置き場>\jikki_check\<日時>\…`）。共有の本番の出力は書き換えない
 //!   - 実行の記録・列の控え・所要時間の控え・設定は書かない（それらは親〈黒板〉が書く物で、ここは黒板を通さずワーカーだけを流す）
 //!   - ワーカーが「前回と同じなら更新しない」ために手元へ残す指紋は、手元のフォルダーの名前で付くので本番の指紋とは混ざらない。終わりに片づける
-//!   - 本番へ書いてしまう恐れのある対象は流さない: Rust のワーカーが断る対象（分割・値ごと・後処理・同時出力・ACCESS の既定・結合・クエリ…）は
-//!     先に見分けて「Rust 未対応」として一覧に出すだけで、どちらも流さない（Python のほうだけを流すと、後処理が本番の出し先へ書くため）
+//!   - 本番へ書いてしまう恐れのある対象は流さない: Rust のワーカーが断る対象（分割・ACCESS の既定・Rust の M が読めない後処理…）は
+//!     先に見分けて「Rust 未対応」として一覧に出すだけで、どちらも流さない（Python のほうだけを流すと、本番の出し先へ書くため）
 //!
 //! 違った物は、Python どうしでも違うか（Navigator のデータが動いている）を、もう 1 回流して確かめる。Python どうしで違うなら「チェックしない」。
 use crate::jikkicmp::{self, Outcome};
@@ -583,7 +583,7 @@ mod tests {
         let r = report(vec![
             item("A", Verdict::Ok { files: 1, rows: 3, cols: 2 }),
             item("B", Verdict::Differ(vec!["out.csv: 3行目 2列目（数量）: Python「2」 / Rust「3」".into()])),
-            item("C", Verdict::RustNo("後処理がある対象は、Python のワーカー".into())),
+            item("C", Verdict::RustNo("ACCESS は Access（COM）を起動するので、Python のワーカー".into())),
             item("D", Verdict::Skip("無効にしている対象です".into())),
         ]);
         assert_eq!(r.counts(), (1, 1, 1, 1));
@@ -592,7 +592,7 @@ mod tests {
         assert!(t.contains("【違う】1 件") && t.contains("3行目 2列目（数量）"), "{t}");
         assert!(t.find("【違う】").unwrap() < t.find("【OK】").unwrap(), "違いを先に出す");
         let h = r.html();
-        assert!(h.contains("banner bad") && h.contains("後処理がある対象は"), "{h}");
+        assert!(h.contains("banner bad") && h.contains("ACCESS は Access"), "{h}");
     }
 
     #[test]

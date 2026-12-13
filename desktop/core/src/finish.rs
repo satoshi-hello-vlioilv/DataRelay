@@ -18,6 +18,8 @@ use std::time::Instant;
 /// 仕上げの段（Python の report の段階名に当たる）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Stage {
+    /// 後処理を当てる直前（後処理がある対象だけ）
+    Post,
     /// 変換に入る直前
     ConvertStart,
     /// 前回と同じ内容だったので、変換も公開もしない
@@ -66,6 +68,8 @@ pub struct Finish<'a> {
     pub stamp_now: String,
     /// 同時出力（無ければ None）。あるときは「前回と同じなら更新しない」で止めない（Python と同じ）
     pub extras: Option<Extras<'a>>,
+    /// 後処理を当てるのに要る物（設定とコア）。対象に後処理があるのに無ければ、後処理を当てられないので止める
+    pub post: Option<crate::postrun::Ctx<'a>>,
 }
 
 /// 仕上げの結果。
@@ -85,6 +89,8 @@ pub struct Done {
     pub headers: Option<Vec<String>>,
     /// 同時出力の結果（形式ごと。Python の extra_results）
     pub extra_results: Vec<Value>,
+    /// 後処理の記録（当てなければ None。Python の fin['post']）
+    pub post: Option<Map<String, Value>>,
 }
 
 pub fn fail_text(e: ExportErr) -> String {
@@ -94,8 +100,55 @@ pub fn fail_text(e: ExportErr) -> String {
     }
 }
 
-/// 変換 → 公開。失敗は理由の文字（Python の例外の文）。
+/// 仕上げの入口（finish_one_job）。後処理があれば、取り出した表に当ててから `finish_core`（変換 → 公開）へ渡す。
+/// どの入力（RNE・テキスト・結合・クエリ）も、値ごとに分けた 1 ファイルも、ここを通る。だから後処理はここ 1 か所で当てる。
+/// 後処理の中間 CSV は、仕上げたら消す。失敗は理由の文字（Python の例外の文）。
 pub fn finish(f: &Finish, say: &mut dyn FnMut(Stage, f64), log: &mut Vec<String>) -> Result<Done, String> {
+    if !crate::postrun::active(f.job) {
+        return finish_core(f, say, log);
+    }
+    // 直接 XLSX（API が出力のファイルをそのまま書く近道）では表を手元で読まないので、後処理を当てられない。呼ぶ側で止めてある
+    if f.direct {
+        return Err("後処理のある対象を、直接XLSXで書き出そうとしました（中間CSVを経る道で作ってください）".into());
+    }
+    let ctx = f.post.ok_or("後処理を当てる準備ができていません")?;
+    say(Stage::Post, 0.0);
+    let shape = extract::header_shape(f.job.get("type"), f.layout);
+    let reject = f.settings.get("reject_zero_rows").is_some_and(pyish::truthy);
+    let applied = crate::postrun::post_process(ctx, f.job, &shape, f.intermediate, f.expected_rows, f.expected_cols, reject, f.line, log)?;
+    let f2 = Finish {
+        job: &applied.job,
+        settings: f.settings,
+        layout: None,
+        roots: f.roots,
+        opts: f.opts,
+        now: f.now,
+        backup: f.backup,
+        intermediate: &applied.csv,
+        db: f.db,
+        target: f.target,
+        direct: false,
+        expected_rows: applied.rows,
+        expected_cols: applied.cols,
+        line: f.line,
+        name: f.name,
+        started: f.started,
+        gate: f.gate,
+        convert_gate: f.convert_gate,
+        stamp_now: f.stamp_now.clone(),
+        extras: f.extras.as_ref().map(|x| Extras { formats: x.formats, work_dir: x.work_dir, stamp: x.stamp }),
+        post: None,
+    };
+    let done = finish_core(&f2, say, log);
+    let _ = std::fs::remove_file(&applied.csv);
+    done.map(|mut d| {
+        d.post = Some(applied.stat);
+        d
+    })
+}
+
+/// 変換 → 公開（_finish_core）。失敗は理由の文字（Python の例外の文）。
+fn finish_core(f: &Finish, say: &mut dyn FnMut(Stage, f64), log: &mut Vec<String>) -> Result<Done, String> {
     say(Stage::ConvertStart, 0.0);
     let digest = if pyish::truthy(f.job.get("skip_if_unchanged").unwrap_or(&Value::Null)) {
         publish::intermediate_fingerprint(f.intermediate)
@@ -121,6 +174,7 @@ pub fn finish(f: &Finish, say: &mut dyn FnMut(Stage, f64), log: &mut Vec<String>
             digest,
             headers: None,
             extra_results: Vec::new(),
+            post: None,
         });
     }
     let reject = f.settings.get("reject_zero_rows").is_some_and(pyish::truthy);
@@ -183,6 +237,7 @@ pub fn finish(f: &Finish, say: &mut dyn FnMut(Stage, f64), log: &mut Vec<String>
         digest,
         headers,
         extra_results,
+        post: None,
     })
 }
 

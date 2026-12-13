@@ -95,7 +95,7 @@ fn s(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
-fn op_label(op: &str) -> &'static str {
+pub(crate) fn op_label(op: &str) -> &'static str {
     OPS.iter().find(|o| o.0 == op).map_or("", |o| o.1)
 }
 

@@ -127,9 +127,7 @@ pub fn finish_variants(
     log: &mut Vec<String>,
 ) -> Result<Map<String, Value>, Option<String>> {
     let j = env.job;
-    if j.get("post").is_some_and(|p| p.as_object().is_some_and(|m| !m.is_empty()))
-        || crate::naming::job_extra_formats(j).is_none_or(|e| !e.is_empty())
-    {
+    if crate::naming::job_extra_formats(j).is_none() {
         return Err(None);
     }
     let ov = j.get("_cond_override").and_then(Value::as_object).cloned().unwrap_or_default();

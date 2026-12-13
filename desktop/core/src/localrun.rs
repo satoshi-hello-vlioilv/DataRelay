@@ -1,7 +1,7 @@
 //! 手元のファイルから作る対象 1 件の実行（lib/navi_textrun.py の process_local_job・run_local_in_worker。ワーカーの `local`）。
 //!
 //! 受け持つのは、**固定長・区切りのテキスト（source=text）・複数ファイルの結合（join）・クエリ（mquery）**。
-//! 後処理がある・同時出力がある対象は、仕上げの一部をまだ Rust が持たないので Python のワーカー。ACCESS は DATARELAY_ACCDB=rust のときだけ。
+//! 同時出力がある対象は、仕上げの一部をまだ Rust が持たないので Python のワーカー（後処理は 2.170.0 から Rust が当てる）。ACCESS は DATARELAY_ACCDB=rust のときだけ。
 //! 結合は、EXCEL・ACCESS の材料と「どちらも全部残す」（Python の SQLite の版で決まる）、クエリは Rust の M が読めない式が Python のワーカー。
 //! 流れ: 入口の確認（出力名・形式・読取マスタ／結合マスタ／クエリ・ファイル） → 保留の適用 → 全件を読んで中間 CSV（UTF-8 BOM 付き）へ →
 //! 仕上げ（変換・公開・指紋。finish::finish）。中間 CSV の作り方だけが入力の種類で違い、仕上げは 1 本（別に書くと片方にしか直しが入らない）。
@@ -69,9 +69,7 @@ pub fn route(core: &Core, cfg: &Map<String, Value>, job: &Map<String, Value>) ->
     if fmt == "accdb" && !crate::accdb::rust_enabled() {
         return Err("ACCESS は Access（COM）を起動するので、Python のワーカー".into());
     }
-    if job.get("post").is_some_and(|p| p.as_object().is_some_and(|m| !m.is_empty())) {
-        return Err("後処理がある対象は、Python のワーカー".into());
-    }
+    crate::postrun::route(job, cfg).map_err(String::from)?;
     if naming::job_extra_formats(job).is_none_or(|e| !e.is_empty()) {
         return Err("同時出力がある対象は、Python のワーカー".into());
     }
@@ -409,6 +407,7 @@ fn finish_local(
         convert_gate: None,
         stamp_now: run.core.now().format("%Y-%m-%dT%H:%M:%S").to_string(),
         extras: None,
+        post: Some(crate::postrun::Ctx { core: run.core, cfg: run.cfg }),
     };
     let (convert_at, publish_at): (Cell<Option<Instant>>, Cell<Option<Instant>>) = (Cell::new(None), Cell::new(None));
     let elapsed = || (job_started.elapsed().as_secs_f64() * 10.0).round() / 10.0;
@@ -426,6 +425,7 @@ fn finish_local(
                 publish_at.set(Some(Instant::now()));
                 board.update("公開", 90.0, "", None, Some(elapsed()));
             }
+            Stage::Post => board.update("後処理", 60.0, "", None, Some(elapsed())),
             Stage::Extras => {}
         },
         log,
@@ -436,6 +436,7 @@ fn finish_local(
     } else {
         let hold = if done.published { String::new() } else { format!(" / 更新保留: {}", done.pending) };
         let mut d = format!("{}件/{}列 / {total:.1}秒{hold}", done.rows, done.cols);
+        d.push_str(&crate::postrun::note(done.post.as_ref()));
         // クエリ: 誤りのセルは空で出す。どの列のどんな誤りかを 2 つまで添える
         let errors = stat.get("error_cells").and_then(Value::as_i64).unwrap_or(0);
         if kind == Kind::Query && errors != 0 {
@@ -464,6 +465,11 @@ fn finish_local(
     metrics.insert("lines".into(), json!(1));
     metrics.insert("published".into(), json!(done.published));
     metrics.insert("pending".into(), json!(done.pending));
+    if let Some(p) = done.post.as_ref() {
+        for (k, from) in [("post", "summary"), ("post_rows_in", "rows_in"), ("post_error_cells", "error_cells")] {
+            metrics.insert(k.into(), p.get(from).cloned().unwrap_or(Value::Null));
+        }
+    }
     // 内訳は入力の種類で違う。無いものを 0 として残すと、後から読むとき嘘になる
     let n = |k: &str| stat.get(k).cloned().unwrap_or(json!(0));
     match kind {

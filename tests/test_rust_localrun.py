@@ -2,7 +2,7 @@
 
 実機の Navigator は要らない。同じ payload を、Python のワーカー（lib/api_worker.py）と Rust のワーカー（`datarelay-core --navi-worker`）へ流して比べる。
 比べるもの: 結果の辞書（秒数・時刻を除く）・実行の記録 record・公開したファイルの中身・控えの並び・失敗の文。
-Rust のワーカーで取れない対象（結合・クエリ・後処理・同時出力・正規表現の区切り）は、Rust が断ること（＝親は Python へ回す）も確かめる。
+後処理（手順・M の式・クエリで選ぶ）は Rust も当てる（Python と同じ結果）。Rust のワーカーで取れない対象（同時出力・正規表現の区切り）は、Rust が断ること（＝親は Python へ回す）も確かめる。
 実行: python -m unittest tests.test_rust_localrun -v
 """
 import json,os,re,subprocess,sys,tempfile,unittest
@@ -120,7 +120,7 @@ class LocalRunParityTest(unittest.TestCase):
 
  def test_refusals(self):
   """Rust のワーカーで取れない対象は、Rust が断る（親は Python のワーカーへ回す）"""
-  for job in ({'post':{'kind':'x','enabled':True}},{'extra_formats':['txt']}):
+  for job in ({'extra_formats':['txt']},):
    o=self.run_both(job=job)
    self.assertFalse(o['rs'][2]['ok'],job)
    self.assertIn('Rust のワーカーでは取れません',o['rs'][2]['error'],job)
@@ -222,5 +222,31 @@ class LocalRunParityTest(unittest.TestCase):
    self.assertFalse(o['py'][2]['ok'],kw)
 
  def test_query_refusals(self):
-  o=self.run_both(job={'source':'mquery','query_id':'Q1','post':{'kind':'x','enabled':True}},queries=[self.query('let S=#table({"A"},{{"1"}}) in S')])
+  o=self.run_both(job={'source':'mquery','query_id':'Q1','extra_formats':['txt']},queries=[self.query('let S=#table({"A"},{{"1"}}) in S')])
   self.assertIn('Rust のワーカーでは取れません',o['rs'][2]['error'])
+
+ # ---- 後処理（postrun.rs）---------------------------------------------------
+ def test_post_steps_on_text(self):
+  """テキストの対象の後処理: 手順（並べ替え・グループ化・M の式）。結果の 1 行に「後処理 … N件→M件」、記録の metrics に post*"""
+  for steps in ([{'op':'sort','keys':[['数量','desc']]}],[{'op':'m','expr':'Table.SelectRows(前, each [数量] <> null and [数量] > 1)'}],
+                [{'op':'group','keys':['コード'],'aggs':[{'func':'sum','column':'数量','name':'計'}]}]):
+   r=self.same(job={'post':{'enabled':True,'mode':'steps','steps':steps}})
+   self.assertTrue(r['ok'],r);self.assertIn('後処理 ',r['detail']);self.assertIn('post',r['record']['metrics'])
+  for fmt,ext in (('txt','.txt'),('sqlite3','.sqlite3')):
+   self.same(job={'output_format':fmt,'output_file':'out'+ext,'table':'仕掛','sheet':'S','post':{'enabled':True,'mode':'steps','steps':[{'op':'sort','keys':[['数量','desc']]}]}})
+
+ def test_post_errors_and_zero(self):
+  steps=[{'op':'m','expr':'Table.SelectRows(前, each [数量] = 99)'}]
+  r=self.same(job={'post':{'enabled':True,'mode':'steps','steps':steps}});self.assertTrue(r['ok'],r)                       # 0 件でも出す設定
+  r=self.same(job={'post':{'enabled':True,'mode':'steps','steps':steps}},settings={'reject_zero_rows':True});self.assertFalse(r['ok'],r)
+  r=self.same(job={'post':{'enabled':True,'mode':'steps','steps':[{'op':'select','columns':['無い列']}]}});self.assertFalse(r['ok'],r)
+
+ def test_post_query_mode(self):
+  """後処理に、保存したクエリを選ぶ（クエリは「取り出した表」を使う）。選び間違い（無い・使えない）も同じ文で止まる"""
+  q=self.query('let S = Table.SelectRows(取り出した表, each [数量] > 1) in S',qid='P1',name='絞る')
+  r=self.same(job={'post':{'enabled':True,'mode':'query','query_id':'P1'}},queries=[q]);self.assertTrue(r['ok'],r)
+  r=self.same(job={'post':{'enabled':True,'mode':'query','query_id':'無い'}},queries=[q]);self.assertFalse(r['ok'],r)
+
+ def test_post_on_query_source(self):
+  r=self.mq('let S = #table({"A","B"},{{"1","2"},{"3","4"}}) in S',job={'post':{'enabled':True,'mode':'steps','steps':[{'op':'sort','keys':[['A','desc']]}]}})
+  self.assertTrue(r['ok'],r)

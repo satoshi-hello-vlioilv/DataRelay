@@ -107,14 +107,14 @@ class JikkiCheckTest(unittest.TestCase):
  def prod_files(self):return sorted(p.name for p in (self.t/'prod_out').rglob('*') if p.is_file())
 
  def test_all_ok_and_it_does_not_touch_production(self):
-  """同じ答えなら全部 OK。未対応（後処理つき。結合・クエリは 2.166.0 から Rust が受け持つ）と無効の対象は一覧の別の欄へ。本番の出し先には何も書かない。"""
+  """同じ答えなら全部 OK。未対応（ACCESS の同時出力つき。結合・クエリは 2.166.0 から、後処理は 2.170.0 から Rust が受け持つ）と無効の対象は一覧の別の欄へ。本番の出し先には何も書かない。"""
   self.seed([self.job('受注CSV'),self.job('受注DB',output_format='sqlite3',output_file='o.sqlite3',table='仕掛'),
-             self.job('後処理つき',post={'kind':'x','enabled':True}),self.job('止めている',enabled=False)])
+             self.job('ACCESS同時出力つき',extra_formats=['accdb']),self.job('止めている',enabled=False)])
   r=self.check()
   self.assertEqual(r.returncode,0,r.stdout+r.stderr)
   self.assertIn('OK 2 件 ／ 違う 0 件 ／ Rust 未対応 1 件 ／ チェックしない 1 件',r.stdout)
   self.assertIn('切り替えてよい',r.stdout)
-  self.assertIn('・後処理つき（',r.stdout)
+  self.assertIn('・ACCESS同時出力つき（',r.stdout)
   self.assertEqual(self.prod_files(),[],'本番の出し先に書いていない')
   html=next((self.t/'res').glob('*/report.html')).read_text(encoding='utf-8')
   self.assertIn('banner warn',html)  # 未対応・チェックしないがあるので、全部 OK の緑ではなく注意の色

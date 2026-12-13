@@ -64,6 +64,7 @@ pub mod periodrun;
 mod places;
 pub mod post;
 mod postpreview;
+pub mod postrun;
 mod poststeps;
 pub mod probe;
 pub mod publish;
