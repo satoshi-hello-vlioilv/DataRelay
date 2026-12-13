@@ -6,6 +6,7 @@
 //! - `scene`   … 窓を出さずに描く場面（撮影と試験が使う）。docs/GPUI_PLAN.md
 
 pub mod backend;
+pub mod parts;
 pub mod scene;
 pub mod screens;
 pub mod theme;
