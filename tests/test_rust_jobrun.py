@@ -274,12 +274,21 @@ class JobRunParityTest(unittest.TestCase):
   self.assertFalse(py[1].get('unchanged') or False,'同時出力があるときは、前回と同じでも止めない')
   self.assertEqual(len(py[1]['extra_formats']),1)
 
+
+
  def test_extra_formats_failure(self):
-  """同時出力の 1 つが転んでも、主の出力と残りは続ける（行に error が入り、結果の 1 行は「失敗」を出す）"""
+  """同時出力の 1 つが公開できなくても、主の出力と残りは続ける。公開先をフォルダーにして、公開できなくする。
+  結果は OS で違う（Linux: 転ぶ〈失敗 TXT・行に error〉。Windows: フォルダーを PermissionError と見て「使用中」として保留にする〈更新保留 TXT・
+  行は ok のまま published=False〉）。どちらの OS でも、Python と Rust が同じ答えになること〈突き合わせ〉と、OS ごとの形を確かめる"""
   def pre(b):
-   (b/'out').mkdir(exist_ok=True);(b/'out'/'out.txt').mkdir()      # 公開先がフォルダー → txt は公開できない
+   (b/'out').mkdir(exist_ok=True);(b/'out'/'out.txt').mkdir()
   py,_=self.run_one(self.job('csv',extra_formats=['txt','sqlite3']),pre=pre)
-  r=py[0];self.assertTrue(r['ok'],r);self.assertIn('失敗 TXT',r['result']);self.assertEqual([x['ok'] for x in r['extra_formats']],[False,True])
+  r=py[0];self.assertTrue(r['ok'],r);txt,sql=r['extra_formats']
+  self.assertTrue(sql['ok'] and sql['published'],sql)                 # 残りは続く
+  if os.name=='nt':
+   self.assertTrue(txt['ok'] and not txt['published'],txt);self.assertIn('更新保留 TXT',r['result'])
+  else:
+   self.assertFalse(txt['ok'],txt);self.assertTrue(txt['error']);self.assertIn('失敗 TXT',r['result'])
 
  def variants_job(self,fmt='csv',**kw):
   var=dict({'enabled':True,'item':'営業所','scope':'listed','values':['A','B','C'],'pattern':'v_{値}','folder':'','method':'combined'},**kw.pop('var',{}))
