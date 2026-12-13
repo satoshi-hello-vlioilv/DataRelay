@@ -11,6 +11,8 @@ publish = false
 [workspace]
 members = ["core", "fakenavi"]
 default-members = [".", "core", "fakenavi"]
+# GPUI の画面（ui）は Rust 1.100 以上が要るので、別の Cargo の作業場にしてある（docs/GPUI_PLAN.md）
+exclude = ["ui"]
 
 [[bin]]
 name = "DataRelay"
