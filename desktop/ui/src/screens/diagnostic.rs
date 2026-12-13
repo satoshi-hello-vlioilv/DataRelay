@@ -3,7 +3,7 @@
 //! 答えの形は POST /api/validate: `{ok, summary, counts:{ok,warning,error}, search_scope, checks:[{group,level,label,detail,item,candidates}]}`。
 //! 項目が多いときは結果の部分だけが縦に送れる（見出し・集計・足元は残す）。送りの棒は、はみ出すときだけ出る（parts::VBar）。
 
-use crate::parts::{self, button, close_x, sh, tag, Kind, VBar};
+use crate::parts::{self, button, sh, tag, Kind, VBar};
 use crate::scene::Scene;
 use crate::theme::{self, c};
 use gpui::{div, prelude::*, px, relative, AnyView, App, Context, FontWeight, IntoElement, Render, Window};
@@ -182,6 +182,8 @@ fn group_block(g: &Group) -> impl IntoElement {
         .children(g.checks.iter().enumerate().map(|(i, k)| check_row(k, i == 0)))
 }
 
+impl gpui::EventEmitter<crate::parts::Closed> for DiagnosticView {}
+
 impl Render for DiagnosticView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.bar.settle(cx);
@@ -203,7 +205,7 @@ impl Render for DiagnosticView {
                     .child(div().text_size(px(9.0)).font_weight(FontWeight::BOLD).text_color(c(0x718892)).child("PRE-FLIGHT DIAGNOSTICS"))
                     .child(div().mt(px(2.0)).text_size(px(21.0)).font_weight(FontWeight::BOLD).child("事前診断結果")),
             )
-            .child(close_x());
+            .child(parts::close_x_with(Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(parts::Closed))))));
         let summary = div()
             .flex()
             .flex_col()
