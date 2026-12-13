@@ -454,9 +454,6 @@ fn answer_export_pivot(core: &Core, ask: &Ask) -> R<Reply> {
     if !matches!(fmt, "csv" | "txt" | "xlsx") {
         return bad(format!("集計結果の出力に未対応の形式です: {fmt}"));
     }
-    if fmt == "xlsx" {
-        return Err(Pass); // EXCEL は Python が書く
-    }
     let matrix = match data.get("matrix") {
         Some(Value::Array(a)) if !a.is_empty() => a,
         _ => return bad("出力する集計結果がありません".into()),
@@ -490,14 +487,22 @@ fn answer_export_pivot(core: &Core, ask: &Ask) -> R<Reply> {
     let stem = pyish::strip(&replaced);
     let stem = if stem.is_empty() { "集計結果" } else { stem };
     let filename = format!("{stem}_{}{}", core.now().format("%Y%m%d_%H%M%S"), naming::output_extension(fmt));
-    let delim = if fmt == "csv" { ',' } else { '\t' };
-    let mut text = String::from("\u{feff}");
-    for r in &rows {
-        text.push_str(&csv_row(r, delim));
-    }
-    let payload = text.into_bytes();
+    let payload = if fmt == "xlsx" {
+        pivot_xlsx(&rows)?
+    } else {
+        let delim = if fmt == "csv" { ',' } else { '\t' };
+        let mut text = String::from("\u{feff}");
+        for r in &rows {
+            text.push_str(&csv_row(r, delim));
+        }
+        text.into_bytes()
+    };
     core.log(&format!("PIVOT_EXPORT format={fmt} rows={} columns={width} size={} file={filename}", rows.len() - 1, payload.len()));
-    let ctype = if fmt == "csv" { "text/csv; charset=utf-8" } else { "text/plain; charset=utf-8" };
+    let ctype = match fmt {
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "csv" => "text/csv; charset=utf-8",
+        _ => "text/plain; charset=utf-8",
+    };
     Ok(Reply {
         status: 200,
         headers: vec![
@@ -507,6 +512,21 @@ fn answer_export_pivot(core: &Core, ask: &Ask) -> R<Reply> {
         ],
         body: payload,
     })
+}
+
+/// 集計表を EXCEL の本体（バイト列）にする（write_xlsx_direct(tmp,'集計結果',headers,body)。型は渡さないので全部文字）。
+/// 列が 0 本・書けなかった場合は Python へ回す（Python は 500 を返す）。
+fn pivot_xlsx(rows: &[Vec<String>]) -> R<Vec<u8>> {
+    let Some((headers, body)) = rows.split_first() else { return Err(Pass) };
+    if headers.is_empty() {
+        return Err(Pass);
+    }
+    let kinds = vec!["text"; headers.len()];
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let tmp = std::env::temp_dir().join(format!("pivot_export_{}_{stamp}.xlsx", std::process::id()));
+    let made = crate::export::write_xlsx_direct(&tmp, "集計結果", headers, body, &kinds).ok().and_then(|_| std::fs::read(&tmp).ok());
+    let _ = std::fs::remove_file(&tmp);
+    made.ok_or(Pass)
 }
 
 #[cfg(test)]

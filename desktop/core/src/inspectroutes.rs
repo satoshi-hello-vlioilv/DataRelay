@@ -161,7 +161,7 @@ pub(crate) fn pick_encoding(buf: &[u8], delim: char) -> R<Option<(&'static str, 
     Ok(None)
 }
 
-/// 出力ファイルの見出し行だけを読む（read_header_names）。XLSX は Rust ではまだ読めないので Pass。ACCESS は読まない（空）。
+/// 出力ファイルの見出し行だけを読む（read_header_names）。XLSX は、文字のセルだけの 1 行目を読める形のときだけ（それ以外は Pass）。ACCESS は読まない（空）。
 pub fn read_header_names(path: &str, job: &Map<String, Value>) -> R<Vec<String>> {
     let fmt = naming::normalize_output_format(job.get("output_format"), Some(&json!(paths::py_name(path))));
     match fmt {
@@ -196,7 +196,16 @@ pub fn read_header_names(path: &str, job: &Map<String, Value>) -> R<Vec<String>>
             buf.truncate(n);
             Ok(pick_encoding(&buf, delim)?.map(|(_, _, rec)| rec).unwrap_or_default())
         }
-        "xlsx" => Err(Pass),
+        "xlsx" => {
+            // 大きなブックを丸ごとは読まない（Python は読み取り専用で先頭の行だけ流れ読みする）。上限を超えたら Python へ回す
+            const XLSX_LIMIT: u64 = 256 << 20;
+            if std::fs::metadata(path).map_err(|_| Pass)?.len() > XLSX_LIMIT {
+                return Err(Pass);
+            }
+            let bytes = std::fs::read(path).map_err(|_| Pass)?;
+            let wanted = job.get("sheet").and_then(Value::as_str);
+            crate::mlang::header_names(std::rc::Rc::new(bytes), wanted).ok_or(Pass)
+        }
         _ => Ok(vec![]),
     }
 }

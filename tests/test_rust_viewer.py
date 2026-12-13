@@ -9,11 +9,11 @@ Rust（desktop/core の viewer.rs・localcopy.rs）で同じ答えになるか�
 - 値ごとに分けて出す対象（2.29.0。variants.rs）: 指定した値だけ・出てきた値すべて・値ごとの名前と置き場の型・対象の名前の型の {値}・
   前回の実行が作ったファイル（実行記録の variant_results）・同じ名前になる値・?value= の %XX と + で比べる
 - 集計表の書き出し（POST /api/data-viewer/export-pivot。2.32.0）: CSV・TXT の中身（BOM・囲み・行の終わり）と、ファイル名・見出しを比べる。
-  CSV の書き方は乱数の字で csv.writer と比べる。EXCEL は Python が書く
-- EXCEL・同じ名前になる値（道が決まらない）・写しを替える場合は、Rust が Python へ回す
+  CSV の書き方は乱数の字で csv.writer と比べる。EXCEL（2.171.0）は、ZIP の中の部品（名前の並びと中身）を 1 つずつ比べる
+- 同じ名前になる値（道が決まらない）・写しを替える場合・EXCEL の見出しが 0 列の集計表は、Rust が Python へ回す
 実行: python -m unittest tests.test_rust_viewer -v
 """
-import csv,io,json,os,random,sqlite3,subprocess,sys,unittest
+import base64,csv,io,json,os,random,sqlite3,subprocess,sys,unittest,zipfile
 from contextlib import closing
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
@@ -197,14 +197,44 @@ class ViewerParityTest(unittest.TestCase):
   self.assertIn("filename*=UTF-8''%E9%9B%86%E8%A8%88%20%E7%B5%90%E6%9E%9C_20261102_090507.csv",py[0]['headers']['Content-Disposition'])
   self.assertEqual([p['status'] for p in py],[200,200,200,400,400,400,400,400,400,400,400,200])   # 'text' は形式の別名ではない（未対応の形式）
 
+ def test_export_pivot_xlsx(self):
+  """EXCEL の集計表（2.171.0）。ZIP の中の部品を、名前の並びと中身で 1 つずつ比べる（ZIP の日時は比べない）。"""
+  self.make('xbase');self.twin('xbase','xpy','xrs')
+  P=lambda body,**k:{'method':'POST','path':'/api/data-viewer/export-pivot','body':body if isinstance(body,str) else json.dumps(body,ensure_ascii=False),**k}
+  m=[['用途','件数','メモ'],['缶材',3,None],['箔, 薄物',1.5,'改行\nあり & <タグ> "引用"'],['先頭 空白',True,{'a':[1,None]}],'1列だけ',[],['',''],[0,-0.0,1e20],['😀','日本語'+'あ'*40,'\ttab']]
+  reqs=[P({'format':'xlsx','name':'集計 結果','matrix':m}),P({'format':'XLSX','name':' a/b:c*?"<>| ','matrix':[['x']]}),P({'format':'xlsx','matrix':[['見出しだけ','b']]}),
+        P({'format':'xlsx','name':'東京','matrix':[[1],[2,3],[4,5,6]]}),P({'format':'xlsx','matrix':[]}),P({'format':'xlsx','matrix':'x'}),P({'format':'xlsx'})]
+  script=ASK.replace("out.append({'status':r.status_code,'body':r.get_data(as_text=True)})",
+                     "out.append({'status':r.status_code,'body':r.get_data(as_text=True) if r.status_code!=200 else '','b64':__import__('base64').b64encode(r.get_data()).decode(),'headers':{k:r.headers.get(k) for k in ('Content-Type','Content-Disposition','Cache-Control')}})")
+  self.assertNotEqual(script,ASK,'Python の答えに本文の写しを足せていない')
+  py=self.py(script,'xpy',json.dumps(reqs,ensure_ascii=False),NOW)
+  rs=self.rust('xrs',reqs)
+  parts=lambda b:[(i.filename,z.read(i)) for z in [zipfile.ZipFile(io.BytesIO(base64.b64decode(b)))] for i in z.infolist()]
+  for q,p,x in zip(reqs,py,rs):
+   self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {q["body"]}')
+   self.assertEqual(x['status'],p['status'],q['body'])
+   if p['status']==200:
+    self.assertEqual(parts(x['body_b64']),parts(p['b64']),q['body'])
+    self.assertEqual({k:v for k,v in x['headers'] if k in p['headers']},p['headers'],q['body'])
+   else:
+    self.assertEqual(json.loads(x['body']),json.loads(p['body']),q['body'])
+  self.assertEqual([p['status'] for p in py],[200,200,200,200,400,400,400])
+  self.assertTrue(py[0]['headers']['Content-Type'].endswith('spreadsheetml.sheet'))
+  # Python の openpyxl で読み戻せる（中身は全部文字）
+  from openpyxl import load_workbook
+  wb=load_workbook(io.BytesIO(base64.b64decode(rs[0]['body_b64'])),read_only=True)
+  self.assertEqual(wb.sheetnames,['集計結果'])
+  self.assertEqual([list(r) for r in wb.active.iter_rows(values_only=True)][:3],[['用途','件数','メモ'],['缶材','3',''],['箔, 薄物','1.5','改行\nあり & <タグ> "引用"']])
+  wb.close()
+
  def test_python_only_cases(self):
-  """EXCEL・同じ名前になる値・マスターが無い場合は Rust が作り直して答える。"""
+  """同じ名前になる値・見出しが 0 列の EXCEL の集計表・マスターが無い場合は Rust が作り直して答える。"""
   o=self.make('vonly',extra_jobs=[dict(id='x1',name='表計算',output_folder=str(self.t/'viewer'),output_file='受注.xlsx',output_format='xlsx'),
                                    dict(id='x2',name='同じ名前',output_folder=str(self.t/'viewer'),output_file='受注.csv',output_format='csv',
                                         variants={'enabled':True,'item':'拠点','values':['東京','大阪'],'pattern':'固定'})])
   (o/'受注.xlsx').write_bytes(b'PK')
   # 同じ名前になる値は道が決まらず、Python は Path('')（今いるフォルダー）を見るので、Rust は答えない
-  xl={'method':'POST','path':'/api/data-viewer/export-pivot','body':json.dumps({'format':'xlsx','matrix':[['a']]})}
+  xl={'method':'POST','path':'/api/data-viewer/export-pivot','body':json.dumps({'format':'xlsx','matrix':[[]]})}
   big={'method':'POST','path':'/api/data-viewer/export-pivot','body':json.dumps({'matrix':[[12345678901234567890]]})}
   rs=self.rust('vonly',[get('/api/data-viewer/x1'),get('/api/data-viewer/x2'),get('/api/data-viewer/jobs'),xl,big])
   self.assertEqual([x['status'] for x in rs],[0,0,0,0,0])   # EXCEL の集計表・Python と同じに読めない数も回す

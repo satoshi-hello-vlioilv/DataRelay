@@ -619,7 +619,7 @@ fn inner(
     if !cached {
         column_names = match written_headers {
             Some(h) => h,
-            // XLSX を API が直接書いた形は、Rust ではまだ見出しを読めない（空のまま。列の控えは更新されない）
+            // XLSX を API が直接書いた形は、文字だけの 1 行目なら Rust が読む。読めない形は空のまま（列の控えは更新されない）
             None => crate::inspectroutes::read_header_names(&db.to_string_lossy(), &j).unwrap_or_default(),
         };
     }
