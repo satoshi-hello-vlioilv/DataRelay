@@ -34,6 +34,15 @@ pub fn worker_mode(payload: &Value) -> &'static str {
     }
 }
 
+/// 環境変数 `name`（例 DATARELAY_DIAG_WORKER）が `rust` の PC だけ、Rust のワーカー（窓の exe。--navi-worker を持つ）の道を返す。
+/// 既定（Python）は None。種類ごとに実機で確かめてから、既定を替える。
+pub fn rust_worker_exe(name: &str) -> Option<PathBuf> {
+    if std::env::var(name).as_deref() != Ok("rust") {
+        return None;
+    }
+    std::env::current_exe().ok().filter(|p| p.is_file())
+}
+
 /// 起こしたワーカーを、種類と担当（Python か Rust か）ごとに数える。最初の 1 回と、その後は 100 回ごとに記録へ残す
 /// （`WORKER_SPAWN mode=job by=python count=N`。desktop/tools/fallback_report.py が集める）。記録のために本業は止めない。
 fn note_spawn(mode: &str, by: &str) {
@@ -262,5 +271,17 @@ mod tests {
         assert_eq!(worker_mode(&json!({"diag": true, "inspect": {"want": []}})), "diag");
         // 偽（空・false・null）の鍵は見ない（Python の `if payload.get(...)` と同じ）
         assert_eq!(worker_mode(&json!({"diag": false, "inspect": {}, "split_part": null, "local": {}})), "job");
+    }
+
+    #[test]
+    fn rust_worker_is_chosen_only_when_asked_for() {
+        let name = "DATARELAY_TEST_WORKER_SWITCH_ONLY_HERE";
+        std::env::remove_var(name);
+        assert!(rust_worker_exe(name).is_none(), "既定は Python");
+        std::env::set_var(name, "python");
+        assert!(rust_worker_exe(name).is_none());
+        std::env::set_var(name, "rust");
+        assert!(rust_worker_exe(name).is_some_and(|p| p.is_file()));
+        std::env::remove_var(name);
     }
 }

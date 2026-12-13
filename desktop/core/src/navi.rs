@@ -377,6 +377,53 @@ type FnSave = unsafe extern "system" fn(L, *mut L, *const c_char, L, L);
 type FnErrorCode = unsafe extern "system" fn(*mut L);
 type FnErrorMessage = unsafe extern "system" fn(*mut L, *mut *const c_char);
 
+/// いつも結ぶ関数（lib/navigator_api.py の `_bind` の `d.NaviX.argtypes=` のうち、`hasattr` で囲まれていない物。試験が Python の `bound` と突き合わせる）。
+const ALWAYS_BOUND: [&str; 15] = [
+    "NaviOpenSession",
+    "NaviCloseSession",
+    "NaviIsSessionOpened",
+    "NaviOpenCatalog",
+    "NaviCloseCatalog",
+    "NaviExecuteCatalog",
+    "NaviSaveData",
+    "NaviGetFieldNumber",
+    "NaviGetRecordNumber",
+    "NaviGetErrorCode",
+    "NaviGetErrorMessage",
+    "NaviConnectOracle",
+    "NaviConnectSQLServer",
+    "NaviConnectRDA",
+    "NaviConnectBaseDBMS",
+];
+
+/// DLL が公開しているときだけ結ぶ関数（`_bind` の `if hasattr(d, …)` の中）。
+const BOUND_IF_EXPORTED: [&str; 24] = [
+    "NaviChangeConditionDI",
+    "NaviChangeConditionCP",
+    "NaviDownLoadData",
+    "NaviTerminateDL",
+    "NaviConnectResource",
+    "NaviConnectResourceNoAuth",
+    "NaviGetControlPoint",
+    "NaviGetControlPointForTimeSpan",
+    "NaviChangePeriod",
+    "NaviChangePeriodKind",
+    "NaviGetControlPointNumber",
+    "NaviGetControlPoint2",
+    "NaviGetControlPointType",
+    "NaviGetNameCP",
+    "NaviGetCategoryNumber",
+    "NaviGetCategory",
+    "NaviReloadCategory",
+    "NaviChangeCategory",
+    "NaviGetPeriod",
+    "NaviGetDataItemNumber",
+    "NaviGetDataItem2",
+    "NaviGetNameDI",
+    "NaviGetDataItem",
+    "NaviRemoveDataItem",
+];
+
 /// 読み込んだ DLL と、その上の操作。
 pub struct Navi {
     lib: Library,
@@ -438,6 +485,15 @@ impl Navi {
     /// 公開している関数か（`hasattr(dll, name)`）。
     pub fn has(&self, name: &str) -> bool {
         unsafe { self.lib.get::<unsafe extern "system" fn()>(format!("{name}\0").as_bytes()) }.is_ok()
+    }
+
+    /// アプリが実際に使う関数として結んだ名前の並び（NavigatorApi._bind の `bound`。名前順）。いつも結ぶ物と、DLL が公開しているときだけ結ぶ物。
+    pub fn bound_names(&self) -> Vec<String> {
+        let mut out: Vec<String> = ALWAYS_BOUND.iter().map(|n| n.to_string()).collect();
+        out.extend(BOUND_IF_EXPORTED.iter().filter(|n| self.has(n)).map(|n| n.to_string()));
+        out.sort();
+        out.dedup();
+        out
     }
 
     pub fn error_code(&self) -> i64 {

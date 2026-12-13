@@ -158,9 +158,15 @@ fn kind_of(j: &Map<String, Value>) -> String {
 /// 式を読めなかった・クエリが無いときは、Python と同じく材料なし（navi_orderrun の except）。ワーカーを起こせなければ None。
 fn mquery_inputs(env: &Env, jobs: &[Map<String, Value>]) -> Option<HashMap<String, Inputs>> {
     let mut running = Vec::new();
+    // 環境変数 DATARELAY_QUERY_WORKER=rust を申し出た PC だけ、材料の場所も Rust のワーカーに聞く（実機で確かめてから既定にする）
+    let rust = crate::worker::rust_worker_exe("DATARELAY_QUERY_WORKER");
     for j in jobs.iter().filter(|j| kind_of(j) == "mquery") {
         let dir = env.work.join("query_inputs").join(uuid::Uuid::new_v4().simple().to_string());
-        let payload = json!({"query_inputs": true, "job": j});
+        let mut payload = json!({"query_inputs": true, "job": j});
+        if let Some(exe) = &rust {
+            payload["rust_worker"] = json!(exe.to_string_lossy());
+            payload["program"] = json!(env.program_root.to_string_lossy());
+        }
         let w =
             Worker::spawn(&Spawn { python: &env.python, program_root: &env.program_root, dir: &dir, payload: &payload, line: "材料" })
                 .ok()?;
@@ -176,8 +182,12 @@ fn mquery_inputs(env: &Env, jobs: &[Map<String, Value>]) -> Option<HashMap<Strin
         };
         let list =
             |k: &str| -> Vec<String> { end.result.get(k).and_then(Value::as_array).into_iter().flatten().map(pyish::py_str).collect() };
+        let _ = std::fs::remove_dir_all(&dir);
+        // Rust のワーカーが読めない式だと答えたら、Python のワーカーに聞き直す（呼び出し側は Pass）
+        if end.result.get("unsupported") == Some(&json!(true)) {
+            return None;
+        }
         let got = if end.result.get("ok") == Some(&json!(true)) { (list("files"), list("folders")) } else { (vec![], vec![]) };
-        let _ = std::fs::remove_dir_all(dir);
         out.insert(id, got);
     }
     Some(out)
