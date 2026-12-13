@@ -4,9 +4,12 @@
 //! 描く部品（見出し・札・一覧・開閉）が他の画面でも使い回せるため。
 
 use crate::backend::Backend;
+use crate::parts::{self, button, close_x, ellipsis, keep, sh, squeeze, Kind, VBar};
 use crate::scene::Scene;
 use crate::theme::{self, c, size};
-use gpui::{div, prelude::*, px, AnyView, App, Context, IntoElement, Render, SharedString, Window};
+use gpui::{
+    div, linear_color_stop, linear_gradient, prelude::*, px, relative, rgba, AnyView, App, Context, FontWeight, IntoElement, Render, Window,
+};
 use serde_json::Value;
 
 /// 更新履歴の 1 版の中の、見出し（【…】）つきの節。
@@ -107,134 +110,236 @@ pub fn load(backend: &Backend) -> Result<Model, String> {
 pub struct VersionView {
     model: Result<Model, String>,
     all_open: bool,
+    bar: VBar,
 }
 
 impl VersionView {
     pub fn new(model: Result<Model, String>, all_open: bool) -> Self {
-        VersionView { model, all_open }
+        VersionView { model, all_open, bar: VBar::new() }
+    }
+
+    /// 「すべて開く」（true）／「最新だけ開く」（false）。
+    pub fn set_all_open(&mut self, all: bool, cx: &mut Context<Self>) {
+        if self.all_open != all {
+            self.all_open = all;
+            cx.notify();
+        }
     }
 }
 
-fn chip(label: &str, value: &str) -> impl IntoElement {
+/// 版の札（`.vchip`。濃い帯の上に載るので地は白の透け）。
+fn vchip(label: &str, value: &str) -> impl IntoElement {
     div()
         .flex()
-        .items_center()
-        .gap(px(5.0))
-        .px(px(9.0))
+        .items_baseline()
+        .gap(px(6.0))
+        .px(px(11.0))
         .py(px(3.0))
-        .rounded(px(11.0))
-        .bg(c(theme::CHIP_BG))
-        .text_size(px(size::SMALL))
-        .text_color(c(theme::CHIP_TEXT))
-        .child(div().child(SharedString::from(label.to_string())))
-        .child(div().font_weight(gpui::FontWeight::BOLD).child(SharedString::from(if value.is_empty() {
-            "—".to_string()
-        } else {
-            value.to_string()
-        })))
+        .rounded(px(999.0))
+        .bg(rgba(0xffffff1c))
+        .border_1()
+        .border_color(rgba(0xffffff33))
+        .child(div().text_size(px(10.0)).font_weight(FontWeight::EXTRA_BOLD).text_color(c(0xa9d8e2)).child(sh(label)))
+        .child(div().text_size(px(11.5)).text_color(c(0xeaf7fa)).child(sh(if value.is_empty() { "—" } else { value })))
 }
 
 fn entry_row(e: &Entry, latest: bool, open: bool) -> impl IntoElement {
     let head = div()
         .flex()
         .items_center()
-        .gap(px(8.0))
-        .py(px(6.0))
-        .child(div().font_weight(gpui::FontWeight::BOLD).text_color(c(theme::BLUE_DARK)).child(SharedString::from(e.version.clone())))
+        .gap(px(10.0))
+        .px(px(13.0))
+        .py(px(10.0))
+        .when(open, |d| d.bg(c(0xf6fafb)).border_b_1().border_color(c(0xeef3f5)))
+        .child(
+            keep(div())
+                .px(px(11.0))
+                .py(px(5.0))
+                .rounded(px(999.0))
+                .bg(c(0xe6f3f6))
+                .text_size(px(12.0))
+                .font_weight(FontWeight::BLACK)
+                .text_color(c(0x0b6d86))
+                .child(sh(e.version.clone())),
+        )
         .children(latest.then(|| {
-            div().px(px(6.0)).rounded(px(8.0)).bg(c(theme::OK)).text_color(c(theme::SURFACE)).text_size(px(size::SMALL)).child("最新")
+            keep(div())
+                .px(px(9.0))
+                .py(px(4.0))
+                .rounded(px(999.0))
+                .bg(c(0x16805d))
+                .text_color(c(theme::SURFACE))
+                .text_size(px(10.0))
+                .font_weight(FontWeight::BLACK)
+                .child("最新")
         }))
-        .child(div().flex_1().font_weight(gpui::FontWeight::BOLD).child(SharedString::from(e.title.clone())))
-        .child(div().text_size(px(size::SMALL)).text_color(c(theme::MUTED)).child(SharedString::from(format!(
-            "{}  {}件",
-            e.date,
-            e.count()
-        ))));
+        .child(
+            ellipsis(div())
+                .flex_1()
+                .text_size(px(size::BASE))
+                .font_weight(FontWeight::EXTRA_BOLD)
+                .text_color(c(0x22404d))
+                .child(sh(e.title.clone())),
+        )
+        .child(
+            keep(div())
+                .flex()
+                .items_center()
+                .gap(px(9.0))
+                .child(div().text_size(px(size::SMALL)).text_color(c(0x8494a0)).child(sh(e.date.clone())))
+                .child(
+                    div()
+                        .px(px(8.0))
+                        .py(px(3.0))
+                        .rounded(px(999.0))
+                        .bg(c(0xeef3f5))
+                        .text_size(px(10.5))
+                        .text_color(c(0x7d8f9a))
+                        .child(sh(format!("{}件", e.count()))),
+                ),
+        );
     let body = open.then(|| {
-        div().flex().flex_col().gap(px(6.0)).pl(px(14.0)).pb(px(8.0)).children(e.sections.iter().map(|s| {
+        div().flex().flex_col().gap(px(10.0)).px(px(13.0)).pt(px(4.0)).pb(px(12.0)).children(e.sections.iter().map(|s| {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(2.0))
+                .pl(px(11.0))
+                .border_l_4()
+                .border_color(c(0xd9e6eb))
                 .children((!s.head.is_empty()).then(|| {
                     div()
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_size(px(size::SMALL))
-                        .text_color(c(theme::NAVY))
-                        .child(SharedString::from(s.head.clone()))
+                        .mt(px(8.0))
+                        .mb(px(5.0))
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::BLACK)
+                        .text_color(c(0x0b5f77))
+                        .child(sh(s.head.clone()))
                 }))
-                .children(
-                    s.items
-                        .iter()
-                        .map(|i| div().text_size(px(size::SMALL)).text_color(c(theme::TEXT)).child(SharedString::from(format!("・{i}")))),
-                )
+                .child(div().flex().flex_col().gap(px(5.0)).children(s.items.iter().map(|i| {
+                    div()
+                        .flex()
+                        .gap(px(6.0))
+                        .text_size(px(12.0))
+                        .line_height(px(20.0))
+                        .text_color(c(0x425661))
+                        .child(div().flex_none().child("・"))
+                        .child(squeeze(div()).flex_1().child(sh(i.clone())))
+                })))
         }))
     });
-    div().flex().flex_col().border_b_1().border_color(c(theme::LINE)).child(head).children(body)
+    div()
+        .flex()
+        .flex_col()
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(c(if latest { 0xb6dbe4 } else { theme::LINE }))
+        .bg(c(theme::SURFACE))
+        .overflow_hidden()
+        .child(head)
+        .children(body)
 }
 
 impl Render for VersionView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let shell = div()
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.bar.settle(cx);
+        let m = match &self.model {
+            Err(why) => {
+                return parts::dialog(
+                    div()
+                        .p(px(20.0))
+                        .rounded(px(12.0))
+                        .bg(c(theme::SURFACE))
+                        .text_color(c(theme::BAD))
+                        .child(sh(format!("版を読めません: {why}"))),
+                )
+            }
+            Ok(m) => m,
+        };
+        let hero = div()
+            .flex()
+            .items_start()
+            .gap(px(14.0))
+            .pl(px(22.0))
+            .pr(px(14.0))
+            .pt(px(18.0))
+            .pb(px(15.0))
+            .rounded_t(px(12.0))
+            .bg(linear_gradient(115.0, linear_color_stop(c(0x153247), 0.0), linear_color_stop(c(0x1e6079), 1.0)))
+            .text_color(c(theme::SURFACE))
+            .child(
+                squeeze(div())
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .child(div().text_size(px(10.0)).font_weight(FontWeight::BLACK).text_color(c(0xa9d8e2)).child("DATARELAY"))
+                    .child(
+                        div().mt(px(4.0)).text_size(px(25.0)).font_weight(FontWeight::BOLD).child(sh(format!("{} {}", m.version, m.title))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(7.0))
+                            .mt(px(11.0))
+                            .child(vchip("リリース日", &m.released_at))
+                            .child(vchip("ビルド", &m.build_version)),
+                    ),
+            )
+            .child(close_x().text_color(c(0xcfe6ec)));
+        let bar = div()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .px(px(22.0))
+            .py(px(9.0))
+            .border_b_1()
+            .border_color(c(theme::LINE))
+            .bg(c(0xf7fafb))
+            .child(div().font_weight(FontWeight::BOLD).text_color(c(0x22404d)).child("更新履歴"))
+            .child(div().text_size(px(size::SMALL)).text_color(c(theme::MUTED)).child(sh(format!(
+                "全{}版 / 最新 {}",
+                m.entries.len(),
+                m.version
+            ))))
+            .child(
+                div()
+                    .ml_auto()
+                    .flex()
+                    .gap(px(6.0))
+                    .child(
+                        button("すべて開く", Kind::Secondary, true)
+                            .id("version-expand")
+                            .on_click(cx.listener(|v, _, _, cx| v.set_all_open(true, cx))),
+                    )
+                    .child(
+                        button("最新だけ開く", Kind::Secondary, true)
+                            .id("version-collapse")
+                            .on_click(cx.listener(|v, _, _, cx| v.set_all_open(false, cx))),
+                    ),
+            );
+        let list = div()
             .flex()
             .flex_col()
-            .size_full()
+            .gap(px(8.0))
+            .pl(px(22.0))
+            .pr(px(22.0))
+            .pt(px(14.0))
+            .pb(px(20.0))
+            .children(m.entries.iter().enumerate().map(|(i, e)| entry_row(e, i == 0, self.all_open || i == 0)));
+        let card = div()
+            .flex()
+            .flex_col()
+            .w(px(880.0))
+            .max_w(relative(0.94))
+            .max_h(relative(0.88))
+            .overflow_hidden()
+            .rounded(px(12.0))
             .bg(c(theme::SURFACE))
-            .text_color(c(theme::TEXT))
-            .text_size(px(size::BASE))
-            .font_family(theme::font_family());
-        match &self.model {
-            Err(why) => shell.p(px(20.0)).text_color(c(theme::BAD)).child(SharedString::from(format!("版を読めません: {why}"))),
-            Ok(m) => shell
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .px(px(20.0))
-                        .py(px(16.0))
-                        .border_b_1()
-                        .border_color(c(theme::LINE))
-                        .child(
-                            div()
-                                .text_size(px(size::SMALL))
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(c(theme::BLUE))
-                                .child("DATARELAY"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(size::TITLE))
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .child(SharedString::from(format!("{} {}", m.version, m.title))),
-                        )
-                        .child(div().flex().gap(px(6.0)).child(chip("リリース日", &m.released_at)).child(chip("ビルド", &m.build_version))),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.0))
-                        .px(px(20.0))
-                        .py(px(8.0))
-                        .bg(c(theme::SOFT))
-                        .child(div().font_weight(gpui::FontWeight::BOLD).child("更新履歴"))
-                        .child(div().text_size(px(size::SMALL)).text_color(c(theme::MUTED)).child(SharedString::from(format!(
-                            "全{}版 / 最新 {}",
-                            m.entries.len(),
-                            m.version
-                        )))),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .overflow_hidden()
-                        .px(px(20.0))
-                        .children(m.entries.iter().enumerate().map(|(i, e)| entry_row(e, i == 0, self.all_open || i == 0))),
-                ),
-        }
+            .shadow_lg()
+            .child(hero)
+            .child(bar)
+            .child(self.bar.wrap("version-changelog", list));
+        parts::dialog(card)
     }
 }
 

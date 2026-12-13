@@ -82,7 +82,7 @@ GPUI は Rust 1.100 以上が要り（手引き）、窓（`desktop/`）は `rus
 
 - `desktop/ui`（`datarelay-ui`）: `backend.rs`（中身を関数で呼ぶ）・`theme.rs`・`scene.rs`・`screens/version.rs`・`examples/shoot.rs`。
 - 手元（Linux・Rust 1.100.1）の確認: `cargo build`・`fmt --check`・`clippy -D warnings`・`test` が通る。`shoot` が窓を出さずに 2160×1440（利用者の PC・125%）と 1920×1080（フル HD・125%）の PNG を撮る。日本語の字は IPAGothic（環境変数 `DATARELAY_UI_FONT`）。
-- 撮った PNG（`/api/version` の本物の答えから描く）は、中身の版・題名・日付・件数・節の見出し・項目が、Web 版の `loadVersion`/`renderChangelog` と同じ並びで出る。**まだ写していない物**: 開閉の操作・「すべて開く／最新だけ開く」のボタン・閉じる ×・ダイアログの枠と背面・寸法の細かい合わせ（Web 版の `.version-modal` の幅など）。段 2 で共通部品といっしょに写す。
+- 撮った PNG（`/api/version` の本物の答えから描く）は、中身の版・題名・日付・件数・節の見出し・項目が、Web 版の `loadVersion`/`renderChangelog` と同じ並びで出る。段 2（2.164.0）で、ダイアログの枠と背面・閉じる ×・「すべて開く／最新だけ開く」（`VersionView::set_all_open`。押すと開閉する）・`.version-modal` の幅と帯を共通部品（`desktop/ui/src/parts.rs`）で写した。**まだ写していない物**: 閉じる × の押下（窓を持つ段 5 で、窓の閉じる処理とつなぐ）。
 - 未確認: Windows での組み立て（CI に任せる）・Windows 実機での描画の速さと見た目。
 
 ## 6. 実機で利用者にお願いすること（段 5 以降）
@@ -91,3 +91,9 @@ GPUI は Rust 1.100 以上が要り（手引き）、窓（`desktop/`）は `rus
 1. 通知領域のアイコンと常駐の動き（隠す・出す・終了）。
 2. ファイル選択・保存ダイアログ・トースト通知。
 3. 日本語入力（IME）の動き（入力欄が多いため）。
+
+## 段 2 の結果（2.164.0）
+
+- 共通の部品 `desktop/ui/src/parts.rs`: ボタン 4 種（主・副・字だけ・取り消せない操作。`small` は表の中の小さい物）・閉じる ×・札・入力欄の見た目・見出し/中身/足元の枠（`modal`）・背面つきの置き方（`dialog`）。縮み方は `squeeze`（縮んでよい）・`keep`（縮めない）・`ellipsis`（字を … で縮める）の 3 つ。縦の送りの棒は `VBar`（はみ出すときだけ幅 8px を取る。描くたびに `settle` ではみ出しの変化を見て描き直す）。
+- 小さな画面 5 つ（`screens/` の `alert`・`group`・`waiting`・`login`・`diagnostic`）と、版の画面の作り直し。読み取り（model）は GPUI なしで試験する。Web 版との並べ画像は `tests/ui-compare/gpui-stage2/`（左が Web、右が GPUI。1728×1152・倍率 1.25）。
+- 差（意図した物・環境の物）: Linux の撮影は IPAGothic で、太字が出ない・字の幅が Web（Chromium の代替字体）と少し違う。待ちの輪は止めた絵。入力欄は見た目だけ（入力は段 5）。知らせ・事前診断・接続の中身は、アプリのフォルダーを持つ中身（`Core` に runner が要る問い合わせ）につなぐ段 3 まで見本の JSON から描く。
