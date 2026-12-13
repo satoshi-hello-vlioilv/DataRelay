@@ -129,7 +129,10 @@ pub(crate) fn write_mark(core: &Core, data_root: &str, kw: &[(&str, Value)]) -> 
         m.insert((*k).to_string(), v.clone());
     }
     m.insert("updatedAt".into(), json!(now));
-    write_json(&Path::new(data_root).join("data.json"), &Value::Object(m)).map_err(|_| Pass)
+    write_json(&Path::new(data_root).join("data.json"), &Value::Object(m)).map_err(|e| {
+        core.log(&format!("DEFAULTS_PASSED route=write_mark stage=write_json error={e}"));
+        Pass
+    })
 }
 
 fn fail(msg: &str) -> Reply {
@@ -169,14 +172,23 @@ fn reread(base: &str) -> R<Value> {
 
 /// POST /api/defaults/save
 pub(crate) fn post_save(core: &Core, ask: &Ask, _: &[String]) -> Reply {
-    save(core, ask).unwrap_or_else(|_| Reply::pass())
+    let mut stage = "body";
+    save(core, ask, &mut stage).unwrap_or_else(|_| {
+        core.log(&format!("DEFAULTS_PASSED route=save stage={stage}"));
+        Reply::pass()
+    })
 }
 
-fn save(core: &Core, ask: &Ask) -> R<Reply> {
+/// `stage` は、いま何をしているか（Pass で回ったとき、どこで回ったかを記録に残すため）。
+fn save(core: &Core, ask: &Ask, stage: &mut &'static str) -> R<Reply> {
     let data = body_object(ask)?;
+    *stage = "config";
     let cfg = config::read(core)?;
+    *stage = "where";
     let (base, source) = defaults::where_of(core, &cfg)?;
+    *stage = "write_block";
     let why = defaults::write_block(core, &base, source)?;
+    *stage = "parts";
     if !why.is_empty() {
         return Ok(fail(&why));
     }
@@ -214,6 +226,7 @@ fn save(core: &Core, ask: &Ask) -> R<Reply> {
         body.insert(key.into(), Value::Array(kept));
         payloads.insert(part.into(), Value::Object(body));
     }
+    *stage = "rne";
     // RNE を一緒に入れる（名前が重なれば _2 …）
     let mut rne_files: Vec<(String, PathBuf)> = Vec::new();
     let mut notes: Vec<String> = Vec::new();
@@ -270,6 +283,7 @@ fn save(core: &Core, ask: &Ask) -> R<Reply> {
     } else {
         None
     };
+    *stage = "counts";
     let mut counts = Map::new();
     for p in bundle::PARTS {
         let body = payloads.get_mut(p).and_then(Value::as_object_mut).ok_or(Pass)?;
@@ -280,15 +294,18 @@ fn save(core: &Core, ask: &Ask) -> R<Reply> {
     counts.insert("rne".into(), json!(rne_files.len()));
     rne_files.sort_by(|a, b| a.0.cmp(&b.0));
     let note = note_text(data.get("note"))?;
+    *stage = "write_defaults";
     let man = match write_defaults(core, &base, &payloads, &counts, settings.as_ref(), &rne_files, &note) {
         Ok(m) => m,
         Err(e) => return Ok(fail(&format!("置き場へ書けません: {e}"))),
     };
     core.log(&format!("DEFAULTS_SAVED id={} counts={} notes={}", pyish::py_str(&man["id"]), pyish::py_str(&man["counts"]), notes.len()));
     // 作ったPCは、この既定をもう聞かない（自分の今の設定そのものなので）
+    *stage = "write_mark（書いたあと）";
     if HAND_SOURCES.contains(&bases.data_source.as_str()) {
         write_mark(core, &bases.data_root, &[("ack", man["id"].clone())])?;
     }
+    *stage = "reread（書いたあと）";
     Ok(Reply::json(200, &json!({"ok": true, "manifest": man, "notes": notes, "defaults": reread(&base)?})))
 }
 
@@ -305,15 +322,21 @@ fn rne_name(job: &Map<String, Value>) -> R<String> {
     Ok(raw.replace('\\', "/").rsplit('/').next().unwrap_or("").to_string())
 }
 
+/// Pass（Python へ回す）になった段を記録に残す（Pass は値を持たないので、残さないと、どこで回ったか後から分からない）。
+fn at<T>(core: &Core, route: &str, stage: &str, r: R<T>) -> R<T> {
+    r.inspect_err(|_| core.log(&format!("DEFAULTS_PASSED route={route} stage={stage}")))
+}
+
 /// POST /api/defaults/remove-items
 pub(crate) fn post_remove_items(core: &Core, ask: &Ask, _: &[String]) -> Reply {
     remove_items(core, ask).unwrap_or_else(|_| Reply::pass())
 }
 
 fn remove_items(core: &Core, ask: &Ask) -> R<Reply> {
-    let data = body_object(ask)?;
-    let cfg = config::read(core)?;
-    let part = defaults::text_of(data.get("part"))?;
+    const ROUTE: &str = "remove-items";
+    let data = at(core, ROUTE, "body", body_object(ask))?;
+    let cfg = at(core, ROUTE, "config", config::read(core))?;
+    let part = at(core, ROUTE, "part", defaults::text_of(data.get("part")))?;
     let names: Vec<String> = match data.get("names") {
         None | Some(Value::Null) => vec![],
         // [str(x) for x in names]。並び・辞書の字の書き方は Python の鍵の順が決まらないので Pass
@@ -327,26 +350,26 @@ fn remove_items(core: &Core, ask: &Ask) -> R<Reply> {
     if !bundle::PARTS.contains(&part.as_str()) && part != "settings" && part != "rne" {
         return Ok(fail(&format!("部分が分かりません: {}", pyish::repr_str(&part))));
     }
-    let (base, source) = defaults::where_of(core, &cfg)?;
-    let why = defaults::write_block(core, &base, source)?;
+    let (base, source) = at(core, ROUTE, "where", defaults::where_of(core, &cfg))?;
+    let why = at(core, ROUTE, "write_block", defaults::write_block(core, &base, source))?;
     if !why.is_empty() {
         return Ok(fail(&why));
     }
-    let (d, why) = defaults::read_checked(&base)?;
+    let (d, why) = at(core, ROUTE, "read_checked", defaults::read_checked(&base))?;
     let Some(d) = d else { return Ok(fail(&if why.is_empty() { "既定の設定がありません".to_string() } else { why })) };
-    let (payloads, settings, rne) = without(core, &cfg, &d, &part, &names, &base)?;
+    let (payloads, settings, rne) = at(core, ROUTE, "without", without(core, &cfg, &d, &part, &names, &base))?;
     let mut counts = Map::new();
     for p in bundle::PARTS {
-        counts.insert(p.to_string(), json!(defaults::names_of(p, &payloads[p])?.len()));
+        counts.insert(p.to_string(), json!(at(core, ROUTE, "names_of", defaults::names_of(p, &payloads[p]))?.len()));
     }
     counts.insert("rne".into(), json!(rne.len()));
-    let note = note_text(d.manifest.get("note").or(Some(&json!(""))))?;
+    let note = at(core, ROUTE, "note", note_text(d.manifest.get("note").or(Some(&json!("")))))?;
     let man = match write_defaults(core, &base, &payloads, &counts, settings.as_ref(), &rne, &note) {
         Ok(m) => m,
         Err(e) => return Ok(fail(&format!("置き場へ書けません: {e}"))),
     };
     core.log(&format!("DEFAULTS_ITEMS_REMOVED part={} names={} id={}", part, masters::py_list(&names), pyish::py_str(&man["id"])));
-    Ok(Reply::json(200, &json!({"ok": true, "defaults": reread(&base)?})))
+    Ok(Reply::json(200, &json!({"ok": true, "defaults": at(core, ROUTE, "reread", reread(&base))?})))
 }
 
 type Without = (Map<String, Value>, Option<Map<String, Value>>, Vec<(String, PathBuf)>);
