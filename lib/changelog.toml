@@ -15,6 +15,19 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.166.0"
+date = "2026-12-13"
+title = "手元の対象の「結合」と「クエリ」を Rust のワーカーで流せるようにした（既定は Python のまま。DATARELAY_LOCAL_WORKER=rust のときだけ）"
+notes = [
+  "【内部】手元のファイルから作る対象のうち、複数ファイルの「結合」と Power Query の「クエリ」を、Rust のワーカー（desktop/core/src/localrun.rs の続き。結合は joinrun.rs、クエリは新しい queryrun.rs）で流せるようにしました。テキスト（2.157.0）と合わせて、手元の対象の入力 3 種が Rust でそろいました。環境変数 DATARELAY_LOCAL_WORKER=rust を申し出た PC だけで動き、既定は Python のままです（実機チェックで確かめてから既定にします）。",
+  "【結合】各ファイルを読み、メモリ上の SQLite に置いて同じ SQL で繋ぎ、結果を中間 CSV（UTF-8 BOM 付き）へ書きます。読む材料は CSV・TXT・SQLite3・固定長テキスト。EXCEL・ACCESS の材料と「どちらも全部残す」（Python の SQLite の版で使えるかが決まる）、固定長の相対の場所・正規表現の区切り、64MB を超える CSV は、いつも Python のワーカーです。",
+  "【クエリ】式を Rust の M で評価し、表にして中間 CSV へ書きます。誤りのセルは空にして数え、入れ子（表・レコード・リスト）は型の名前で書き、列の型は式の中で決めた型と中身から決めます（Python と同じ）。Rust の M が読めない式は、実行の前に Python のワーカーへ回し、評価の途中で決められない式は「Rust のワーカーでは評価できません」と断ります。",
+  "【実機チェック】これまで「Rust 未対応」と出ていた結合・クエリの対象が、Python と同じ出力かどうかを比べられるようになります。",
+  "【確かめたこと】Python のワーカーと Rust のワーカーに同じ対象を流し、結果の辞書・公開したファイルの中身・控え・失敗の文を比べる試験（tests/test_rust_localrun.py に結合 7 本・クエリ 5 本）。クエリの数の書き方（有効数字 15 桁・期間）は cargo の試験で固定しています。",
+  "【確かめていないこと】本物の共有フォルダー・Windows 実機での動き、大きな材料での速さ。ワーカーの既定は変えていません。",
+]
+
+[[release]]
 version = "2.165.0"
 date = "2026-12-13"
 title = "実機チェックを足した（登録した対象を Python と Rust の両方で流して、出力の中身を自動で比べる）"

@@ -71,6 +71,7 @@ pub mod pychar;
 mod pychar_tables;
 mod pyish;
 mod queryinputs;
+pub mod queryrun;
 pub mod racers;
 pub mod release;
 mod releasepub;

@@ -25,7 +25,7 @@ fn text(v: &Value) -> &str {
 
 /// navi_mrun.validate_query。保存してよいか、駄目な理由の一覧（空なら保存できる）と、式の中のクエリの数。
 /// 式が読めなければ何行目かを付けて断る。Python 固有の例外になる式（読めたかどうかを決められない場合）は Pass。
-fn validate(q: &Value) -> R<(Vec<String>, usize)> {
+pub(crate) fn validate(q: &Value) -> R<(Vec<String>, usize)> {
     let (name, code, output) = (text(&q["name"]), text(&q["code"]), text(&q["output"]));
     let mut bad = Vec::new();
     if name.is_empty() {

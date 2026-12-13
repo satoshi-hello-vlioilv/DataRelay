@@ -455,14 +455,14 @@ impl Board {
     }
 
     /// 手元の対象を Rust のワーカーで動かすなら、その実行ファイル。環境変数 DATARELAY_LOCAL_WORKER=rust を申し出た PC だけ。
-    /// テキスト以外・後処理・同時出力・ACCESS の対象は、いつも Python のワーカー（localrun::route）。
+    /// 後処理・同時出力・ACCESS の対象、EXCEL・ACCESS の材料の結合、Rust の M が読めない式などは、いつも Python のワーカー（localrun::route）。
     fn rust_local_worker(&self, core: &Core, job: &Map<String, Value>) -> Option<PathBuf> {
         if !crate::localrun::enabled() {
             return None;
         }
         let exe = std::env::current_exe().ok().filter(|p| p.is_file())?;
         let cfg = self.s.cfg.as_object()?;
-        match crate::localrun::route(cfg, job) {
+        match crate::localrun::route(core, cfg, job) {
             Ok(()) => Some(exe),
             Err(why) => {
                 core.log(&format!("LOCAL_WORKER_PYTHON job={} 理由={why}", name_of(job)));
