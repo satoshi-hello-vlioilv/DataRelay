@@ -37,3 +37,18 @@ pub mod size {
 pub fn font_family() -> String {
     std::env::var("DATARELAY_UI_FONT").ok().filter(|f| !f.trim().is_empty()).unwrap_or_else(|| "Yu Gothic UI".to_string())
 }
+
+/// モーダルの背面（app.css の `dialog::backdrop{background:#0d2433a8}`。末尾の a8 が透け具合）
+pub const BACKDROP_ALPHA: u32 = 0x0d2433a8;
+/// 帯の淡い面・補助の字（app.css の各所で同じ値が繰り返し出てくる物を、ここで 1 回だけ持つ）
+pub const SECONDARY_BG: u32 = 0xedf3f6;
+pub const SECONDARY_TEXT: u32 = 0x294f63;
+pub const SECONDARY_LINE: u32 = 0xd3e0e6;
+pub const DANGER_BG: u32 = 0xfff0ee;
+pub const FIELD_LINE: u32 = 0xaebdc6;
+pub const LABEL: u32 = 0x425661;
+pub const FOOT_BG: u32 = 0xf8fafb;
+
+pub fn ca(hex: u32) -> gpui::Rgba {
+    gpui::rgba(hex)
+}

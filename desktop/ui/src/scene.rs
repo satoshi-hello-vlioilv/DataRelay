@@ -12,5 +12,10 @@ pub struct Scene {
 pub fn all() -> Vec<Scene> {
     let mut v = Vec::new();
     v.extend(crate::screens::version::scenes());
+    v.extend(crate::screens::alert::scenes());
+    v.extend(crate::screens::group::scenes());
+    v.extend(crate::screens::waiting::scenes());
+    v.extend(crate::screens::login::scenes());
+    v.extend(crate::screens::diagnostic::scenes());
     v
 }
