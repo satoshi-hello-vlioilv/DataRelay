@@ -16,14 +16,14 @@ use std::rc::Rc;
 use std::time::Instant;
 
 /// Rust のワーカーでは評価できないときの文（Python のワーカーなら評価できるかもしれない）。
-const NOT_HERE: &str = "この式は Rust のワーカーでは評価できません";
+pub(crate) const NOT_HERE: &str = "この式は Rust のワーカーでは評価できません";
 
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
 /// 評価の失敗の文（M の誤りは説明。決められない物は NOT_HERE）。
-fn eval_text(e: EvalErr) -> String {
+pub(crate) fn eval_text(e: EvalErr) -> String {
     match e {
         EvalErr::M(m) => m.message(),
         EvalErr::Unsupported => NOT_HERE.to_string(),
@@ -106,7 +106,7 @@ pub(crate) fn cell_text(v: &MV) -> String {
 }
 
 /// どのクエリを出すか（output_name）。対象で選んでいればそれ、無ければクエリの既定、それも無ければ式から決める。
-fn output_name(doc: &Document, q: &Value, job: &Map<String, Value>) -> Result<String, String> {
+pub(crate) fn output_name(doc: &Document, q: &Value, job: &Map<String, Value>) -> Result<String, String> {
     let from_job = crate::pyish::strip(&crate::pyish::text_or_empty(job.get("query_out"))).to_string();
     let want = if from_job.is_empty() { text(&q["output"]).to_string() } else { from_job };
     let names = doc.names();
@@ -124,16 +124,16 @@ fn output_name(doc: &Document, q: &Value, job: &Map<String, Value>) -> Result<St
 }
 
 /// 書き出した表の内訳（write_table_csv の戻り）。
-struct Written {
-    rows: usize,
-    types: Map<String, Value>,
-    errors: i64,
-    samples: Map<String, Value>,
-    nested: Vec<String>,
+pub(crate) struct Written {
+    pub rows: usize,
+    pub types: Map<String, Value>,
+    pub errors: i64,
+    pub samples: Map<String, Value>,
+    pub nested: Vec<String>,
 }
 
 /// write_table_csv（表を、変換に渡す中間 CSV［見出し 1 行］へ書く）。誤りのセルは空にして数え、入れ子は型の名前で書く。
-fn write_table_csv(
+pub(crate) fn write_table_csv(
     columns: &[String],
     rows: Vec<Vec<MV>>,
     types: &[Option<crate::mlang::parse::MType>],
@@ -176,7 +176,7 @@ fn write_table_csv(
 }
 
 /// 評価の外側の文脈（場所の読み替え）を渡す。
-fn enter(bases: Bases) {
+pub(crate) fn enter(bases: Bases) {
     host::set_resolver(Some(Rc::new(move |p: &str| bases.resolve_path(Some(&paths::expand(p)), None))));
     host::begin(None);
 }

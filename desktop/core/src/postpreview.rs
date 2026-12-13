@@ -28,7 +28,7 @@ struct Sample {
 }
 
 /// _safe_id: 対象の id を、ファイル名に使える形へ（英数字・_・- 以外は _。80 字まで。空なら job）。
-fn safe_id(id: &str) -> String {
+pub(crate) fn safe_id(id: &str) -> String {
     let s: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).take(80).collect();
     if s.is_empty() {
         "job".into()
@@ -37,7 +37,7 @@ fn safe_id(id: &str) -> String {
     }
 }
 
-fn sample_path(job_id: &str) -> PathBuf {
+pub(crate) fn sample_path(job_id: &str) -> PathBuf {
     paths::local_root().join("runtime").join("post_sample").join(format!("{}.json", safe_id(job_id)))
 }
 
@@ -176,23 +176,26 @@ fn iso_datetime(t: &str) -> R<Option<NaiveDateTime>> {
     }
 }
 
-/// input_table: 取り出した表（中間データの見出しと行。どれも文字）→ M の表。空のセルは null。列の型が分かっている列はその型の値に戻す。
-fn input_table(s: &Sample) -> R<MV> {
-    let kinds: Vec<String> = s
-        .headers
+/// 列の型（読取マスタ・クエリの入力で決めた型。無ければ text）。
+fn kinds_of(headers: &[String], types: &Map<String, Value>) -> R<Vec<String>> {
+    headers
         .iter()
-        .map(|h| match s.types.get(h) {
+        .map(|h| match types.get(h) {
             None | Some(Value::Null) => Ok("text".to_string()),
             Some(Value::String(k)) if k.is_empty() => Ok("text".to_string()),
             Some(Value::String(k)) => Ok(k.clone()),
             Some(_) => Err(Pass),
         })
-        .collect::<R<_>>()?;
-    let mut rows = Vec::with_capacity(s.rows.len());
-    for r in &s.rows {
+        .collect()
+}
+
+/// 見出し・列の型・行（どれも文字）→ M の表。空のセルは null。型が分かっている列はその型の値に戻して型も付ける。
+fn build_table(headers: &[String], kinds: &[String], rows_in: Vec<Vec<String>>) -> R<MV> {
+    let mut rows = Vec::with_capacity(rows_in.len());
+    for r in rows_in {
         let mut row = Vec::with_capacity(kinds.len());
         for (i, k) in kinds.iter().enumerate() {
-            let v = cell_text(r, i)?;
+            let v = r.get(i).cloned().unwrap_or_default();
             row.push(if v.is_empty() {
                 MV::Null
             } else if k == "text" {
@@ -219,8 +222,24 @@ fn input_table(s: &Sample) -> R<MV> {
             Some(t)
         })
         .collect();
-    let t = MTable::new(s.headers.clone(), rows, Some(mtypes)).map_err(|_| Pass)?;
+    let t = MTable::new(headers.to_vec(), rows, Some(mtypes)).map_err(|_| Pass)?;
     Ok(MV::Table(Rc::new(t)))
+}
+
+/// input_table: 取り出した表（中間データの見出しと行。どれも文字）→ M の表。空のセルは null。列の型が分かっている列はその型の値に戻す。
+fn input_table(s: &Sample) -> R<MV> {
+    let kinds = kinds_of(&s.headers, &s.types)?;
+    let mut rows = Vec::with_capacity(s.rows.len());
+    for r in &s.rows {
+        rows.push((0..kinds.len()).map(|i| cell_text(r, i)).collect::<R<Vec<_>>>()?);
+    }
+    build_table(&s.headers, &kinds, rows)
+}
+
+/// 実行のとき（post_process）の input_table。見出しと行（読み出した中間データ）と、対象の列の型から作る。
+pub(crate) fn table_of(headers: &[String], body: &[Vec<String>], types: &Map<String, Value>) -> R<MV> {
+    let kinds = kinds_of(headers, types)?;
+    build_table(headers, &kinds, body.to_vec())
 }
 
 /// post_inputs_for: クエリの編集で「取り出した表」を下読みするための見本。→（取り出した表, 見本の説明）。

@@ -146,10 +146,10 @@ class FinishVariantsParityTest(unittest.TestCase):
   self.both(rows,vals,rne_keys=vals,budget=4)
 
  def test_not_handled_yet(self):
-  """後処理・同時出力がある対象は、Rust では仕上げられない"""
+  """同時出力の形式を決められない対象は、Rust では仕上げられない（後処理・同時出力は値ごとのファイルで当てる。tests/test_rust_variantfile.py）"""
   with tempfile.TemporaryDirectory() as tmp:
    t=Path(tmp)
-   c={'job':{'name':'見本','post':{'steps':[{'op':'unpivot'}]},'_cond_override':{'item':'拠点','values':['東京']},'_variant_parts':[]},'cfg':{},'intermediate':str(t/'m.csv'),'backup':str(t),'local_export':str(t),
+   c={'job':{'name':'見本','extra_formats':5,'_cond_override':{'item':'拠点','values':['東京']},'_variant_parts':[]},'cfg':{},'intermediate':str(t/'m.csv'),'backup':str(t),'local_export':str(t),
       'stamp':'s','expected_cols':1,'line':'L','rp':'','note':{},'metrics':{},'base':str(ROOT),'fmt':'csv'}
    r=subprocess.run([str(core_exe()),'call'],input=json.dumps({'fn':'finish_variants','args':c},ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',env=self.env(t,'rs'),timeout=60)
    self.assertTrue(json.loads(r.stdout.strip().split('\n')[-1])['result'].get('unsure'))

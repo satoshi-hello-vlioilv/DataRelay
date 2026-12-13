@@ -5,7 +5,7 @@
   - Rust : `datarelay-core --navi-worker payload.json`（製品の窓の実行ファイルも同じ入り口を持つ）
 結果の辞書（秒数を除く）・公開したファイルの中身・公開先と控えと保留のファイルの並び・進み具合の板の最後・偽の DLL が記録した呼び出しの順序と引数が同じであること。
 CSV・TXT・SQLite3・XLSX（偽の DLL は XLSX の中身を書かないので、直接受信は確かめに失敗して CSV 経由へ落ちる）・期間指定（管理ポイント・条件欄）・
-前回と同じなら更新しない・保留の適用・控え・RNE が無い・形式の食い違い・同時出力（主の形式の公開のあと、同じ中間データから残りの形式も作って公開する）・Rust のワーカーで取れない対象（ACCESS・値ごと・後処理）を比べる。
+前回と同じなら更新しない・保留の適用・控え・RNE が無い・形式の食い違い・同時出力（主の形式の公開のあと、同じ中間データから残りの形式も作って公開する）・後処理（tests/test_rust_postrun.py）・Rust のワーカーで取れない対象（ACCESS）を比べる。
 実行: python -m unittest tests.test_rust_jobrun -v
 """
 import json,os,subprocess,sys,tempfile,time,unittest
@@ -88,7 +88,7 @@ class JobRunParityTest(unittest.TestCase):
   return dict({'id':'j1','name':'見本','source':'rne','rne':'cats.RNE','output_format':fmt,'output_file':'out'+ext,'table':'仕掛','sheet':'S',
                'naming_mode':'fixed','type':'詳細データ','split_mode':'off','enabled':True},**kw)
 
- def run_one(self,job,runs=1,pre=None,make_rne=True,tweak=None,expect_rust_refusal=False,save_csv=None,rne_items=('受注日',)):
+ def run_one(self,job,runs=1,pre=None,make_rne=True,tweak=None,expect_rust_refusal=False,save_csv=None,rne_items=('受注日',),peek=None):
   """pre(side_dir) で前もってのファイルを置く。runs 回、続けて流す。→ (結果の並び, 公開先の中身)"""
   with tempfile.TemporaryDirectory() as tmp:
    t=Path(tmp).resolve();(t/'dll').mkdir();(t/'rne').mkdir()
@@ -130,7 +130,7 @@ class JobRunParityTest(unittest.TestCase):
      r.pop('result',None) if r.get('ok') is False else None
      if isinstance(r.get('result'),str):
       parts=r['result'].split(' / ')   # 名前・秒数・（更新保留: 場所）・同時出力のまとめ。秒数と場所は比べない
-      r['result']=' / '.join([parts[0]]+[x for x in parts[1:] if x.startswith(('同時出力','失敗 ','更新保留 '))])+(' / 保留' if any(x.startswith('更新保留: ') for x in parts) else '')
+      r['result']=' / '.join([parts[0]]+[x for x in parts[1:] if x.startswith(('同時出力','失敗 ','更新保留 ','後処理 '))])+(' / 保留' if any(x.startswith('更新保留: ') for x in parts) else '')
      for x in r.get('extra_formats') or []:x.pop('elapsed',None);x['error']=bool(x.get('error'))   # OS の失敗の文（[Errno 21] …）は、Rust と言い方が違うので、あるかないかだけ比べる
      for k in ('hold_waited','hold_attempts'):r[k]=bool(r.get(k)) if k in r else None
     return out
@@ -156,6 +156,7 @@ class JobRunParityTest(unittest.TestCase):
      for form in (str(t/side),str(t/side).replace('\\','\\\\')):x=x.replace(form,'<B>')
     return json.loads(x.replace(str(t),'<T>').replace(str(t).replace('\\','\\\\'),'<T>'))
    self.assertEqual(norm_t(read_trace(t/'rs.trace')),norm_t(read_trace(t/'py.trace')),'呼び出しの順序と引数')
+   if peek:peek(res['rs']['b'],res['py']['b'])   # 後始末の前に、公開したファイルを直に見たい試験（期待する中身を固定する）
    return py,rs
 
  def test_formats(self):
@@ -233,8 +234,8 @@ class JobRunParityTest(unittest.TestCase):
    base=self.job('csv',rne_path=str(rp),output_folder=str(t/'rs'/'out'))
    var={'enabled':True,'item':'受注日','scope':'listed','values':['A'],'pattern':'{値}','folder':''}
    cases=[(base,True),(self.job('xlsx',rne_path=str(rp)),True),(self.job('accdb',rne_path=str(rp)),False),(dict(base,variants=var),True),(dict(base,variants=dict(var,method='parallel')),True),
-          (dict(base,post={'steps':[{'op':'select','columns':['a']}]}),False),(dict(base,extra_formats=['txt']),True),
-          (dict(base,extra_formats=['accdb']),False),(dict(base,variants=var,extra_formats=['txt']),False)]
+          (dict(base,post={'enabled':True,'steps':[{'op':'select','columns':['a']}]}),True),(dict(base,extra_formats=['txt']),True),
+          (dict(base,extra_formats=['accdb']),False),(dict(base,variants=var,extra_formats=['txt']),True)]
    out=self._parent_call(t,[{'fn':'job_route','args':{'base':str(ROOT),'cfg':cfg,'job':j}} for j,_ in cases])
    for (j,want),o in zip(cases,out):self.assertEqual(o['ok'] and o['result']['rust'],want,(j.get('output_format'),o))
    # 回すと決めた対象を、親と同じ起こし方（payload に rust_worker）で動かす
@@ -248,7 +249,7 @@ class JobRunParityTest(unittest.TestCase):
    self.assertTrue((t/'rs'/'out'/'out.csv').is_file())
 
  def test_not_for_rust(self):
-  for job in (self.job('accdb'),self.job('csv',post={'steps':[{'op':'select','columns':['a']}]})):
+  for job in (self.job('accdb'),):
    self.run_one(job,expect_rust_refusal=True)
 
  def test_extra_formats(self):

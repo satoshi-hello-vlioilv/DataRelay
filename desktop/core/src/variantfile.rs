@@ -1,7 +1,7 @@
 //! 値 1 つぶんの 変換 → 公開（app.py の _variant_file。段 N4-16）。
 //!
 //! 失敗しても投げず、結果に書いて返す（残りの値は続ける）。分けた中間 CSV は、終わったら消す。
-//! 後処理がある対象・同時出力がある対象は、Rust ではまだ仕上げられないので `Err(Pass)`（Python へ回す）。
+//! 後処理・同時出力は、仕上げ（finish）が値ごとのファイルに当てる。同時出力の形式を決められない対象だけ `Err(Pass)`（Python へ回す）。
 //! 値ごとに同時に作るとき、変換は番の鍵（TurnGate）で 1 本ずつ、共有を触るところは ShareGate で同時に limit 本までにする。
 use crate::finish::{self, Finish, Stage};
 use crate::gates::{ShareGate, Turn};
@@ -57,12 +57,9 @@ pub fn variant_file(
     log: &mut Vec<String>,
 ) -> Result<Map<String, Value>, config::Pass> {
     let one = inp.one;
-    if one.get("post").is_some_and(|p| p.as_object().is_some_and(|m| !m.is_empty())) {
+    let Some(extra_formats) = naming::job_extra_formats(one) else {
         return Err(config::Pass);
-    }
-    if naming::job_extra_formats(one).is_none_or(|e| !e.is_empty()) {
-        return Err(config::Pass);
-    }
+    };
     let value = pyish::text_or_empty(one.get("_variant_value"));
     let name = pyish::text_or_empty(one.get("name"));
     let started = Instant::now();
@@ -102,12 +99,18 @@ pub fn variant_file(
             gate: Some(share),
             convert_gate: Some(turn),
             stamp_now: inp.core.now().format("%Y-%m-%dT%H:%M:%S").to_string(),
-            extras: None,
+            extras: if extra_formats.is_empty() {
+                None
+            } else {
+                Some(finish::Extras { formats: &extra_formats, work_dir: inp.local_export, stamp: inp.stamp })
+            },
+            post: Some(crate::postrun::Ctx { core: inp.core, cfg: inp.cfg }),
         };
         let done = finish::finish(
             &fin,
             &mut |stage, _| {
                 report(match stage {
+                    Stage::Post => "post",
                     Stage::ConvertStart => "convert_start",
                     Stage::Convert => "convert",
                     Stage::Unchanged => "unchanged",

@@ -438,7 +438,7 @@ impl Board {
 
     /// この対象を Rust のワーカーで動かすなら、その実行ファイル（窓の exe。--navi-worker を持つ）。
     /// 環境変数 DATARELAY_JOB_WORKER=rust を申し出た PC だけ（実機で確かめてから既定にする）。
-    /// 分割・値ごと・後処理・同時出力・ACCESS の対象は、いつも Python のワーカー（jobrun::route）。
+    /// 分割・ACCESS・Rust の M が読めない後処理の対象は、いつも Python のワーカー（jobrun::route）。
     fn rust_worker(&self, core: &Core, job: &Map<String, Value>) -> Option<PathBuf> {
         if std::env::var("DATARELAY_JOB_WORKER").as_deref() != Ok("rust") {
             return None;
@@ -455,7 +455,7 @@ impl Board {
     }
 
     /// 手元の対象を Rust のワーカーで動かすなら、その実行ファイル。環境変数 DATARELAY_LOCAL_WORKER=rust を申し出た PC だけ。
-    /// 後処理・同時出力・ACCESS の対象、EXCEL・ACCESS の材料の結合、Rust の M が読めない式などは、いつも Python のワーカー（localrun::route）。
+    /// 同時出力・ACCESS・Rust の M が読めない後処理の対象、EXCEL・ACCESS の材料の結合、Rust の M が読めない式などは、いつも Python のワーカー（localrun::route）。
     fn rust_local_worker(&self, core: &Core, job: &Map<String, Value>) -> Option<PathBuf> {
         if !crate::localrun::enabled() {
             return None;

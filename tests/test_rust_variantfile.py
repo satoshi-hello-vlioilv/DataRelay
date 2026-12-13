@@ -124,10 +124,19 @@ class VariantFileParityTest(unittest.TestCase):
   self.run_both(self.one(),limit=1)
   self.run_both(self.one(),limit=4)
 
- def test_not_handled_yet(self):
-  """後処理・同時出力がある値は、Rust では仕上げられない（Python へ回す）"""
-  self.assertEqual(self.run_both(self.one(post={'steps':[{'op':'unpivot'}]})),'unsure')
-  self.assertEqual(self.run_both(self.one(extra_formats=['txt'])),'unsure')
+ def test_post_and_extras(self):
+  """後処理（値ごとのファイルに当てる）・同時出力（値ごとのファイルから残りの形式も作る）。通った段（post・extras）まで Python と同じ"""
+  o=self.run_both(self.one(post={'enabled':True,'mode':'steps','steps':[{'op':'sort','keys':[['数量','desc']]}]}))
+  self.assertTrue(o[0]['result']['ok'] and o[0]['result']['rows']==3,o);self.assertEqual(o[0]['stages'][:2],['scan','post'],o)
+  o=self.run_both(self.one(extra_formats=['txt','sqlite3']))
+  self.assertTrue(o[0]['result']['ok'],o);self.assertIn('extras',o[0]['stages'])
+  o=self.run_both(self.one('xlsx',post={'enabled':True,'mode':'steps','steps':[{'op':'select','columns':['数量']}]},extra_formats=['csv']))
+  self.assertTrue(o[0]['result']['ok'],o)
+  o=self.run_both(self.one(post={'enabled':True,'mode':'steps','steps':[{'op':'select','columns':['無い列']}]}))      # 後処理の失敗は、その値の失敗
+  self.assertFalse(o[0]['result']['ok'],o)
+
+ def test_undecidable_extras_still_go_to_python(self):
+  self.assertEqual(self.run_both(self.one(extra_formats=5)),'unsure')
 
 
 if __name__=='__main__':unittest.main()

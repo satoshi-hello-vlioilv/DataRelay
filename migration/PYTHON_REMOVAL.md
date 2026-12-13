@@ -33,7 +33,7 @@
 
 | 種類（`WORKER_SPAWN mode=`） | 起こす所 | Rust の同じ物 | 既定でどちらが動くか |
 |---|---|---|---|
-| `job`（対象 1 件） | `board.rs`（launch）・`racers.rs` | `inspectrun::job_main`（`jobrun.rs`） | **Python**。Rust は環境変数 `DATARELAY_JOB_WORKER=rust` のときだけ。さらに `jobrun::route` が断る対象は Python（後処理・同時出力・分割で取る対象・値ごとの出し分けのうち並列でもまとめて 1 回でもない取り方・ACCESS で `DATARELAY_ACCDB=rust` が無いとき）。断ると `JOB_WORKER_PYTHON job=… 理由=…` を記録する |
+| `job`（対象 1 件） | `board.rs`（launch）・`racers.rs` | `inspectrun::job_main`（`jobrun.rs`） | **Python**。Rust は環境変数 `DATARELAY_JOB_WORKER=rust` のときだけ。さらに `jobrun::route` が断る対象は Python（分割で取る対象・値ごとの出し分けのうち並列でもまとめて 1 回でもない取り方・Rust の M が読めない後処理・ACCESS で `DATARELAY_ACCDB=rust` が無いとき。後処理・同時出力は 2.169.0・2.170.0 から Rust）。断ると `JOB_WORKER_PYTHON job=… 理由=…` を記録する |
 | `split_part`（分割の 1 パート） | `splitrun.rs`・`splitbatch.rs`・`racers.rs` | `inspectrun::split_part_main` | **Python**。Rust は `DATARELAY_SPLIT_WORKER=rust` のとき |
 | `inspect`（RNE の読み取り） | `inspectroutes.rs`・`inspecttask.rs` ほか | `inspectrun::worker_main` | **Rust**（窓の exe を `current_exe()` で起こす。Python のワーカーは使わない） |
 | `local`（テキスト・結合・クエリの手元の対象 1 件） | `board.rs`（launch_local） | **無い**（`navi_textrun.run_local_in_worker`・`navi_mrun`・`navi_orderrun` に当たる物が Rust に無い。`grep` で確かめた） | **Python のみ** |
@@ -49,7 +49,7 @@
 | # | 内容 | 場所・根拠 | 見積り |
 |---|---|---|---|
 | B-1 | **手元の対象（テキスト・結合・クエリ）の実行**（`local` ワーカー）。※テキストは 2.157.0、**結合・クエリは 2.166.0** で `localrun.rs`（結合は `joinrun::write_intermediate`、クエリは `queryrun.rs`）に移した（`DATARELAY_LOCAL_WORKER=rust` のとき。既定は Python）。EXCEL・ACCESS の材料の結合、「どちらも全部残す」、固定長の相対の場所、正規表現の区切り、64MB 超の CSV、Rust の M が読めない式は Python のワーカーのまま。残りは後処理・同時出力（B-2）。中間 CSV を作る・材料を待つ・実行の記録を作る | `textread.rs` の先頭「実行は、まだ Python が受け持つ」。読む側（プレビュー）は Rust にある。`navi_textrun.py` 324 行・`navi_mrun.py` 983 行・`navi_orderrun.py` | L |
-| B-2 | **対象 1 件のワーカーの置き換え**: 後処理がある対象・分割で取る対象・値ごとの取り方が決まらない対象を、Rust のワーカーで流す。※同時出力（値ごとでない対象）は 2.169.0 で `finish.rs` に移した（`DATARELAY_JOB_WORKER=rust` のとき。既定は Python）。残りは、値ごとに分けて出す対象の同時出力・後処理・分割 | `jobrun::eligible`/`route` の `Err(…)` 4 か所。後処理の評価（`poststeps.rs`）と仕上げ（`finish.rs`）の一部は Rust にある。**どこまで足りないかは未調査**（分からない） | L |
+| B-2 | **対象 1 件のワーカーの置き換え**: 分割で取る対象を、Rust のワーカーで流す。※同時出力（値ごとでない対象）は 2.169.0、**後処理と、値ごとに分けて出す対象の同時出力は 2.170.0** で `postrun.rs`・`finish.rs`・`variantfile.rs` に移した（`DATARELAY_JOB_WORKER=rust` のとき。既定は Python）。残りは分割で取る対象・手元の対象の同時出力・Rust の M が読めない式のクエリを後処理に選んだ対象 | `jobrun::route` の `plan_run_split`（分割で取る対象は Python のワーカー）。部品は `splitrun.rs`（割り当てて 1 本にまとめる）・`splitmerge.rs`・`splitpart.rs`（片の実行）・`runsplit.rs` にある。**足りないのは、ワーカーの中で片を同時に動かして 1 本にまとめ、そのあと仕上げ（`finish.rs`）へ渡す道**（失敗したら分割なしでやり直す決まりを含む）。未調査: 期間指定つきの片（`splitpart.rs` は Python へ回す）の扱い | M〜L |
 | B-3 | **DLL の診断**（`diag` ワーカー） | **済（2.158.0。`DATARELAY_DIAG_WORKER=rust` で選ぶ。既定は Python）**。`diagworker.rs`。残り: 実機で本物の DLL を使って確かめ、既定を Rust にする（段 5） | 済 |
 | B-4 | **クエリの材料の場所**（`query_inputs`） | **済（2.158.0。`DATARELAY_QUERY_WORKER=rust` で選ぶ。既定は Python）**。`queryinputs.rs`。`mlang` だけで返せた。Rust が読めない式（`DocErr::Unsupported`）は Python のワーカーへ聞き直す。残り: 実機で確かめ、既定を Rust にする（段 5） | 済 |
 | B-5 | **EXCEL（.xlsx）の書き出し・見出しの読み取り**（`openpyxl` の `navi_book.py`・`app.py` の 2 か所）。※**2.171.0 で一部を移した**: 出力の見出しの読み取り（`mlang/xlsx.rs` の `header_names`。文字のセルだけの 1 行目のとき。それ以外は Python）と、集計表の EXCEL への書き出し（`viewer.rs` の `pivot_xlsx`）。ワーカーの EXCEL の書き出し（`export::write_xlsx_direct`）は、元から openpyxl を使わず Rust にある。**残り**: 読取マスタ・結合マスタの EXCEL 持ち出し・取り込み（`navi_book.py`。`openpyxl.styles`）、EXCEL の材料の結合、EXCEL のプレビュー（行の中身）とシート名の画面（`app.py` 5763 行・`navi_web.py` 2865 行） | `viewer.rs`（EXCEL の書き出しは Python）・`masters.rs`（書き出しの EXCEL）・`joinrun.rs`（EXCEL の材料）・`inspectroutes.rs`（出力が XLSX のときの見出し）。素の XLSX を書く部分は `export.rs` に既にある | M〜L（見た目の整え方〈`openpyxl.styles`〉の再現が大きい） |
@@ -133,7 +133,7 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
 | 1 | **実機の記録を溜める**（8 節）。この文書の分類を、記録で確定する（A/B/C の組み替え） | 実機 |
 | 2 | B-3（DLL 診断）・B-4（クエリの材料）を移す。`diag`・`query_inputs` ワーカーを Rust にする（**2.158.0 で済。既定は Python のまま**） | CI（偽の DLL で突き合わせ）＋実機 |
 | 3 | B-1（手元の対象の実行）を移す。`local` ワーカーを Rust にする（最大の塊。テキスト・結合・クエリを分けて 3 PR 程度）。**テキスト 2.157.0・結合とクエリ 2.166.0 で済み**（残りは上の例外と B-2） | CI（Python との突き合わせ）＋実機 |
-| 4 | B-2（後処理・同時出力・分割・値ごとを含む対象を Rust のワーカーで）と B-5（EXCEL）を移す | CI＋実機 |
+| 4 | B-2（後処理・同時出力は 2.170.0 までに済。**残りは分割で取る対象**）と B-5（EXCEL）を移す | CI＋実機 |
 | 5 | **ワーカーの既定を Rust に切り替える**（`DATARELAY_JOB_WORKER`・`DATARELAY_SPLIT_WORKER`・`DATARELAY_ACCDB` の既定を `rust` に。退避口は残す）。`JOB_WORKER_PYTHON` が実機で 0 になるのを確かめてから | 実機（数日） |
 | 6 | **A の置き換え**: `Pass` を、Rust が決めた失敗の答えに替える。試験は「Python の答え」ではなく「決めた答え」で固定 | CI |
 | 7 | **窓から Python を外す**: `find_python`・pip・`Supervisor`・`sidecar.py` の起動をやめ、Python が居ない形で全部の自己診断（full・close・restart・local・update・release）を通す。`DATARELAY_RUNNER=python` の退避口を消す | CI（自己診断）＋実機 |
