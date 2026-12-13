@@ -77,6 +77,21 @@ class ShadowReportTest(unittest.TestCase):
   self.assertIn('食い違い無し  一致   500 回  GET /api/a',text)
   self.assertNotIn('4. 並べて',"\n".join(fr.report({},{'routes':{}})),'比べていなければ、この節は出さない')
 
+ def test_parse_workers(self):
+  def w(pid,mode,by,count):return f'2026-12-07 09:00:00,000 [INFO] [pid {pid}] WORKER_SPAWN mode={mode} by={by} count={count}'
+  s=fr.parse_workers([w(1,'job','python',1),w(1,'job','python',100),w(2,'job','python',1),w(1,'local','python',3),w(1,'job','rust',2),
+                      '[pid 1] WORKER_SPAWN 形が違う'])
+  self.assertEqual(s,{('job','python'):101,('local','python'):3,('job','rust'):2},'プロセスごとの最後の値を足す')
+
+ def test_report_shows_worker_section(self):
+  workers={('job','python'):101,('job','rust'):2,('local','python'):3,('split_part','rust'):5}
+  text='\n'.join(fr.report({},{'routes':{}},None,workers))
+  self.assertIn('5. 起こされたワーカー（3 種）― Python のワーカーで動いた種類 2 種',text)
+  self.assertIn('Python    101 回 / Rust      2 回  job',text);self.assertIn('Python      3 回 / Rust      0 回  local',text)
+  self.assertIn('Python      0 回 / Rust      5 回  split_part',text)
+  self.assertNotIn('5. 起こされた','\n'.join(fr.report({},{'routes':{}})),'ワーカーの記録を読んでいなければ、この節は出さない')
+  self.assertIn('記録に出ていません','\n'.join(fr.report({},{'routes':{}},None,{})))
+
 
 if __name__=='__main__':
  unittest.main()
