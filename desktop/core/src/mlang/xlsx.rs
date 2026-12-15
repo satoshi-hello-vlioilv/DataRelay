@@ -1296,6 +1296,84 @@ pub fn header_names(data: Rc<Vec<u8>>, wanted: Option<&str>) -> Option<Vec<Strin
     Some(out)
 }
 
+/// マスタの EXCEL（lib/navi_book._read_sheet）。シートの 1 行目を見出しに、2 行目から「見出し→文字」の辞書の並びにする。
+/// 値は Python の `str(値)` と同じ文字（文字のセルと整数のセルだけ。小数・真偽・日付・誤り・空の文字・制御文字と `_x` を含む文字は決まらないので None）。
+/// 空のセルは辞書に入れない（Python は None で、`_pick` は無いのと同じに扱う）。見出しが空の列は読まない。
+/// シートが無いブックは空の並び（Python と同じ）。同じと言い切れない形（読めない・シート名の重なり・見出しの重なり・1 行目が無い・行の並びが乱れた物）は None。
+pub fn text_sheet_rows(data: Rc<Vec<u8>>, sheets: &[&str]) -> Option<Vec<Vec<HashMap<String, String>>>> {
+    let titles = sheet_titles(data.clone())?;
+    let book = Book::open(data).ok()?;
+    sheets.iter().map(|name| if titles.iter().any(|t| t == name) { text_rows(&book, name) } else { Some(Vec::new()) }).collect()
+}
+
+/// 1 つのセルの `str()`（読み方が決まる形だけ）。
+fn plain_text(c: &Cell) -> Option<Option<String>> {
+    match c {
+        Cell::Null => Some(None),
+        Cell::Int(i) => Some(Some(i.to_string())),
+        Cell::Str(t) if header_text_is_plain(t) => Some(Some(t.clone())),
+        _ => None,
+    }
+}
+
+fn text_rows(book: &Book, name: &str) -> Option<Vec<HashMap<String, String>>> {
+    let rows = book.rows(name, None).ok()?;
+    let mut last = 0;
+    for (r, cells) in rows.iter() {
+        if *r <= last || cells.windows(2).any(|w| w[0].0 >= w[1].0) || cells.iter().any(|(c, _)| *c < 1) {
+            return None;
+        }
+        last = *r;
+    }
+    // 書いてある使っている範囲（<dimension>）の外のセルがあると、openpyxl の読み取り専用は読まない・数え方が変わるので回す
+    if let Some((lo_r, lo_c, hi_r, hi_c)) = book.dimension(name).ok()? {
+        if lo_r != 1 || lo_c != 1 || rows.iter().any(|(r, cells)| cells.iter().any(|(c, _)| *r > hi_r || *c > hi_c)) {
+            return None;
+        }
+    }
+    let first = rows.first()?;
+    // 1 行目が無い（2 行目から始まる）シートは、openpyxl の行の数え方に合わせられないので回す。何も無いシートは空
+    if first.0 != 1 {
+        return None;
+    }
+    let mut head: Vec<(i64, String)> = Vec::new();
+    for (c, cell) in &first.1 {
+        if let Some(t) = plain_text(cell)? {
+            let t = crate::pyish::strip(&t).to_string();
+            if !t.is_empty() {
+                head.push((*c, t));
+            }
+        }
+    }
+    if head.is_empty() {
+        return Some(Vec::new());
+    }
+    for (i, (_, h)) in head.iter().enumerate() {
+        if head[..i].iter().any(|(_, g)| g == h) {
+            return None; // 見出しの重なり（あとの物が勝つ・空のセルで消える）は Python の列の数え方に頼るので回す
+        }
+    }
+    let mut out = Vec::new();
+    for (_, cells) in rows.iter().skip(1) {
+        let mut texts = Vec::new();
+        for (c, cell) in cells {
+            texts.push((*c, plain_text(cell)?));
+        }
+        // 空の行（全部が空か、空白だけ）は飛ばす
+        if !texts.iter().any(|(_, t)| t.as_deref().is_some_and(|t| !crate::pyish::strip(t).is_empty())) {
+            continue;
+        }
+        let mut row = HashMap::new();
+        for (c, t) in texts {
+            if let (Some(t), Some((_, h))) = (t, head.iter().find(|(hc, _)| *hc == c)) {
+                row.insert(h.clone(), t);
+            }
+        }
+        out.push(row);
+    }
+    Some(out)
+}
+
 /// 見出しの文字を、openpyxl と同じに読めると言える形（空でない・制御文字（タブと改行を除く）と `_x` が無い）。
 fn header_text_is_plain(t: &str) -> bool {
     !t.is_empty() && !t.contains("_x") && !t.chars().any(|c| c.is_control() && !matches!(c, '\t' | '\n'))
