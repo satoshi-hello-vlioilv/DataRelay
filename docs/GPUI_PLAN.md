@@ -113,3 +113,12 @@ GPUI は Rust 1.100 以上が要り（手引き）、窓（`desktop/`）は `rus
 - Web との並べ画像: `tests/ui-compare/gpui-stage4/shots/`（`web-appbar-pc.png`・`gpui-appbar*-{pc,fhd}.png`。1728×1152 と 1536×864、倍率 1.25）。
 - **今回は移していない**（段 4 の残り。優先順は Web の使う頻度の見立て）: カレンダーの日付の詳細の窓・停止中の予定のしるしと凡例・対象の絞り込み、ログの「消す」と種類／レベル／検索の絞り込みの動き・「その他」・アプリ監視と診断の小窓、入力欄の入力（gpui-component の採否を先に決める）。
 - 差（環境の物）: Linux の撮影は IPAGothic で太字が出ない。**Windows での描画と字体は未確認**。裏の調べものの輪の回りかた（アニメーション）は静止画では確かめていない。
+
+## 段 5 の結果（2.178.0。一部）
+
+- 移した物: ログの種類・レベル・検索の絞り込み（Web の `logMatches`）、「消す」（選んだ実行・見えている行・古い行・全部・ローテーション。Web と同じ文言で先に確かめる）、「その他」、アプリ監視の小窓。予定表の日付の詳細の窓（予定・定期・実績。編集・今すぐ・削除・この日の実績を全削除・単発の追加）、停止中の予定のしるしと凡例、対象の絞り込み。
+- つないだ物: `/api/log/{clear,delete-lines,delete-old,rotate}`・`/api/run-history/delete`・`/api/schedule/quick-add`・`/api/calendar`。窓へは `LogsEvent`・`CalendarEvent`（`cx.emit`）で知らせる。共通の浮き物は `parts.rs`（`popover`・`menu_item`・`confirm_layer`・`toast_layer`）。
+- **gpui-component の採否: 採用**（`=0.13.0`）。理由: 日本語の入力（IME）を含む入力欄の部品をライブラリが持ち、自前で書くより確か。gpui-pre 0.3.16 とそのままビルドでき、窓の根を `gpui_component::Root` で包むだけで済んだ。ただし **実機の IME の動き（変換中の下線・候補窓の位置）は Windows で未確認**。
+- Web との並べ画像: `tests/ui-compare/gpui-stage5/shots/`（1728×1152 と 1536×864、倍率 1.25）。
+- 差: 縞の塗りは GPUI に無く、停止中のチップは単色の薄紫。暗幕のぼかし無し。Linux の撮影は IPAGothic で太字が出ない。Web の `<select>`・`confirm()`・`<input type=time>` は自前の浮き物・確かめの窓・文字入力に置き換えた。
+- **未移行**: 「↓ エラー・注意へ」の移動、チップを押して編集（日付の窓の「編集」で代用）、ログ行の仮想化、ログイン・グループ画面の入力欄、診断の実行（`LogsEvent::Diagnose` を出すだけ）。**Windows での字体・IME・実描画は未確認**。
