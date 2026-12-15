@@ -109,7 +109,7 @@ class JikkiCheckTest(unittest.TestCase):
  def prod_files(self):return sorted(p.name for p in (self.t/'prod_out').rglob('*') if p.is_file())
 
  def test_all_ok_and_it_does_not_touch_production(self):
-  """同じ答えなら全部 OK。未対応（正規表現の区切りの読取マスタ。結合・クエリは 2.166.0 から、後処理は 2.170.0 から、同時出力は 2.182.0 から Rust が受け持つ）と無効の対象は一覧の別の欄へ。本番の出し先には何も書かない。"""
+  """同じ答えなら全部 OK。未対応（正規表現の区切りの読取マスタ。結合・クエリは 2.166.0 から、後処理は 2.170.0 から、同時出力は 2.184.0 から Rust が受け持つ）と無効の対象は一覧の別の欄へ。本番の出し先には何も書かない。"""
   self.seed([self.job('受注CSV'),self.job('受注DB',output_format='sqlite3',output_file='o.sqlite3',table='仕掛'),
              self.job('正規表現の区切り',_regex=True),self.job('止めている',enabled=False)])
   r=self.check()

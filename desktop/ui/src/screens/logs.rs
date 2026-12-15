@@ -421,7 +421,7 @@ impl LogsView {
     }
 
     /// 診断の答えを受ける（`#validate` の `renderDiagnostics` の前半＝`paintDiagChip`）。失敗は知らせ（toast）に出す。
-    fn finish_diagnostic(&mut self, answer: Result<serde_json::Value, String>, cx: &mut Context<Self>) {
+    pub fn finish_diagnostic(&mut self, answer: Result<serde_json::Value, String>, cx: &mut Context<Self>) {
         self.diag_running = false;
         match answer {
             Ok(v) if v["error"].is_null() => {
@@ -1328,6 +1328,19 @@ fn make(
         v
     });
     cx.new(|_| Framed(e)).into()
+}
+
+/// 見本の記録で作った「実行の記録」の面と、それをアプリの枠に載せた画面（窓の外枠 `shell` の撮影・試験の土台）。
+pub fn sample_framed(window: &mut Window, cx: &mut App) -> (gpui::Entity<LogsView>, AnyView) {
+    let e = cx.new(|cx| {
+        let mut v = LogsView::new(&sample(), healthy(), DiagChip::not_yet(), "2026-12-13");
+        v.init_search(window, cx);
+        v.select_index(3);
+        v.size_line = "3.2MB（全体を表示） / 前のログ 2本".into();
+        v
+    });
+    let view = cx.new(|_| Framed(e.clone())).into();
+    (e, view)
 }
 
 fn build(window: &mut Window, cx: &mut App) -> AnyView {

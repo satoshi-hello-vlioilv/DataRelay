@@ -109,7 +109,7 @@ impl DiagnosticView {
     }
 }
 
-fn check_row(k: &Check, first: bool) -> impl IntoElement {
+fn check_row(k: &Check, first: bool, cx: &Context<DiagnosticView>) -> impl IntoElement {
     let (fg, bg) = k.level.colors();
     let row = div()
         .flex()
@@ -141,7 +141,14 @@ fn check_row(k: &Check, first: bool) -> impl IntoElement {
                 .child(div().text_size(px(10.0)).text_color(c(0x667d85)).child(sh(k.detail.clone()))),
         )
         .children((k.candidates > 0).then(|| button(&format!("候補 {}件", k.candidates), Kind::Secondary, true)))
-        .children(k.open_login.then(|| button("接続情報を開く", Kind::Secondary, true)));
+        // Web の `.login-go`: 診断の窓を閉じて、接続情報の窓を開く（閉じるのは窓＝Shell が `OpenLogin` を受けてする）
+        .children(k.open_login.then(|| {
+            div()
+                .id(sh(format!("diag-login-{}", k.label)))
+                .cursor_pointer()
+                .child(button("接続情報を開く", Kind::Secondary, true))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(DiagnosticEvent::OpenLogin)))
+        }));
     if first {
         row
     } else {
@@ -149,7 +156,7 @@ fn check_row(k: &Check, first: bool) -> impl IntoElement {
     }
 }
 
-fn group_block(g: &Group) -> impl IntoElement {
+fn group_block(g: &Group, cx: &Context<DiagnosticView>) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
@@ -179,10 +186,19 @@ fn group_block(g: &Group) -> impl IntoElement {
                         .child(sh(format!("{}項目", g.checks.len()))),
                 ),
         )
-        .children(g.checks.iter().enumerate().map(|(i, k)| check_row(k, i == 0)))
+        .children(g.checks.iter().enumerate().map(|(i, k)| check_row(k, i == 0, cx)).collect::<Vec<_>>())
 }
 
 impl gpui::EventEmitter<crate::parts::Closed> for DiagnosticView {}
+
+/// 窓へ知らせる押された物。閉じる（×・足元の「閉じる」）は `parts::Closed`。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DiagnosticEvent {
+    /// 接続情報が済んでいない項目の「接続情報を開く」。診断の窓を閉じて、接続情報の窓を開く
+    OpenLogin,
+}
+
+impl gpui::EventEmitter<DiagnosticEvent> for DiagnosticView {}
 
 impl Render for DiagnosticView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -239,8 +255,10 @@ impl Render for DiagnosticView {
                     ),
             )
             .children((!m.scope.is_empty()).then(|| div().text_size(px(10.5)).text_color(c(0x60777f)).child(sh(m.scope.clone()))));
-        let results =
-            self.bar.wrap("diag-results", div().px(px(18.0)).pt(px(12.0)).pb(px(18.0)).children(m.groups.iter().map(group_block)));
+        let results = self.bar.wrap(
+            "diag-results",
+            div().px(px(18.0)).pt(px(12.0)).pb(px(18.0)).children(m.groups.iter().map(|g| group_block(g, cx)).collect::<Vec<_>>()),
+        );
         let foot = div()
             .flex_none()
             .flex()
@@ -251,7 +269,13 @@ impl Render for DiagnosticView {
             .rounded_b(px(16.0))
             .border_t_1()
             .border_color(c(0xdce6e9))
-            .child(button("閉じる", Kind::Secondary, false));
+            .child(
+                div()
+                    .id("diag-close-foot")
+                    .cursor_pointer()
+                    .child(button("閉じる", Kind::Secondary, false))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(parts::Closed))),
+            );
         let card = div()
             .flex()
             .flex_col()
@@ -270,7 +294,7 @@ impl Render for DiagnosticView {
     }
 }
 
-fn sample(long: bool) -> Value {
+pub(crate) fn sample(long: bool) -> Value {
     let mut checks = vec![
         json!({"group":"接続","level":"ok","label":"Navigator API","detail":"DLL を読み込めました（64bit）","item":"dll"}),
         json!({"group":"接続","level":"error","label":"ログイン情報","detail":"接続情報がまだ登録されていません","item":"login"}),

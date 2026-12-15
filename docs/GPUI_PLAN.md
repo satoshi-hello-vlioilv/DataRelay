@@ -129,4 +129,13 @@ GPUI は Rust 1.100 以上が要り（手引き）、窓（`desktop/`）は `rus
 - Web との差: 光らせる行は、行の中の輪（Web の `outline`）。行の高さは折り返しで違うので、「真ん中へ」は行の頭へ送ってから見える高さの半分だけ戻す（`scrollIntoView({block:'center'})` の近似）。棒の長さは、測った行だけで決まるので、送ると少し伸び縮みする。
 - Web との並べ画像: `tests/ui-compare/gpui-stage6/shots/`（`gpui-*`・`web-*`。1728×1152 と 1536×864、倍率 1.25）。
 - **未確認**: Windows での字体・IME・実描画。Linux の撮影（IPAGothic）では、入力欄の中の下線「_」が欠ける（`DejaVu Sans` では出る。原因は未調査）。Windows の字体で出るかは未確認。
-- **まだ窓の側が未結線**: 診断の結果の窓を開く（`Diagnosed` を受けて `DiagnosticView` を出す）、接続情報・グループの保存の実行（`LoginEvent::Save`・`GroupEvent::Done` を受けて `POST /api/login` などを呼ぶ）、予定の札の `EditJob` で編集の窓を開く。これらは窓（`Root`）を持つ段で結ぶ。
+- **まだ窓の側が未結線**: 診断の結果の窓を開く（`Diagnosed` を受けて `DiagnosticView` を出す）、接続情報・グループの保存の実行（`LoginEvent::Save`・`GroupEvent::Done` を受けて `POST /api/login` などを呼ぶ）、予定の札の `EditJob` で編集の窓を開く。これらは窓（`Root`）を持つ段で結ぶ。→ 下の「窓側のつなぎの結果（2.183.0）」で、窓の外枠（`Shell`）につないだ（予定の編集は外の窓への知らせまで）。
+
+## 窓側のつなぎの結果（2.183.0）
+
+- 作った物: `desktop/ui/src/shell.rs` の `Shell`（窓の外枠）。画面どうしは知り合わず、押された物の知らせ（`LogsEvent::Diagnosed`・`DiagnosticEvent::OpenLogin`・`LoginEvent`・`GroupEvent`・`CalendarEvent::EditJob`）を受けるのはここだけ。中身（`Backend`）は裏の糸で呼ぶ。
+- 決まり: 小窓は同時に 1 つ（出ている間は後ろを押せない）。保存・取り込みは答えの `ok` で閉じる／断られたら窓は開けたまま、窓の赤い字と知らせに同じ文を出す（`loginAfterSave` と同じ）。答えが返るまでの 2 度目は受け付けない。「Navigator は使わない」は `POST /api/login/decline`（読めなくても閉じる）。グループは `Shell::ask_group(model, on_done)`（`askGroup` と同じに、名前が決まったときの動きを呼び出し側が渡す。キャンセルでは呼ばない）。予定表の「編集」は `ShellEvent::OpenJobEditor(job の id)` で外の窓へ知らせる。小窓が出ている間の知らせは上の中央（Web の `dialog #toast`。`parts::toast_layer_top`）。
+- 窓の中でも通す形: 窓つきの試験（`HeadlessAppContext`）で外枠を動かす（`shell::tests`。保存先は試験専用の空のフォルダー。本物の接続情報に触れない）。
+- Web との並べ画像: `tests/ui-compare/gpui-stage7/shots/`（`gpui-*`・`web-*`。1728×1152 と 1536×864、倍率 1.25）。場面は「診断が終わった姿」「保存を断られた姿」「グループの窓」。Web の背面は薄くぼかす（`backdrop-filter: blur(2px)`）が、GPUI は色の重ねだけ。Linux の撮影は IPAGothic で、太字が出ない。
+- **今回もつないでいない物**: 対象の編集の窓（GPUI にまだ無い。`OpenJobEditor` を外の窓が受ける形まで）、予定表の「今すぐ」（`CalendarEvent::RunJob`）、アプリバーの押下（`AppbarEvent`）、候補の窓（「候補 N件」）。これらと、実際の窓（Tauri の置き換え。段 5）で `Shell` を使うところが次。**Windows での字体・IME・実描画は未確認**。
+- 既存との差（気づいた物。直していない）: 共通の知らせ `parts::toast_layer` は下の中央だが、Web の `#toast` は右下（右 22px・下 68px）。小窓の外の知らせは、この差が残っている。
