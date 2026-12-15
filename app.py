@@ -5223,14 +5223,14 @@ def open_api_catalog(c,rne_path):
 
 
 def split_worker_command(payload,payload_path):
- """分割の 1 片を動かすワーカーの起こし方。既定は Python のワーカー（lib/api_worker.py）。
+ """分割の 1 片を動かすワーカーの起こし方。既定は Rust のワーカー（2.176.0〜）。
 
- 環境変数 DATARELAY_SPLIT_WORKER=rust のとき、窓の実行ファイル（DATARELAY_EXE。窓が渡す）の --navi-worker で動かす（Rust 版。
- desktop/core/src/splitpart.rs）。実機で確かめてから既定にするので、いまは申し出た PC だけ。次の場合は、いつも Python のワーカー:
+ 窓の実行ファイル（DATARELAY_EXE。窓が渡す）の --navi-worker で動かす（Rust 版。desktop/core/src/splitpart.rs）。
+ 環境変数 DATARELAY_SPLIT_WORKER=python を申し出た PC だけ、Python のワーカー（lib/api_worker.py。逃げ道）。次の場合は、いつも Python のワーカー:
  窓の実行ファイルが分からない・無い／分割の 1 片ではない（本体の実行など）／期間指定が有効な対象（期間を当てて読み戻す処理が Rust に無い）。
  Rust のワーカーはパスワードを payload から読まず、置き場から自分で読む（Python のワーカーと同じ）。アプリの場所は payload に添える。"""
  exe=os.environ.get('DATARELAY_EXE') or ''
- if (os.environ.get('DATARELAY_SPLIT_WORKER')=='rust' and exe and Path(exe).is_file() and payload.get('split_part')
+ if (os.environ.get('DATARELAY_SPLIT_WORKER','').strip().lower()!='python' and exe and Path(exe).is_file() and payload.get('split_part')
      and not ((payload.get('job') or {}).get('period') or {}).get('enabled')):
   return [exe,'--navi-worker',str(payload_path)]
  return [sys.executable,str(BASE/'lib'/'api_worker.py'),str(payload_path)]

@@ -158,7 +158,7 @@ fn kind_of(j: &Map<String, Value>) -> String {
 /// 式を読めなかった・クエリが無いときは、Python と同じく材料なし（navi_orderrun の except）。ワーカーを起こせなければ None。
 fn mquery_inputs(env: &Env, jobs: &[Map<String, Value>]) -> Option<HashMap<String, Inputs>> {
     let mut running = Vec::new();
-    // 環境変数 DATARELAY_QUERY_WORKER=rust を申し出た PC だけ、材料の場所も Rust のワーカーに聞く（実機で確かめてから既定にする）
+    // 既定は、材料の場所も Rust のワーカーに聞く（2.176.0〜）。環境変数 DATARELAY_QUERY_WORKER=python を申し出た PC だけ Python（逃げ道）
     let rust = crate::worker::rust_worker_exe("DATARELAY_QUERY_WORKER");
     for j in jobs.iter().filter(|j| kind_of(j) == "mquery") {
         let dir = env.work.join("query_inputs").join(uuid::Uuid::new_v4().simple().to_string());

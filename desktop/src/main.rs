@@ -715,6 +715,8 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
         match start_runner(&core, &py, &program) {
             Ok(()) => {
                 rlog("RUNNER started mode=rust");
+                // どの種類のワーカーが Rust か Python か（実機で後から見分けるため）。切り替えは環境変数 DATARELAY_*_WORKER=python（ACCESS は =rust）
+                rlog(&format!("WORKER_DEFAULTS {}", datarelay_core::worker::defaults_note()));
                 datarelay_core::releasewatch::spawn_loop(core.clone());
             }
             Err(e) => {

@@ -1,6 +1,6 @@
 """DLL の診断ワーカー（desktop/core/src/diagworker.rs）と、クエリの材料の場所のワーカー（queryinputs.rs）が、Python（lib/api_worker.py の diag・query_inputs）と
-同じ答えになるか。どちらも `datarelay-core --navi-worker payload.json`（製品の窓の exe も同じ入り口）で動く。環境変数 DATARELAY_DIAG_WORKER=rust・
-DATARELAY_QUERY_WORKER=rust を申し出た PC だけ（既定は Python）。
+同じ答えになるか。どちらも `datarelay-core --navi-worker payload.json`（製品の窓の exe も同じ入り口）で動く。環境変数 DATARELAY_DIAG_WORKER・
+DATARELAY_QUERY_WORKER は、未指定なら Rust のワーカー（2.176.0〜）、python と書いた PC だけ Python のワーカー（逃げ道）。
 
 診断: 偽の DLL（desktop/fakenavi。`SymNaviA.dll` の名前で置く）を、Python は本物の app.process_api_diag（Windows 専用の所（WinDLL・os.name）だけ差し替えて、
 本物の NavigatorApi.__init__ を Linux で動かす）、Rust は ワーカーで読ませ、答え（elapsed を除く）を比べる。探す候補の記録・選んだ理由の文も、本物の __init__ と突き合わせる。
@@ -128,9 +128,10 @@ class QueryInputsTest(unittest.TestCase):
 
 class ParentSwitchTest(unittest.TestCase):
  """親が環境変数で Rust の入り口へ切り替える。作り物の窓の実行ファイルを置くことはせず、payload の組み立てだけ別の試験（test_rust_navidiag・test_rust_runner）が見る。"""
- def test_default_is_python(self):
+ def test_default_is_rust_and_python_is_the_way_back(self):
   src=(ROOT/'desktop'/'core'/'src'/'worker.rs').read_text(encoding='utf-8')
   self.assertIn('pub fn rust_worker_exe',src)
+  self.assertIn('pub fn rust_chosen',src,'種類ごとの選び方は 1 つの関数だけが持つ（既定は Rust、python と書いた時だけ Python）')
   for name,f in (('DATARELAY_DIAG_WORKER','navidiag.rs'),('DATARELAY_QUERY_WORKER','runner.rs')):
    self.assertIn(f'rust_worker_exe("{name}")',(ROOT/'desktop'/'core'/'src'/f).read_text(encoding='utf-8'))
 
