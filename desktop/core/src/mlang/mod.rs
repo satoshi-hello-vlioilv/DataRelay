@@ -34,7 +34,7 @@ mod xlsx;
 mod xmlmini;
 mod zipmini;
 
-pub use xlsx::{header_names, sheet_titles};
+pub use xlsx::{header_names, sheet_titles, text_sheet_rows};
 
 /// ZIP を作る（deflate）。files は (名前〈ASCII〉, 中身)。dos は（時刻, 日付）の DOS 形式。
 pub fn zip_bytes(files: &[(&str, Vec<u8>)], dos: (u16, u16)) -> Vec<u8> {
