@@ -4,8 +4,8 @@
 //! その CSV を中間データとして、ふつうの 1 本と同じ仕上げ（変換・公開・同時出力）へ渡す。分割で転んだら、公開するファイルを落とさないために、
 //! 分割なしで取り直す（Python と同じ決まり）。
 //!
-//! 受け持つ範囲: 片を Rust のワーカーで動かす（既定。環境変数 DATARELAY_SPLIT_WORKER=python の PC を除く）・期間指定のない対象。
-//! 受け持たない範囲（親が先に見分けて Python のワーカーへ回す）: 期間指定つきの分割（片が Python のワーカーでないと、期間を当てられない）・DATARELAY_SPLIT_WORKER=python の PC。
+//! 受け持つ範囲: 片を Rust のワーカーで動かす（既定。環境変数 DATARELAY_SPLIT_WORKER=python の PC を除く）。期間指定つきの対象も、片が開いた直後に自分で期間を当てる（2.179.0〜。`splitpart.rs`）。
+//! 受け持たない範囲（親が先に見分けて Python のワーカーへ回す）: DATARELAY_SPLIT_WORKER=python の PC。
 use crate::routes::Core;
 use crate::splitrun::{self, Env, SplitErr};
 use crate::{pyish, rnemaster};
@@ -18,10 +18,7 @@ pub fn rust_worker_chosen() -> bool {
 }
 
 /// 分割で取ると決まった対象を、この PC の選び方で Rust のワーカーが受け持てるか。受け持てなければ理由（親は Python のワーカーへ回す）。
-pub fn accepts(job: &Map<String, Value>, rust_worker: bool) -> Result<(), &'static str> {
-    if job.get("period").and_then(Value::as_object).and_then(|p| p.get("enabled")).is_some_and(pyish::truthy) {
-        return Err("期間指定つきの分割は、Python のワーカー");
-    }
+pub fn accepts(rust_worker: bool) -> Result<(), &'static str> {
     if !rust_worker {
         return Err("分割で取る対象は、分割の担当を Python にした PC では Python のワーカー");
     }
@@ -131,15 +128,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn accepts_only_without_period_and_when_rust_is_chosen() {
-        let plain = json!({"name": "a"}).as_object().cloned().unwrap();
-        let period = json!({"name": "a", "period": {"enabled": true}}).as_object().cloned().unwrap();
-        let off = json!({"name": "a", "period": {"enabled": false}}).as_object().cloned().unwrap();
-        assert!(accepts(&plain, true).is_ok());
-        assert!(accepts(&off, true).is_ok());
-        assert!(accepts(&period, true).unwrap_err().contains("期間指定"));
-        assert!(accepts(&plain, false).unwrap_err().contains("Python にした PC"));
-        assert!(accepts(&period, false).unwrap_err().contains("期間指定"), "期間指定が先に出る（環境変数を足しても取れない）");
+    fn accepts_only_when_rust_is_chosen() {
+        // 期間指定の有無は問わない（片が自分で期間を当てる。2.179.0〜）
+        assert!(accepts(true).is_ok());
+        assert!(accepts(false).unwrap_err().contains("Python にした PC"));
     }
 
     #[test]

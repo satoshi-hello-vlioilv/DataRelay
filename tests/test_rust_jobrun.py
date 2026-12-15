@@ -300,7 +300,7 @@ class JobRunParityTest(unittest.TestCase):
   r=py[0];self.assertTrue(r['ok'],r);self.assertEqual((r['split_shape'],r['split_parts'],r['rows']),('',0,3),r);self.assertNotIn('分割',r['result'])
 
  def test_split_goes_to_python_unless_chosen(self):
-  """分割で取る対象は、DATARELAY_SPLIT_WORKER=python の PC と、期間指定つきの対象では、Python のワーカーへ回る（親が先に決める）。それ以外は Rust のワーカー"""
+  """分割で取る対象は、DATARELAY_SPLIT_WORKER=python の PC では Python のワーカーへ回る（親が先に決める）。それ以外は、期間指定つきも Rust のワーカー（2.179.0〜）"""
   with tempfile.TemporaryDirectory() as tmp:
    t=Path(tmp).resolve();(t/'dll').mkdir();(t/'rne').mkdir();(t/'rs'/'out').mkdir(parents=True);(t/'rs'/'work').mkdir();(t/'rs'/'backup').mkdir()
    (t/'rs'/'local').mkdir();(t/'rs'/'data'/'Config').mkdir(parents=True)
@@ -310,7 +310,7 @@ class JobRunParityTest(unittest.TestCase):
    cfg={'rne_folder':str(t/'rne'),'default_output_folder':str(t/'rs'/'out'),'navigator_api_dll':str(dll),'accdb_template':str(t/'x.accdb'),
         'settings':{'backup_generations':3,'backup_enabled':True,'backup_retention_days':30,'backup_mode':'generations'},'jobs':[]}
    plain=self.job('csv',rne_path=str(rp),output_folder=str(t/'rs'/'out'))
-   cases=[(self.split_job(rne_path=str(rp)),True),(dict(self.split_job(rne_path=str(rp)),period={'enabled':True}),False),
+   cases=[(self.split_job(rne_path=str(rp)),True),(dict(self.split_job(rne_path=str(rp)),period={'enabled':True}),True),
           (dict(self.split_job(rne_path=str(rp)),split_mode='off'),True),(plain,True)]
    def route(env):
     qs=[{'fn':'job_route','args':{'base':str(ROOT),'cfg':cfg,'job':j}} for j,_ in cases]
@@ -319,7 +319,7 @@ class JobRunParityTest(unittest.TestCase):
    base=dict(self.env(t,'rs'),DATARELAY_FIXED_NOW=NOW)
    chosen=route(dict(base,**SPLIT_ENV));plain_env=route(dict(base,DATARELAY_SPLIT_WORKER='python'))
    for (j,want),o in zip(cases,chosen):self.assertEqual(o['ok'] and o['result']['rust'],want,(j.get('split_mode'),j.get('period'),o))
-   self.assertEqual([o['ok'] and o['result']['rust'] for o in plain_env],[False,False,True,True],'DATARELAY_SPLIT_WORKER=python なら、分割で取る対象は Python（期間指定つきはいつも Python）')
+   self.assertEqual([o['ok'] and o['result']['rust'] for o in plain_env],[False,False,True,True],'DATARELAY_SPLIT_WORKER=python なら、分割で取る対象は Python（期間指定つきも）')
 
  def test_extra_formats(self):
   """同時出力: 主の形式を公開したあと、同じ中間データから残りの形式も作って公開する（取り直さない）。

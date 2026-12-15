@@ -1,7 +1,7 @@
 //! 対象 1 件を、RNE から取り出して公開するまで行う（app.py の _process_api_job_once。ワーカーの本体。段 N4-6）。
 //!
-//! 受け持つのは、ふつうの 1 本の実行・後処理・同時出力・値ごとに分ける回（2.170.0 から）・分割で取る回（2.173.0 から。`jobsplit.rs`。期間指定のないものだけ）。
-//! それ以外（期間指定つきの分割・ACCESS・Rust の M が読めない後処理）は、親が先に見分けて、これまでどおり Python のワーカーへ回す（`eligible`・`route`）。
+//! 受け持つのは、ふつうの 1 本の実行・後処理・同時出力・値ごとに分ける回（2.170.0 から）・分割で取る回（2.173.0 から。`jobsplit.rs`。期間指定つきも 2.179.0 から）。
+//! それ以外（ACCESS・Rust の M が読めない後処理・分割の担当を Python にした PC）は、親が先に見分けて、これまでどおり Python のワーカーへ回す（`eligible`・`route`）。
 //! 流れ: 準備（出力名・形式の確認・保留の適用・RNE の確認・配置） → DLL（セッション・接続・RNE を開く・期間・実行・件数・保存） → 仕上げ
 //! （前回と同じなら何もしない／中間 CSV を読む・書き出す・公開・指紋）。進み具合は NAVI_WORKER_STATUS へ書く（Python の update_parallel_line と同じ形）。
 use crate::export::{self, ExportErr};
@@ -118,7 +118,7 @@ pub fn eligible(job: &Map<String, Value>, cfg: &Map<String, Value>) -> Result<()
 }
 
 /// 親が、この対象を Rust のワーカーへ回してよいかを、起こす前に決める。回せなければ理由（親は Python のワーカーへ回す）。
-/// `eligible` に加えて、分割で取るかどうかも、ワーカーの中と同じ決め方（plan_run_split）で先に見る。分割で取る回は、期間指定がなく DATARELAY_SPLIT_WORKER=python でない PC だけ（`jobsplit::accepts`）。
+/// `eligible` に加えて、分割で取るかどうかも、ワーカーの中と同じ決め方（plan_run_split）で先に見る。分割で取る回は、分割の担当を Python にしていない PC だけ（`jobsplit::accepts`）。
 pub fn route(core: &Core, cfg: &Map<String, Value>, job: &Map<String, Value>) -> Result<(), String> {
     eligible(job, cfg).map_err(String::from)?;
     let rp = config::rne_path(core, job, cfg).ok_or("RNEの場所を決められません")?;
@@ -132,7 +132,7 @@ pub fn route(core: &Core, cfg: &Map<String, Value>, job: &Map<String, Value>) ->
     })
     .map_err(|_| "分割の要否を決められません".to_string())?;
     if plan.is_some() {
-        crate::jobsplit::accepts(job, crate::jobsplit::rust_worker_chosen())?;
+        crate::jobsplit::accepts(crate::jobsplit::rust_worker_chosen())?;
     }
     Ok(())
 }
@@ -398,8 +398,8 @@ fn inner(
     match &chosen {
         None => log.push(format!("SPLIT_RUN_SKIP line={} job={name} rne={rp} 理由={split_reason}", board.line)),
         Some(c) => {
-            // 受け持てない対象（期間指定つき・環境変数のない PC）は、親が先に Python へ回している。ここへ来たら断る（防御）
-            if crate::jobsplit::accepts(&j, crate::jobsplit::rust_worker_chosen()).is_err() {
+            // 受け持てない対象（分割の担当を Python にした PC）は、親が先に Python へ回している。ここへ来たら断る（防御）
+            if crate::jobsplit::accepts(crate::jobsplit::rust_worker_chosen()).is_err() {
                 return Err("分割で取る対象は Rust のワーカーでは取れません".into());
             }
             let exe = run.exe.clone().or_else(|| std::env::current_exe().ok()).ok_or("窓の実行ファイルが分かりません")?;

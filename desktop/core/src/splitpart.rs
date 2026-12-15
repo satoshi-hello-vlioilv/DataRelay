@@ -1,12 +1,14 @@
 //! 分割の 1 パートを実行して CSV へ保存する（app.py の process_split_part。ワーカーの `split_part`）。
 //!
 //! 担当外の列を外し、担当する行だけに絞って問い合わせ、CSV へ保存する。出力形式の変換も公開も行わない。RNE ファイルは変更しない。
-//! 期間指定が有効な対象は、期間を当てて読み戻す処理がまだ Rust に無いので、呼ぶ側（Python の親）が Python のワーカーへ回す。
+//! 期間指定が有効な対象は、RNE を開いた直後に相対期間を当てる（`periodrun::apply_dynamic_period`。2.179.0〜。Python と同じく、実行の直前の確かめ直しはしない。
+//! 分割の片は、期間の軸でパートごとに期間を変えることがあるため）。
+use crate::export::ExportErr;
 use crate::inspectrun;
 use crate::navi::Navi;
 use crate::navi::Spec;
 use crate::routes::Core;
-use crate::{config, pyish};
+use crate::{config, periodrun, pyish, rnelayout};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -113,6 +115,14 @@ pub fn process_split_part(
         let (api, h) = inspectrun::open_api_catalog(core, cfg, &rp)?;
         let api = opened.insert(api);
         st.step("RNEを開く", &[]);
+        if job.get("period").and_then(Value::as_object).and_then(|p| p.get("enabled")).is_some_and(pyish::truthy) {
+            // 片ごとに、いまの日で相対期間を当てる（Python は datetime.now()。当てられなければ、誤った期間での公開を避けるため失敗にする）
+            let conds = rnelayout::read_conditions(&rp).ok().flatten();
+            periodrun::apply_dynamic_period(api, h, job, core.now(), conds.as_deref(), label, log).map_err(|e| match e {
+                ExportErr::Fail(m) => m,
+                ExportErr::Unsure => "期間を当てられません".to_string(),
+            })?;
+        }
         if !drop.is_empty() {
             st.step("担当外の列を外す", &[]);
             let t = Instant::now();
