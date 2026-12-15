@@ -23,7 +23,7 @@ pub fn accepts(job: &Map<String, Value>, rust_worker: bool) -> Result<(), &'stat
         return Err("期間指定つきの分割は、Python のワーカー");
     }
     if !rust_worker {
-        return Err("分割で取る対象は、DATARELAY_SPLIT_WORKER=python の PC では Python のワーカー");
+        return Err("分割で取る対象は、分割の担当を Python にした PC では Python のワーカー");
     }
     Ok(())
 }
@@ -138,7 +138,7 @@ mod tests {
         assert!(accepts(&plain, true).is_ok());
         assert!(accepts(&off, true).is_ok());
         assert!(accepts(&period, true).unwrap_err().contains("期間指定"));
-        assert!(accepts(&plain, false).unwrap_err().contains("DATARELAY_SPLIT_WORKER"));
+        assert!(accepts(&plain, false).unwrap_err().contains("Python にした PC"));
         assert!(accepts(&period, false).unwrap_err().contains("期間指定"), "期間指定が先に出る（環境変数を足しても取れない）");
     }
 
