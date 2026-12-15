@@ -15,6 +15,7 @@ ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
 from test_rust_parity import core_exe  # noqa: E402
 from test_rust_navi import fake_dll,read_trace  # noqa: E402
+from test_rust_periodrun import cond_rne  # noqa: E402
 
 PY_RUNNER=r"""
 import json,os,sys
@@ -46,11 +47,13 @@ class SplitPartParityTest(unittest.TestCase):
   return dict(os.environ,NAVI_TEST_CODEPAGE='cp932',NAVI_SECRET_FILE=str(t/'vault.json'),NAVI_LOCAL_ROOT=str(t/'local'),FAKENAVI_TRACE=str(trace),
               FAKE_DLL=str(fake_dll()),PYTHONIOENCODING='utf-8')
 
- def run_both(self,drop=(),row=None,row_axis=None,label='片1',rne='cats.RNE',period=None):
+ def run_both(self,drop=(),row=None,row_axis=None,label='片1',rne='cats.RNE',period=None,cond_items=None):
   with tempfile.TemporaryDirectory() as tmp:
    t=Path(tmp).resolve();(t/'dll').mkdir();(t/'rne').mkdir();(t/'local').mkdir()
    (t/'dll'/'SymNaviA.dll').write_bytes(fake_dll().read_bytes())
-   rp=t/'rne'/rne;rp.write_text('x',encoding='utf-8')
+   rp=t/'rne'/rne
+   if cond_items:cond_rne(rp,cond_items)
+   else:rp.write_text('x',encoding='utf-8')
    (t/'vault.json').write_text(json.dumps({'user':'ok','password':'pw','server':'','profiles':[],'origin':'form'},ensure_ascii=False),encoding='utf-8')
    job={'name':'試験','rne_path':str(rp),'rne':rne}
    if period:job['period']=period
@@ -127,6 +130,29 @@ class SplitPartParityTest(unittest.TestCase):
   r=self.run_both(row_axis=sp(2,0,'無い','表頭',values=['a','b'],others=['c'],part=1,parts=2,total_rows=100))
   self.assertEqual((r['row_axis_name'],r['row_axis_values']),('無い',3))
 
+ def pt(self,**kw):
+  return dict({'enabled':True,'target':'point','control_point':'月度','unit':'month','from_offset':-1,'to_offset':0},**kw)
+
+ def test_period(self):
+  """期間指定が有効な対象（2.179.0〜）: 片が RNE を開いた直後に、いまの日で相対期間を当てる（管理ポイント・条件欄の日付）。
+  列を外す・行の軸で絞る前に当てる順序、実行の直前の確かめ直しをしないこと、当てられないときの失敗の文まで Python と同じ。"""
+  r=self.run_both(period=self.pt());self.assertTrue(r['ok'],r)
+  self.assertTrue(self.run_both(period=self.pt(unit='day',from_offset=-7,to_offset=-1))['ok'])
+  self.assertTrue(self.run_both(period=self.pt(control_point=''))['ok'],'名前を決めない（自動で選ぶ）')
+  r=self.run_both(period=self.pt(control_point='無い管理ポイント'));self.assertFalse(r['ok']);self.assertIn('error',r)
+  self.assertTrue(self.run_both(period={'enabled':False})['ok'],'無効なら当てない')
+  self.assertEqual(self.run_both(period={'enabled':False}),self.run_both(),'無効は、期間指定なしと同じ')
+  r=self.run_both(period=self.pt(),drop=['単価'],row_axis=sp(3,0,'月度','条件',kind='period',total_rows=100,**{'from':'20250401','to':'20250430'}))
+  self.assertTrue(r['ok'] and r['dropped']==1,'期間を当てたうえで、列も外し、行の軸でも絞る')
+  r=self.run_both(period=self.pt(),row={'column':'区分','lvalue':'1','rvalue':'5','rows':100});self.assertTrue(r['ok'])
+  # 条件欄の日付（以降・以前・期間）。条件欄を読める RNE と、読めない RNE（Python と同じ答え）
+  for rng in ('between','from','to'):
+   cond=dict(self.pt(),target='cond',cond_item='受注日',range=rng,unit='month',from_offset=-3,to_offset=-1)
+   self.assertTrue(self.run_both(period=cond,cond_items=('受注日',))['ok'],rng)
+  cond=dict(self.pt(),target='cond',cond_item='受注日',range='between',unit='month',from_offset=-3,to_offset=-1)
+  self.run_both(period=cond)
+  self.run_both(period=dict(cond,cond_item='無い項目'),cond_items=('受注日',))
+
  def test_failures_before_the_query(self):
   # RNE が無い・DLL が無い場合も、失敗の形（step・filter_too_long など）まで同じ
   r=self.run_both(rne='baddi.RNE');self.assertIn('ok',r)
@@ -161,7 +187,8 @@ class WorkerCommandTest(unittest.TestCase):
   self.assertEqual(self.cmd(part,DATARELAY_SPLIT_WORKER='rust')[0],sys.executable,'窓の実行ファイルが分からなければ Python')
   self.assertEqual(self.cmd(part,DATARELAY_EXE=str(self.exe)+'.無い',DATARELAY_SPLIT_WORKER='rust')[0],sys.executable,'実行ファイルが無ければ Python')
   period=dict(part,job={'name':'x','period':{'enabled':True,'target':'point'}})
-  self.assertEqual(self.cmd(period,DATARELAY_EXE=str(self.exe),DATARELAY_SPLIT_WORKER='rust')[0],sys.executable,'期間指定が有効な対象は Python')
+  self.assertEqual(self.cmd(period,DATARELAY_EXE=str(self.exe),DATARELAY_SPLIT_WORKER='rust'),rust,'期間指定が有効な対象も Rust（2.179.0〜。片が自分で期間を当てる）')
+  self.assertEqual(self.cmd(period,DATARELAY_EXE=str(self.exe),DATARELAY_SPLIT_WORKER='python')[0],sys.executable,'ただし python と書いた PC は Python')
   self.assertEqual(self.cmd(dict(part,job={'period':{'enabled':False}}),DATARELAY_EXE=str(self.exe),DATARELAY_SPLIT_WORKER='rust'),rust)
   other={'job':{'name':'x'}}
   self.assertEqual(self.cmd(other,DATARELAY_EXE=str(self.exe),DATARELAY_SPLIT_WORKER='rust')[0],sys.executable,'分割の 1 片以外（本体の実行など）は Python')
