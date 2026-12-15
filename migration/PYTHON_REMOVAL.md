@@ -56,7 +56,7 @@
 | B-6 | **設定の取り込み・移行を Python が先にした形**（`config::settled` が偽のとき） | `config.rs`・`writer.rs`。`settings_init.rs`（`init_settings_db` の Rust 版）が読む前に `ensure` するので、通常は偽にならないはず。**偽になる残りの場面は分からない** → 実機の記録で確かめる | S（要確認） |
 | B-7 | **3 択の既定**（手元との違いを添える・開き直してよいか）と、**設定の移行**（共有の設定から手元へ移す） | `defaults.rs`・`defaultsapply.rs` の先頭の説明 | M |
 | B-8 | **標本抽出**（値の種類が 5000 を超える列は `Random(20260808)` で抽出） | **済（2.180.0）**。`pyrandom.rs`（Python の `random.Random` の再現）と `rowplan.rs`（標本の残し方）。2 の 32 乗行を超える出力だけは Python のまま | 済 |
-| B-9 | **近くを探す**（`find_nearby_file` の歩く順）・**正規表現の区切り**（Python の `re`）・**FULL OUTER JOIN**（Python の SQLite の版）・**期間指定つきの値ごとの数え**・**出力ファイルから後処理の見本を読む道** | `validate.rs`・`diag.rs`・`textread.rs`・`masters.rs`・`joinrun.rs`・`variantscount.rs`・`postpreview.rs` | 各 S〜M |
+| B-9 | **近くを探す**（`find_nearby_file` の歩く順）・**正規表現の区切り**（Python の `re`）・**FULL OUTER JOIN**（Python の SQLite の版）・**出力ファイルから後処理の見本を読む道**。※**期間指定つきの値ごとの数えは 2.185.0 で `variantscount.rs` に移した**（`periodrun` で期間を当て、条件欄のキーを外したあと実行の直前に読み戻す。残りの 4 つは、`re`・SQLite の版・`rglob` の歩く順の再現が要る） | `validate.rs`・`diag.rs`・`textread.rs`・`masters.rs`・`joinrun.rs`・`variantscount.rs`・`postpreview.rs` | 各 S〜M |
 
 ## 4. A: Python 固有の値（Python が居なければ、決めて断るだけ）
 
