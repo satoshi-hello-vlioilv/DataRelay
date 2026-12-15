@@ -23,11 +23,14 @@ fn main() {
             let text = Arc::new(gpui_wgpu::CosmicTextSystem::new(&font));
             let mut cx =
                 HeadlessAppContext::with_platform(text, Arc::new(gpui_kit_assets::Assets), gpui_platform::current_headless_renderer);
+            // 入力欄などの部品集（gpui-component）の初期化と、窓の根（Root）。本物の窓も同じ並びで作る
+            cx.update(gpui_component::init);
             let build = s.build;
             let window = cx
                 .open_window(size(px(w), px(h)), move |win, app| {
                     let view = build(win, app);
-                    app.new(|_| Shell { view })
+                    let shell = app.new(|_| Shell { view });
+                    app.new(|cx| gpui_component::Root::new(shell, win, cx))
                 })
                 .expect("窓を開けません");
             cx.simulate_window_scale_factor_change(window.into(), SCALE);
