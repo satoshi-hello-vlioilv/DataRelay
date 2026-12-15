@@ -198,16 +198,20 @@ impl Render for GroupView {
     }
 }
 
-fn build(window: &mut Window, cx: &mut App) -> AnyView {
-    let model = Model {
+/// 「グループにまとめる」の窓の見本（撮影と、窓の外枠の試験が使う）。
+pub(crate) fn sample_model() -> Model {
+    Model {
         title: "グループにまとめる".into(),
         note: note(),
         ok: "決める".into(),
         names: ["仕掛", "生産", "生産/品質", "生産/品質/検査", "在庫"].map(String::from).to_vec(),
         value: String::new(),
         clear: false,
-    };
-    cx.new(|cx| GroupView::new(model, window, cx)).into()
+    }
+}
+
+fn build(window: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(|cx| GroupView::new(sample_model(), window, cx)).into()
 }
 
 fn build_rename(window: &mut Window, cx: &mut App) -> AnyView {
