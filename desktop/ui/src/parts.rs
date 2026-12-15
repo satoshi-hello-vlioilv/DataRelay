@@ -633,27 +633,35 @@ pub fn confirm_layer(
     .into_any_element()
 }
 
+/// 知らせの札（押すと消える）。
+fn toast_chip(text: &str, on_click: OnClick) -> gpui::Stateful<Div> {
+    div()
+        .id("toast")
+        .cursor_pointer()
+        .px(px(16.0))
+        .py(px(9.0))
+        .rounded(px(8.0))
+        .bg(c(theme::NAVY))
+        .text_color(c(theme::SURFACE))
+        .text_size(px(12.5))
+        .font_weight(FontWeight::BOLD)
+        .shadow_lg()
+        .child(sh(text.to_string()))
+        .on_click(on_click)
+}
+
 /// 知らせ（Web の toast）。下の中央に出て、押すと消える。
 pub fn toast_layer(text: &str, on_click: OnClick) -> AnyElement {
-    gpui::deferred(
-        div().absolute().left_0().bottom(px(14.0)).w_full().flex().justify_center().child(
-            div()
-                .id("toast")
-                .cursor_pointer()
-                .px(px(16.0))
-                .py(px(9.0))
-                .rounded(px(8.0))
-                .bg(c(theme::NAVY))
-                .text_color(c(theme::SURFACE))
-                .text_size(px(12.5))
-                .font_weight(FontWeight::BOLD)
-                .shadow_lg()
-                .child(sh(text.to_string()))
-                .on_click(on_click),
-        ),
-    )
-    .with_priority(4)
-    .into_any_element()
+    gpui::deferred(div().absolute().left_0().bottom(px(14.0)).w_full().flex().justify_center().child(toast_chip(text, on_click)))
+        .with_priority(4)
+        .into_any_element()
+}
+
+/// 小窓（ダイアログ）が出ているときの知らせ。上の中央に出る（Web の `dialog #toast`。下は小窓のボタンと重なるため）。
+pub fn toast_layer_top(text: &str, on_click: OnClick) -> AnyElement {
+    gpui::deferred(div().absolute().left_0().top(px(18.0)).w_full().flex().justify_center().child(toast_chip(text, on_click)))
+        .with_priority(4)
+        .into_any_element()
 }
 
 /// 等幅の字の並び（ログの行・時刻。app.css の `Consolas,"MS Gothic",monospace`）。環境変数 DATARELAY_UI_MONO で替えられる。

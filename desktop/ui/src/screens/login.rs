@@ -135,6 +135,19 @@ impl LoginView {
         cx.notify();
     }
 
+    /// 出ている誤りの字（無ければ空）。
+    pub fn error(&self) -> &str {
+        &self.model.error
+    }
+
+    /// 開いたときに打ち始める欄へ移す（Web の `openLoginDialog` と同じ。保存済みならパスワード、まだなら接続先）。
+    pub fn focus_first(&self, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui::Focusable as _;
+        let field = if self.model.saved { &self.password } else { &self.server };
+        let h = field.read(cx).focus_handle(cx);
+        window.focus(&h, cx);
+    }
+
     pub fn show_error(&mut self, text: &str, cx: &mut Context<Self>) {
         self.model.error = text.to_string();
         cx.notify();
