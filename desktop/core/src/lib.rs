@@ -43,6 +43,7 @@ mod instance;
 pub mod jikki;
 mod jikkicmp;
 pub mod jobrun;
+pub mod jobsplit;
 pub mod joinplan;
 pub mod joinrun;
 pub mod lane;

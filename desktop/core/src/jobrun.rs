@@ -1,7 +1,7 @@
 //! 対象 1 件を、RNE から取り出して公開するまで行う（app.py の _process_api_job_once。ワーカーの本体。段 N4-6）。
 //!
-//! この段で受け持つのは、ふつうの 1 本の実行だけ: 分割で取らない・ACCESS ではない（後処理・同時出力・値ごとに分ける回は、2.170.0 から受け持つ）。
-//! それ以外（分割・競走・ACCESS・Rust の M が読めない後処理）は、親が先に見分けて、これまでどおり Python のワーカーへ回す（`eligible`）。
+//! 受け持つのは、ふつうの 1 本の実行・後処理・同時出力・値ごとに分ける回（2.170.0 から）・分割で取る回（2.173.0 から。`jobsplit.rs`。期間指定のないものだけ）。
+//! それ以外（期間指定つきの分割・ACCESS・Rust の M が読めない後処理）は、親が先に見分けて、これまでどおり Python のワーカーへ回す（`eligible`・`route`）。
 //! 流れ: 準備（出力名・形式の確認・保留の適用・RNE の確認・配置） → DLL（セッション・接続・RNE を開く・期間・実行・件数・保存） → 仕上げ
 //! （前回と同じなら何もしない／中間 CSV を読む・書き出す・公開・指紋）。進み具合は NAVI_WORKER_STATUS へ書く（Python の update_parallel_line と同じ形）。
 use crate::export::{self, ExportErr};
@@ -89,7 +89,7 @@ fn text(v: Option<&Value>) -> String {
 }
 
 /// この対象を、Rust のワーカーで取れるか。取れなければ理由（親は Python のワーカーへ回す）。
-/// 分割で取る・ACCESS で出す（DATARELAY_ACCDB=rust でないとき）・Rust の M が読めない後処理・同時出力の形式を決められない、のどれかなら取れない（値ごとに分ける回・後処理・同時出力は取れる）。
+/// ACCESS で出す（DATARELAY_ACCDB=rust でないとき）・Rust の M が読めない後処理・同時出力の形式を決められない、のどれかなら取れない（値ごとに分ける回・後処理・同時出力は取れる）。
 /// 分割の要否は、親が保存済みの裏付けから決める（plan_run_split）ので、ここでは見ない（呼ぶ側が、先に見る）。
 pub fn eligible(job: &Map<String, Value>, cfg: &Map<String, Value>) -> Result<(), &'static str> {
     let fmt = naming::normalize_output_format(job.get("output_format"), job.get("output_file"));
@@ -118,7 +118,7 @@ pub fn eligible(job: &Map<String, Value>, cfg: &Map<String, Value>) -> Result<()
 }
 
 /// 親が、この対象を Rust のワーカーへ回してよいかを、起こす前に決める。回せなければ理由（親は Python のワーカーへ回す）。
-/// `eligible` に加えて、分割で取るかどうかも、ワーカーの中と同じ決め方（plan_run_split）で先に見る。
+/// `eligible` に加えて、分割で取るかどうかも、ワーカーの中と同じ決め方（plan_run_split）で先に見る。分割で取る回は、期間指定がなく DATARELAY_SPLIT_WORKER=rust の PC だけ（`jobsplit::accepts`）。
 pub fn route(core: &Core, cfg: &Map<String, Value>, job: &Map<String, Value>) -> Result<(), String> {
     eligible(job, cfg).map_err(String::from)?;
     let rp = config::rne_path(core, job, cfg).ok_or("RNEの場所を決められません")?;
@@ -132,15 +132,15 @@ pub fn route(core: &Core, cfg: &Map<String, Value>, job: &Map<String, Value>) ->
     })
     .map_err(|_| "分割の要否を決められません".to_string())?;
     if plan.is_some() {
-        return Err("分割で取る対象は、Python のワーカー".into());
+        crate::jobsplit::accepts(job, crate::jobsplit::rust_worker_chosen())?;
     }
     Ok(())
 }
 
-/// 取り出した結果の 1 行の文（result）。
-fn result_line(name: &str, rows: i64, cols: i64, total: f64, pending: Option<&str>) -> String {
+/// 取り出した結果の 1 行の文（result）。`split` は、分割で取れたときの言葉（" / 行3分割" など。無ければ空）。
+fn result_line(name: &str, rows: i64, cols: i64, total: f64, split: &str, pending: Option<&str>) -> String {
     let hold = pending.map_or(String::new(), |p| format!(" / 更新保留: {p}"));
-    format!("{name}: {rows}件/{cols}列 / {total:.1}秒{hold}")
+    format!("{name}: {rows}件/{cols}列 / {total:.1}秒{split}{hold}")
 }
 
 /// 値ごとに分けて出す対象の前置き（process_api_parallel_job の前半）。実行時の条件の差し替え（ov）と、値ごとの「1回ぶんの対象」。
@@ -380,95 +380,124 @@ fn inner(
     if override_ov.is_some() && crosstab {
         return Err("集計表（表頭のある RNE）は、値ごとに分けて出せません".into());
     }
-    // 分割で取るかは、保存済みの裏付けから決める（plan_run_split）。取るなら、この段では受け持たない（親が先に見分けて Python へ回す）。
-    // 値ごとの回は分けない（分割の各パートへ条件の差し替えを配るより、値ごとに 1 本で取るほうが確か）
-    let split_reason = if override_ov.is_some() {
-        "値ごとに分けて出す回のため分割しません".to_string()
+    // 分割で取るかは、保存済みの裏付けから決める（plan_run_split）。値ごとの回は分けない（分割の各パートへ条件の差し替えを配るより、値ごとに 1 本で取るほうが確か）
+    let (chosen, split_reason) = if override_ov.is_some() {
+        (None, "値ごとに分けて出す回のため分割しません".to_string())
     } else {
         let budget = j.get("_split_budget").filter(|v| pyish::truthy(v)).and_then(Value::as_i64).unwrap_or(1);
-        let (_, (plan, split_reason)) = config::read_with(core, |c, conn| {
+        let (_, (plan, why)) = config::read_with(core, |c, conn| {
             crate::runsplit::plan_run_split(core, conn, &rp, &j, c, fmt, budget).map_err(|_| crate::config::Pass)
         })
         .map_err(|_| "分割の要否を決められません".to_string())?;
-        if plan.is_some() {
-            return Err("分割で取る対象は Rust のワーカーでは取れません".into());
-        }
-        split_reason
+        (plan.map(Value::Object), why)
     };
-    log.push(format!("SPLIT_RUN_SKIP line={} job={name} rne={rp} 理由={split_reason}", board.line));
-    // ---- DLL ----
-    board.update("API接続", line_percent("session", 0.4), "セッション接続", Some("session"), None);
-    let (navi, h) = inspectrun::open_api_catalog(core, cfg, &rp)?;
-    let api_ref = api.insert(navi);
-    let conds = rnelayout::read_conditions(&rp).ok().flatten();
-    let mut period_spec = None;
-    if j.get("period").and_then(Value::as_object).and_then(|p| p.get("enabled")).is_some_and(pyish::truthy) {
-        board.update("期間指定", line_percent("session", 0.9), "相対期間を適用", Some("session"), None);
-        period_spec =
-            periodrun::apply_dynamic_period(api_ref, h, &j, run.now, conds.as_deref(), &board.line, log).map_err(|e| match e {
-                ExportErr::Fail(m) => m,
-                ExportErr::Unsure => "期間を当てられません".into(),
-            })?;
-    }
-    if let Some(ov) = &override_ov {
-        board.update("値を絞る", line_percent("session", 0.95), &variantsplit::query_text(ov), Some("session"), None);
-        variant_note = variantcond::variant_conditions(api_ref, h, &name, ov, &board.line, log)?;
-    }
-    periodrun::ensure_period_before_execute(api_ref, period_spec.as_mut(), &board.line, log).map_err(|e| match e {
-        ExportErr::Fail(m) => m,
-        ExportErr::Unsure => "期間を確かめられません".into(),
-    })?;
-    let execute_text = match &override_ov {
-        Some(ov) if ov.get("all").is_some_and(pyish::truthy) => "出てきた値すべてを問い合わせ中（1回）".to_string(),
-        Some(ov) => format!("{}値をまとめて問い合わせ中（1回）", ov.get("values").and_then(Value::as_array).map_or(0, Vec::len)),
-        None => "サーバーへ問い合わせ中".to_string(),
-    };
-    board.update("問い合わせ実行", line_percent("execute", 0.0), &execute_text, Some("execute"), None);
-    let t = Instant::now();
-    api_ref.execute(h).map_err(|e| e.to_string())?;
-    let execute_s = t.elapsed().as_secs_f64();
-    let (expected_rows, expected_cols) = api_ref.dimensions(h).map_err(|e| e.to_string())?;
-    let (expected_rows, expected_cols) = (i64::from(expected_rows), i64::from(expected_cols));
     let (mut intermediate, mut direct) = (PathBuf::new(), false);
-    let mut save_s = 0.0;
-    if allow_direct_xlsx {
-        board.update("受信・保存", line_percent("transfer", 0.0), "XLSXを直接受信", Some("transfer"), None);
-        let _ = std::fs::remove_file(&db);
-        let t = Instant::now();
-        let direct_ok = api_ref.save_xlsx(h, &db).map_err(|e| e.to_string()).and_then(|_| {
-            if !std::fs::metadata(&db).map(|m| m.len() > 0).unwrap_or(false) {
-                return Err(format!("API直接XLSXが作成されませんでした: {}", db.display()));
+    let (mut expected_rows, mut expected_cols) = (0_i64, 0_i64);
+    let (mut execute_s, mut save_s) = (0.0, 0.0);
+    let mut taken: Option<crate::jobsplit::Taken> = None;
+    match &chosen {
+        None => log.push(format!("SPLIT_RUN_SKIP line={} job={name} rne={rp} 理由={split_reason}", board.line)),
+        Some(c) => {
+            // 受け持てない対象（期間指定つき・環境変数のない PC）は、親が先に Python へ回している。ここへ来たら断る（防御）
+            if crate::jobsplit::accepts(&j, crate::jobsplit::rust_worker_chosen()).is_err() {
+                return Err("分割で取る対象は Rust のワーカーでは取れません".into());
             }
-            export::verify_xlsx_direct(&db, expected_cols as usize).map_err(|e| match e {
-                ExportErr::Fail(m) => m,
-                ExportErr::Unsure => "XLSX を確かめられません".into(),
-            })
-        });
-        match direct_ok {
-            Ok(()) => {
-                save_s = t.elapsed().as_secs_f64();
-                direct = true;
-                intermediate = db.clone();
-            }
-            Err(e) => {
-                log.push(format!("API直接XLSX保存に失敗したためCSV経由へフォールバック line={} job={name} error={e}", board.line));
-                let _ = std::fs::remove_file(&db);
+            let exe = run.exe.clone().or_else(|| std::env::current_exe().ok()).ok_or("窓の実行ファイルが分かりません")?;
+            let split_work = run.work.join(format!("split_{}_{stamp}", run.job_index));
+            let api_csv = run.work.join(format!("navi_{}_{stamp}.csv", run.job_index));
+            board.update("分割して取得", line_percent("execute", 0.0), &crate::jobsplit::how(c), Some("execute"), None);
+            match crate::jobsplit::take(core, &exe, &j, cfg, c, &split_work, &api_csv, &board.line, log) {
+                Ok(t) => {
+                    temps.push(api_csv.clone());
+                    (expected_rows, expected_cols) = (t.rows, t.cols);
+                    intermediate = api_csv;
+                    execute_s = t.stats.get("execute_seconds").and_then(Value::as_f64).unwrap_or(0.0);
+                    save_s = t.stats.get("transfer_seconds").and_then(Value::as_f64).unwrap_or(0.0);
+                    taken = Some(t);
+                }
+                Err(e) => {
+                    // 公開するファイルを落とさないことを最優先にする。分割で転んだら、そのまま 1 本で取り直す
+                    log.push(format!("SPLIT_RUN_FALLBACK line={} job={name} rne={rp} error={e} 分割なしでやり直します", board.line));
+                    board.update("分割なしで再実行", 20.0, &e.chars().take(80).collect::<String>(), None, None);
+                    let _ = std::fs::remove_file(&api_csv);
+                }
             }
         }
     }
-    if !direct {
-        board.update("受信・保存", line_percent("transfer", 0.0), "受信待ち", Some("transfer"), None);
-        let csv = run.work.join(format!("navi_{}_{stamp}.csv", run.job_index));
-        temps.push(csv.clone());
-        let t = Instant::now();
-        api_ref.save_csv(h, &csv, crosstab || override_ov.is_some()).map_err(|e| e.to_string())?;
-        save_s = t.elapsed().as_secs_f64();
-        if !std::fs::metadata(&csv).map(|m| m.len() > 0).unwrap_or(false) {
-            return Err(format!("API中間CSVが作成されませんでした: {}", csv.display()));
+    let split_used = taken.is_some();
+    // ---- DLL ----（分割で取れた回は、ここを通らない）
+    if !split_used {
+        board.update("API接続", line_percent("session", 0.4), "セッション接続", Some("session"), None);
+        let (navi, h) = inspectrun::open_api_catalog(core, cfg, &rp)?;
+        let api_ref = api.insert(navi);
+        let conds = rnelayout::read_conditions(&rp).ok().flatten();
+        let mut period_spec = None;
+        if j.get("period").and_then(Value::as_object).and_then(|p| p.get("enabled")).is_some_and(pyish::truthy) {
+            board.update("期間指定", line_percent("session", 0.9), "相対期間を適用", Some("session"), None);
+            period_spec =
+                periodrun::apply_dynamic_period(api_ref, h, &j, run.now, conds.as_deref(), &board.line, log).map_err(|e| match e {
+                    ExportErr::Fail(m) => m,
+                    ExportErr::Unsure => "期間を当てられません".into(),
+                })?;
         }
-        intermediate = csv;
+        if let Some(ov) = &override_ov {
+            board.update("値を絞る", line_percent("session", 0.95), &variantsplit::query_text(ov), Some("session"), None);
+            variant_note = variantcond::variant_conditions(api_ref, h, &name, ov, &board.line, log)?;
+        }
+        periodrun::ensure_period_before_execute(api_ref, period_spec.as_mut(), &board.line, log).map_err(|e| match e {
+            ExportErr::Fail(m) => m,
+            ExportErr::Unsure => "期間を確かめられません".into(),
+        })?;
+        let execute_text = match &override_ov {
+            Some(ov) if ov.get("all").is_some_and(pyish::truthy) => "出てきた値すべてを問い合わせ中（1回）".to_string(),
+            Some(ov) => format!("{}値をまとめて問い合わせ中（1回）", ov.get("values").and_then(Value::as_array).map_or(0, Vec::len)),
+            None => "サーバーへ問い合わせ中".to_string(),
+        };
+        board.update("問い合わせ実行", line_percent("execute", 0.0), &execute_text, Some("execute"), None);
+        let t = Instant::now();
+        api_ref.execute(h).map_err(|e| e.to_string())?;
+        execute_s = t.elapsed().as_secs_f64();
+        let (rows, cols) = api_ref.dimensions(h).map_err(|e| e.to_string())?;
+        (expected_rows, expected_cols) = (i64::from(rows), i64::from(cols));
+        if allow_direct_xlsx {
+            board.update("受信・保存", line_percent("transfer", 0.0), "XLSXを直接受信", Some("transfer"), None);
+            let _ = std::fs::remove_file(&db);
+            let t = Instant::now();
+            let direct_ok = api_ref.save_xlsx(h, &db).map_err(|e| e.to_string()).and_then(|_| {
+                if !std::fs::metadata(&db).map(|m| m.len() > 0).unwrap_or(false) {
+                    return Err(format!("API直接XLSXが作成されませんでした: {}", db.display()));
+                }
+                export::verify_xlsx_direct(&db, expected_cols as usize).map_err(|e| match e {
+                    ExportErr::Fail(m) => m,
+                    ExportErr::Unsure => "XLSX を確かめられません".into(),
+                })
+            });
+            match direct_ok {
+                Ok(()) => {
+                    save_s = t.elapsed().as_secs_f64();
+                    direct = true;
+                    intermediate = db.clone();
+                }
+                Err(e) => {
+                    log.push(format!("API直接XLSX保存に失敗したためCSV経由へフォールバック line={} job={name} error={e}", board.line));
+                    let _ = std::fs::remove_file(&db);
+                }
+            }
+        }
+        if !direct {
+            board.update("受信・保存", line_percent("transfer", 0.0), "受信待ち", Some("transfer"), None);
+            let csv = run.work.join(format!("navi_{}_{stamp}.csv", run.job_index));
+            temps.push(csv.clone());
+            let t = Instant::now();
+            api_ref.save_csv(h, &csv, crosstab || override_ov.is_some()).map_err(|e| e.to_string())?;
+            save_s = t.elapsed().as_secs_f64();
+            if !std::fs::metadata(&csv).map(|m| m.len() > 0).unwrap_or(false) {
+                return Err(format!("API中間CSVが作成されませんでした: {}", csv.display()));
+            }
+            intermediate = csv;
+        }
+        api_ref.close_catalog();
     }
-    api_ref.close_catalog();
     // 値ごとに分けて出す: まとめて受け取った中間 CSV を値ごとに分け、値ごとに 変換 → 公開 する
     if override_ov.is_some() {
         let mut metrics = Map::new();
@@ -634,7 +663,15 @@ fn inner(
             None => crate::inspectroutes::read_header_names(&db.to_string_lossy(), &j).unwrap_or_default(),
         };
     }
-    let tbytes = std::fs::metadata(&intermediate).map(|m| m.len() as i64).unwrap_or(0);
+    // 転送の内訳。分割なしは測った秒から、分割は各片の実測から取る
+    let stat = |k: &str| taken.as_ref().and_then(|t| t.stats.get(k)).cloned();
+    let tbytes = stat("transfer_bytes")
+        .and_then(|v| v.as_i64())
+        .unwrap_or_else(|| std::fs::metadata(&intermediate).map(|m| m.len() as i64).unwrap_or(0));
+    let (execute_s, save_s) = (
+        stat("execute_seconds").and_then(|v| v.as_f64()).unwrap_or(execute_s),
+        stat("transfer_seconds").and_then(|v| v.as_f64()).unwrap_or(save_s),
+    );
     let mut m = Map::new();
     let mut put = |k: &str, v: Value| {
         m.insert(k.into(), v);
@@ -646,7 +683,11 @@ fn inner(
     put("columns", json!(nc));
     put("elapsed", json!(total));
     put("target", json!(target.to_string_lossy()));
-    let result = result_line(&name, nr, nc, total, if published { None } else { Some(&pending) })
+    let split_text = match (&chosen, &taken) {
+        (Some(c), Some(t)) => crate::jobsplit::label(&crate::jobsplit::how(c), t.winner),
+        _ => String::new(),
+    };
+    let result = result_line(&name, nr, nc, total, &split_text, if published { None } else { Some(&pending) })
         + &finish::extra_format_note(&done.extra_results)
         + &crate::postrun::note(done.post.as_ref());
     put("result", json!(result));
@@ -659,18 +700,15 @@ fn inner(
     put("column_names", json!(column_names));
     put("rne_path", json!(rp));
     put("extra_formats", json!(done.extra_results));
-    put("split_parts", json!(0));
-    put("split_shape", json!(""));
-    put("split_how", json!(""));
-    put("row_axis", json!(""));
-    put("axis_seconds", Value::Null);
+    for (k, v) in crate::jobsplit::fields(chosen.as_ref(), taken.as_ref()) {
+        put(k, v);
+    }
     put("split_reason", json!(split_reason));
-    put("race_winner", json!(""));
     put("execute_seconds", json!(round2(execute_s)));
     put("save_seconds", json!(round2(save_s)));
     put("total_seconds", json!(round2(total)));
     put("transfer_bytes", json!(tbytes));
-    put("merge_seconds", json!(0));
+    put("merge_seconds", stat("merge_seconds").unwrap_or(json!(0)));
     put("transfer_kbs", if save_s > 0.0 { json!((tbytes as f64 / 1024.0 / save_s * 10.0).round() / 10.0) } else { Value::Null });
     Ok(m)
 }

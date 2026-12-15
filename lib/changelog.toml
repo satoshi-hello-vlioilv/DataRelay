@@ -15,6 +15,17 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.173.0"
+date = "2026-12-15"
+title = "分割で取る対象を、Rust のワーカーが受け持てるようにする（片を同時に動かして 1 本へ結合し、失敗したら分割なしでやり直す）"
+notes = [
+  "【内部】対象 1 件の実行のうち、保存済みの裏付けから「分割で取る」と決まった対象を、Rust のワーカーが受け持てるようにした〈desktop/core/src/jobsplit.rs。行で分ける・列で分ける・行×列・競争のいずれも、既にある片の割り当て・片の実行・結合〈splitrun.rs〉をそのまま使い、結合した 1 本の CSV を、ふつうの 1 本と同じ仕上げ〈変換・公開・同時出力・後処理〉へ渡す〉。",
+  "【同じ答え】分割で転んだときは、Python と同じく、公開するファイルを落とさないために、分割なしで取り直す〈SPLIT_RUN_FALLBACK を記録し、ラインの状態を「分割なしで再実行」にする〉。結果の分割の欄〈split_parts・split_shape・split_how・row_axis・axis_seconds・race_winner・merge_seconds ほか〉と、結果の 1 行の「/ 行2分割」「/ 競争は…の勝ち」は、Python と同じ言い方・同じ数。",
+  "【内部】いまは、環境変数 DATARELAY_JOB_WORKER=rust と DATARELAY_SPLIT_WORKER=rust の両方を付けた PC だけがこの道を使います（既定は Python のまま。実機チェックで確かめてから既定にします）。期間指定つきの対象・環境変数のない PC では、これまでどおり Python のワーカーが分割で取ります。実機チェック〈--jikki-check〉は、環境変数を付けた Rust 側で、分割で取る対象も流せるようになりました。",
+  "【まだ】期間指定つきの分割〈片が期間を当てる道〉・手元の対象の同時出力・Rust の M が読めない式のクエリを後処理に選んだ対象・EXCEL の読取マスタと結合マスタ〈B-5〉は Python のまま。本物の DLL と共有フォルダーでの確かめは未確認です。",
+]
+
+[[release]]
 version = "2.172.0"
 date = "2026-12-13"
 title = "GPUI 化の第 4 段として、アプリバー（右の実行の状態・自動実行の停止・失敗の知らせ・終了ほか）を Web と 1:1 で描く"
