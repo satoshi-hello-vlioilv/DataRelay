@@ -21,7 +21,8 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 60
+    # Python の試験が約 50 分かかるようになったため（60 分では時間切れでキャンセルされた）
+    timeout-minutes: 120
     defaults:
       run:
         shell: pwsh
