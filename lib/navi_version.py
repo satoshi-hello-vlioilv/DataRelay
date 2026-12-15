@@ -4,5 +4,5 @@
 changelog.toml（navi_changelog.py が読む）にある ―― 3000行余りの読みものなので、それを必要としない経路
 （抽出ワーカー）が読み込まずに済むように分けてある。
 """
-APP_VERSION='2.174.0'; APP_VERSION_TITLE='読取マスタ・結合マスタの EXCEL の出し入れ（持ち出し・取り込み）を Rust が受け持つ（既定の動きは変えない）'; APP_RELEASED_AT='2026-12-15'
+APP_VERSION='2.176.0'; APP_VERSION_TITLE='ワーカーの既定を Rust に切り替える（DATARELAY_*_WORKER は未指定なら Rust、=python で Python へ戻す。ACCESS の書き出しは既定のまま Python）'; APP_RELEASED_AT='2026-12-15'
 BUILD_VERSION=f'{APP_VERSION}-web'

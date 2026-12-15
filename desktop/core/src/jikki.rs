@@ -1,6 +1,6 @@
-//! 実機チェック（`DataRelay.exe --jikki-check`）。登録してある対象を 1 件ずつ、Python のワーカー（いまの既定）と Rust のワーカーの
+//! 実機チェック（`DataRelay.exe --jikki-check`）。登録してある対象を 1 件ずつ、Python のワーカーと Rust のワーカー（2.176.0〜の既定）の
 //! 両方で流して、出てきた出力の中身を自動で比べ、「全部 OK」か「この件が違う（どこが違う）」を日本語の一覧にする。
-//! 数日ぶんの記録を集めて読む代わりに、1 回押して待てば、ワーカーの既定を Rust に切り替えてよいかが分かる。
+//! 数日ぶんの記録を集めて読む代わりに、1 回押して待てば、Rust のワーカー（既定）が Python と同じ答えを出すかが分かる。
 //!
 //! 本番の物を壊さない作り:
 //!   - 出力・控え・作業の置き場は、毎回新しい手元のフォルダー（`<このPCの置き場>\jikki_check\<日時>\…`）。共有の本番の出力は書き換えない
@@ -12,7 +12,7 @@
 //! 違った物は、Python どうしでも違うか（Navigator のデータが動いている）を、もう 1 回流して確かめる。Python どうしで違うなら「チェックしない」。
 use crate::jikkicmp::{self, Outcome};
 use crate::routes::Core;
-use crate::worker::{Spawn, Worker};
+use crate::worker::{self, Spawn, Worker};
 use crate::{accdb, config, jobrun, localrun, paths, pyish, runner, settings};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
@@ -92,10 +92,10 @@ impl Report {
         } else if ok == 0 {
             "確かめられた対象がありません。対象を登録してから、もう一度押してください（理由は下の「チェックしない」「Rust 未対応」）".into()
         } else if no + skip == 0 {
-            "全部 OK です。ワーカーの既定を Rust に切り替えてよいです（そう伝えてください）".into()
+            "全部 OK です。ワーカーは既定で Rust のままで構いません（戻すときは環境変数 DATARELAY_*_WORKER=python）".into()
         } else {
             format!(
-                "違いはありませんでした。ワーカーの既定を Rust に切り替えてよいです。Rust 未対応の {no} 件・チェックしない {skip} 件は、切り替えたあとも自動で Python のワーカーで動きます（そう伝えてください）"
+                "違いはありませんでした。ワーカーは既定で Rust のままで構いません。Rust 未対応の {no} 件・チェックしない {skip} 件は、自動で Python のワーカーで動きます"
             )
         }
     }
@@ -225,24 +225,16 @@ pub struct Opts {
     pub only: Option<String>,
 }
 
-/// Rust のワーカーを選ぶ環境変数（board.rs などが読む物）。Python の側では全部外し、Rust の側では全部入れる。
-const SWITCHES: [&str; 6] = [
-    "DATARELAY_JOB_WORKER",
-    "DATARELAY_SPLIT_WORKER",
-    "DATARELAY_LOCAL_WORKER",
-    "DATARELAY_DIAG_WORKER",
-    "DATARELAY_QUERY_WORKER",
-    "DATARELAY_ACCDB",
-];
-
-/// ワーカーの担当を切り替える（rust なら全部 rust、そうでなければ全部外す）。ワーカーは子の プロセスで、この環境を引き継ぐ。
+/// ワーカーの担当を切り替える。ワーカーは子のプロセスで、この環境を引き継ぐ。
+/// Rust の側: 種類ごとの switch を `rust`（既定と同じだが、はっきり書く）、ACCESS も `rust`。Python の側: 種類ごとの switch を `python`、ACCESS は外す（既定の Python）。
 fn switch_to(rust: bool) {
-    for k in SWITCHES {
-        if rust {
-            std::env::set_var(k, "rust");
-        } else {
-            std::env::remove_var(k);
-        }
+    for k in worker::WORKER_SWITCHES {
+        std::env::set_var(k, if rust { "rust" } else { "python" });
+    }
+    if rust {
+        std::env::set_var("DATARELAY_ACCDB", "rust");
+    } else {
+        std::env::remove_var("DATARELAY_ACCDB");
     }
 }
 
@@ -570,11 +562,11 @@ mod tests {
     }
 
     #[test]
-    fn all_ok_says_switch() {
+    fn all_ok_says_keep_rust() {
         let r = report(vec![item("A", Verdict::Ok { files: 1, rows: 3, cols: 2 })]);
         assert_eq!(r.counts(), (1, 0, 0, 0));
         assert_eq!(r.headline(), "全部 OK です");
-        assert!(r.next_step().contains("既定を Rust に切り替えてよい"));
+        assert!(r.next_step().contains("既定で Rust のままで構いません"));
         assert!(r.text().contains("OK 1 件 ／ 違う 0 件 ／ Rust 未対応 0 件 ／ チェックしない 0 件"));
     }
 
@@ -598,7 +590,7 @@ mod tests {
     #[test]
     fn no_difference_with_unsupported_still_allows_switching() {
         let r = report(vec![item("A", Verdict::Ok { files: 1, rows: 1, cols: 1 }), item("C", Verdict::RustNo("結合は Python".into()))]);
-        assert!(r.next_step().contains("切り替えてよい") && r.next_step().contains("自動で Python"), "{}", r.next_step());
+        assert!(r.next_step().contains("既定で Rust のままで構いません") && r.next_step().contains("自動で Python"), "{}", r.next_step());
         let none = report(vec![item("C", Verdict::RustNo("結合は Python".into()))]);
         assert!(none.next_step().contains("確かめられた対象がありません"));
     }

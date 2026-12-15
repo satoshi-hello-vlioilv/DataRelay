@@ -15,6 +15,17 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.176.0"
+date = "2026-12-15"
+title = "ワーカーの既定を Rust に切り替える（DATARELAY_*_WORKER は未指定なら Rust、=python で Python へ戻す。ACCESS の書き出しは既定のまま Python）"
+notes = [
+  "【変わること】実機チェックで問題が無かったので、対象の実行（job・分割の片・手元の対象）・DLL の診断・クエリの材料の場所のワーカーを、既定で Rust にした。環境変数 DATARELAY_JOB_WORKER・DATARELAY_SPLIT_WORKER・DATARELAY_LOCAL_WORKER・DATARELAY_DIAG_WORKER・DATARELAY_QUERY_WORKER は、未指定なら Rust、「python」と書くとその種類だけ Python のワーカーへ戻る。",
+  "【今までどおり】Rust がまだ受け持たない対象（EXCEL・ACCESS の材料の結合など）は、自動で Python のワーカーで動く。ACCESS の COM 書き出し（DATARELAY_ACCDB）は、実機の ACE で確かめていないので既定は Python のまま。",
+  "【戻し方・見分け方】困ったら、その種類の環境変数を python にして起こし直す。起動のとき app.log に「WORKER_DEFAULTS job=rust split=rust …」と残る。実機チェックの文面も「既定で Rust のままで構いません」に変えた。",
+  "【確かめていないこと】実機の実際の運用での長い動き（実機チェックは、登録した対象の出力の突き合わせまで）。",
+]
+
+[[release]]
 version = "2.174.0"
 date = "2026-12-15"
 title = "読取マスタ・結合マスタの EXCEL の出し入れ（持ち出し・取り込み）を Rust が受け持つ（既定の動きは変えない）"

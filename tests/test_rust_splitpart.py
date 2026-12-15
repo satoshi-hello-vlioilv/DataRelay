@@ -154,8 +154,10 @@ class WorkerCommandTest(unittest.TestCase):
   part={'split_part':{'out_csv':'a'},'job':{'name':'x'}}
   rust=[str(self.exe),'--navi-worker','p.json']
   self.assertEqual(self.cmd(part,DATARELAY_EXE=str(self.exe),DATARELAY_SPLIT_WORKER='rust'),rust)
-  self.assertEqual(self.cmd(part,DATARELAY_EXE=str(self.exe)),self.cmd(part),'既定は Python のまま（実機で確かめてから既定にする）')
-  self.assertEqual(self.cmd(part,DATARELAY_EXE=str(self.exe),DATARELAY_SPLIT_WORKER='python')[0],sys.executable)
+  self.assertEqual(self.cmd(part,DATARELAY_EXE=str(self.exe)),rust,'既定は Rust（2.176.0〜。実機チェックで Python と同じと確かめた）')
+  self.assertEqual(self.cmd(part,DATARELAY_EXE=str(self.exe),DATARELAY_SPLIT_WORKER='python')[0],sys.executable,'python と書けば Python（逃げ道）')
+  self.assertEqual(self.cmd(part,DATARELAY_EXE=str(self.exe),DATARELAY_SPLIT_WORKER=' Python ')[0],sys.executable,'大小・前後の空白は問わない')
+  self.assertEqual(self.cmd(part),self.cmd(part,DATARELAY_SPLIT_WORKER='python'),'窓の実行ファイルが無ければ、既定でも Python（python app.py で動かすとき）')
   self.assertEqual(self.cmd(part,DATARELAY_SPLIT_WORKER='rust')[0],sys.executable,'窓の実行ファイルが分からなければ Python')
   self.assertEqual(self.cmd(part,DATARELAY_EXE=str(self.exe)+'.無い',DATARELAY_SPLIT_WORKER='rust')[0],sys.executable,'実行ファイルが無ければ Python')
   period=dict(part,job={'name':'x','period':{'enabled':True,'target':'point'}})
