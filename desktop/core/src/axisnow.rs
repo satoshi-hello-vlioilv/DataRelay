@@ -330,10 +330,11 @@ pub(crate) fn axis_value_weights(
     if !std::fs::metadata(&output).map(|m| m.is_file()).unwrap_or(false) {
         return Ok(None);
     }
-    // 種類が多すぎて標本に切り替わる列は、Python と同じ分布にならない（Err）
-    let got = rowplan::column_counts(&output, job, &[name.to_string()]).map_err(|_| PrepErr::Unsure)?;
+    let got = rowplan::column_dists(&output, job, &[name.to_string()]).map_err(|_| PrepErr::Unsure)?;
     let Some((_, cols)) = got else { return Ok(None) };
-    let Some((_, c)) = cols.iter().rfind(|(k, _)| k == name) else { return Ok(None) };
+    let Some((_, d)) = cols.iter().rfind(|(k, _)| k == name) else { return Ok(None) };
+    // 種類が多すぎて標本に切り替わる列は、Python も分布（counts）を持たない（重みは得られない）
+    let Some(c) = d.exact() else { return Ok(None) };
     if c.is_empty() {
         return Ok(None);
     }

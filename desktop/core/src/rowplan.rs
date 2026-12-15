@@ -2,9 +2,10 @@
 //! row_split_breakdown）。段 N3b-5。
 //!
 //! 直近の出力ファイルから、列ごとの値の分布を 1 回の走査で数える。値の種類が 5000 を超える列は、Python は乱数（Random(20260808)）による標本抽出へ切り替える。
-//! その再現はしない。そういう列があれば Pass（Python が答える）。
+//! その乱数は `pyrandom`（Python の `random.Random` の再現）で出し、標本も Python と同じ値を残す（`Dist::Sample`）。
 
 use crate::config::Pass;
+use crate::pyrandom::Random;
 use crate::rowaxis::Score;
 use crate::splitmodel::round_n;
 use crate::{inspectroutes, naming, paths, pyish};
@@ -14,11 +15,71 @@ use std::collections::HashMap;
 
 type R<T> = Result<T, Pass>;
 
-/// 値の種類をこの数まで正確に数える（これを超える列は標本になる。Rust では扱わない）。
+/// 値の種類をこの数まで正確に数える（これを超える列は標本になる）。
 const EXACT_LIMIT: usize = 5000;
+/// 標本に残す値の数（column_samples の sample_limit）。
+const SAMPLE_LIMIT: usize = 4000;
+/// 標本抽出の乱数の種（column_samples の `Random(20260808)`）。
+const SAMPLE_SEED: u32 = 20_260_808;
 
-/// 行数と、列名ごとの値の数え上げ。
-pub type ColumnCounts = (i64, Vec<(String, Counts)>);
+/// 行数と、列名ごとの値の分布。
+pub type ColumnDists = (i64, Vec<(String, Dist)>);
+
+/// 列 1 本ぶんの分布。種類が少なければ正確な数え上げ、多ければ標本（Python の `exact` が真・偽）。
+#[derive(Debug, Clone)]
+pub enum Dist {
+    Exact(Counts),
+    /// 標本（値そのもの。種類の数え上げは持たない）。
+    Sample(Vec<String>),
+}
+
+impl Dist {
+    pub fn exact(&self) -> Option<&Counts> {
+        match self {
+            Dist::Exact(c) => Some(c),
+            Dist::Sample(_) => None,
+        }
+    }
+}
+
+/// 走査中の列 1 本ぶんの状態（column_samples の counts / sample / seen）。
+#[derive(Default)]
+struct Scan {
+    counts: Counts,
+    sample: Option<Vec<String>>,
+    seen: u64,
+}
+
+impl Scan {
+    /// 1 行ぶんの値を 1 つ受け取る（column_samples の feed）。乱数は全列で 1 つを共有する（列の順・行の順に引く）。
+    fn feed(&mut self, v: String, rng: &mut Random) -> R<()> {
+        self.seen += 1;
+        match &mut self.sample {
+            None => {
+                if self.counts.index.contains_key(&v) || self.counts.len() < EXACT_LIMIT {
+                    self.counts.add(v);
+                } else {
+                    // 種類が多すぎた。ここからは標本に切り替える（それまでの値も種として入れておく）
+                    let mut sm: Vec<String> = self.counts.items.iter().take(SAMPLE_LIMIT).map(|x| x.0.clone()).collect();
+                    self.counts = Counts::default();
+                    sm.push(v);
+                    self.sample = Some(sm);
+                }
+            }
+            Some(sm) => {
+                if sm.len() < SAMPLE_LIMIT {
+                    sm.push(v);
+                } else {
+                    let k = rng.randrange(self.seen).ok_or(Pass)?; // 2 の 32 乗行を超える出力は再現しない
+                    if (k as usize) < SAMPLE_LIMIT {
+                        sm[k as usize] = v;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
 
 /// 列 1 本ぶんの値の分布（値 → 行数。最初に出た順）。
 #[derive(Debug, Clone, Default)]
@@ -48,12 +109,13 @@ impl Counts {
     }
 }
 
-/// 直近の出力から、列ごとの値の分布を集める（column_samples の、正確に数える側）。→ (行数, 列名 → 分布)。
-/// 読めない・列が 1 つも無い・対応しない形式は Ok(None)。種類が多すぎる列があれば Err（標本は Python）。
-pub fn column_counts(path: &str, job: &Map<String, Value>, names: &[String]) -> R<Option<ColumnCounts>> {
+/// 直近の出力から、列ごとの値の分布を集める（column_samples）。→ (行数, 列名 → 分布)。種類が多い列は標本（Python と同じ乱数・同じ残し方）。
+/// 読めない・列が 1 つも無い・対応しない形式は Ok(None)。
+pub fn column_dists(path: &str, job: &Map<String, Value>, names: &[String]) -> R<Option<ColumnDists>> {
     let fmt = naming::normalize_output_format(job.get("output_format"), Some(&json!(paths::py_name(path))));
     let n = names.len();
-    let mut counts: Vec<Counts> = vec![Counts::default(); n];
+    let mut scans: Vec<Scan> = (0..n).map(|_| Scan::default()).collect();
+    let mut rng = Random::new(SAMPLE_SEED);
     let mut rows = 0i64;
     match fmt {
         "sqlite3" => {
@@ -95,10 +157,7 @@ pub fn column_counts(path: &str, job: &Map<String, Value>, names: &[String]) -> 
                             rusqlite::types::Value::Blob(_) => return Err(Pass),
                         },
                     };
-                    counts[k].add(v);
-                    if counts[k].len() > EXACT_LIMIT {
-                        return Err(Pass);
-                    }
+                    scans[k].feed(v, &mut rng)?;
                 }
             }
         }
@@ -118,16 +177,23 @@ pub fn column_counts(path: &str, job: &Map<String, Value>, names: &[String]) -> 
                 rows += 1;
                 for (k, i) in idx.iter().enumerate() {
                     let v = i.and_then(|i| r.get(i)).cloned().unwrap_or_default();
-                    counts[k].add(v);
-                    if counts[k].len() > EXACT_LIMIT {
-                        return Err(Pass);
-                    }
+                    scans[k].feed(v, &mut rng)?;
                 }
             }
         }
         _ => return Ok(None),
     }
-    let out = names.iter().cloned().zip(counts).filter(|(_, c)| !c.is_empty()).collect();
+    // 標本になった列はそのまま、正確に数えた列は 1 つも値が無ければ外す（column_samples の out）
+    let out = names
+        .iter()
+        .cloned()
+        .zip(scans)
+        .filter_map(|(name, sc)| match sc.sample {
+            Some(sm) => Some((name, Dist::Sample(sm))),
+            None if !sc.counts.is_empty() => Some((name, Dist::Exact(sc.counts))),
+            None => None,
+        })
+        .collect();
     Ok(Some((rows, out)))
 }
 
@@ -145,11 +211,13 @@ pub fn axis_balance_scores(path: &str, job: &Map<String, Value>, names: &[String
     if names.is_empty() || !std::fs::metadata(path).map(|m| m.is_file()).unwrap_or(false) {
         return Ok(HashMap::new());
     }
-    let Some((_, cols)) = column_counts(path, job, &names)? else { return Ok(HashMap::new()) };
+    let Some((_, cols)) = column_dists(path, job, &names)? else { return Ok(HashMap::new()) };
     let mut out = HashMap::new();
     for nm in &names {
         // 同名の列があるときは、あとの列が前の列を上書きする（辞書と同じ）。Python は名前ごとに最後の分布を引く
-        let Some((_, c)) = cols.iter().rfind(|(k, _)| k == nm) else { continue };
+        let Some((_, d)) = cols.iter().rfind(|(k, _)| k == nm) else { continue };
+        // 標本になった列は、Python も分布（counts）を持たないので測らない
+        let Some(c) = d.exact() else { continue };
         let total: i64 = c.items.iter().map(|x| x.1).sum();
         if total <= 0 {
             continue;
@@ -181,9 +249,16 @@ fn looks_numeric(v: &str) -> R<bool> {
     Ok(int_ok && frac_ok)
 }
 
-/// 値を大小で並べ、行数が揃うところで parts 個へ区切る（range_cuts。正確に数えた列だけ）。
-pub fn range_cuts(info: &Counts, rows: i64, parts: i64) -> R<Option<Value>> {
-    let src = &info.items;
+/// 値を大小で並べ、行数が揃うところで parts 個へ区切る（range_cuts）。標本の列は、標本の値を数え直して区切り、行数は全体へ引き伸ばす。
+pub fn range_cuts(info: &Dist, rows: i64, parts: i64) -> R<Option<Value>> {
+    let sample_src: Vec<(String, i64)>;
+    let src: &Vec<(String, i64)> = match info {
+        Dist::Exact(c) => &c.items,
+        Dist::Sample(vals) => {
+            sample_src = vals.iter().map(|v| (v.clone(), 1)).collect();
+            &sample_src
+        }
+    };
     let mut numeric = !src.is_empty();
     for (v, _) in src.iter().filter(|(v, _)| !v.is_empty()) {
         if !looks_numeric(v)? {
@@ -204,6 +279,17 @@ pub fn range_cuts(info: &Counts, rows: i64, parts: i64) -> R<Option<Value>> {
         items = keyed.into_iter().map(|x| x.1).collect();
     } else {
         items.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    if matches!(info, Dist::Sample(_)) {
+        // 標本は 1 件ずつ並べたあと、隣り合う同じ値を 1 つにまとめて数える
+        let mut merged: Vec<(String, i64)> = Vec::new();
+        for (v, c) in items {
+            match merged.last_mut() {
+                Some(last) if last.0 == v => last.1 += c,
+                _ => merged.push((v, c)),
+            }
+        }
+        items = merged;
     }
     let total: i64 = items.iter().map(|x| x.1).sum();
     if (items.len() as i64) < parts || total <= 0 {
@@ -240,7 +326,7 @@ pub fn range_cuts(info: &Counts, rows: i64, parts: i64) -> R<Option<Value>> {
     let max = *sizes.iter().max().unwrap_or(&0);
     Ok(Some(json!({
         "cuts": cuts, "groups": bounds, "balance": round_n(max as f64 / (sum as f64 / parts as f64), 3),
-        "exact": true, "distinct": info.len(), "order": if numeric { "numeric" } else { "text" },
+        "exact": info.exact().is_some(), "distinct": info.exact().map(Counts::len), "order": if numeric { "numeric" } else { "text" },
     })))
 }
 
@@ -299,13 +385,13 @@ pub fn row_split_candidates(
     parts: i64,
 ) -> R<Option<Value>> {
     let (max_values, top) = (200usize, 8usize);
-    let Some((rows, cols)) = column_counts(path, job, columns)? else { return Ok(None) };
+    let Some((rows, cols)) = column_dists(path, job, columns)? else { return Ok(None) };
     if rows == 0 {
         return Ok(None);
     }
     let rem: std::collections::HashSet<&String> = removable.iter().collect();
     // 同名の列があるときは、あとの列が前の列を上書きする（Python は辞書）。順序は最初に出た位置
-    let mut uniq: Vec<(String, Counts)> = Vec::new();
+    let mut uniq: Vec<(String, Dist)> = Vec::new();
     for (k, c) in cols {
         match uniq.iter_mut().find(|(n, _)| *n == k) {
             Some(slot) => slot.1 = c,
@@ -316,13 +402,15 @@ pub fn row_split_candidates(
     for (name, info) in &uniq {
         if rem.contains(name) {
             let Some(r) = range_cuts(info, rows, parts)? else { continue };
-            let empty = info.get("");
+            let empty = info.exact().map_or(0, |c| c.get(""));
             let mut x = json!({"column": name, "method": "range", "balance": r["balance"], "exact": r["exact"], "distinct": r["distinct"],
                                "cuts": r["cuts"], "groups": r["groups"], "rows": rows, "order": r["order"], "empty_rows": empty});
             x["has_empty"] = json!(empty != 0);
             x["api"] = row_condition_calls(&x);
             out.push(x);
         } else {
+            // 種類が多すぎる管理ポイントは列挙できない
+            let Some(info) = info.exact() else { continue };
             if (info.len() as i64) < parts || info.len() > max_values {
                 continue;
             }
