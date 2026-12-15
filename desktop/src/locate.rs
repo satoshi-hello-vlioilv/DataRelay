@@ -395,6 +395,12 @@ mod tests {
     fn installs_requirements_and_reports_failure() {
         // ネットを使わずに確かめる: 空の一覧は入れるものが無く成功する／無い場所を指す一覧は失敗し、記録に理由が残る
         let py = this_python();
+        // pip の無い Python（pip を入れていない仮想環境など）では、空の一覧でも pip 自体が起こせず終了コード 1 になる。
+        // それは製品の不具合ではなく試験機の都合なので、確かめられないことを書いて抜ける（PATH 次第で通ったり落ちたりして見えていた）。
+        if !Command::new(&py.exe).args(&py.args).args(["-m", "pip", "--version"]).output().is_ok_and(|o| o.status.success()) {
+            eprintln!("skip: {} に pip が無いため、部品の導入の試験は確かめられない", py.exe.display());
+            return;
+        }
         let tmp = env::temp_dir().join(format!("dr-pip-{}", std::process::id()));
         std::fs::create_dir_all(tmp.join("config")).unwrap();
         let req = tmp.join("config").join("requirements.txt");

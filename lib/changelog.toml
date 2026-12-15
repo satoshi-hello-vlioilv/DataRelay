@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.177.0"
+date = "2026-12-15"
+title = "試験機の Python に pip が無いと、部品の導入の試験が落ちる件の原因を突き止め、確かめられない旨を書いて抜けるようにした（製品の動きは変えない）"
+notes = [
+  "【原因】desktop の試験 locate::tests::installs_requirements_and_reports_failure が「時々落ちる」ように見えていたのは、負荷のせいではなかった。PATH の先頭が pip の入っていない仮想環境の Python（/root/venv312）のときは必ず落ち（空の一覧でも「No module named pip」で終了コード 1）、そうでないときは必ず通る。単独で流すと通るように見えたのは、PATH が違っただけ。",
+  "【変わること】その試験は、使う Python に pip が無いとき、確かめられない旨を出して抜けるようにした。製品の部品の導入（locate.rs の install_requirements）は変えていない。pip が無い Python で失敗したときは、今までどおり記録に理由が残る。",
+  "【確かめていないこと】Windows の CI（pip のある Python）の結果は、CI で確かめる。",
+]
+
+[[release]]
 version = "2.176.0"
 date = "2026-12-15"
 title = "ワーカーの既定を Rust に切り替える（DATARELAY_*_WORKER は未指定なら Rust、=python で Python へ戻す。ACCESS の書き出しは既定のまま Python）"
