@@ -15,6 +15,17 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.185.0"
+date = "2026-12-16"
+title = "期間指定つきの「出てきた値を数える」を Rust のワーカーが受け持つ"
+notes = [
+  "【変わること】値ごとに分けて出すときの「出てきた値を数える」（`POST /api/variants/count`）が、期間指定が有効な対象でも Rust で動く。これまでは、期間指定が有効だと Python が答えていた。数える問い合わせの前に、いまの日で相対期間（管理ポイント〔時間型〕・条件欄の日付）を当て、条件欄の絞り込みを外したあとで、実行の直前にもう一度読み戻して確かめる。Python の数え方と同じ順序。当てられない期間（無い管理ポイント・無い条件の項目）は、数えずに失敗を返す。",
+  "【今までどおり】期間指定のない対象の数え方、数えた結果の控え、画面の見え方は変えていない。`DATARELAY_QUERY_WORKER`・`DATARELAY_ROUTES` などの戻し先も同じ。",
+  "【確かめたこと】Python の `process_catalog_inspect`（`variant_count`）と、偽の DLL へ同じ問い合わせを流し、答えと、DLL が記録した呼び出しの順序・引数を比べる（`tests/test_rust_variantsperiod.py`。管理ポイント・条件欄の日付・無効・当てられない・出力に列が無い）。期間を当てない・確かめ直さない・失敗の文を変える変異は試験が落ちる。",
+  "【確かめていないこと】Windows での突き合わせ（CI で初めて動く）と、実機の Navigator での期間の当たり方（実機チェックで確かめる）。",
+]
+
+[[release]]
 version = "2.183.0"
 date = "2026-12-16"
 title = "GPUI 化の窓側のつなぎ: 診断の結果の窓・接続情報の保存・グループの決定・予定の編集（窓の外枠 Shell）"
