@@ -4,14 +4,17 @@
 //!
 //! 動くもの: 実行の選び・「失敗だけ」・報告用にコピー・全文コピー・読み直し（`/api/log`）・探す言葉と種類・レベルの絞り込み（`Filter`）・
 //! 「その他」の一覧（読み直す・コピー・区切る・保存期間・消す）・「消す」と取り消せない操作の前の確かめ（`Confirm`）・アプリ監視の詳細の小窓。
-//! 見た目だけのもの: 診断を実行（診断の小窓は `diagnostic.rs`。窓へつなぐ段で結ぶ）。
+//! 診断を実行: 中身（`POST /api/validate`）を裏の糸で呼び、帯の札と字を替えて `Diagnosed` で窓へ知らせる（診断の小窓は `diagnostic.rs`）。
 
 use super::logmodel::{self as lm, Entry, ReportParts, Run, RunKind};
 use crate::backend::Backend;
-use crate::parts::{self, checkbox, keep, mono_font, pill, select_box, sh, squeeze, tool_button, Kind, Tone, VBar};
+use crate::parts::{self, checkbox, keep, mono_font, pill, select_box, sh, squeeze, tool_button, Kind, ListBar, Tone, VBar};
 use crate::scene::Scene;
 use crate::theme::{self, c, size};
-use gpui::{div, prelude::*, px, AnyView, App, ClipboardItem, Context, FontWeight, IntoElement, Render, Window};
+use gpui::{
+    div, list, prelude::*, px, AnyView, App, ClipboardItem, Context, FontWeight, IntoElement, ListAlignment, ListOffset, ListState, Render,
+    Window,
+};
 use std::sync::Arc;
 
 /// 帯の「アプリ監視」（`paintMonitor` が出す字の元）。`/api/desktop-status` の答えと往復時間から作る（`from_status`）。
@@ -163,9 +166,14 @@ impl DiagChip {
     }
 }
 
+/// 「エラー・注意へ」を押したときの行き先（エラー・注意の行が `count` 個あるとき、前の位置 `at` の次。無ければ最初。最後の次は最初）。
+fn next_issue_index(count: usize, at: Option<usize>) -> Option<usize> {
+    (count > 0).then(|| at.map_or(0, |i| (i + 1) % count))
+}
+
 const DIAG_FACTS: &str = "接続・API・RNE の置き場をまとめて確かめます";
-/// 1 つの実行の行を描く上限（全部を毎回描くと、何万行のログで重くなる。段 4 で `list` に替える）。
-const MAX_LINES: usize = 2000;
+/// 見えている行の上下に、あらかじめ測って用意しておく高さ（送ったときに行が遅れて出ないように）
+const LINES_OVERDRAW: f32 = 400.0;
 
 /// 種類の選び（`#log-filter-kind`）。(値, 字)
 pub const KINDS: [(&str, &str); 7] = [
@@ -243,7 +251,25 @@ pub struct LogsView {
     /// 「今日」（`YYYY-MM-DD`）。日の見出しの「今日」に使う
     today: String,
     list_bar: VBar,
-    lines_bar: VBar,
+    /// 右のログの行（`gpui::list`＝見えている行だけを描く。何十万行でも重くならない）
+    lines: ListState,
+    lines_bar: ListBar,
+    /// 右のログに出している行（選んだ実行の記録の番号）。絞り込み・実行の選び・読み直しで変わったときだけ作り直す
+    shown: Vec<usize>,
+    shown_key: Option<(u64, String, Filter)>,
+    /// `/api/log` を読み直した回数（`shown` の作り直しの目印）
+    generation: u64,
+    /// 「↓ エラー・注意へ」で、いま光らせている行（`shown` の中の位置）と、押した回数ぶんの位置
+    issue_at: Option<usize>,
+    focus_line: Option<usize>,
+    /// 一覧が送られたら描き直すよう、`ListState` へ結んだか
+    lines_hooked: bool,
+    /// 帯の事前診断の字（まだ診断していないときは案内）と、診断中か・最後の答え
+    diag_facts: String,
+    diag_running: bool,
+    diag_last: Option<serde_json::Value>,
+    /// 診断を終えた時刻の字（`HH:MM`）を返す関数。窓が渡す（無ければ時刻は添えない）
+    clock: Option<fn() -> String>,
     /// 環境の欄（報告用にコピーに入る）
     env: Vec<(String, String)>,
     /// 絞り込み（探す言葉・種類・レベル）
@@ -274,7 +300,18 @@ impl LogsView {
             diag,
             today: today.to_string(),
             list_bar: VBar::new(),
-            lines_bar: VBar::new(),
+            lines: ListState::new(0, ListAlignment::Top, px(LINES_OVERDRAW)),
+            lines_bar: ListBar::new(),
+            shown: vec![],
+            shown_key: None,
+            generation: 0,
+            issue_at: None,
+            focus_line: None,
+            lines_hooked: false,
+            diag_facts: DIAG_FACTS.to_string(),
+            diag_running: false,
+            diag_last: None,
+            clock: None,
             env: vec![],
             filter: Filter::default(),
             search: None,
@@ -288,7 +325,13 @@ impl LogsView {
         }
     }
 
-    /// 中身につなぐ（読み直す・消す・区切る）。つながなければ、それらは何もしない。
+    /// 診断を終えた時刻（`HH:MM`）を返す関数を渡す（`paintDiagChip` の「14:05 · 正常 …」の頭）。
+    pub fn with_clock(mut self, f: fn() -> String) -> Self {
+        self.clock = Some(f);
+        self
+    }
+
+    /// 中身につなぐ（読み直す・消す・区切る・診断する）。つながなければ、それらは何もしない。
     pub fn with_backend(mut self, b: Arc<Backend>) -> Self {
         self.backend = Some(b);
         self
@@ -300,6 +343,7 @@ impl LogsView {
         self.text = d["text"].as_str().unwrap_or("").to_string();
         self.size_line = size_line(&d);
         self.runs = lm::build_runs(&lm::parse_entries(&self.text));
+        self.generation += 1;
         if !self.runs.iter().any(|r| r.key == self.selected) {
             self.selected =
                 self.runs.iter().find(|r| r.kind == RunKind::Run).or(self.runs.first()).map(|r| r.key.clone()).unwrap_or_default();
@@ -320,6 +364,94 @@ impl LogsView {
     /// 表示中の行（`logVisibleLines`）。
     fn visible_lines(&self) -> Vec<String> {
         self.visible().iter().flat_map(|e| e.raw.iter().cloned()).collect()
+    }
+
+    /// 右に出す行（選んだ実行の、絞り込みに合う記録の番号）を、変わっていたときだけ作り直す。作り直したら「エラー・注意へ」の位置も戻す（Web の `logIssueAt=-1`）。
+    fn sync_lines(&mut self) {
+        let key = (self.generation, self.selected.clone(), self.filter.clone());
+        if self.shown_key.as_ref() == Some(&key) {
+            return;
+        }
+        self.shown = self
+            .selected_run()
+            .map(|r| r.entries.iter().enumerate().filter(|(_, e)| self.filter.matches(e)).map(|(i, _)| i).collect())
+            .unwrap_or_default();
+        self.shown_key = Some(key);
+        self.issue_at = None;
+        self.focus_line = None;
+        self.lines.reset(self.shown.len());
+    }
+
+    /// 出している行のうち、エラー・注意の行の位置（`.lg-ln.is-issue:not([hidden])`）。
+    fn issue_positions(&self) -> Vec<usize> {
+        let Some(r) = self.selected_run() else { return vec![] };
+        self.shown.iter().enumerate().filter(|(_, &i)| r.entries.get(i).is_some_and(lm::is_issue)).map(|(p, _)| p).collect()
+    }
+
+    /// 「↓ エラー・注意へ」（`gotoNextIssue`）。押すたびに次のエラー・注意の行へ移り、その行を光らせる。最後の次は最初へ戻る。
+    pub fn next_issue(&mut self) {
+        self.sync_lines();
+        let issues = self.issue_positions();
+        let Some(at) = next_issue_index(issues.len(), self.issue_at) else { return };
+        let pos = issues[at];
+        self.issue_at = Some(at);
+        self.focus_line = Some(pos);
+        // 行の真ん中へ（`scrollIntoView({block:'center'})`）。行の高さは折り返しで違うので、行の頭へ送ってから見える高さの半分だけ戻す
+        let half = self.lines.viewport_bounds().size.height / 2.0;
+        self.lines.scroll_to(ListOffset { item_ix: pos, offset_in_item: px(0.0) });
+        self.lines.scroll_by(-(half - px(9.0)));
+    }
+
+    /// 「診断を実行」（`#validate`）。中身（`POST /api/validate`）を裏の糸で呼び、終わったら帯の札と字を替え、`Diagnosed` で窓へ知らせる。
+    /// 診断中は押せない（二重に走らせない）。中身につながっていなければ何もしない。
+    pub fn run_diagnostic(&mut self, cx: &mut Context<Self>) {
+        let Some(b) = self.backend.clone() else { return };
+        if self.diag_running {
+            return;
+        }
+        self.diag_running = true;
+        self.notice = None;
+        let task = cx.background_spawn(async move { b.post("/api/validate", &serde_json::json!({})) });
+        cx.spawn(async move |this, cx| {
+            let answer = task.await;
+            this.update(cx, |this, cx| this.finish_diagnostic(answer, cx)).ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// 診断の答えを受ける（`#validate` の `renderDiagnostics` の前半＝`paintDiagChip`）。失敗は知らせ（toast）に出す。
+    fn finish_diagnostic(&mut self, answer: Result<serde_json::Value, String>, cx: &mut Context<Self>) {
+        self.diag_running = false;
+        match answer {
+            Ok(v) if v["error"].is_null() => {
+                self.apply_diagnostic(&v);
+                self.diag_last = Some(v);
+                cx.emit(LogsEvent::Diagnosed);
+            }
+            Ok(v) => self.notice = Some(v["error"].as_str().unwrap_or("診断に失敗しました").to_string()),
+            Err(e) => self.notice = Some(if e.is_empty() { "診断に失敗しました".into() } else { e }),
+        }
+        cx.notify();
+    }
+
+    /// 診断の答えから、帯の札と字を替える（`paintDiagChip`）。
+    pub fn apply_diagnostic(&mut self, v: &serde_json::Value) {
+        let n = |k: &str| v["counts"][k].as_u64().unwrap_or(0);
+        let (ok, warning, error) = (n("ok"), n("warning"), n("error"));
+        self.diag = DiagChip::from_counts(v["ok"].as_bool().unwrap_or(false), warning, error);
+        let at = self.clock.map(|f| format!("{} · ", f())).unwrap_or_default();
+        self.diag_facts = format!("{at}正常 {ok} · 注意 {warning} · 要修正 {error}");
+    }
+
+    /// 最後の診断の答え（`/api/validate` の JSON）。窓が事前診断結果の窓を開くのに使う。
+    pub fn last_diagnostic(&self) -> Option<&serde_json::Value> {
+        self.diag_last.as_ref()
+    }
+
+    /// 光らせている行の位置（試験・撮影用）。
+    pub fn focused_line(&self) -> Option<usize> {
+        self.focus_line
     }
 
     /// 取り消せない操作の確かめを出す（`confirm()` の文は Web と同じ）。対象が無ければ知らせだけ。
@@ -431,10 +563,10 @@ impl LogsView {
 /// 窓へ知らせる押された物（窓が受けて、診断・監視の確かめを始める）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogsEvent {
-    /// 「診断を実行」
-    Diagnose,
     /// 小窓の「今すぐ確認」
     CheckMonitor,
+    /// 診断が終わった（答えは `LogsView::last_diagnostic`。窓が `diagnostic::parse` で事前診断結果の窓を開く）
+    Diagnosed,
 }
 
 impl gpui::EventEmitter<LogsEvent> for LogsView {}
@@ -588,7 +720,7 @@ fn job_chip(j: &lm::Job) -> gpui::Div {
         }))
 }
 
-fn log_line(e: &Entry) -> gpui::Div {
+fn log_line(e: &Entry, focus: bool) -> gpui::Div {
     let (bg, fg, lv) = match e.level.as_str() {
         "ERROR" => (Some(0x4a1f1f), 0xffd9d4, 0xff9b8f),
         "WARNING" => (Some(0x3f3418), 0xfde9b8, 0xf3c55b),
@@ -596,12 +728,16 @@ fn log_line(e: &Entry) -> gpui::Div {
     };
     let ts = format!("{}{}", e.ts.get(11..).unwrap_or(""), if e.ms.is_empty() { String::new() } else { format!(",{}", e.ms) });
     div()
+        .relative()
         .flex()
+        .w_full()
         .gap(px(8.0))
         .px(px(12.0))
         .py(px(1.0))
         .text_color(c(fg))
         .when_some(bg, |d, b| d.bg(c(b)))
+        // 光らせた行（`.is-focus` の内側の輪。行の大きさは変えない）
+        .children(focus.then(|| div().absolute().top_0().left_0().size_full().border_2().border_color(c(0x66d1dd))))
         .child(keep(div()).w(px(100.0)).text_color(c(0x7fa3b3)).child(sh(ts)))
         .child(keep(div()).w(px(66.0)).font_weight(FontWeight::BLACK).text_color(c(lv)).child(sh(if e.level == "INFO" {
             String::new()
@@ -626,7 +762,13 @@ impl LogsView {
             .bg(c(theme::SURFACE))
             .text_size(px(12.0));
         match &self.search {
-            Some(st) => frame.child(gpui_component::input::Input::new(st).appearance(false).bordered(false).focus_bordered(false)),
+            Some(st) => frame.child(
+                gpui_component::input::Input::new(st)
+                    .appearance(false)
+                    .bordered(false)
+                    .focus_bordered(false)
+                    .font_family(theme::font_family()),
+            ),
             None => frame.text_color(c(0x9aa9b2)).child(SEARCH_HINT),
         }
     }
@@ -830,7 +972,14 @@ impl LogsView {
 impl Render for LogsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.list_bar.settle(cx);
-        self.lines_bar.settle(cx);
+        self.sync_lines();
+        if !self.lines_hooked {
+            // 送ったら、棒の位置を描き直す
+            self.lines_hooked = true;
+            let me = cx.entity();
+            self.lines.set_scroll_handler(move |_, _, cx| me.update(cx, |_, cx| cx.notify()));
+        }
+        self.lines_bar.settle(&self.lines, cx);
         let (mon_tone, mon_label) = self.monitor.status();
         let band = keep(div())
             .flex()
@@ -857,14 +1006,14 @@ impl Render for LogsView {
             .child(parts::ellipsis(div()).text_size(px(12.0)).text_color(c(0x4d6670)).child(sh(self.monitor.facts())))
             .child(keep(div()).w(px(1.0)).h(px(18.0)).bg(c(0xd7e0e5)))
             .child(pill(&self.diag.label, self.diag.tone, false))
-            .child(parts::ellipsis(div()).text_size(px(12.0)).text_color(c(0x4d6670)).child(DIAG_FACTS))
+            .child(parts::ellipsis(div()).text_size(px(12.0)).text_color(c(0x4d6670)).child(sh(self.diag_facts.clone())))
             .child(div().flex_1())
             .child(
                 div()
                     .id("diag-run")
                     .cursor_pointer()
-                    .child(tool_button("診断を実行", Kind::Secondary))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(LogsEvent::Diagnose))),
+                    .child(tool_button(if self.diag_running { "診断中…" } else { "診断を実行" }, Kind::Secondary))
+                    .on_click(cx.listener(|this, _, _, cx| this.run_diagnostic(cx))),
             )
             .child(self.monitor_popover(cx));
 
@@ -901,7 +1050,7 @@ impl Render for LogsView {
                     .into_any_element(),
             );
         }
-        let list: gpui::AnyElement = if items.is_empty() {
+        let run_list: gpui::AnyElement = if items.is_empty() {
             div()
                 .p(px(24.0))
                 .text_center()
@@ -948,7 +1097,7 @@ impl Render for LogsView {
                             })),
                     ),
             )
-            .child(self.list_bar.wrap("lg-runs", list));
+            .child(self.list_bar.wrap("lg-runs", run_list));
 
         // ---- 右: 選んだ実行のログ ----
         let detail: gpui::AnyElement = match self.selected_run() {
@@ -1019,7 +1168,7 @@ impl Render for LogsView {
                 });
                 let issues = r.issues;
                 let total = r.entries.len();
-                let shown_entries = self.visible();
+                let shown_count = self.shown.len();
                 let tools = keep(div())
                     .flex()
                     .items_center()
@@ -1033,23 +1182,34 @@ impl Render for LogsView {
                     .child(self.select_popover(cx, Pop::Level, 150.0))
                     .child(div().text_size(px(size::SMALL)).text_color(c(theme::MUTED)).child(sh(format!(
                         "{} / {}行",
-                        lm::thousands(shown_entries.len() as f64),
+                        lm::thousands(shown_count as f64),
                         lm::thousands(total as f64)
                     ))))
                     .child(div().flex_1())
-                    .children((issues > 0).then(|| tool_button(&format!("↓ エラー・注意へ（{issues}）"), Kind::Secondary)))
+                    .children((issues > 0).then(|| {
+                        div()
+                            .id("log-next-issue")
+                            .cursor_pointer()
+                            .child(tool_button(&format!("↓ エラー・注意へ（{issues}）"), Kind::Secondary))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.next_issue();
+                                cx.notify();
+                            }))
+                    }))
                     .child(self.more_popover(cx));
-                let clipped = shown_entries.len() > MAX_LINES;
-                let lines =
-                    div().flex().flex_col().py(px(6.0)).children(shown_entries.iter().take(MAX_LINES).map(|e| log_line(e))).children(
-                        clipped.then(|| {
-                            div()
-                                .px(px(12.0))
-                                .py(px(4.0))
-                                .text_color(c(0x7fa3b3))
-                                .child(sh(format!("… 以降 {} 行は省略（全文コピーで写せます）", shown_entries.len() - MAX_LINES)))
-                        }),
-                    );
+                // 見えている行だけを描く（何十万行でも重くならない）
+                let lines = list(
+                    self.lines.clone(),
+                    cx.processor(|this: &mut Self, p: usize, _, _| {
+                        let entry = this.selected_run().and_then(|r| this.shown.get(p).and_then(|&i| r.entries.get(i)));
+                        match entry {
+                            Some(e) => log_line(e, this.focus_line == Some(p)).into_any_element(),
+                            None => div().into_any_element(),
+                        }
+                    }),
+                )
+                .size_full()
+                .py(px(6.0));
                 let body = div()
                     .flex_1()
                     .min_h(px(0.0))
@@ -1059,7 +1219,7 @@ impl Render for LogsView {
                     .font_family(mono_font())
                     .text_size(px(12.0))
                     .line_height(px(18.6))
-                    .child(self.lines_bar.wrap("lg-lines", lines));
+                    .child(self.lines_bar.wrap(&self.lines, lines));
                 div()
                     .flex_1()
                     .min_w(px(0.0))
@@ -1202,9 +1362,26 @@ fn build_confirm(window: &mut Window, cx: &mut App) -> AnyView {
     make(window, cx, healthy(), DiagChip::not_yet(), 3, |v, _, _| v.ask(Action::DeleteRun))
 }
 
+/// 「↓ エラー・注意へ」を 2 回押した姿（2 つ目のエラー・注意の行が光る）。
+fn build_jump(window: &mut Window, cx: &mut App) -> AnyView {
+    make(window, cx, healthy(), DiagChip::not_yet(), 3, |v, _, _| {
+        v.next_issue();
+        v.next_issue();
+    })
+}
+
+/// 診断を終えた姿（札と字が替わる）。
+fn build_diagnosed(window: &mut Window, cx: &mut App) -> AnyView {
+    make(window, cx, healthy(), DiagChip::not_yet(), 3, |v, _, _| {
+        v.apply_diagnostic(&serde_json::json!({"ok": true, "counts": {"ok": 13, "warning": 2, "error": 0}}))
+    })
+}
+
 pub fn scenes() -> Vec<Scene> {
     vec![
         Scene { name: "logs", build },
+        Scene { name: "logs-jump", build: build_jump },
+        Scene { name: "logs-diagnosed", build: build_diagnosed },
         Scene { name: "logs-bad", build: build_bad },
         Scene { name: "logs-filtered", build: build_filtered },
         Scene { name: "logs-kind", build: build_kind_open },
@@ -1257,6 +1434,59 @@ mod tests {
         let q = Filter { text: format!("  {word}  "), ..Filter::default() };
         assert!(count(&q) >= 1);
         assert_eq!(count(&Filter { text: "このログに無い言葉zzzz".into(), ..Filter::default() }), 0);
+    }
+
+    #[test]
+    fn next_issue_cycles_through_the_issue_lines_and_wraps() {
+        assert_eq!(next_issue_index(0, None), None, "エラー・注意の行が無ければ動かない");
+        assert_eq!(next_issue_index(3, None), Some(0), "最初に押すと 1 つ目");
+        assert_eq!(next_issue_index(3, Some(0)), Some(1));
+        assert_eq!(next_issue_index(3, Some(2)), Some(0), "最後の次は最初へ戻る（`(i+1)%n`）");
+        assert_eq!(next_issue_index(1, Some(0)), Some(0));
+    }
+
+    #[test]
+    fn the_jump_lands_on_issue_lines_only_and_a_filter_change_starts_over() {
+        let mut v = LogsView::new(&sample(), healthy(), DiagChip::not_yet(), "2026-12-13");
+        let pick = v.runs.iter().position(|r| r.kind == RunKind::Run && r.issues > 0).expect("エラーのある実行");
+        v.select_index(pick);
+        v.sync_lines();
+        let total = v.selected_run().unwrap().entries.len();
+        assert_eq!(v.shown.len(), total, "絞り込まなければ全部の行を出す（2000 行で切らない）");
+        let issues = v.issue_positions();
+        assert_eq!(issues.len(), v.selected_run().unwrap().issues);
+        // 押すたびに、エラー・注意の行へ順に移る
+        for &want in issues.iter().chain(issues.iter().take(1)) {
+            v.next_issue();
+            assert_eq!(v.focused_line(), Some(want));
+            let e = &v.selected_run().unwrap().entries[v.shown[want]];
+            assert!(lm::is_issue(e), "光らせる行はエラー・注意の行");
+        }
+        // 絞り込みを変えたら、位置は最初に戻り、光りも消える（`logIssueAt=-1`）
+        v.set_filter(Filter { level: "error".into(), ..Filter::default() });
+        v.sync_lines();
+        assert_eq!(v.focused_line(), None);
+        assert!(v.shown.len() < total);
+        let errors = v.issue_positions();
+        assert!(errors.iter().all(|&p| lm::is_issue(&v.selected_run().unwrap().entries[v.shown[p]])));
+        v.next_issue();
+        assert_eq!(v.focused_line(), errors.first().copied(), "戻ったあとは、出ている行の最初のエラー・注意から");
+        // 読み直しても、同じ行の並びなら位置は保つ必要は無いが、作り直しの目印は進む
+        let before = v.generation;
+        v.reload(&Backend::new());
+        assert_eq!(v.generation, before + 1);
+    }
+
+    #[test]
+    fn diagnostic_answer_changes_the_chip_and_the_facts_line() {
+        let mut v = LogsView::new(&sample(), healthy(), DiagChip::not_yet(), "2026-12-13").with_clock(|| "14:05".to_string());
+        v.apply_diagnostic(&serde_json::json!({"ok": true, "counts": {"ok": 14, "warning": 2, "error": 0}}));
+        assert_eq!(v.diag.label, "事前診断 注意 2");
+        assert_eq!(v.diag_facts, "14:05 · 正常 14 · 注意 2 · 要修正 0");
+        v.apply_diagnostic(&serde_json::json!({"ok": false, "counts": {"ok": 3, "warning": 0, "error": 4}}));
+        assert_eq!(v.diag.label, "事前診断 要修正 4");
+        v.apply_diagnostic(&serde_json::json!({"ok": true, "counts": {"ok": 9}}));
+        assert_eq!(v.diag.label, "事前診断 OK");
     }
 
     #[test]

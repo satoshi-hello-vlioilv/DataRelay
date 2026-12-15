@@ -133,6 +133,51 @@ pub fn field(label: &str, value: &str, placeholder: &str, secret: bool) -> Div {
         )
 }
 
+/// 本物の入力欄の見た目（`field` と同じ枠。中は日本語入力に対応した入力部品）。`state` は [`text_state`] で作る。
+pub fn field_input(label: &str, state: &gpui::Entity<gpui_component::input::InputState>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(div().text_size(px(12.0)).font_weight(FontWeight::BOLD).text_color(c(theme::LABEL)).child(sh(label)))
+        .child(
+            div()
+                .h(px(35.0))
+                .flex()
+                .items_center()
+                .px(px(8.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(c(theme::FIELD_LINE))
+                .bg(c(theme::SURFACE))
+                .text_size(px(size::BASE))
+                .child(
+                    gpui_component::input::Input::new(state)
+                        .appearance(false)
+                        .bordered(false)
+                        .focus_bordered(false)
+                        // 入力部品は部品集の既定の字を使うので、画面の字（日本語を含む並び）に合わせる
+                        .font_family(theme::font_family()),
+                ),
+        )
+}
+
+/// 入力部品の状態を作る（初めの値・うすい案内の字・伏せ字か）。窓のあるところ＝`Window` が要る。
+pub fn text_state<V: 'static>(
+    window: &mut gpui::Window,
+    cx: &mut gpui::Context<V>,
+    value: &str,
+    placeholder: &str,
+    masked: bool,
+) -> gpui::Entity<gpui_component::input::InputState> {
+    use gpui_component::input::InputState;
+    let st = cx.new(|cx| InputState::new(window, cx).default_value(value.to_string()).placeholder(placeholder.to_string()));
+    if masked {
+        st.update(cx, |s, cx| s.set_masked(true, window, cx));
+    }
+    st
+}
+
 /// 説明の小さい字（`.hint`）。
 pub fn hint(text: &str) -> Div {
     div().text_size(px(size::SMALL)).text_color(c(theme::MUTED)).child(sh(text))
@@ -275,6 +320,50 @@ impl VBar {
             .min_h(px(0.0))
             .child(div().id("vbar-scroll").flex_1().min_w(px(0.0)).overflow_y_scroll().track_scroll(&self.handle).child(child))
             .children(bar)
+    }
+}
+
+/// 縦に長い一覧（`gpui::list`。見えている行だけを描く）の送りの棒。[`VBar`] と同じ見た目・同じ決め（はみ出すときだけ幅 8px を取る）。
+/// 持ち主の画面が 1 つ持ち、描くたびに [`ListBar::settle`] で「はみ出し」が変わったかを見て、変わっていたら描き直す。
+pub struct ListBar {
+    overflow: Cell<bool>,
+}
+
+impl Default for ListBar {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ListBar {
+    pub fn new() -> Self {
+        ListBar { overflow: Cell::new(false) }
+    }
+
+    pub fn settle<V: 'static>(&self, state: &gpui::ListState, cx: &mut gpui::Context<V>) {
+        let now = state.max_offset_for_scrollbar().y.abs() > px(0.5);
+        if now != self.overflow.get() {
+            self.overflow.set(now);
+            cx.notify();
+        }
+    }
+
+    /// 一覧（`list`）の右に棒を置く。`list` は `.size_full()` などで枠いっぱいに広げた物。
+    pub fn wrap(&self, state: &gpui::ListState, list: impl IntoElement) -> Div {
+        let viewport = state.viewport_bounds().size.height;
+        let max = state.max_offset_for_scrollbar().y.abs();
+        let off = state.scroll_px_offset_for_scrollbar().y.abs().min(max);
+        let bar = (self.overflow.get() && max > px(0.5) && viewport > px(1.0)).then(|| {
+            let content = viewport + max;
+            let thumb = (viewport * (viewport / content)).max(px(24.0));
+            let top = (viewport - thumb) * (off / max);
+            div()
+                .w(px(BAR_W))
+                .flex_none()
+                .relative()
+                .child(div().absolute().top(top).w(px(BAR_W)).h(thumb).rounded(px(4.0)).bg(c(0xb7c6cd)))
+        });
+        div().flex().flex_1().min_h(px(0.0)).child(div().flex_1().min_w(px(0.0)).min_h(px(0.0)).child(list)).children(bar)
     }
 }
 

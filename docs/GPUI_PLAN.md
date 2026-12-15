@@ -121,4 +121,12 @@ GPUI は Rust 1.100 以上が要り（手引き）、窓（`desktop/`）は `rus
 - **gpui-component の採否: 採用**（`=0.13.0`）。理由: 日本語の入力（IME）を含む入力欄の部品をライブラリが持ち、自前で書くより確か。gpui-pre 0.3.16 とそのままビルドでき、窓の根を `gpui_component::Root` で包むだけで済んだ。ただし **実機の IME の動き（変換中の下線・候補窓の位置）は Windows で未確認**。
 - Web との並べ画像: `tests/ui-compare/gpui-stage5/shots/`（1728×1152 と 1536×864、倍率 1.25）。
 - 差: 縞の塗りは GPUI に無く、停止中のチップは単色の薄紫。暗幕のぼかし無し。Linux の撮影は IPAGothic で太字が出ない。Web の `<select>`・`confirm()`・`<input type=time>` は自前の浮き物・確かめの窓・文字入力に置き換えた。
-- **未移行**: 「↓ エラー・注意へ」の移動、チップを押して編集（日付の窓の「編集」で代用）、ログ行の仮想化、ログイン・グループ画面の入力欄、診断の実行（`LogsEvent::Diagnose` を出すだけ）。**Windows での字体・IME・実描画は未確認**。
+- **未移行**: 「↓ エラー・注意へ」の移動、チップを押して編集（日付の窓の「編集」で代用）、ログ行の仮想化、ログイン・グループ画面の入力欄、診断の実行（`LogsEvent::Diagnose` を出すだけ）。**Windows での字体・IME・実描画は未確認**。→ 下の「段 5 の残りの結果」で移した。
+
+## 段 5 の残りの結果（2.181.0）
+
+- 移した物: ログ行の描画を `gpui::list`（見えている行だけを描く）に替え、2000 行で打ち切る表示をやめた（`LogsView::sync_lines` が、実行・絞り込み・読み直しが変わったときだけ出す行を作り直す。送りの棒は `parts::ListBar`）。「↓ エラー・注意へ」（`LogsView::next_issue`。押すたびに次のエラー・注意の行へ移って光らせる）。診断の実行（`LogsView::run_diagnostic` が `POST /api/validate` を裏の糸で呼び、帯の札と字を替え、`LogsEvent::Diagnosed` で窓へ知らせる。答えは `last_diagnostic`、結果の窓は `diagnostic::parse`）。予定表の予定の札を押すと編集（`CalendarEvent::EditJob`）。接続情報（`LoginView`）とグループ（`GroupView`）の入力欄を本物にし、押した物を `LoginEvent`・`GroupEvent` で知らせる。
+- Web との差: 光らせる行は、行の中の輪（Web の `outline`）。行の高さは折り返しで違うので、「真ん中へ」は行の頭へ送ってから見える高さの半分だけ戻す（`scrollIntoView({block:'center'})` の近似）。棒の長さは、測った行だけで決まるので、送ると少し伸び縮みする。
+- Web との並べ画像: `tests/ui-compare/gpui-stage6/shots/`（`gpui-*`・`web-*`。1728×1152 と 1536×864、倍率 1.25）。
+- **未確認**: Windows での字体・IME・実描画。Linux の撮影（IPAGothic）では、入力欄の中の下線「_」が欠ける（`DejaVu Sans` では出る。原因は未調査）。Windows の字体で出るかは未確認。
+- **まだ窓の側が未結線**: 診断の結果の窓を開く（`Diagnosed` を受けて `DiagnosticView` を出す）、接続情報・グループの保存の実行（`LoginEvent::Save`・`GroupEvent::Done` を受けて `POST /api/login` などを呼ぶ）、予定の札の `EditJob` で編集の窓を開く。これらは窓（`Root`）を持つ段で結ぶ。

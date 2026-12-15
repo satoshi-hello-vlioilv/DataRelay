@@ -1,0 +1,132 @@
+{
+ "ok": true,
+ "summary": "実行できます（注意 2 件）",
+ "counts": {
+  "ok": 13,
+  "warning": 2,
+  "error": 0
+ },
+ "search_scope": "共有フォルダーは探していません",
+ "checks": [
+  {
+   "group": "接続",
+   "level": "ok",
+   "label": "サーバーに届く",
+   "detail": "確かめました",
+   "item": "x",
+   "candidates": []
+  },
+  {
+   "group": "接続",
+   "level": "ok",
+   "label": "利用者ID が有効",
+   "detail": "確かめました",
+   "item": "x",
+   "candidates": []
+  },
+  {
+   "group": "接続",
+   "level": "ok",
+   "label": "パスワードが保存済み",
+   "detail": "確かめました",
+   "item": "x",
+   "candidates": []
+  },
+  {
+   "group": "接続",
+   "level": "ok",
+   "label": "Navigator API を読み込める",
+   "detail": "確かめました",
+   "item": "x",
+   "candidates": []
+  },
+  {
+   "group": "置き場",
+   "level": "ok",
+   "label": "出力先フォルダーに書ける",
+   "detail": "確かめました",
+   "item": "x",
+   "candidates": []
+  },
+  {
+   "group": "置き場",
+   "level": "ok",
+   "label": "RNE の置き場に届く",
+   "detail": "確かめました",
+   "item": "x",
+   "candidates": []
+  },
+  {
+   "group": "置き場",
+   "level": "ok",
+   "label": "一時フォルダーに書ける",
+   "detail": "確かめました",
+   "item": "x",
+   "candidates": []
+  },
+  {
+   "group": "置き場",
+   "level": "ok",
+   "label": "ログの置き場に書ける",
+   "detail": "確かめました",
+   "item": "x",
+   "candidates": []
+  },
+  {
+   "group": "置き場",
+   "level": "warning",
+   "label": "共有の symnavim.conf が読める",
+   "detail": "見つかりません。使わないなら、このままで構いません",
+   "item": "x",
+   "candidates": []
+  },
+  {
+   "group": "設定",
+   "level": "ok",
+   "label": "対象が 1 件以上ある",
+   "detail": "確かめました",
+   "item": "x",
+   "candidates": []
+  },
+  {
+   "group": "設定",
+   "level": "ok",
+   "label": "同時実行ライン数が妥当",
+   "detail": "確かめました",
+   "item": "x",
+   "candidates": []
+  },
+  {
+   "group": "設定",
+   "level": "ok",
+   "label": "値ごとの既定の取り方が決まっている",
+   "detail": "確かめました",
+   "item": "x",
+   "candidates": []
+  },
+  {
+   "group": "設定",
+   "level": "ok",
+   "label": "予定の規則が正しい",
+   "detail": "確かめました",
+   "item": "x",
+   "candidates": []
+  },
+  {
+   "group": "出力",
+   "level": "ok",
+   "label": "出力ファイル名が決まる",
+   "detail": "確かめました",
+   "item": "x",
+   "candidates": []
+  },
+  {
+   "group": "出力",
+   "level": "warning",
+   "label": "Access（ACE）が使える",
+   "detail": "見つかりません。使わないなら、このままで構いません",
+   "item": "x",
+   "candidates": []
+  }
+ ]
+}
