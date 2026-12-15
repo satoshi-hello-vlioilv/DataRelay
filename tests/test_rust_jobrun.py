@@ -39,6 +39,7 @@ P.datetime=Fixed;P.MARK_GRACE_SECONDS=0.0
 app.datetime=Fixed
 if os.environ.get('PAR_SHIM'):   # 値ごとに並列: 値ごとの子のワーカーも、偽の DLL で動かす
  shim=os.environ['PAR_SHIM'];app.split_worker_command=lambda payload,pp:[sys.executable,shim,str(pp)]
+ app.run_inspect_worker=lambda job,cfg,user,pw,server,want,timeout=180:app.process_catalog_inspect(job,cfg,user,pw,server,want)   # 行の軸の読み直しも、偽の DLL で（本物の子を起こさない）
 case=json.loads(sys.stdin.read())
 out=app.process_api_parallel_job(case['job'],case['job_index'],case['total_jobs'],case['cfg'],'ok','pw','',Path(case['dde_work']),Path(case['backup']))
 print(json.dumps(out,ensure_ascii=False,default=str))
@@ -75,6 +76,23 @@ def cond_rne(path,items=('受注日',)):
  Path(path).write_bytes(L.to_bytes(L.build(conds=False,crosstab=False,extra=extra,cond_ids=tuple(ids))))
 
 
+SEED=r"""
+import json,os,sys
+sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib']
+import app,navi_split as S
+app.init_settings_db()
+rp,mode,parts,axis=sys.argv[2],sys.argv[3],int(sys.argv[4]),sys.argv[5]
+cols=['受注日','品番','数量','得意先']
+app.save_column_cache(rp,cols,10)
+if sys.argv[6]=='1':app.save_rne_timing(rp,1.0,2.0,3.0,100,4)   # 全体の行数の控え（行で分けるときの確認に使う）
+row={'parts':parts,'axis_name':axis,'axis_location':'表側','axis_index':0,'axis_type':'マスタ型','choice_mode':'name','choice_name':axis} if mode in ('row','grid') else None
+S.save_split_plan(rp,cols,parts,[] if mode=='row' else [{'index':i,'keep':[cols[i]],'drop':[c for c in cols if c!=cols[i]]} for i in range(parts)],
+                  [] if mode=='row' else ['受注日'],[],speedup=2.0,rows=1000,cols=4,source='影実行',mode=mode,row=row)
+"""
+
+SPLIT_ENV={'DATARELAY_SPLIT_WORKER':'rust'}
+
+
 class JobRunParityTest(unittest.TestCase):
  maxDiff=None
 
@@ -88,7 +106,7 @@ class JobRunParityTest(unittest.TestCase):
   return dict({'id':'j1','name':'見本','source':'rne','rne':'cats.RNE','output_format':fmt,'output_file':'out'+ext,'table':'仕掛','sheet':'S',
                'naming_mode':'fixed','type':'詳細データ','split_mode':'off','enabled':True},**kw)
 
- def run_one(self,job,runs=1,pre=None,make_rne=True,tweak=None,expect_rust_refusal=False,save_csv=None,rne_items=('受注日',),peek=None):
+ def run_one(self,job,runs=1,pre=None,make_rne=True,tweak=None,expect_rust_refusal=False,save_csv=None,rne_items=('受注日',),peek=None,rs_env=None,parallel=False):
   """pre(side_dir) で前もってのファイルを置く。runs 回、続けて流す。→ (結果の並び, 公開先の中身)"""
   with tempfile.TemporaryDirectory() as tmp:
    t=Path(tmp).resolve();(t/'dll').mkdir();(t/'rne').mkdir()
@@ -111,6 +129,7 @@ class JobRunParityTest(unittest.TestCase):
      e=self.env(t,side);e['NAVI_WORKER_STATUS']=str(b/'status.json')
      (t/'shim.py').write_text(SHIM,encoding='utf-8');e['PAR_SHIM']=str(t/'shim.py');e['REPO_ROOT']=str(ROOT)
      if save_csv is not None:e['FAKENAVI_SAVE_FILE']=str(t/'save.csv')
+     if side=='rs' and rs_env:e.update(rs_env)
      if side=='py':
       r=subprocess.run([sys.executable,'-c',PY_RUNNER,str(ROOT)],input=json.dumps(case,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=300,env=e)
       if r.returncode:raise AssertionError(r.stderr[-2500:])
@@ -130,9 +149,9 @@ class JobRunParityTest(unittest.TestCase):
      r.pop('result',None) if r.get('ok') is False else None
      if isinstance(r.get('result'),str):
       parts=r['result'].split(' / ')   # 名前・秒数・（更新保留: 場所）・同時出力のまとめ。秒数と場所は比べない
-      r['result']=' / '.join([parts[0]]+[x for x in parts[1:] if x.startswith(('同時出力','失敗 ','更新保留 ','後処理 '))])+(' / 保留' if any(x.startswith('更新保留: ') for x in parts) else '')
+      r['result']=' / '.join([parts[0]]+[x for x in parts[1:] if x.startswith(('同時出力','失敗 ','更新保留 ','後処理 ','行','列','競争'))])+(' / 保留' if any(x.startswith('更新保留: ') for x in parts) else '')
      for x in r.get('extra_formats') or []:x.pop('elapsed',None);x['error']=bool(x.get('error'))   # OS の失敗の文（[Errno 21] …）は、Rust と言い方が違うので、あるかないかだけ比べる
-     for k in ('hold_waited','hold_attempts'):r[k]=bool(r.get(k)) if k in r else None
+     for k in ('hold_waited','hold_attempts','merge_seconds','axis_seconds'):r[k]=bool(r.get(k)) if k in r else None   # 秒そのものは比べず、あるかないかだけ
     return out
    py,rs=norm('py'),norm('rs')
    if expect_rust_refusal:
@@ -155,7 +174,8 @@ class JobRunParityTest(unittest.TestCase):
     for side in ('py','rs'):   # 2 つの作業場所の名前の違い（py・rs）を消す
      for form in (str(t/side),str(t/side).replace('\\','\\\\')):x=x.replace(form,'<B>')
     return json.loads(x.replace(str(t),'<T>').replace(str(t).replace('\\','\\\\'),'<T>'))
-   self.assertEqual(norm_t(read_trace(t/'rs.trace')),norm_t(read_trace(t/'py.trace')),'呼び出しの順序と引数')
+   if not parallel:   # 片は同時に動き、同じ記録ファイルへ書き足すので、行が混ざる。片の呼び出しの突き合わせは tests/test_rust_splitrun.py が受け持つ
+    self.assertEqual(norm_t(read_trace(t/'rs.trace')),norm_t(read_trace(t/'py.trace')),'呼び出しの順序と引数')
    if peek:peek(res['rs']['b'],res['py']['b'])   # 後始末の前に、公開したファイルを直に見たい試験（期待する中身を固定する）
    return py,rs
 
@@ -251,6 +271,55 @@ class JobRunParityTest(unittest.TestCase):
  def test_not_for_rust(self):
   for job in (self.job('accdb'),):
    self.run_one(job,expect_rust_refusal=True)
+
+
+ def seed_split(self,mode='row',parts=2,axis='得意先',timing=True):
+  """分割の裏付け（列定義の控えと、結果の一致を確かめ済みの割り当て）を、Python 側・Rust 側のそれぞれの設定の置き場へ入れる"""
+  def pre(b):
+   rp=b.parent/'rne'/'cats.RNE'
+   e=dict(os.environ,NAVI_LOCAL_ROOT=str(b/'local'),NAVI_DATA_ROOT=str(b/'data'),NAVI_CONFIG_DIR=str(b/'data'/'Config'),DATARELAY_NO_BOOT='1',PYTHONIOENCODING='utf-8')
+   r=subprocess.run([sys.executable,'-c',SEED,str(ROOT),str(rp),mode,str(parts),axis,'1' if timing else '0'],env=e,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=120)
+   if r.returncode:raise AssertionError(r.stderr[-2500:])
+  return pre
+
+ def split_job(self,**kw):
+  return self.job('csv',split_mode='force',_split_budget=3,**kw)
+
+ def test_split_run(self):
+  """分割で取る対象（DATARELAY_SPLIT_WORKER は明示する）。片を同時に動かして 1 本へ結合し、仕上げへ渡す。結果・出力ファイル・結果の 1 行・偽の DLL の呼び出しの顔ぶれまで Python と同じ"""
+  for mode,parts,axis in (('row',2,'得意先'),('row',3,'得意先')):
+   py,rs=self.run_one(self.split_job(),pre=self.seed_split(mode,parts,axis),rs_env=SPLIT_ENV,parallel=True)
+   r=py[0];self.assertTrue(r['ok'],r)
+   how=f'行{parts}分割' if mode=='row' else f'列{parts}分割'
+   self.assertEqual((r['split_shape'],r['split_parts'],r['row_axis'],r['split_how']),(mode,parts,axis if mode=='row' else '',how),r)
+   self.assertIn(how,r['result']);self.assertEqual(rs[0]['split_how'],how)
+
+ def test_split_fallback(self):
+  """分割で転んだら、分割なしで取り直す（公開するファイルを落とさない）。全体の行数の控えが無く、行で分ける前の確認ができない割り当て（OS を問わず必ず転ぶ）で、Python と同じ結果になる"""
+  py,rs=self.run_one(self.split_job(),pre=self.seed_split('row',2,timing=False),rs_env=SPLIT_ENV,parallel=True)
+  r=py[0];self.assertTrue(r['ok'],r);self.assertEqual((r['split_shape'],r['split_parts'],r['rows']),('',0,3),r);self.assertNotIn('分割',r['result'])
+
+ def test_split_goes_to_python_unless_chosen(self):
+  """分割で取る対象は、DATARELAY_SPLIT_WORKER=python の PC と、期間指定つきの対象では、Python のワーカーへ回る（親が先に決める）。それ以外は Rust のワーカー"""
+  with tempfile.TemporaryDirectory() as tmp:
+   t=Path(tmp).resolve();(t/'dll').mkdir();(t/'rne').mkdir();(t/'rs'/'out').mkdir(parents=True);(t/'rs'/'work').mkdir();(t/'rs'/'backup').mkdir()
+   (t/'rs'/'local').mkdir();(t/'rs'/'data'/'Config').mkdir(parents=True)
+   dll=t/'dll'/'SymNaviA.dll';dll.write_bytes(fake_dll().read_bytes())
+   (t/'vault.json').write_text(json.dumps({'user':'ok','password':'pw','server':'','profiles':[],'origin':'form'},ensure_ascii=False),encoding='utf-8')
+   rp=t/'rne'/'cats.RNE';cond_rne(rp);self.seed_split('row',2,'得意先')(t/'rs')
+   cfg={'rne_folder':str(t/'rne'),'default_output_folder':str(t/'rs'/'out'),'navigator_api_dll':str(dll),'accdb_template':str(t/'x.accdb'),
+        'settings':{'backup_generations':3,'backup_enabled':True,'backup_retention_days':30,'backup_mode':'generations'},'jobs':[]}
+   plain=self.job('csv',rne_path=str(rp),output_folder=str(t/'rs'/'out'))
+   cases=[(self.split_job(rne_path=str(rp)),True),(dict(self.split_job(rne_path=str(rp)),period={'enabled':True}),False),
+          (dict(self.split_job(rne_path=str(rp)),split_mode='off'),True),(plain,True)]
+   def route(env):
+    qs=[{'fn':'job_route','args':{'base':str(ROOT),'cfg':cfg,'job':j}} for j,_ in cases]
+    r=subprocess.run([str(core_exe()),'call'],input='\n'.join(json.dumps(q,ensure_ascii=False) for q in qs)+'\n',env=env,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
+    return [json.loads(x) for x in r.stdout.split('\n') if x.strip()]
+   base=dict(self.env(t,'rs'),DATARELAY_FIXED_NOW=NOW)
+   chosen=route(dict(base,**SPLIT_ENV));plain_env=route(dict(base,DATARELAY_SPLIT_WORKER='python'))
+   for (j,want),o in zip(cases,chosen):self.assertEqual(o['ok'] and o['result']['rust'],want,(j.get('split_mode'),j.get('period'),o))
+   self.assertEqual([o['ok'] and o['result']['rust'] for o in plain_env],[False,False,True,True],'DATARELAY_SPLIT_WORKER=python なら、分割で取る対象は Python（期間指定つきはいつも Python）')
 
  def test_extra_formats(self):
   """同時出力: 主の形式を公開したあと、同じ中間データから残りの形式も作って公開する（取り直さない）。
