@@ -3,7 +3,7 @@ row_condition_calls・balance_groups・row_split_breakdown）と同じ答えか�
 
 直近の出力ファイル（CSV・TXT・SQLite3）から、列ごとの値の分布を数え、軸の散らばり（いちばん多い値の割合・空の行）と、行を分ける候補（範囲で区切る列・値を組に配る列）を出す。
 数字だけの列は数として並べる（'999' と '1898'）。乱数で作ったファイル（数字・文字・空・符号化・同名の列・種類の多い列）で、答えを丸ごと比べる。
-値の種類が 5000 を超える列は、Python は乱数の標本抽出になる。Rust は再現せず Python へ回すこと。
+値の種類が 5000 を超える列は、Python は乱数（Random(20260808)）の標本抽出になる。Rust も同じ乱数（pyrandom.rs）で同じ標本を残し、答えを丸ごと比べる（test_sampled_columns）。
 実行: python -m unittest tests.test_rust_rowplan -v
 """
 import contextlib,csv,io,json,os,random,sqlite3,subprocess,sys,tempfile,unittest
@@ -147,6 +147,70 @@ class RowPlanParityTest(unittest.TestCase):
    p=t/'f.csv';p.write_bytes(buf.getvalue().encode('utf-8'))
    r=self.cand(p,{'output_format':'csv'},cols,[],3)
    self.assertEqual(len(r['candidates']),8);self.assertEqual(r['examined'],11)
+
+ def write_wide(self,t,name,ext,rnd,rows,kinds,names):
+  """種類の多い列を含む出力を書く。kinds は列ごとの値の作り方（'id' 重ならない整数、'dec' 小数つき、'code' 文字、'few' 2 種、'wide' 400 種、'skew' 先頭だけ種類が多い）。"""
+  ids=rnd.sample(range(10**7),rows)
+  def val(k,i):
+   if k=='id':return str(ids[i])
+   if k=='dec':return rnd.choice(['',f'{rnd.randint(0,10**6)}.{rnd.randint(0,99)}',str(rnd.randint(0,10**6))])
+   if k=='code':return f'k{rnd.randint(0,rows*3)}'
+   if k=='few':return rnd.choice(['a','b'])
+   if k=='skew':return str(i) if i<5200 else str(rnd.choice([0,1,2,3,2600,2601]))   # 先頭は種類が多く、あとは同じ値の繰り返し（標本に同じ値が並ぶ）
+   return str(rnd.randint(0,400))
+  data=[[val(k,i) for k in kinds] for i in range(rows)]
+  p=t/f'{name}.{ext}'
+  if ext=='sqlite3':
+   with contextlib.closing(sqlite3.connect(p)) as c:
+    c.execute('CREATE TABLE "出力" ('+','.join(f'"{n}"' for n in names)+')')
+    c.executemany('INSERT INTO "出力" VALUES ('+','.join('?' for _ in names)+')',data);c.commit()
+  else:
+   buf=io.StringIO();w=csv.writer(buf,delimiter=',' if ext=='csv' else '\t',lineterminator='\n');w.writerow(names);w.writerows(data)
+   p.write_bytes(buf.getvalue().encode(rnd.choice(['utf-8-sig','cp932','utf-8'])))
+  return p
+
+ def test_sampled_columns(self):
+  """種類が 5000 を超える列は標本になる。標本の残し方（最初の 4000 種＋1 件、そのあとは乱数で入れ替え）と、列をまたいで 1 つの乱数を共有する順序まで Python と同じ。"""
+  rnd=random.Random(20260808);n=0;sampled=0
+  with tempfile.TemporaryDirectory() as tmp:
+   t=Path(tmp)
+   # 5000 行（ちょうど上限。まだ正確に数える）・5001 行（5001 番目の種で標本へ切り替わる）・4000 を超えて乱数で入れ替わる行数
+   for case,(rows,ext) in enumerate([(5000,'csv'),(5001,'csv'),(5002,'txt'),(9000,'csv'),(9000,'sqlite3'),(14000,'txt'),(14000,'sqlite3')]):
+    kinds=['id','code','few','dec','wide','skew']
+    names=['伝票','得意先','区分','金額','支店','偏り']
+    if case%3==2:names[3]=names[0]                                  # 同名の列（あとの列が前の列を上書きする）
+    p=self.write_wide(t,f'w{case}',ext,rnd,rows,kinds,names)
+    job={'output_format':ext,'table':'出力'}
+    for removable,parts in [(['伝票','金額'],2),(['伝票','得意先','金額','偏り'],3),(['偏り'],2),([],4)]:
+     for fn,c in (('scores',{'path':str(p),'job':job,'names':names}),('candidates',{'path':str(p),'job':job,'columns':names,'removable':removable,'parts':parts})):
+      r=run_rust([dict(c,fn=fn)])[0];py=json.loads(json.dumps(self.py(fn,dict(c)),ensure_ascii=False,default=str));n+=1
+      self.assertNotEqual(r,{'pass':True},f'{rows}行 {ext} {fn}: Rust は標本の列も答える')
+      self.assertEqual(r,py,f'{rows}行 {ext} {fn} {removable}')
+      if fn=='candidates' and rows>5000:
+       sampled+=sum(1 for x in r['candidates'] if x['method']=='range' and x['exact'] is False)
+  self.assertGreater(sampled,10,'標本の列から区切りを出す場面が十分にある')
+
+ def test_sampled_range_is_stretched_to_all_rows(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   t=Path(tmp);rnd=random.Random(5)
+   p=self.write_wide(t,'s','csv',rnd,6500,['id','few'],['伝票','区分'])
+   r=self.cand(p,{'output_format':'csv'},['伝票','区分'],['伝票'],3)
+   top=[x for x in r['candidates'] if x['column']=='伝票'][0]
+   self.assertEqual((top['exact'],top['distinct'],top['method']),(False,None,'range'))
+   self.assertEqual(top['rows'],6500)
+   self.assertLess(abs(sum(g['rows'] for g in top['groups'])-6500),3)
+
+ def test_sampled_management_point_is_not_listed_and_has_no_weights(self):
+  """種類が多すぎる管理ポイント（範囲で割れない列）は候補に出ない。軸の散らばりも測らない（Python と同じ）。"""
+  with tempfile.TemporaryDirectory() as tmp:
+   t=Path(tmp);rnd=random.Random(6)
+   p=self.write_wide(t,'m','csv',rnd,9000,['code','few'],['得意先','区分'])
+   job={'output_format':'csv'}
+   r=self.cand(p,job,['得意先','区分'],[],2)
+   self.assertEqual([x['column'] for x in r['candidates']],['区分']);self.assertEqual(r['examined'],2)
+   c={'path':str(p),'job':job,'names':['得意先','区分'],'fn':'scores'}
+   self.assertEqual(run_rust([c])[0],json.loads(json.dumps(self.py('scores',dict(c)))))
+   self.assertEqual(list(run_rust([c])[0]),['区分'])
 
 
 if __name__=='__main__':

@@ -73,6 +73,7 @@ pub mod publish;
 pub mod pychar;
 mod pychar_tables;
 mod pyish;
+mod pyrandom;
 mod queryinputs;
 pub mod queryrun;
 pub mod racers;
