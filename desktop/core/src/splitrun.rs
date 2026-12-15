@@ -33,7 +33,7 @@ pub struct Env<'a> {
     pub exe: &'a Path,
     pub python: &'a Path,
     pub program_root: &'a Path,
-    /// true のとき、片を Rust のワーカーで動かす（既定。DATARELAY_SPLIT_WORKER=python のときは Python のワーカー。期間指定の対象は、いつも Python のワーカー）
+    /// true のとき、片を Rust のワーカーで動かす（既定。DATARELAY_SPLIT_WORKER=python のときは Python のワーカー。期間指定の対象も、片が自分で期間を当てる）
     pub rust_worker: bool,
 }
 
@@ -62,8 +62,7 @@ pub(crate) fn payload_of(env: &Env, job: &Map<String, Value>, cfg: &Map<String, 
             "row": Value::Null, "row_axis": s.row_axis.clone().unwrap_or(Value::Null),
         }
     });
-    let period_on = job.get("period").and_then(|x| x.get("enabled")).is_some_and(pyish::truthy);
-    if env.rust_worker && !period_on {
+    if env.rust_worker {
         p["program"] = json!(env.program_root.to_string_lossy());
         p["rust_worker"] = json!(env.exe.to_string_lossy());
     }
