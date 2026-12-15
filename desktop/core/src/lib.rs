@@ -14,6 +14,7 @@ pub mod axisblock;
 pub mod axisnow;
 pub mod axisplan;
 pub mod board;
+pub mod book;
 mod bundle;
 pub mod casefold;
 mod casefold_tables;

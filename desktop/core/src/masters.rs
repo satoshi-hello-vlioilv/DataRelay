@@ -1,7 +1,7 @@
 //! 読取マスタ・結合マスタ・クエリの一覧と書き出し（2.20.0〜）。lib/navi_web.py の受け口と同じ答えを返す。
 //!
 //! 読むのは設定の写し（config::read。写しを替える場合・Python でしか同じに読めない値は Python へ回す）。
-//! 書き出しの EXCEL（navi_book）は、まだ Python が受け持つ（出力の段で移す）。クエリの一覧・保存・取り込みは mqueries.rs。
+//! EXCEL の出し入れ（navi_book）は book.rs。クエリの一覧・保存・取り込みは mqueries.rs。
 //!
 //! 画面の選択肢の言葉（下の表）は Python の navi_text・navi_output・navi_join と同じ字にする（tests/test_rust_masters.py が比べる）。
 
@@ -298,10 +298,10 @@ pub(crate) fn renormalize(items: &[Value], f: fn(&Map<String, Value>) -> R<Value
     items.iter().map(|x| f(x.as_object().ok_or(Pass)?)).collect()
 }
 
-/// GET /api/text-layouts/export … 読取マスタの持ち出し（JSON）。EXCEL は Python へ回す。
+/// GET /api/text-layouts/export … 読取マスタの持ち出し（JSON・EXCEL〈book.rs〉）。
 pub(crate) fn get_text_layouts_export(core: &Core, ask: &Ask, _: &[String]) -> Reply {
     if format_arg(ask) == "xlsx" {
-        return Reply::pass();
+        return crate::book::export_layouts(core, ask).unwrap_or_else(|_| Reply::pass());
     }
     let Ok(cfg) = config::read(core) else { return Reply::pass() };
     let Ok(items) = renormalize(&pick(list(&cfg, "text_layouts"), &wanted(ask)), config::normalize_layout) else { return Reply::pass() };
@@ -315,10 +315,10 @@ pub(crate) fn get_text_layouts_export(core: &Core, ask: &Ask, _: &[String]) -> R
     )
 }
 
-/// GET /api/join-recipes/export … 結合マスタの持ち出し（JSON）。EXCEL は Python へ回す。
+/// GET /api/join-recipes/export … 結合マスタの持ち出し（JSON・EXCEL〈book.rs〉）。
 pub(crate) fn get_join_recipes_export(core: &Core, ask: &Ask, _: &[String]) -> Reply {
     if format_arg(ask) == "xlsx" {
-        return Reply::pass();
+        return crate::book::export_recipes(core, ask).unwrap_or_else(|_| Reply::pass());
     }
     let Ok(cfg) = config::read(core) else { return Reply::pass() };
     let Ok(items) = renormalize(&pick(list(&cfg, "join_recipes"), &wanted(ask)), config::normalize_recipe) else { return Reply::pass() };
@@ -706,7 +706,7 @@ fn save_recipe(core: &Core, r: &Value) -> R<(String, String)> {
     )
 }
 
-// ==== 取り込み（JSON。EXCEL は Python が読む） ===============================
+// ==== 取り込み（JSON・EXCEL〈book.rs〉） ===============================
 
 /// 取り込む物の種類ごとの違い（読取マスタ・結合マスタ）。
 pub(crate) struct Import {
@@ -759,7 +759,7 @@ pub(crate) const RECIPE_IMPORT: Import = Import {
     unique_new: false,
 };
 
-/// POST /api/text-layouts/import（JSON の持ち出しファイル。EXCEL は Python が読む）
+/// POST /api/text-layouts/import（JSON・EXCEL の持ち出しファイル）
 pub(crate) fn post_text_layouts_import(core: &Core, ask: &Ask, _: &[String]) -> Reply {
     answer_import(core, ask, &LAYOUT_IMPORT).unwrap_or_else(|_| Reply::pass())
 }
@@ -838,7 +838,7 @@ fn answer_import(core: &Core, ask: &Ask, how: &Import) -> R<Reply> {
     let (blob, fname) = upload(ask)?;
     let fname = fname.to_lowercase();
     if blob.starts_with(b"PK") || fname.ends_with(".xlsx") || fname.ends_with(".xlsm") {
-        return Err(Pass); // EXCEL は Python が読む
+        return crate::book::import_xlsx(core, blob, how);
     }
     let text = std::str::from_utf8(blob.strip_prefix(b"\xef\xbb\xbf").unwrap_or(blob)).map_err(|_| Pass)?;
     let (items, bad) = read_import(text, how)?;
