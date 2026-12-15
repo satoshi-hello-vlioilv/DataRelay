@@ -2,13 +2,15 @@
 //!
 //! いまの条件（期間指定を含む）で、条件欄の絞り込みを外して 1 回問い合わせ、分ける項目の値ごとの行数を返す。ファイルは作らない。
 //! DLL を触るので、別のプロセス（--navi-worker）で動かす（落ちても本体は残る）。数えた結果は対象ごとに控える。
-//! 期間指定が有効な対象は、期間を当てて読み戻す処理がまだ Rust に無いので、Python が答える。
+//! 期間指定が有効な対象は、問い合わせの前に相対期間を当て（`periodrun::apply_dynamic_period`。2.185.0〜）、条件欄の絞り込みを外したあとで、
+//! 実行の直前に読み戻して確かめ直す（`ensure_period_before_execute`）。Python の count_variant_values と同じ順序。
 use crate::config::{self, Pass};
+use crate::export::ExportErr;
 use crate::http::{Ask, Reply};
 use crate::navi::{self, Navi};
 use crate::routes::Core;
 use crate::variantsroutes::{body_object, count_file, job_of, MAX_FOUND};
-use crate::{inspectrun, naming, paths, period, pyish, rnelayout, runs, writer};
+use crate::{inspectrun, naming, paths, period, periodrun, pyish, rnelayout, runs, writer};
 use serde_json::{json, Map, Value};
 use std::path::Path;
 use std::time::Duration;
@@ -75,6 +77,17 @@ pub fn count_csv(path: &Path, item: &str) -> Result<Value, String> {
     Err(format!("中間CSVの文字コードを読めません: {}", path.display()))
 }
 
+/// ログ・失敗の文に出す行の名前（Python の `line='数える'`）。
+const LINE: &str = "数える";
+
+/// 期間を当てる・確かめ直す失敗を、ワーカーの失敗の文にする（splitpart・jobrun と同じ文）。
+fn period_error(e: ExportErr) -> String {
+    match e {
+        ExportErr::Fail(m) => m,
+        ExportErr::Unsure => "期間を当てられません".to_string(),
+    }
+}
+
 /// app.count_variant_values（ワーカーの中で呼ばれる。DLL を触る）。→ count_csv の形に relax・relax_unsure・rne_keys を足したもの。
 pub fn count_variant_values(
     core: &Core,
@@ -94,8 +107,10 @@ pub fn count_variant_values(
     if layout.as_ref().is_some_and(|l| l.crosstab) {
         return Err("集計表（表頭のある RNE）は、値ごとに分けて出せません".into());
     }
-    let conds = rnelayout::read_conditions(&rp).map_err(|_| "RNEの条件欄を読めません".to_string())?.unwrap_or_default();
-    let rne_keys: Vec<String> = conds.iter().find(|c| c.name == item).map(|c| c.keys.clone()).unwrap_or_default();
+    let read_conds = rnelayout::read_conditions(&rp).map_err(|_| "RNEの条件欄を読めません".to_string())?;
+    let rne_keys: Vec<String> = read_conds.iter().flatten().find(|c| c.name == item).map(|c| c.keys.clone()).unwrap_or_default();
+    // 期間指定が有効なら、いまの日で相対期間を当てる（Python は datetime.now()。当てられなければ、誤った期間で数えないよう失敗にする）。条件の付け替えより先
+    let mut spec = periodrun::apply_dynamic_period(api, h, job, core.now(), read_conds.as_deref(), LINE, log).map_err(period_error)?;
     // RNE がキーで絞っていれば外す（絞っていなければ、外さなくても全部の値が返る）
     let relax = if rne_keys.is_empty() {
         String::new()
@@ -103,6 +118,8 @@ pub fn count_variant_values(
         let got = api.relax_condition(h, &item, &rne_keys[0]).map_err(|e| e.to_string())?;
         got["form"].as_str().unwrap_or("").to_string()
     };
+    // 条件欄のキーを外したあとで期間が元に戻っていたら、もう一度当てて読み直す（それでも違えば注意を残して続ける）
+    periodrun::ensure_period_before_execute(api, spec.as_mut(), LINE, log).map_err(period_error)?;
     api.execute(h).map_err(|e| e.to_string())?;
     let dir = paths::local_root().join("runtime");
     let _ = std::fs::create_dir_all(&dir);
@@ -185,10 +202,8 @@ fn answer_count(core: &Core, ask: &Ask) -> R<Reply> {
         let folder = naming::text_or(cfg.get("rne_folder"), r".\rne");
         return Ok(ok_false(&bases.missing_message("RNE", &pyish::text_or_empty(value), Some(&folder))));
     }
-    // 期間を当てる処理は Python（読み戻して確かめる手順が Rust に無い）。RNE を読めない・読み方が決まらない物も Python
-    if period::normalize(&as_map(job.get("period"))).map_err(|_| Pass)?.enabled {
-        return Err(Pass);
-    }
+    // 期間の決まりを読めない物は Python（読み方が決まらない）。有効な期間は、ワーカーの中で当てる
+    period::normalize(&as_map(job.get("period"))).map_err(|_| Pass)?;
     rnelayout::read_layout(&rp)?;
     rnelayout::read_conditions(&rp)?;
     if let Err(e) = inspectrun::navi_login(core, &cfg) {

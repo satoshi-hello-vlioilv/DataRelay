@@ -6,7 +6,8 @@ app.py の count_variant_values・lib/navi_variants.py の count_csv）と同じ
   2. ルートの手前で終わる場面（項目が無い・RNE が見つからない・接続情報が無い）: Python と同じ問い合わせを流して答えを比べる（どの OS でも）。
   3. DLL を通る場面: Python の NavigatorApi は Windows でしか動かないので、Python との突き合わせは Windows だけ。
      Linux では、偽の DLL（SymNaviA.dll の名前で置く。保存するバイト列は FAKENAVI_SAVE_FILE で決める）へ Rust だけで流し、
-     値と行数・外した形・控えの保存・見込み（variants/preview）への反映を確かめる。期間指定が有効な対象は Python へ回ること（Rust は答えない）も確かめる。
+     値と行数・外した形・控えの保存・見込み（variants/preview）への反映を確かめる。期間指定が有効な対象も Rust が答える（2.185.0〜）。
+     期間を当てる順序・読み戻しの Python との突き合わせは tests/test_rust_variantsperiod.py。
 実行: python -m unittest tests.test_rust_variantscount -v
 """
 import json,os,random,subprocess,sys,tempfile,unittest
@@ -191,14 +192,22 @@ class VariantsCountRouteTest(M.RneMasterParityTest):
   b=json.loads(self.rust('vc7',[self.req(rne2)])[0]['body'])
   self.assertEqual((b['ok'],b['error']),(False,'集計表（表頭のある RNE）は、値ごとに分けて出せません'))
 
- def test_period_goes_to_python(self):
+ def test_period_is_answered_by_rust(self):
+  """期間指定が有効な対象も Rust が答える（2.185.0〜。以前は Python へ回していた）。控えには、数えたときの期間が残る。"""
   self.cp932=True
   rne=self.base('vc8')
-  self.csv_file('営業所,数量\nLS4,1\n')
-  period={'enabled':True,'target':'point','control_point':'年月','range':'between','unit':'month','from_offset':-1,'to_offset':0}
+  self.csv_file('営業所,数量\nLS4,1\nLS5,2\nLS4,3\n')
+  period={'enabled':True,'target':'point','control_point':'月度','range':'between','unit':'month','from_offset':-1,'to_offset':0}
   rs=self.rust('vc8',[self.req(rne,period=period),self.req(rne,period={'enabled':False})])
-  self.assertEqual(rs[0]['status'],0,'期間指定が有効な対象は Python が答える')
-  self.assertEqual(rs[1]['status'],200)
+  for x in rs:self.assertEqual(x['status'],200,'期間指定の有無にかかわらず Rust が答える')
+  on,off=(json.loads(x['body']) for x in rs)
+  self.assertTrue(on['ok'],on)
+  self.assertEqual([(v['value'],v['rows']) for v in on['counted']['values']],[('LS4',2),('LS5',1)])
+  self.assertEqual(on['counted']['period']['enabled'],True,'控えに、数えたときの期間を残す')
+  self.assertEqual(off['counted']['period']['enabled'],False)
+  # 当てられない期間（無い管理ポイント）は、数えずに失敗を返す
+  bad=json.loads(self.rust('vc8',[self.req(rne,period=dict(period,control_point='無い管理ポイント'))])[0]['body'])
+  self.assertFalse(bad['ok']);self.assertTrue(bad['error'])
 
  @unittest.skipUnless(os.name=='nt','Python の NavigatorApi は Windows でしか動かない。DLL を通る場面の突き合わせは Windows の CI だけ')
  def test_matches_python_through_the_fake_dll(self):

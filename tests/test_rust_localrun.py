@@ -2,7 +2,7 @@
 
 実機の Navigator は要らない。同じ payload を、Python のワーカー（lib/api_worker.py）と Rust のワーカー（`datarelay-core --navi-worker`）へ流して比べる。
 比べるもの: 結果の辞書（秒数・時刻を除く）・実行の記録 record・公開したファイルの中身・控えの並び・失敗の文。
-後処理（手順・M の式・クエリで選ぶ）は Rust も当てる（Python と同じ結果）。同時出力（主の形式を公開したあと、同じ中間データから残りの形式も作る）も Rust が仕上げる（2.184.0〜）。Rust のワーカーで取れない対象（ACCESS を含む同時出力・正規表現の区切り）は、Rust が断ること（＝親は Python へ回す）も確かめる。
+後処理（手順・M の式・クエリで選ぶ）は Rust も当てる（Python と同じ結果）。同時出力（主の形式を公開したあと、同じ中間データから残りの形式も作る）も Rust が仕上げる（2.186.0〜）。Rust のワーカーで取れない対象（ACCESS を含む同時出力・正規表現の区切り）は、Rust が断ること（＝親は Python へ回す）も確かめる。
 実行: python -m unittest tests.test_rust_localrun -v
 """
 import json,os,re,subprocess,sys,tempfile,unittest
@@ -125,7 +125,7 @@ class LocalRunParityTest(unittest.TestCase):
    self.assertFalse(o['rs'][2]['ok'],job)
    self.assertIn('Rust のワーカーでは取れません',o['rs'][2]['error'],job)
 
- # ---- 同時出力（finish.rs の publish_extras。2.184.0〜）----------------------------
+ # ---- 同時出力（finish.rs の publish_extras。2.186.0〜）----------------------------
  def test_extra_formats_on_text(self):
   """手元のテキストの同時出力: 主の形式を公開したあと、同じ中間 CSV から残りの形式も作って公開する。公開先・控えの中身と、結果の 1 行まで Python と同じ"""
   r=self.same(job={'extra_formats':['txt','sqlite3'],'table':'仕掛','sheet':'S'})
