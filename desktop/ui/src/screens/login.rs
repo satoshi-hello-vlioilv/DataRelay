@@ -1,11 +1,13 @@
 //! Navigator への接続（Web の `#login-dialog`。static/app.js の openLoginDialog を写す）。
 //!
-//! 使う問い合わせ: GET /api/login（保存の有無・保存先・共有の symnavim.conf の見つかり方）。入れる 3 欄は段 5 で本物の入力欄にする。
+//! 使う問い合わせ: GET /api/login（保存の有無・保存先・共有の symnavim.conf の見つかり方）。入れる 3 欄は本物の入力欄（日本語入力に対応した部品）。
+//! 押した物は `LoginEvent` で窓へ知らせる（保存・取り込み・あとで・使わない）。保存そのものは窓が中身へ渡す。
 
-use crate::parts::{self, button, field, sh, Kind};
+use crate::parts::{self, button, field_input, sh, text_state, Kind};
 use crate::scene::Scene;
 use crate::theme::{self, c};
-use gpui::{div, prelude::*, px, AnyView, App, Context, FontWeight, IntoElement, Render, Window};
+use gpui::{div, prelude::*, px, AnyView, App, Context, Entity, FontWeight, IntoElement, Render, Window};
+use gpui_component::input::InputState;
 use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -85,8 +87,58 @@ pub fn parse(v: &Value, first: bool) -> Model {
     }
 }
 
+/// 窓へ知らせる押された物。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LoginEvent {
+    /// 「このPCに保存」。入れた 3 欄の値（パスワードは空のとき「変えない」）
+    Save { server: String, user: String, password: String },
+    /// 「この内容で取り込む」（共有の symnavim.conf をそのまま）
+    Import,
+    /// 「あとで」「やめる」
+    Later,
+    /// 「Navigator は使わない」（最初の案内だけ）
+    Skip,
+}
+
+impl gpui::EventEmitter<LoginEvent> for LoginView {}
+
 pub struct LoginView {
     model: Model,
+    server: Entity<InputState>,
+    user: Entity<InputState>,
+    password: Entity<InputState>,
+}
+
+impl LoginView {
+    /// 3 欄を作る（欄の初めの値は `Model::prefill`。パスワードは伏せ字で、空から始める）。
+    pub fn new(model: Model, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (server, user) = model.prefill();
+        let password_hint = if model.saved { "変えないときは空のまま" } else { "" };
+        LoginView {
+            server: text_state(window, cx, &server, "", false),
+            user: text_state(window, cx, &user, "", false),
+            password: text_state(window, cx, "", password_hint, true),
+            model,
+        }
+    }
+
+    /// いま入っている 3 欄の値（Web と同じく、そのまま渡す。確かめは中身がする）。
+    pub fn values(&self, cx: &gpui::App) -> (String, String, String) {
+        (self.server.read(cx).value().to_string(), self.user.read(cx).value().to_string(), self.password.read(cx).value().to_string())
+    }
+
+    /// 保存の押下。値の確かめは中身（`POST /api/login`）がして、足りなければ答えの `error` を `show_error` で出す（Web の `loginAfterSave` と同じ）。
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let (server, user, password) = self.values(cx);
+        self.model.error.clear();
+        cx.emit(LoginEvent::Save { server, user, password });
+        cx.notify();
+    }
+
+    pub fn show_error(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.model.error = text.to_string();
+        cx.notify();
+    }
 }
 
 impl gpui::EventEmitter<crate::parts::Closed> for LoginView {}
@@ -94,7 +146,6 @@ impl gpui::EventEmitter<crate::parts::Closed> for LoginView {}
 impl Render for LoginView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = &self.model;
-        let (server, user) = m.prefill();
         let lead = if m.first {
             "RNE で Navigator からデータを取り出すには、接続先と利用者ID・パスワードが要ります。\n"
         } else {
@@ -119,7 +170,15 @@ impl Render for LoginView {
                 .child("共有の symnavim.conf が見つかりました。この内容をそのまま取り込めます（打ち直す必要はありません）。")
                 .child(parts::ellipsis(div()).text_size(px(11.5)).child(sh(k.path.clone())))
                 .child(div().child(sh(format!("サーバー {} ／ 利用者ID {}", k.server, k.user))))
-                .child(div().flex().child(button("この内容で取り込む", Kind::Primary, false)))
+                .child(
+                    div().flex().child(
+                        div()
+                            .id("login-import")
+                            .cursor_pointer()
+                            .child(button("この内容で取り込む", Kind::Primary, false))
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(LoginEvent::Import))),
+                    ),
+                )
         });
         let body = div()
             .flex()
@@ -131,9 +190,9 @@ impl Render for LoginView {
                     .flex()
                     .flex_col()
                     .gap(px(9.0))
-                    .child(field("サーバー", &server, "", false))
-                    .child(field("利用者ID", &user, "", false))
-                    .child(field("パスワード", "", if m.saved { "変えないときは空のまま" } else { "" }, true)),
+                    .child(field_input("サーバー", &self.server))
+                    .child(field_input("利用者ID", &self.user))
+                    .child(field_input("パスワード", &self.password)),
             )
             .child(
                 div()
@@ -161,11 +220,32 @@ impl Render for LoginView {
             }));
         let mut foot = Vec::new();
         if m.first {
-            foot.push(button("Navigator は使わない", Kind::Text, false).text_color(c(theme::MUTED)).into_any_element());
+            foot.push(
+                div()
+                    .id("login-skip")
+                    .cursor_pointer()
+                    .child(button("Navigator は使わない", Kind::Text, false).text_color(c(theme::MUTED)))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(LoginEvent::Skip)))
+                    .into_any_element(),
+            );
             foot.push(parts::spacer());
         }
-        foot.push(button(m.later_label(), Kind::Secondary, false).into_any_element());
-        foot.push(button("このPCに保存", Kind::Primary, false).into_any_element());
+        foot.push(
+            div()
+                .id("login-later")
+                .cursor_pointer()
+                .child(button(m.later_label(), Kind::Secondary, false))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(LoginEvent::Later)))
+                .into_any_element(),
+        );
+        foot.push(
+            div()
+                .id("login-save")
+                .cursor_pointer()
+                .child(button("このPCに保存", Kind::Primary, false))
+                .on_click(cx.listener(|this, _, _, cx| this.save(cx)))
+                .into_any_element(),
+        );
         parts::dialog(parts::modal_with_close(
             560.0,
             "Navigator への接続",
@@ -191,11 +271,11 @@ fn first_model() -> Model {
     }
 }
 
-fn build_first(_: &mut Window, cx: &mut App) -> AnyView {
-    cx.new(|_| LoginView { model: first_model() }).into()
+fn build_first(window: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(|cx| LoginView::new(first_model(), window, cx)).into()
 }
 
-fn build_saved(_: &mut Window, cx: &mut App) -> AnyView {
+fn build_saved(window: &mut Window, cx: &mut App) -> AnyView {
     let model = Model {
         saved: true,
         server: "navi-srv01".into(),
@@ -204,7 +284,7 @@ fn build_saved(_: &mut Window, cx: &mut App) -> AnyView {
         error: "保存できませんでした: 接続先に届きません".into(),
         ..Model::default()
     };
-    cx.new(|_| LoginView { model }).into()
+    cx.new(|cx| LoginView::new(model, window, cx)).into()
 }
 
 pub fn scenes() -> Vec<Scene> {

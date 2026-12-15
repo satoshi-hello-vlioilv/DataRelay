@@ -198,7 +198,12 @@ impl Month {
         if view != View::Executed {
             let sched: Vec<&Sched> = self.scheduled.iter().filter(|x| x.date == iso && Self::keep_job(job, &x.job_id)).collect();
             for x in sched.iter().take(show) {
-                ev.push(Chip { kind: ChipKind::Sched, text: format!("{} {}", x.time, x.job_name), paused: clock.paused(&iso, &x.time) });
+                ev.push(Chip {
+                    kind: ChipKind::Sched,
+                    text: format!("{} {}", x.time, x.job_name),
+                    paused: clock.paused(&iso, &x.time),
+                    job: Some(x.job_id.clone()),
+                });
             }
             let n = self
                 .interval
@@ -208,7 +213,7 @@ impl Month {
                 .filter(|it| Self::keep_job(job, &it.job_id))
                 .count();
             if self.interval.iter().any(|d| d.date == iso) && n > 0 {
-                ev.push(Chip { kind: ChipKind::Interval, text: format!("定期 {n}件"), paused: clock.paused(&iso, "") });
+                ev.push(Chip { kind: ChipKind::Interval, text: format!("定期 {n}件"), paused: clock.paused(&iso, ""), job: None });
             }
             if sched.len() > show {
                 more.push(format!("予定＋{}件", sched.len() - show));
@@ -223,7 +228,7 @@ impl Month {
                     "failed" => ChipKind::Ng,
                     _ => ChipKind::Warn,
                 };
-                ev.push(Chip { kind, text: format!("{} {}", x.time, x.job_name), paused: false });
+                ev.push(Chip { kind, text: format!("{} {}", x.time, x.job_name), paused: false, job: None });
             }
             if exec.len() > 3 {
                 more.push(format!("実績＋{}件", exec.len() - 3));
@@ -359,6 +364,8 @@ pub struct Chip {
     pub text: String,
     /// 自動実行を止めているため、実行されない予定
     pub paused: bool,
+    /// 押すと編集の窓（予定の頁）を開く対象の id（予定の札だけ。Web の `.cal-ev.ev-sched[data-jobid]`）
+    pub job: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -626,7 +633,7 @@ fn chip(ch: &Chip) -> gpui::Div {
     }
 }
 
-fn cell(d: &DayCell) -> gpui::Stateful<gpui::Div> {
+fn cell(d: &DayCell, cx: &mut Context<CalendarView>) -> gpui::Stateful<gpui::Div> {
     let date_color = match d.weekday {
         0 => 0xb03a3a,
         6 => 0x2166a8,
@@ -673,7 +680,20 @@ fn cell(d: &DayCell) -> gpui::Stateful<gpui::Div> {
                 .flex_col()
                 .gap(px(3.0))
                 .overflow_hidden()
-                .children(d.chips.iter().map(|ch| keep(chip(ch))))
+                .children(d.chips.iter().enumerate().map(|(i, ch)| match &ch.job {
+                    // 予定の札を押すと、その対象の編集を予定の頁で開く（日の枠の「日の詳細」は開かない＝`stopPropagation`）
+                    Some(job) => {
+                        let job = job.clone();
+                        keep(div().id(sh(format!("cal-chip-{}-{i}", d.iso))).cursor_pointer().child(chip(ch)).on_click(cx.listener(
+                            move |_, _, _, cx| {
+                                cx.stop_propagation();
+                                cx.emit(CalendarEvent::EditJob(job.clone()));
+                            },
+                        )))
+                        .into_any_element()
+                    }
+                    None => keep(chip(ch)).into_any_element(),
+                }))
                 .children(more),
         )
 }
@@ -1141,7 +1161,7 @@ impl Render for CalendarView {
                 } else {
                     let dc = m.day(n - first + 1, self.view, &self.job, show, &self.clock);
                     let iso = dc.iso.clone();
-                    row.child(cell(&dc).on_click(cx.listener(move |this, _, _, cx| {
+                    row.child(cell(&dc, cx).on_click(cx.listener(move |this, _, _, cx| {
                         this.open(&iso);
                         cx.notify();
                     })))
@@ -1376,6 +1396,20 @@ mod tests {
         // 止めていなければ何も止まらない
         assert!(!Clock::default().paused("2026-12-13", "11:00"));
         assert!(!Clock { pause: Pause::default(), now: Local::parse("2026-12-13T10:30:00") }.paused("2026-12-13", "11:00"));
+    }
+
+    #[test]
+    fn only_scheduled_chips_carry_the_job_that_the_editor_opens() {
+        let m = sample();
+        let cell = m.day(13, View::Both, &None, 4, &Clock::default());
+        let sched: Vec<_> = cell.chips.iter().filter(|x| x.kind == ChipKind::Sched).collect();
+        assert!(!sched.is_empty());
+        let ids: Vec<&str> = m.scheduled.iter().filter(|x| x.date == cell.iso).take(4).map(|x| x.job_id.as_str()).collect();
+        assert_eq!(sched.iter().map(|x| x.job.as_deref().unwrap_or("")).collect::<Vec<_>>(), ids, "予定の札は、その予定の対象を持つ");
+        assert!(
+            cell.chips.iter().filter(|x| x.kind != ChipKind::Sched).all(|x| x.job.is_none()),
+            "定期・実績の札は押しても編集を開かない（Web は `.ev-sched` だけ）"
+        );
     }
 
     #[test]
