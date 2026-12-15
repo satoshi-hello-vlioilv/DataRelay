@@ -26,6 +26,16 @@ notes = [
 ]
 
 [[release]]
+version = "2.177.0"
+date = "2026-12-15"
+title = "試験機の Python に pip が無いと、部品の導入の試験が落ちる件の原因を突き止め、確かめられない旨を書いて抜けるようにした（製品の動きは変えない）"
+notes = [
+  "【原因】desktop の試験 locate::tests::installs_requirements_and_reports_failure が「時々落ちる」ように見えていたのは、負荷のせいではなかった。PATH の先頭が pip の入っていない仮想環境の Python（/root/venv312）のときは必ず落ち（空の一覧でも「No module named pip」で終了コード 1）、そうでないときは必ず通る。単独で流すと通るように見えたのは、PATH が違っただけ。",
+  "【変わること】その試験は、使う Python に pip が無いとき、確かめられない旨を出して抜けるようにした。製品の部品の導入（locate.rs の install_requirements）は変えていない。pip が無い Python で失敗したときは、今までどおり記録に理由が残る。",
+  "【確かめていないこと】Windows の CI（pip のある Python）の結果は、CI で確かめる。",
+]
+
+[[release]]
 version = "2.176.0"
 date = "2026-12-15"
 title = "ワーカーの既定を Rust に切り替える（DATARELAY_*_WORKER は未指定なら Rust、=python で Python へ戻す。ACCESS の書き出しは既定のまま Python）"
@@ -44,6 +54,17 @@ notes = [
   "【内部】読取マスタ・結合マスタの EXCEL 持ち出し〈見出しの太字・色・塗り・縦中央・見出しの固定・絞り込み・列の幅・「このファイルについて」まで同じ〉と、EXCEL の取り込み〈見出しの名前で拾い、画面の言葉でも中の言葉でも受ける〉を Rust〈desktop/core/src/book.rs〉で行う。画面の見た目と操作は変わらない。",
   "【同じ答え】Python〈openpyxl〉と Rust が書いたブックを同じ読み方で開き直して、シート・セルの値と型・体裁・列の幅・使っている範囲を比べる試験〈tests/test_rust_book.py〉で見張る。取り込みは同じブックを両方へ送り、答えと取り込み後の一覧を比べる。",
   "【Python へ回す形】小数・真偽・日付のセル、見出しの重なり、空の文字のセル、使っている範囲の外のセル、読めないブック、正規表現の区切り、FULL JOIN、数式に化ける = 始まり・制御文字・_x を含む文字は、同じと言い切れないので答えず Python が受け持つ。Windows の Excel で開いた見え方は未確認。",
+]
+
+[[release]]
+version = "2.173.0"
+date = "2026-12-15"
+title = "分割で取る対象を、Rust のワーカーが受け持てるようにする（片を同時に動かして 1 本へ結合し、失敗したら分割なしでやり直す）"
+notes = [
+  "【内部】対象 1 件の実行のうち、保存済みの裏付けから「分割で取る」と決まった対象を、Rust のワーカーが受け持てるようにした〈desktop/core/src/jobsplit.rs。行で分ける・列で分ける・行×列・競争のいずれも、既にある片の割り当て・片の実行・結合〈splitrun.rs〉をそのまま使い、結合した 1 本の CSV を、ふつうの 1 本と同じ仕上げ〈変換・公開・同時出力・後処理〉へ渡す〉。",
+  "【同じ答え】分割で転んだときは、Python と同じく、公開するファイルを落とさないために、分割なしで取り直す〈SPLIT_RUN_FALLBACK を記録し、ラインの状態を「分割なしで再実行」にする〉。結果の分割の欄〈split_parts・split_shape・split_how・row_axis・axis_seconds・race_winner・merge_seconds ほか〉と、結果の 1 行の「/ 行2分割」「/ 競争は…の勝ち」は、Python と同じ言い方・同じ数。",
+  "【内部】この道を使うのは、DATARELAY_JOB_WORKER・DATARELAY_SPLIT_WORKER がどちらも「python」でない PC です（2.176.0 から、未指定なら Rust）。期間指定つきの対象と、DATARELAY_SPLIT_WORKER=python の PC では、これまでどおり Python のワーカーが分割で取ります。実機チェック〈--jikki-check〉は、分割で取る対象も Rust 側で流せるようになりました。",
+  "【まだ】期間指定つきの分割〈片が期間を当てる道〉・手元の対象の同時出力・Rust の M が読めない式のクエリを後処理に選んだ対象・EXCEL の読取マスタと結合マスタ〈B-5〉は Python のまま。本物の DLL と共有フォルダーでの確かめは未確認です。",
 ]
 
 [[release]]
