@@ -113,7 +113,7 @@ class JikkiCheckTest(unittest.TestCase):
   r=self.check()
   self.assertEqual(r.returncode,0,r.stdout+r.stderr)
   self.assertIn('OK 2 件 ／ 違う 0 件 ／ Rust 未対応 1 件 ／ チェックしない 1 件',r.stdout)
-  self.assertIn('切り替えてよい',r.stdout)
+  self.assertIn('既定で Rust のままで構いません',r.stdout)
   self.assertIn('・ACCESS同時出力つき（',r.stdout)
   self.assertEqual(self.prod_files(),[],'本番の出し先に書いていない')
   html=next((self.t/'res').glob('*/report.html')).read_text(encoding='utf-8')

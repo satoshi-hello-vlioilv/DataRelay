@@ -15,13 +15,24 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.176.0"
+date = "2026-12-15"
+title = "ワーカーの既定を Rust に切り替える（DATARELAY_*_WORKER は未指定なら Rust、=python で Python へ戻す。ACCESS の書き出しは既定のまま Python）"
+notes = [
+  "【変わること】実機チェックで問題が無かったので、対象の実行（job・分割の片・手元の対象）・DLL の診断・クエリの材料の場所のワーカーを、既定で Rust にした。環境変数 DATARELAY_JOB_WORKER・DATARELAY_SPLIT_WORKER・DATARELAY_LOCAL_WORKER・DATARELAY_DIAG_WORKER・DATARELAY_QUERY_WORKER は、未指定なら Rust、「python」と書くとその種類だけ Python のワーカーへ戻る。",
+  "【今までどおり】Rust がまだ受け持たない対象（EXCEL・ACCESS の材料の結合など）は、自動で Python のワーカーで動く。ACCESS の COM 書き出し（DATARELAY_ACCDB）は、実機の ACE で確かめていないので既定は Python のまま。",
+  "【戻し方・見分け方】困ったら、その種類の環境変数を python にして起こし直す。起動のとき app.log に「WORKER_DEFAULTS job=rust split=rust …」と残る。実機チェックの文面も「既定で Rust のままで構いません」に変えた。",
+  "【確かめていないこと】実機の実際の運用での長い動き（実機チェックは、登録した対象の出力の突き合わせまで）。",
+]
+
+[[release]]
 version = "2.173.0"
 date = "2026-12-15"
 title = "分割で取る対象を、Rust のワーカーが受け持てるようにする（片を同時に動かして 1 本へ結合し、失敗したら分割なしでやり直す）"
 notes = [
   "【内部】対象 1 件の実行のうち、保存済みの裏付けから「分割で取る」と決まった対象を、Rust のワーカーが受け持てるようにした〈desktop/core/src/jobsplit.rs。行で分ける・列で分ける・行×列・競争のいずれも、既にある片の割り当て・片の実行・結合〈splitrun.rs〉をそのまま使い、結合した 1 本の CSV を、ふつうの 1 本と同じ仕上げ〈変換・公開・同時出力・後処理〉へ渡す〉。",
   "【同じ答え】分割で転んだときは、Python と同じく、公開するファイルを落とさないために、分割なしで取り直す〈SPLIT_RUN_FALLBACK を記録し、ラインの状態を「分割なしで再実行」にする〉。結果の分割の欄〈split_parts・split_shape・split_how・row_axis・axis_seconds・race_winner・merge_seconds ほか〉と、結果の 1 行の「/ 行2分割」「/ 競争は…の勝ち」は、Python と同じ言い方・同じ数。",
-  "【内部】いまは、環境変数 DATARELAY_JOB_WORKER=rust と DATARELAY_SPLIT_WORKER=rust の両方を付けた PC だけがこの道を使います（既定は Python のまま。実機チェックで確かめてから既定にします）。期間指定つきの対象・環境変数のない PC では、これまでどおり Python のワーカーが分割で取ります。実機チェック〈--jikki-check〉は、環境変数を付けた Rust 側で、分割で取る対象も流せるようになりました。",
+  "【内部】この道を使うのは、DATARELAY_JOB_WORKER・DATARELAY_SPLIT_WORKER がどちらも「python」でない PC です（2.176.0 から、未指定なら Rust）。期間指定つきの対象と、DATARELAY_SPLIT_WORKER=python の PC では、これまでどおり Python のワーカーが分割で取ります。実機チェック〈--jikki-check〉は、分割で取る対象も Rust 側で流せるようになりました。",
   "【まだ】期間指定つきの分割〈片が期間を当てる道〉・手元の対象の同時出力・Rust の M が読めない式のクエリを後処理に選んだ対象・EXCEL の読取マスタと結合マスタ〈B-5〉は Python のまま。本物の DLL と共有フォルダーでの確かめは未確認です。",
 ]
 

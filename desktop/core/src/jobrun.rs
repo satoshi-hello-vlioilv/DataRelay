@@ -118,7 +118,7 @@ pub fn eligible(job: &Map<String, Value>, cfg: &Map<String, Value>) -> Result<()
 }
 
 /// 親が、この対象を Rust のワーカーへ回してよいかを、起こす前に決める。回せなければ理由（親は Python のワーカーへ回す）。
-/// `eligible` に加えて、分割で取るかどうかも、ワーカーの中と同じ決め方（plan_run_split）で先に見る。分割で取る回は、期間指定がなく DATARELAY_SPLIT_WORKER=rust の PC だけ（`jobsplit::accepts`）。
+/// `eligible` に加えて、分割で取るかどうかも、ワーカーの中と同じ決め方（plan_run_split）で先に見る。分割で取る回は、期間指定がなく DATARELAY_SPLIT_WORKER=python でない PC だけ（`jobsplit::accepts`）。
 pub fn route(core: &Core, cfg: &Map<String, Value>, job: &Map<String, Value>) -> Result<(), String> {
     eligible(job, cfg).map_err(String::from)?;
     let rp = config::rne_path(core, job, cfg).ok_or("RNEの場所を決められません")?;

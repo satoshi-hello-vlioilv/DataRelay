@@ -34,13 +34,39 @@ pub fn worker_mode(payload: &Value) -> &'static str {
     }
 }
 
-/// 環境変数 `name`（例 DATARELAY_DIAG_WORKER）が `rust` の PC だけ、Rust のワーカー（窓の exe。--navi-worker を持つ）の道を返す。
-/// 既定（Python）は None。種類ごとに実機で確かめてから、既定を替える。
+/// ワーカーの担当を選ぶ環境変数（種類ごと）。どれも未指定なら **Rust**（2.176.0〜）。`python` を申し出た PC だけ、その種類を Python のワーカーで動かす
+/// （逃げ道。実機チェックで差が出たときや、Rust のワーカーで困ったときに戻す）。ACCESS の COM 書き出し（DATARELAY_ACCDB）は別で、既定は Python のまま。
+pub const WORKER_SWITCHES: [&str; 5] =
+    ["DATARELAY_JOB_WORKER", "DATARELAY_SPLIT_WORKER", "DATARELAY_LOCAL_WORKER", "DATARELAY_DIAG_WORKER", "DATARELAY_QUERY_WORKER"];
+
+/// 環境変数 `name`（WORKER_SWITCHES の 1 つ）で、その種類を Rust のワーカーに任せるか。`python`（大小・前後の空白は問わない）以外は Rust。
+/// 全部の種類の選び方がここ 1 つなので、既定の切り替えも、戻し方の説明も、ここだけ見ればよい。
+pub fn rust_chosen(name: &str) -> bool {
+    !std::env::var(name).is_ok_and(|v| v.trim().eq_ignore_ascii_case("python"))
+}
+
+/// Rust のワーカー（窓の exe。--navi-worker を持つ）の道。環境変数 `name` が `python` の PC は None（Python のワーカー）。
+/// 自分の exe が見つからないときも None（Python のワーカーに回る）。
 pub fn rust_worker_exe(name: &str) -> Option<PathBuf> {
-    if std::env::var(name).as_deref() != Ok("rust") {
+    if !rust_chosen(name) {
         return None;
     }
     std::env::current_exe().ok().filter(|p| p.is_file())
+}
+
+/// 種類ごとの今の担当を 1 行にした物（記録 `WORKER_DEFAULTS` に残す。実機で「いま Rust か Python か」を後から見分けるため）。
+/// 例: `job=rust split=rust local=rust diag=rust query=rust accdb=python`
+pub fn defaults_note() -> String {
+    let who = |name: &str| if rust_chosen(name) { "rust" } else { "python" };
+    let accdb = if crate::accdb::rust_enabled() { "rust" } else { "python" };
+    format!(
+        "job={} split={} local={} diag={} query={} accdb={accdb}",
+        who(WORKER_SWITCHES[0]),
+        who(WORKER_SWITCHES[1]),
+        who(WORKER_SWITCHES[2]),
+        who(WORKER_SWITCHES[3]),
+        who(WORKER_SWITCHES[4]),
+    )
 }
 
 /// 起こしたワーカーを、種類と担当（Python か Rust か）ごとに数える。最初の 1 回と、その後は 100 回ごとに記録へ残す
@@ -274,14 +300,27 @@ mod tests {
     }
 
     #[test]
-    fn rust_worker_is_chosen_only_when_asked_for() {
+    fn rust_worker_is_the_default_and_python_is_the_way_back() {
         let name = "DATARELAY_TEST_WORKER_SWITCH_ONLY_HERE";
         std::env::remove_var(name);
-        assert!(rust_worker_exe(name).is_none(), "既定は Python");
-        std::env::set_var(name, "python");
-        assert!(rust_worker_exe(name).is_none());
-        std::env::set_var(name, "rust");
-        assert!(rust_worker_exe(name).is_some_and(|p| p.is_file()));
+        assert!(rust_chosen(name) && rust_worker_exe(name).is_some_and(|p| p.is_file()), "既定は Rust");
+        for v in ["python", " Python ", "PYTHON"] {
+            std::env::set_var(name, v);
+            assert!(!rust_chosen(name) && rust_worker_exe(name).is_none(), "{v:?} は Python へ戻す逃げ道");
+        }
+        for v in ["rust", "", "なにか", "py"] {
+            std::env::set_var(name, v);
+            assert!(rust_chosen(name), "{v:?} は Rust（python と書いた時だけ Python）");
+        }
         std::env::remove_var(name);
+    }
+
+    #[test]
+    fn every_kind_has_one_switch_and_the_note_names_them_all() {
+        assert_eq!(WORKER_SWITCHES.len(), 5);
+        let note = defaults_note();
+        for k in ["job=", "split=", "local=", "diag=", "query=", "accdb="] {
+            assert!(note.contains(k), "{note}");
+        }
     }
 }

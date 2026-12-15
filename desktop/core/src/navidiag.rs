@@ -385,7 +385,7 @@ fn run_worker(core: &Core, cfg: &Map<String, Value>) -> R<Map<String, Value>> {
         std::process::id() ^ (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos()))
     ));
     let mut payload = json!({"diag": true, "cfg": Value::Object(cfg.clone())});
-    // 環境変数 DATARELAY_DIAG_WORKER=rust を申し出た PC だけ、診断も Rust のワーカーで行う（実機で確かめてから既定にする）
+    // 既定は Rust のワーカーで診断する（2.176.0〜）。環境変数 DATARELAY_DIAG_WORKER=python を申し出た PC だけ Python（逃げ道）
     if let Some(exe) = crate::worker::rust_worker_exe("DATARELAY_DIAG_WORKER") {
         payload["rust_worker"] = json!(exe.to_string_lossy());
         payload["program"] = json!(program_root.to_string_lossy());
