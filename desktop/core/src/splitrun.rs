@@ -33,7 +33,7 @@ pub struct Env<'a> {
     pub exe: &'a Path,
     pub python: &'a Path,
     pub program_root: &'a Path,
-    /// true のとき、片を Rust のワーカーで動かす（DATARELAY_SPLIT_WORKER=rust のとき。期間指定の対象は Python のワーカー）
+    /// true のとき、片を Rust のワーカーで動かす（既定。DATARELAY_SPLIT_WORKER=python のときは Python のワーカー。期間指定の対象は、いつも Python のワーカー）
     pub rust_worker: bool,
 }
 

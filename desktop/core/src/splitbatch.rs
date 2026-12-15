@@ -527,7 +527,7 @@ fn busy(core: &Core) -> Option<Reply> {
 fn env_of(core: &Core) -> Option<(PathBuf, PathBuf, PathBuf, bool)> {
     let r = core.runner()?;
     let exe = std::env::current_exe().ok().filter(|p| p.is_file())?;
-    Some((exe, r.env.python.clone(), r.env.program_root.clone(), std::env::var("DATARELAY_SPLIT_WORKER").as_deref() == Ok("rust")))
+    Some((exe, r.env.python.clone(), r.env.program_root.clone(), crate::worker::rust_chosen("DATARELAY_SPLIT_WORKER")))
 }
 
 fn to_python(core: &Core) -> Reply {

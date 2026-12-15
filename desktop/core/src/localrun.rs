@@ -6,7 +6,7 @@
 //! 流れ: 入口の確認（出力名・形式・読取マスタ／結合マスタ／クエリ・ファイル） → 保留の適用 → 全件を読んで中間 CSV（UTF-8 BOM 付き）へ →
 //! 仕上げ（変換・公開・指紋。finish::finish）。中間 CSV の作り方だけが入力の種類で違い、仕上げは 1 本（別に書くと片方にしか直しが入らない）。
 //! 材料の待ち合わせと実行の記録は親が受け持つ。記録は答えの `record` に入れて返し、親がそのまま実行の記録へ渡す（Python と同じ約束）。
-//! 環境変数 DATARELAY_LOCAL_WORKER=rust を申し出た PC だけ動く（実機で確かめてから既定にする）。
+//! 既定は Rust のワーカー（2.176.0〜。実機チェックで Python と同じと確かめた）。環境変数 DATARELAY_LOCAL_WORKER=python を申し出た PC だけ Python のワーカー（逃げ道）。
 use crate::export::{self, ExportErr};
 use crate::finish::{self, Stage};
 use crate::jobrun::Board;
@@ -18,9 +18,9 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-/// Rust のワーカーで手元の対象を流すか（環境変数 DATARELAY_LOCAL_WORKER=rust）。
+/// Rust のワーカーで手元の対象を流すか。既定は Rust（2.176.0〜）。環境変数 DATARELAY_LOCAL_WORKER=python の PC だけ Python（逃げ道）。
 pub fn enabled() -> bool {
-    std::env::var("DATARELAY_LOCAL_WORKER").is_ok_and(|v| v.trim().eq_ignore_ascii_case("rust"))
+    crate::worker::rust_chosen("DATARELAY_LOCAL_WORKER")
 }
 
 fn text(v: Option<&Value>) -> String {
