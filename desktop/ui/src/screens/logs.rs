@@ -2,8 +2,9 @@
 //!
 //! 上の帯（アプリ監視・事前診断）、左に実行の記録（日ごと・失敗だけ）、右に選んだ実行のログ。読み解き（model）は `logmodel.rs`（GPUI なし。Web と同じ答えを試験で確かめる）。
 //!
-//! この段で動くもの: 実行の選び・「失敗だけ」・報告用にコピー・全文コピー・読み直し（`/api/log`）。
-//! この段で見た目だけのもの: 検索の入力欄と種類・レベルの選び（入力・選ぶ動きは段 5）、「消す」「その他」の中の操作（取り消せない操作なので、窓へつなぐ段 5 で確認の枠と一緒に）、診断を実行・アプリ監視の詳細の小窓。
+//! 動くもの: 実行の選び・「失敗だけ」・報告用にコピー・全文コピー・読み直し（`/api/log`）・探す言葉と種類・レベルの絞り込み（`Filter`）・
+//! 「その他」の一覧（読み直す・コピー・区切る・保存期間・消す）・「消す」と取り消せない操作の前の確かめ（`Confirm`）・アプリ監視の詳細の小窓。
+//! 見た目だけのもの: 診断を実行（診断の小窓は `diagnostic.rs`。窓へつなぐ段で結ぶ）。
 
 use super::logmodel::{self as lm, Entry, ReportParts, Run, RunKind};
 use crate::backend::Backend;
@@ -11,18 +12,86 @@ use crate::parts::{self, checkbox, keep, mono_font, pill, select_box, sh, squeez
 use crate::scene::Scene;
 use crate::theme::{self, c, size};
 use gpui::{div, prelude::*, px, AnyView, App, ClipboardItem, Context, FontWeight, IntoElement, Render, Window};
+use std::sync::Arc;
 
-/// 帯の「アプリ監視」（`paintMonitor` が出す字の元）。
+/// 帯の「アプリ監視」（`paintMonitor` が出す字の元）。`/api/desktop-status` の答えと往復時間から作る（`from_status`）。
 #[derive(Clone, Debug, Default)]
 pub struct Monitor {
     pub alive: bool,
     pub pid: Option<u64>,
+    pub python: Option<String>,
     pub bits: Option<u32>,
+    pub version: Option<String>,
     pub latency_ms: Option<u64>,
     pub restarts: u64,
+    pub last_restart: String,
+    /// exe の置き場（言葉にした物。`MON_PLACE`）
+    pub place: String,
+    /// 小窓の足元の説明（`mon-detail`）
+    pub detail: String,
+    /// 最終確認の時刻（`HH:MM:SS`）
+    pub checked: String,
+}
+
+/// 窓の `desktop-status` の `place` を言葉に（`MON_PLACE`）。
+fn place_name(p: &str) -> String {
+    match p {
+        "local" => "手元（共有の中身を読む）",
+        "beside" => "アプリのフォルダー",
+        "env" => "指定の場所",
+        "installed" => "このPCの写し（配布）",
+        _ => "—",
+    }
+    .to_string()
+}
+
+/// `monTime`（`YYYY-MM-DD HH:MM:SS` → `M/D HH:MM:SS`。読めなければそのまま。空は「—」）。
+fn mon_time(s: &str) -> String {
+    if s.is_empty() {
+        return "—".into();
+    }
+    let n = |r: std::ops::Range<usize>| s.get(r).and_then(|x| x.parse::<u32>().ok());
+    match (n(5..7), n(8..10), s.get(11..19)) {
+        (Some(m), Some(d), Some(t)) if s.len() >= 19 => format!("{m}/{d} {t}"),
+        _ => s.to_string(),
+    }
 }
 
 impl Monitor {
+    /// `/api/desktop-status` の答えと、往復時間（ms。測れなければ None）と、いまの時刻（`HH:MM:SS`）から。
+    pub fn from_status(st: &serde_json::Value, latency_ms: Option<u64>, now: &str) -> Monitor {
+        let b = &st["backend"];
+        let alive = st["alive"].as_bool().unwrap_or(false) && latency_ms.is_some();
+        let mut place = place_name(st["place"].as_str().unwrap_or(""));
+        if let Some(f) = st["updated_from"].as_str().filter(|x| !x.is_empty()) {
+            place += &format!("・{f} から入れ替え済み");
+        }
+        if let Some(f) = st["release_note"].as_str().filter(|x| !x.is_empty()) {
+            place += &format!("・{f} にそろえた");
+        }
+        let detail = if alive {
+            match st["resident_reason"].as_str().filter(|x| !x.is_empty()) {
+                Some(r) => format!("通知領域に常駐しています（{r}）。"),
+                None => "窓が中身を見張っています。止まったときは自動で起こし直します。".into(),
+            }
+        } else {
+            "中身が答えていません。窓が起こし直しています。".into()
+        };
+        Monitor {
+            alive,
+            pid: b["pid"].as_u64(),
+            python: b["python"].as_str().filter(|x| !x.is_empty()).map(str::to_string),
+            bits: b["bits"].as_u64().map(|x| x as u32),
+            version: b["version"].as_str().filter(|x| !x.is_empty()).map(str::to_string),
+            latency_ms,
+            restarts: st["restarts"].as_u64().unwrap_or(0),
+            last_restart: st["last_restart"].as_str().unwrap_or("").to_string(),
+            place,
+            detail,
+            checked: now.to_string(),
+        }
+    }
+
     /// (札の色の名前, 札の字)。`alive` なら正常、そうでなければ起こし直し中。
     pub fn status(&self) -> (Tone, &'static str) {
         if self.alive {
@@ -39,7 +108,7 @@ impl Monitor {
         }
         [
             self.pid.map(|p| format!("中身 pid {p}")),
-            self.bits.map(|b| format!("Python {b}bit")),
+            self.python.as_ref().map(|_| format!("Python {}bit", self.bits.map_or("?".to_string(), |b| b.to_string()))),
             self.latency_ms.map(|l| format!("往復 {l}ms")),
             Some(format!("起こし直し {}回", self.restarts)),
         ]
@@ -47,6 +116,24 @@ impl Monitor {
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ")
+    }
+
+    /// 小窓の 8 つの欄（見出し, 値）。`#mon-more` の `hb-grid` の並びのまま。
+    pub fn cells(&self) -> Vec<(&'static str, String)> {
+        let python = self.python.as_ref().map_or("—".to_string(), |p| {
+            let tail = p.rsplit(['\\', '/']).take(3).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\\");
+            format!("{tail}（{} bit）", self.bits.map_or("?".to_string(), |b| b.to_string()))
+        });
+        vec![
+            ("中身の pid", self.pid.map_or("—".to_string(), |p| p.to_string())),
+            ("Python", python),
+            ("中身の版", self.version.clone().unwrap_or_else(|| "—".into())),
+            ("往復時間", self.latency_ms.map_or("—".to_string(), |l| format!("{l}ms"))),
+            ("起こし直し", format!("{}回", self.restarts)),
+            ("最後の起こし直し", mon_time(&self.last_restart)),
+            ("exe の置き場", if self.place.is_empty() { "—".into() } else { self.place.clone() }),
+            ("最終確認", if self.checked.is_empty() { "—".into() } else { self.checked.clone() }),
+        ]
     }
 }
 
@@ -80,6 +167,73 @@ const DIAG_FACTS: &str = "接続・API・RNE の置き場をまとめて確か�
 /// 1 つの実行の行を描く上限（全部を毎回描くと、何万行のログで重くなる。段 4 で `list` に替える）。
 const MAX_LINES: usize = 2000;
 
+/// 種類の選び（`#log-filter-kind`）。(値, 字)
+pub const KINDS: [(&str, &str); 7] = [
+    ("all", "すべての種類"),
+    ("execution", "実行処理"),
+    ("setting", "設定変更"),
+    ("queue", "実行キュー"),
+    ("performance", "性能計測"),
+    ("publish", "公開処理"),
+    ("error", "エラー"),
+];
+/// レベルの選び（`#log-filter-level`）。
+pub const LEVELS: [(&str, &str); 4] = [("all", "すべてのレベル"), ("info", "INFO"), ("warning", "WARNING"), ("error", "ERROR")];
+/// 保存期間の選び（`#log-retention-days`）。
+pub const RETENTION: [(u32, &str); 4] = [(7, "7日"), (30, "30日"), (90, "90日"), (365, "1年")];
+
+/// ログの絞り込み（`logMatches`）。探す言葉は大小を区別せず、種類・レベルは「すべて」か一致。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Filter {
+    pub text: String,
+    pub kind: String,
+    pub level: String,
+}
+
+impl Default for Filter {
+    fn default() -> Self {
+        Filter { text: String::new(), kind: "all".into(), level: "all".into() }
+    }
+}
+
+impl Filter {
+    pub fn matches(&self, e: &Entry) -> bool {
+        let line = e.raw.join("\n");
+        let q = self.text.trim().to_lowercase();
+        (q.is_empty() || line.to_lowercase().contains(&q))
+            && (self.kind == "all" || lm::line_kind(&line) == self.kind)
+            && (self.level == "all" || lm::line_level(&line) == self.level)
+    }
+}
+
+/// 開いている小窓（同時に 1 つ。外を押すか、もう一度押すと閉じる）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pop {
+    Kind,
+    Level,
+    More,
+    Monitor,
+    Retention,
+}
+
+/// 取り消せない操作（確かめてから行う）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    DeleteRun,
+    DeleteShown,
+    DeleteOld(u32),
+    ClearAll,
+    /// いまのログを区切り、新しいログを始める（取り消せない）
+    Rotate,
+}
+
+/// 取り消せない操作の前の確かめ（Web の `confirm()` と同じ文）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Confirm {
+    pub text: String,
+    pub action: Action,
+}
+
 pub struct LogsView {
     runs: Vec<Run>,
     selected: String,
@@ -92,6 +246,20 @@ pub struct LogsView {
     lines_bar: VBar,
     /// 環境の欄（報告用にコピーに入る）
     env: Vec<(String, String)>,
+    /// 絞り込み（探す言葉・種類・レベル）
+    filter: Filter,
+    /// 探す言葉の入力欄（日本語入力に対応した入力部品）
+    search: Option<gpui::Entity<gpui_component::input::InputState>>,
+    pop: Option<Pop>,
+    confirm: Option<Confirm>,
+    /// 知らせ（Web の toast）。次の操作まで出す
+    notice: Option<String>,
+    /// 保存期間（日）
+    retention: u32,
+    /// `/api/log` の答えの全文と大きさの行（`renderLogSize`）
+    text: String,
+    size_line: String,
+    backend: Option<Arc<Backend>>,
 }
 
 impl LogsView {
@@ -108,17 +276,129 @@ impl LogsView {
             list_bar: VBar::new(),
             lines_bar: VBar::new(),
             env: vec![],
+            filter: Filter::default(),
+            search: None,
+            pop: None,
+            confirm: None,
+            notice: None,
+            retention: 30,
+            text: text.to_string(),
+            size_line: String::new(),
+            backend: None,
         }
+    }
+
+    /// 中身につなぐ（読み直す・消す・区切る）。つながなければ、それらは何もしない。
+    pub fn with_backend(mut self, b: Arc<Backend>) -> Self {
+        self.backend = Some(b);
+        self
     }
 
     /// 中身（`/api/log`）から読み直す（`loadLog`）。選んでいた実行は、あれば残す。
     pub fn reload(&mut self, backend: &Backend) {
-        let text = backend.get("/api/log").ok().and_then(|v| v["text"].as_str().map(str::to_string)).unwrap_or_default();
-        self.runs = lm::build_runs(&lm::parse_entries(&text));
+        let d = backend.get("/api/log").unwrap_or_default();
+        self.text = d["text"].as_str().unwrap_or("").to_string();
+        self.size_line = size_line(&d);
+        self.runs = lm::build_runs(&lm::parse_entries(&self.text));
         if !self.runs.iter().any(|r| r.key == self.selected) {
             self.selected =
                 self.runs.iter().find(|r| r.kind == RunKind::Run).or(self.runs.first()).map(|r| r.key.clone()).unwrap_or_default();
         }
+    }
+
+    fn reload_self(&mut self) {
+        if let Some(b) = self.backend.clone() {
+            self.reload(&b);
+        }
+    }
+
+    /// 選んだ実行の、絞り込みに合う記録。
+    fn visible(&self) -> Vec<&Entry> {
+        self.selected_run().map(|r| r.entries.iter().filter(|e| self.filter.matches(e)).collect()).unwrap_or_default()
+    }
+
+    /// 表示中の行（`logVisibleLines`）。
+    fn visible_lines(&self) -> Vec<String> {
+        self.visible().iter().flat_map(|e| e.raw.iter().cloned()).collect()
+    }
+
+    /// 取り消せない操作の確かめを出す（`confirm()` の文は Web と同じ）。対象が無ければ知らせだけ。
+    pub fn ask(&mut self, action: Action) {
+        self.pop = None;
+        let text = match action {
+            Action::DeleteRun => {
+                let Some(r) = self.selected_run() else { return };
+                let name = if r.kind == RunKind::Run { format!("実行指令 {}", r.no) } else { "その他の記録".to_string() };
+                format!("「{name}」のログ（{}行）を消しますか？", r.entries.len())
+            }
+            Action::DeleteShown => {
+                let n = self.visible_lines().len();
+                if n == 0 {
+                    self.notice = Some("対象のログがありません".into());
+                    return;
+                }
+                format!("表示中の{n}行を消しますか？")
+            }
+            Action::DeleteOld(days) => format!("{days}日より古いログを消しますか？"),
+            Action::ClearAll => "ログをすべて消しますか？".to_string(),
+            Action::Rotate => "いまのログを区切り、新しいログを始めますか？\n（これまでのぶんは app.1.log として残ります）".to_string(),
+        };
+        self.confirm = Some(Confirm { text, action });
+    }
+
+    /// 確かめを通った操作を行う（`deleteLogRows`・`delete-old`・`clear`）。中身が答えなければ失敗の知らせ。
+    pub fn run_confirmed(&mut self) {
+        let Some(Confirm { action, .. }) = self.confirm.take() else { return };
+        if action == Action::Rotate {
+            return self.rotate();
+        }
+        let Some(b) = self.backend.clone() else { return };
+        let lines = |v: Vec<String>| serde_json::json!({ "lines": v });
+        self.notice = Some(match action {
+            Action::DeleteRun => {
+                let l = self.selected_run().map(|r| r.entries.iter().flat_map(|e| e.raw.iter().cloned()).collect()).unwrap_or_default();
+                match b.post("/api/log/delete-lines", &lines(l)) {
+                    Ok(v) if v["error"].is_null() => "この実行のログを消しました".into(),
+                    _ => "ログを消せませんでした".into(),
+                }
+            }
+            Action::DeleteShown => match b.post("/api/log/delete-lines", &lines(self.visible_lines())) {
+                Ok(v) if v["error"].is_null() => "表示中の行を消しました".into(),
+                _ => "ログを消せませんでした".into(),
+            },
+            Action::DeleteOld(days) => match b.post("/api/log/delete-old", &serde_json::json!({ "days": days })) {
+                Ok(v) if v["error"].is_null() => format!("{}行の古いログを消しました", v["removed"].as_u64().unwrap_or(0)),
+                Ok(v) => v["error"].as_str().unwrap_or("古いログを消せませんでした").to_string(),
+                Err(_) => "古いログを消せませんでした".into(),
+            },
+            Action::ClearAll => match b.post("/api/log/clear", &serde_json::json!({})) {
+                Ok(v) if v["error"].is_null() => "ログを消しました".into(),
+                _ => "ログを消せませんでした".into(),
+            },
+            Action::Rotate => unreachable!("区切りは上で行った"),
+        });
+        self.reload(&b);
+    }
+
+    /// 「いまここで区切る」（`rotate-log`）。確かめを通ったあと。
+    pub fn rotate(&mut self) {
+        let Some(b) = self.backend.clone() else { return };
+        self.notice = Some(match b.post("/api/log/rotate", &serde_json::json!({})) {
+            Ok(v) if v["rotated"].as_bool() == Some(true) => format!("ログを区切りました（{}MB）", v["size_mb"]),
+            Ok(v) if v["error"].is_null() => "区切るほど溜まっていません".into(),
+            Ok(v) => v["error"].as_str().unwrap_or("区切れませんでした").to_string(),
+            Err(_) => "区切れませんでした".into(),
+        });
+        self.reload(&b);
+    }
+
+    fn toggle(&mut self, p: Pop) {
+        self.notice = None;
+        self.pop = if self.pop == Some(p) { None } else { Some(p) };
+    }
+
+    pub fn set_filter(&mut self, f: Filter) {
+        self.filter = f;
     }
 
     pub fn select_index(&mut self, i: usize) {
@@ -146,6 +426,59 @@ impl LogsView {
     fn report(&self, parts: ReportParts) -> Option<String> {
         self.selected_run().map(|r| lm::report_text(r, parts, Some(&self.env), 3))
     }
+}
+
+/// 窓へ知らせる押された物（窓が受けて、診断・監視の確かめを始める）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogsEvent {
+    /// 「診断を実行」
+    Diagnose,
+    /// 小窓の「今すぐ確認」
+    CheckMonitor,
+}
+
+impl gpui::EventEmitter<LogsEvent> for LogsView {}
+
+impl LogsView {
+    /// 探す言葉の入力欄を作る（日本語入力に対応した部品。窓のあるところ＝`Window` が要る）。打つたびに絞り込みが変わる。
+    pub fn init_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui_component::input::{InputEvent, InputState};
+        let state = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_HINT));
+        cx.subscribe_in(&state, window, |this: &mut Self, st, ev: &InputEvent, _, cx| {
+            if matches!(ev, InputEvent::Change) {
+                this.filter.text = st.read(cx).value().to_string();
+                cx.notify();
+            }
+        })
+        .detach();
+        self.search = Some(state);
+    }
+
+    /// 探す言葉を入れる（`showJobLogRun`＝対象の「ログを見る」が、対象の名前で絞るときに使う）。
+    pub fn set_search(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter.text = text.to_string();
+        if let Some(st) = &self.search {
+            st.update(cx, |st, cx| st.set_value(text.to_string(), window, cx));
+        }
+    }
+}
+
+const SEARCH_HINT: &str = "対象名・工程・エラーの言葉で探す";
+
+/// 「その他」の中の大きさの行（`renderLogSize`）。
+fn size_line(d: &serde_json::Value) -> String {
+    let n = d["older"].as_array().map_or(0, Vec::len);
+    let clipped = d["clipped"].as_bool().unwrap_or(false);
+    let num = |k: &str| match &d[k] {
+        serde_json::Value::Null => "0".to_string(),
+        v => v.to_string(),
+    };
+    format!(
+        "{}MB{}{}",
+        num("size_mb"),
+        if clipped { format!("（末尾{}MBを表示）", num("window_mb")) } else { "（全体を表示）".to_string() },
+        if n > 0 { format!(" / 前のログ {n}本") } else { String::new() }
+    )
 }
 
 /// `YYYY-MM-DD` → 「MM/DD」（日の見出し）。
@@ -278,6 +611,222 @@ fn log_line(e: &Entry) -> gpui::Div {
         .child(squeeze(div()).flex_1().child(sh(e.msg.clone())))
 }
 
+impl LogsView {
+    /// 探す言葉の入力欄（`#log-filter-text`）。入力部品が無い（まだ作っていない）ときは、見た目だけ。
+    fn search_box(&self) -> gpui::Div {
+        let frame = keep(div())
+            .w(px(420.0))
+            .h(px(30.0))
+            .flex()
+            .items_center()
+            .px(px(8.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(c(theme::FIELD_LINE))
+            .bg(c(theme::SURFACE))
+            .text_size(px(12.0));
+        match &self.search {
+            Some(st) => frame.child(gpui_component::input::Input::new(st).appearance(false).bordered(false).focus_bordered(false)),
+            None => frame.text_color(c(0x9aa9b2)).child(SEARCH_HINT),
+        }
+    }
+
+    /// 種類・レベルの選び（押すと一覧が開き、選ぶと絞り込みが変わる）。
+    fn select_popover(&self, cx: &mut Context<Self>, which: Pop, width: f32) -> gpui::Div {
+        let (list, now): (Vec<(&'static str, &'static str)>, &str) = match which {
+            Pop::Kind => (KINDS.to_vec(), &self.filter.kind),
+            _ => (LEVELS.to_vec(), &self.filter.level),
+        };
+        let current = list.iter().find(|(k, _)| k == &now).map_or("", |(_, l)| l);
+        let id = if which == Pop::Kind { "sel-kind" } else { "sel-level" };
+        let anchor =
+            div().id(id).cursor_pointer().child(select_box(current, Some(width), 30.0)).on_click(cx.listener(move |this, _, _, cx| {
+                this.toggle(which);
+                cx.notify();
+            }));
+        let card = (self.pop == Some(which)).then(|| {
+            parts::menu_card(width.max(150.0)).children(list.into_iter().map(|(value, label)| {
+                let on = value == now;
+                div()
+                    .id(sh(format!("{id}-{value}")))
+                    .child(parts::menu_item(label, false, on).child(div().flex_1()).children(on.then(|| div().child("✓"))))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if which == Pop::Kind {
+                            this.filter.kind = value.to_string();
+                        } else {
+                            this.filter.level = value.to_string();
+                        }
+                        this.pop = None;
+                        cx.notify();
+                    }))
+            }))
+        });
+        parts::popover(anchor, card.map_or_else(|| div().into_any_element(), |c| c.into_any_element()))
+    }
+
+    /// 「その他 ▾」の一覧（`#log-more-pop`）。
+    fn more_popover(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let anchor = div().id("log-more").cursor_pointer().child(tool_button("その他 ▾", Kind::Secondary)).on_click(cx.listener(
+            |this, _, _, cx| {
+                this.toggle(Pop::More);
+                cx.notify();
+            },
+        ));
+        let item = |id: &'static str, label: &'static str, danger: bool, f: fn(&mut LogsView, &mut Context<LogsView>)| {
+            div().id(id).child(parts::menu_item(label, danger, false)).on_click(cx.listener(move |this, _, _, cx| {
+                this.pop = None;
+                f(this, cx);
+                cx.notify();
+            }))
+        };
+        let days = self.retention;
+        let retention = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(10.0))
+            .h(px(32.0))
+            .text_color(c(theme::NAVY))
+            .child(div().text_size(px(12.0)).child("保存期間"))
+            .children(RETENTION.iter().map(|(d, label)| {
+                let (d, on) = (*d, *d == days);
+                div()
+                    .id(sh(format!("ret-{d}")))
+                    .cursor_pointer()
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(c(if on { theme::BLUE } else { theme::SECONDARY_LINE }))
+                    .bg(c(if on { 0xe8f4f6 } else { theme::SECONDARY_BG }))
+                    .text_size(px(12.0))
+                    .text_color(c(if on { theme::BLUE_DARK } else { theme::SECONDARY_TEXT }))
+                    .child(*label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.retention = d;
+                        cx.notify();
+                    }))
+            }));
+        let card = (self.pop == Some(Pop::More)).then(|| {
+            parts::menu_card(300.0)
+                .child(item("m-reload", "読み直す", false, |t, _| t.reload_self()))
+                .child(item("m-copy-all", "ログ全体をコピー", false, |t, cx| {
+                    t.reload_self();
+                    cx.write_to_clipboard(ClipboardItem::new_string(t.text.clone()));
+                    t.notice = Some("ログ全体を写しました".into());
+                }))
+                .child(item("m-copy-shown", "表示中の行をコピー", false, |t, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(t.visible_lines().join("\n")));
+                    t.notice = Some("表示中の行を写しました".into());
+                }))
+                .child(parts::menu_rule())
+                .child(
+                    div()
+                        .px(px(10.0))
+                        .py(px(4.0))
+                        .font_family(mono_font())
+                        .text_size(px(11.0))
+                        .text_color(c(theme::MUTED))
+                        .child(sh(if self.size_line.is_empty() { "—".to_string() } else { self.size_line.clone() })),
+                )
+                .child(item("m-rotate", "いまここで区切る", false, |t, _| t.ask(Action::Rotate)))
+                .child(parts::menu_rule())
+                .child(retention)
+                .child(item("m-del-old", "保存期間より古いログを消す", true, |t, _| t.ask(Action::DeleteOld(t.retention))))
+                .child(item("m-del-shown", "表示中の行を消す", true, |t, _| t.ask(Action::DeleteShown)))
+                .child(item("m-clear", "ログをすべて消す", true, |t, _| t.ask(Action::ClearAll)))
+        });
+        parts::popover(anchor, card.map_or_else(|| div().into_any_element(), |c| c.into_any_element()))
+    }
+
+    /// 「アプリ監視の詳細 ▾」と、その小窓（`#mon-more`）。
+    fn monitor_popover(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let anchor = div()
+            .id("mon-open")
+            .cursor_pointer()
+            .child(keep(div()).text_size(px(12.0)).font_weight(FontWeight::BOLD).text_color(c(theme::BLUE)).child("アプリ監視の詳細 ▾"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.toggle(Pop::Monitor);
+                cx.notify();
+            }));
+        let card = (self.pop == Some(Pop::Monitor)).then(|| {
+            let cell = |(label, value): (&'static str, String)| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .w(px(177.0))
+                    .px(px(9.0))
+                    .py(px(7.0))
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(c(0xdce6ea))
+                    .bg(c(0xf6f9fa))
+                    .child(div().text_size(px(9.5)).font_weight(FontWeight::BLACK).text_color(c(0x71858e)).child(label))
+                    .child(parts::ellipsis(div()).font_family(mono_font()).text_size(px(12.0)).text_color(c(0x244653)).child(sh(value)))
+            };
+            parts::popover_card(Some(760.0))
+                .child(div().text_size(px(14.0)).font_weight(FontWeight::BOLD).text_color(c(theme::NAVY)).child("アプリ監視"))
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .line_height(px(17.8))
+                        .text_color(c(0x647581))
+                        .child("窓（DataRelay.exe）と中身（Python）のつながり。中身が止まったときは、窓が自動で起こし直します。"),
+                )
+                .child(div().flex().flex_wrap().gap(px(8.0)).mt(px(3.0)).children(self.monitor.cells().into_iter().map(cell)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .mt(px(3.0))
+                        .child(squeeze(div()).flex_1().text_size(px(11.0)).text_color(c(0x607780)).child(sh(self.monitor.detail.clone())))
+                        .child(
+                            div()
+                                .id("mon-check")
+                                .cursor_pointer()
+                                .child(tool_button("今すぐ確認", Kind::Secondary))
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(LogsEvent::CheckMonitor))),
+                        ),
+                )
+        });
+        parts::popover(anchor, card.map_or_else(|| div().into_any_element(), |c| c.into_any_element()))
+    }
+
+    /// 取り消せない操作の前の確かめ。「消す」を押すまで何も起きない。
+    fn confirm_dialog(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let conf = self.confirm.as_ref()?;
+        let rotate = conf.action == Action::Rotate;
+        Some(parts::confirm_layer(
+            &conf.text,
+            if rotate { "区切る" } else { "消す" },
+            if rotate { Kind::Primary } else { Kind::Danger },
+            !rotate,
+            cx.listener(|this, _, _, cx| {
+                this.confirm = None;
+                cx.notify();
+            }),
+            Box::new(cx.listener(|this, _, _, cx| {
+                this.run_confirmed();
+                cx.notify();
+            })),
+        ))
+    }
+
+    /// 知らせ（Web の toast）。押すと消える。
+    fn notice_toast(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let text = self.notice.clone()?;
+        Some(parts::toast_layer(
+            &text,
+            Box::new(cx.listener(|this, _, _, cx| {
+                this.notice = None;
+                cx.notify();
+            })),
+        ))
+    }
+}
+
 impl Render for LogsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.list_bar.settle(cx);
@@ -310,8 +859,14 @@ impl Render for LogsView {
             .child(pill(&self.diag.label, self.diag.tone, false))
             .child(parts::ellipsis(div()).text_size(px(12.0)).text_color(c(0x4d6670)).child(DIAG_FACTS))
             .child(div().flex_1())
-            .child(tool_button("診断を実行", Kind::Secondary))
-            .child(keep(div()).text_size(px(12.0)).font_weight(FontWeight::BOLD).text_color(c(theme::BLUE)).child("アプリ監視の詳細 ▾"));
+            .child(
+                div()
+                    .id("diag-run")
+                    .cursor_pointer()
+                    .child(tool_button("診断を実行", Kind::Secondary))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(LogsEvent::Diagnose))),
+            )
+            .child(self.monitor_popover(cx));
 
         // ---- 左: 実行の記録 ----
         let shown = self.shown_runs();
@@ -443,7 +998,12 @@ impl Render for LogsView {
                                 cx.listener(move |_, _, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(full_text.clone()))),
                             ),
                         )
-                        .child(tool_button("消す", Kind::Danger));
+                        .child(div().id("delete-run").cursor_pointer().child(tool_button("消す", Kind::Danger)).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.ask(Action::DeleteRun);
+                                cx.notify();
+                            },
+                        )));
                 let jobs = (!r.jobs.is_empty()).then(|| {
                     keep(div())
                         .flex()
@@ -458,6 +1018,8 @@ impl Render for LogsView {
                         .children(r.jobs.iter().map(job_chip))
                 });
                 let issues = r.issues;
+                let total = r.entries.len();
+                let shown_entries = self.visible();
                 let tools = keep(div())
                     .flex()
                     .items_center()
@@ -466,41 +1028,28 @@ impl Render for LogsView {
                     .py(px(7.0))
                     .border_b_1()
                     .border_color(c(0xe6edf0))
-                    .child(
-                        keep(div())
-                            .w(px(420.0))
-                            .h(px(30.0))
-                            .flex()
-                            .items_center()
-                            .px(px(8.0))
-                            .rounded(px(6.0))
-                            .border_1()
-                            .border_color(c(theme::FIELD_LINE))
-                            .bg(c(theme::SURFACE))
-                            .text_size(px(12.0))
-                            .text_color(c(0x9aa9b2))
-                            .child("対象名・工程・エラーの言葉で探す"),
-                    )
-                    .child(select_box("すべての種類", Some(135.0), 30.0))
-                    .child(select_box("すべてのレベル", Some(150.0), 30.0))
+                    .child(self.search_box())
+                    .child(self.select_popover(cx, Pop::Kind, 135.0))
+                    .child(self.select_popover(cx, Pop::Level, 150.0))
                     .child(div().text_size(px(size::SMALL)).text_color(c(theme::MUTED)).child(sh(format!(
                         "{} / {}行",
-                        lm::thousands(r.entries.len() as f64),
-                        lm::thousands(r.entries.len() as f64)
+                        lm::thousands(shown_entries.len() as f64),
+                        lm::thousands(total as f64)
                     ))))
                     .child(div().flex_1())
                     .children((issues > 0).then(|| tool_button(&format!("↓ エラー・注意へ（{issues}）"), Kind::Secondary)))
-                    .child(tool_button("その他 ▾", Kind::Secondary));
-                let clipped = r.entries.len() > MAX_LINES;
-                let lines = div().flex().flex_col().py(px(6.0)).children(r.entries.iter().take(MAX_LINES).map(log_line)).children(
-                    clipped.then(|| {
-                        div()
-                            .px(px(12.0))
-                            .py(px(4.0))
-                            .text_color(c(0x7fa3b3))
-                            .child(sh(format!("… 以降 {} 行は省略（全文コピーで写せます）", r.entries.len() - MAX_LINES)))
-                    }),
-                );
+                    .child(self.more_popover(cx));
+                let clipped = shown_entries.len() > MAX_LINES;
+                let lines =
+                    div().flex().flex_col().py(px(6.0)).children(shown_entries.iter().take(MAX_LINES).map(|e| log_line(e))).children(
+                        clipped.then(|| {
+                            div()
+                                .px(px(12.0))
+                                .py(px(4.0))
+                                .text_color(c(0x7fa3b3))
+                                .child(sh(format!("… 以降 {} 行は省略（全文コピーで写せます）", shown_entries.len() - MAX_LINES)))
+                        }),
+                    );
                 let body = div()
                     .flex_1()
                     .min_h(px(0.0))
@@ -537,6 +1086,7 @@ impl Render for LogsView {
             .child(detail);
 
         div()
+            .relative()
             .flex()
             .flex_col()
             .gap(px(8.0))
@@ -544,6 +1094,19 @@ impl Render for LogsView {
             .pb(px(0.0))
             .child(band)
             .child(squeeze(div()).flex().flex_1().min_h(px(0.0)).gap(px(8.0)).child(runs_panel).child(detail_panel))
+            .children(self.pop.map(|_| {
+                parts::popover_backdrop({
+                    let this = cx.entity();
+                    move |_, cx| {
+                        this.update(cx, |t, cx| {
+                            t.pop = None;
+                            cx.notify();
+                        })
+                    }
+                })
+            }))
+            .children(self.confirm_dialog(cx))
+            .children(self.notice_toast(cx))
     }
 }
 
@@ -556,7 +1119,19 @@ fn sample() -> String {
 }
 
 fn healthy() -> Monitor {
-    Monitor { alive: true, pid: Some(5124), bits: Some(64), latency_ms: Some(8), restarts: 0 }
+    Monitor {
+        alive: true,
+        pid: Some(5124),
+        python: Some("C:\\Users\\user\\AppData\\Local\\DataRelay\\python\\python.exe".into()),
+        bits: Some(64),
+        version: Some("2.176.0".into()),
+        latency_ms: Some(8),
+        restarts: 0,
+        last_restart: String::new(),
+        place: "このPCの写し（配布）".into(),
+        detail: "窓が中身を見張っています。止まったときは自動で起こし直します。".into(),
+        checked: "06:12:40".into(),
+    }
 }
 
 struct Framed(gpui::Entity<LogsView>);
@@ -575,24 +1150,68 @@ fn framed_entity(v: &gpui::Entity<LogsView>) -> impl IntoElement {
     )
 }
 
-fn build(_: &mut Window, cx: &mut App) -> AnyView {
-    // 6 時の実行（失敗あり）を選んだ姿（Web の撮影と同じ）
-    let mut v = LogsView::new(&sample(), healthy(), DiagChip::not_yet(), "2026-12-13");
-    v.select_index(3);
-    let e = cx.new(|_| v);
+/// 場面を作る共通の入口。`tweak` で、場面ごとの状態（開いた小窓・絞り込み）に変える。
+fn make(
+    window: &mut Window,
+    cx: &mut App,
+    monitor: Monitor,
+    diag: DiagChip,
+    pick: usize,
+    tweak: impl FnOnce(&mut LogsView, &mut Window, &mut Context<LogsView>),
+) -> AnyView {
+    let e = cx.new(|cx| {
+        let mut v = LogsView::new(&sample(), monitor, diag, "2026-12-13");
+        v.init_search(window, cx);
+        v.select_index(pick);
+        v.size_line = "3.2MB（全体を表示） / 前のログ 2本".into();
+        tweak(&mut v, window, cx);
+        v
+    });
     cx.new(|_| Framed(e)).into()
 }
 
-fn build_bad(_: &mut Window, cx: &mut App) -> AnyView {
-    let mut v = LogsView::new(&sample(), Monitor { alive: false, ..healthy() }, DiagChip::from_counts(false, 1, 2), "2026-12-13");
-    v.only_bad = true;
-    v.select_index(0);
-    let e = cx.new(|_| v);
-    cx.new(|_| Framed(e)).into()
+fn build(window: &mut Window, cx: &mut App) -> AnyView {
+    // 6 時の実行（失敗あり）を選んだ姿（Web の撮影と同じ）
+    make(window, cx, healthy(), DiagChip::not_yet(), 3, |_, _, _| {})
+}
+
+fn build_bad(window: &mut Window, cx: &mut App) -> AnyView {
+    make(window, cx, Monitor { alive: false, ..healthy() }, DiagChip::from_counts(false, 1, 2), 0, |v, _, _| v.only_bad = true)
+}
+
+/// 探す言葉・種類を指した姿（絞り込みの結果の数が変わる）。
+fn build_filtered(window: &mut Window, cx: &mut App) -> AnyView {
+    make(window, cx, healthy(), DiagChip::not_yet(), 3, |v, window, cx| {
+        v.set_search("在庫", window, cx);
+    })
+}
+
+fn build_kind_open(window: &mut Window, cx: &mut App) -> AnyView {
+    make(window, cx, healthy(), DiagChip::not_yet(), 3, |v, _, _| v.pop = Some(Pop::Kind))
+}
+
+fn build_more_open(window: &mut Window, cx: &mut App) -> AnyView {
+    make(window, cx, healthy(), DiagChip::not_yet(), 3, |v, _, _| v.pop = Some(Pop::More))
+}
+
+fn build_monitor_open(window: &mut Window, cx: &mut App) -> AnyView {
+    make(window, cx, healthy(), DiagChip::from_counts(true, 0, 0), 3, |v, _, _| v.pop = Some(Pop::Monitor))
+}
+
+fn build_confirm(window: &mut Window, cx: &mut App) -> AnyView {
+    make(window, cx, healthy(), DiagChip::not_yet(), 3, |v, _, _| v.ask(Action::DeleteRun))
 }
 
 pub fn scenes() -> Vec<Scene> {
-    vec![Scene { name: "logs", build }, Scene { name: "logs-bad", build: build_bad }]
+    vec![
+        Scene { name: "logs", build },
+        Scene { name: "logs-bad", build: build_bad },
+        Scene { name: "logs-filtered", build: build_filtered },
+        Scene { name: "logs-kind", build: build_kind_open },
+        Scene { name: "logs-more", build: build_more_open },
+        Scene { name: "logs-monitor", build: build_monitor_open },
+        Scene { name: "logs-confirm", build: build_confirm },
+    ]
 }
 
 #[cfg(test)]
@@ -619,6 +1238,70 @@ mod tests {
         let bad = v.shown_runs();
         assert!(bad.len() < all && !bad.is_empty());
         assert!(bad.iter().all(|r| r.kind == RunKind::Run && (r.state == "ng" || r.failed > 0 || r.state == "cancelled")));
+    }
+
+    #[test]
+    fn filter_follows_the_web_log_matches() {
+        let v = LogsView::new(&sample(), healthy(), DiagChip::not_yet(), "2026-12-13");
+        let run = v.runs.iter().find(|r| r.kind == RunKind::Run && r.issues > 0).expect("エラーのある実行");
+        let all = run.entries.len();
+        let count = |f: &Filter| run.entries.iter().filter(|e| f.matches(e)).count();
+        assert_eq!(count(&Filter::default()), all, "既定は全部");
+        let err = Filter { level: "error".into(), ..Filter::default() };
+        assert!(count(&err) > 0 && count(&err) < all);
+        let kind = Filter { kind: "error".into(), ..Filter::default() };
+        assert!(count(&kind) >= count(&err), "種類 error は [ERROR] に失敗・異常終了の言葉も含む");
+        // 探す言葉は大小を区別せず、前後の空白は無視する
+        let first = run.entries[0].msg.to_lowercase();
+        let word = first.split_whitespace().next().unwrap_or("").to_uppercase();
+        let q = Filter { text: format!("  {word}  "), ..Filter::default() };
+        assert!(count(&q) >= 1);
+        assert_eq!(count(&Filter { text: "このログに無い言葉zzzz".into(), ..Filter::default() }), 0);
+    }
+
+    #[test]
+    fn destructive_actions_ask_first_with_the_web_wording() {
+        let mut v = LogsView::new(&sample(), healthy(), DiagChip::not_yet(), "2026-12-13");
+        v.select_index(3);
+        v.ask(Action::DeleteRun);
+        let c = v.confirm.clone().expect("確かめが出る");
+        assert!(c.text.starts_with("「実行指令 ") && c.text.ends_with("行）を消しますか？"), "{}", c.text);
+        v.confirm = None;
+        v.ask(Action::DeleteOld(30));
+        assert_eq!(v.confirm.as_ref().map(|c| c.text.as_str()), Some("30日より古いログを消しますか？"));
+        v.ask(Action::ClearAll);
+        assert_eq!(v.confirm.as_ref().map(|c| c.text.as_str()), Some("ログをすべて消しますか？"));
+        // 表示中の行が無ければ、確かめは出さず知らせだけ
+        v.confirm = None;
+        v.filter.text = "このログに無い言葉zzzz".into();
+        v.ask(Action::DeleteShown);
+        assert!(v.confirm.is_none());
+        assert_eq!(v.notice.as_deref(), Some("対象のログがありません"));
+        // 確かめが出ただけでは、中身へ何も送らない（backend が無くても落ちない）
+        v.confirm = None;
+        v.ask(Action::ClearAll);
+        v.run_confirmed();
+        assert!(v.confirm.is_none());
+    }
+
+    #[test]
+    fn monitor_cells_follow_the_web_pop() {
+        let st = serde_json::json!({
+            "alive": true, "restarts": 2, "last_restart": "2026-12-13 06:05:09", "place": "installed",
+            "updated_from": "2.175.0",
+            "backend": {"pid": 77, "python": "C:\\a\\b\\c\\python.exe", "bits": 64, "version": "2.176.0"}
+        });
+        let m = Monitor::from_status(&st, Some(12), "06:12:40");
+        let cells = m.cells();
+        assert_eq!(cells.len(), 8);
+        assert_eq!(cells[0], ("中身の pid", "77".to_string()));
+        assert_eq!(cells[1].1, "b\\c\\python.exe（64 bit）", "{:?}", cells[1]);
+        assert_eq!(cells[3].1, "12ms");
+        assert_eq!(cells[5].1, "12/13 06:05:09");
+        assert_eq!(cells[6].1, "このPCの写し（配布）・2.175.0 から入れ替え済み");
+        // 往復が測れなければ、生きているとはみなさない（paintMonitor の alive）
+        let down = Monitor::from_status(&st, None, "06:12:41");
+        assert!(!down.alive && down.status().1 == "起こし直し中");
     }
 
     #[test]

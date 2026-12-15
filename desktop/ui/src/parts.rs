@@ -432,6 +432,141 @@ pub fn tool_button(label: &str, kind: Kind) -> Div {
         .child(sh(label))
 }
 
+/// 小窓（`.lg-pop`）の枠。押した物の直下・右端に、白い面・淡い青の枠・影で出す。
+/// `card` を [`popover`] に渡すと、ほかの物より前に描かれる（`deferred`）。
+pub fn popover_card(width: Option<f32>) -> Div {
+    let d = div()
+        .flex()
+        .flex_col()
+        .gap(px(7.0))
+        .px(px(14.0))
+        .py(px(12.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(c(0x9fcbd6))
+        .bg(c(theme::SURFACE))
+        .shadow_lg()
+        .text_color(c(theme::TEXT))
+        .text_size(px(size::BASE));
+    match width {
+        Some(w) => d.w(px(w)),
+        None => d,
+    }
+}
+
+/// 一覧の小窓（`.lg-menu`）。余白が小さく、項目が並ぶ。
+pub fn menu_card(width: f32) -> Div {
+    popover_card(Some(width)).gap(px(2.0)).p(px(6.0))
+}
+
+/// 一覧の 1 項目（`.lg-menu>button`: 高さ 32・余白 0×10・12.5px・太字。取り消せない物は赤）。
+pub fn menu_item(label: &str, danger: bool, on: bool) -> Div {
+    div()
+        .h(px(32.0))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .px(px(10.0))
+        .rounded(px(6.0))
+        .text_size(px(12.5))
+        .font_weight(FontWeight::BOLD)
+        .text_color(c(if danger { theme::BAD } else { theme::NAVY }))
+        .when(on, |d| d.bg(c(0xe8f4f6)))
+        .hover(move |d| d.bg(c(if danger { 0xfdf1ef } else { 0xeef5f7 })))
+        .cursor_pointer()
+        .whitespace_nowrap()
+        .child(sh(label))
+}
+
+/// 一覧の区切り線（`.lg-menu hr`）。
+pub fn menu_rule() -> Div {
+    div().h(px(1.0)).my(px(4.0)).bg(c(0xe6edf0))
+}
+
+/// 押した物（`anchor`）の直下・右端に `card` を出す。押した物の枠（`relative`）の中に置き、`deferred` で前に描く。
+/// 外を押して閉じるには、持ち主の画面の根に [`popover_backdrop`] を置く（小窓が開いている間だけ）。
+pub fn popover(anchor: impl IntoElement, card: impl IntoElement) -> Div {
+    div()
+        .relative()
+        .flex_none()
+        .child(anchor)
+        .child(gpui::deferred(div().absolute().right_0().top_full().mt(px(6.0)).child(card)).with_priority(2))
+}
+
+/// 小窓の外を押したら閉じるための、窓いっぱいの透明の幕。小窓（`popover`）より後ろ、ほかの物より前に描く。
+pub fn popover_backdrop(on_down: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static) -> AnyElement {
+    gpui::deferred(
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| on_down(window, cx)),
+    )
+    .with_priority(1)
+    .into_any_element()
+}
+
+/// 取り消せない操作の前の確かめ（Web の `confirm()` の置き換え）。背面つきの枠で、「はい」を押すまで何も起きない。
+/// `irreversible` なら「この操作は元に戻せません。」を添える。`yes` の色は、消す操作なら `Kind::Danger`。
+pub fn confirm_layer(
+    text: &str,
+    yes: &str,
+    kind: Kind,
+    irreversible: bool,
+    no: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+    ok: OnClick,
+) -> AnyElement {
+    // 閉じる × もキャンセルと同じ（押しても何も消さない）
+    let no = std::rc::Rc::new(no);
+    let no_x = no.clone();
+    let foot = foot_row(vec![
+        div()
+            .id("confirm-no")
+            .cursor_pointer()
+            .child(button("キャンセル", Kind::Secondary, false))
+            .on_click(move |e, w, cx| no(e, w, cx))
+            .into_any_element(),
+        div().id("confirm-yes").cursor_pointer().child(button(yes, kind, false)).on_click(ok).into_any_element(),
+    ]);
+    let body = div().text_size(px(size::BASE)).line_height(px(21.0)).child(sh(text.to_string()));
+    let note = irreversible.then(|| hint("この操作は元に戻せません。").mt(px(8.0)));
+    gpui::deferred(div().absolute().top_0().left_0().size_full().child(dialog(modal_with_close(
+        440.0,
+        "確認",
+        "操作の確認",
+        div().child(body).children(note),
+        Some(foot),
+        Some(Box::new(move |e, w, cx| no_x(e, w, cx))),
+    ))))
+    .with_priority(3)
+    .into_any_element()
+}
+
+/// 知らせ（Web の toast）。下の中央に出て、押すと消える。
+pub fn toast_layer(text: &str, on_click: OnClick) -> AnyElement {
+    gpui::deferred(
+        div().absolute().left_0().bottom(px(14.0)).w_full().flex().justify_center().child(
+            div()
+                .id("toast")
+                .cursor_pointer()
+                .px(px(16.0))
+                .py(px(9.0))
+                .rounded(px(8.0))
+                .bg(c(theme::NAVY))
+                .text_color(c(theme::SURFACE))
+                .text_size(px(12.5))
+                .font_weight(FontWeight::BOLD)
+                .shadow_lg()
+                .child(sh(text.to_string()))
+                .on_click(on_click),
+        ),
+    )
+    .with_priority(4)
+    .into_any_element()
+}
+
 /// 等幅の字の並び（ログの行・時刻。app.css の `Consolas,"MS Gothic",monospace`）。環境変数 DATARELAY_UI_MONO で替えられる。
 pub fn mono_font() -> String {
     std::env::var("DATARELAY_UI_MONO").ok().filter(|f| !f.trim().is_empty()).unwrap_or_else(|| "Consolas".to_string())

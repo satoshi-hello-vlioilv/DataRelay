@@ -1,6 +1,6 @@
 [package]
 name = "datarelay-ui"
-version = "2.172.0"
+version = "2.178.0"
 description = "DataRelay の画面（GPUI）。中身（datarelay-core）を関数で直接呼ぶ"
 edition = "2021"
 rust-version = "1.100"
@@ -17,7 +17,7 @@ path = "src/lib.rs"
 datarelay-core = { path = "../core" }
 serde_json = { version = "1", features = ["preserve_order"] }
 gpui = { package = "gpui-pre", version = "=0.3.16" }
-# 窓（本物の gpui_platform）と部品集（gpui-component）は、窓・入力欄を作る段（docs/GPUI_PLAN.md 段 2・5）で足す
+gpui-component = "=0.13.0"
 
 [dev-dependencies]
 gpui-kit-assets = { version = "=0.13.0", default-features = false, features = ["gpui-pre"] }
