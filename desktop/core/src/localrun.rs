@@ -1,7 +1,7 @@
 //! 手元のファイルから作る対象 1 件の実行（lib/navi_textrun.py の process_local_job・run_local_in_worker。ワーカーの `local`）。
 //!
 //! 受け持つのは、**固定長・区切りのテキスト（source=text）・複数ファイルの結合（join）・クエリ（mquery）**。
-//! 同時出力がある対象は、仕上げの一部をまだ Rust が持たないので Python のワーカー（後処理は 2.170.0 から Rust が当てる）。ACCESS は DATARELAY_ACCDB=rust のときだけ。
+//! 同時出力（主の形式を公開したあと、同じ中間データから残りの形式も作る）は、2.182.0 から Rust が仕上げ（`finish`）の中でする（後処理は 2.170.0 から）。ACCESS は DATARELAY_ACCDB=rust のときだけ。
 //! 結合は、EXCEL・ACCESS の材料と「どちらも全部残す」（Python の SQLite の版で決まる）、クエリは Rust の M が読めない式が Python のワーカー。
 //! 流れ: 入口の確認（出力名・形式・読取マスタ／結合マスタ／クエリ・ファイル） → 保留の適用 → 全件を読んで中間 CSV（UTF-8 BOM 付き）へ →
 //! 仕上げ（変換・公開・指紋。finish::finish）。中間 CSV の作り方だけが入力の種類で違い、仕上げは 1 本（別に書くと片方にしか直しが入らない）。
@@ -70,8 +70,13 @@ pub fn route(core: &Core, cfg: &Map<String, Value>, job: &Map<String, Value>) ->
         return Err("ACCESS は Access（COM）を起動するので、Python のワーカー".into());
     }
     crate::postrun::route(job, cfg).map_err(String::from)?;
-    if naming::job_extra_formats(job).is_none_or(|e| !e.is_empty()) {
-        return Err("同時出力がある対象は、Python のワーカー".into());
+    // 同時出力: 主の形式の公開のあと、同じ中間データから残りの形式も作る（finish）。形式を決められないものと、ACCESS を含むもの（Rust が Access を起こさない PC）は Python
+    match naming::job_extra_formats(job) {
+        None => return Err("同時出力の形式を決められない対象は、Python のワーカー".into()),
+        Some(e) if e.contains(&"accdb") && !crate::accdb::rust_enabled() => {
+            return Err("ACCESS は Access（COM）を起動するので、Python のワーカー".into());
+        }
+        Some(_) => {}
     }
     match kind {
         Kind::Text => {
@@ -243,6 +248,7 @@ fn inner(run: &Run, board: &Board, log: &mut Vec<String>) -> Result<Map<String, 
     let db = local_export.join(format!("{}_{stamp}{}", paths::py_stem(&out_file), paths::py_suffix(&out_file)));
     let intermediate = run.work.join(format!("{}_{}_{stamp}.csv", kind.engine(), run.job_index));
     let reject = settings_map.get("reject_zero_rows").is_some_and(pyish::truthy);
+    let extra_formats: Vec<&'static str> = naming::job_extra_formats(&j).ok_or("同時出力の形式を決められません")?;
     // 中間 CSV を作る（入力の種類で違うのはここだけ）
     let (rows, cols, stat) = match &source {
         Source::Text { src, layout } => {
@@ -302,8 +308,8 @@ fn inner(run: &Run, board: &Board, log: &mut Vec<String>) -> Result<Map<String, 
         board,
         &j,
         kind,
-        FinishIn { fmt, settings_map: &settings_map, roots: &roots, opts: &opts },
-        Paths { intermediate: &intermediate, db: &db, target: &target, backup: run.backup },
+        FinishIn { fmt, settings_map: &settings_map, roots: &roots, opts: &opts, extras: &extra_formats, stamp: &stamp },
+        Paths { intermediate: &intermediate, db: &db, target: &target, backup: run.backup, export: &local_export },
         (rows, cols),
         &stat,
         job_started,
@@ -320,6 +326,10 @@ struct FinishIn<'a> {
     settings_map: &'a Map<String, Value>,
     roots: &'a Roots,
     opts: &'a publish::Opts,
+    /// 同時に出す形式（主と重ならない物。無ければ空）
+    extras: &'a [&'static str],
+    /// 作業ファイルの名前に入れる刻み
+    stamp: &'a str,
 }
 
 struct Paths<'a> {
@@ -327,6 +337,8 @@ struct Paths<'a> {
     db: &'a Path,
     target: &'a Path,
     backup: &'a Path,
+    /// 変換の作業場所（同時出力の作業ファイルもここ）
+    export: &'a Path,
 }
 
 /// 固定長・区切りのテキストを、変換に渡す中間 CSV（UTF-8 BOM 付き）へ書き出す（navi_text.write_intermediate_csv）。→ (件数, 列数, 読んだ数の内訳)
@@ -406,7 +418,11 @@ fn finish_local(
         gate: None,
         convert_gate: None,
         stamp_now: run.core.now().format("%Y-%m-%dT%H:%M:%S").to_string(),
-        extras: None,
+        extras: if fin_in.extras.is_empty() {
+            None
+        } else {
+            Some(finish::Extras { formats: fin_in.extras, work_dir: p.export, stamp: fin_in.stamp })
+        },
         post: Some(crate::postrun::Ctx { core: run.core, cfg: run.cfg }),
     };
     let (convert_at, publish_at): (Cell<Option<Instant>>, Cell<Option<Instant>>) = (Cell::new(None), Cell::new(None));
@@ -426,7 +442,9 @@ fn finish_local(
                 board.update("公開", 90.0, "", None, Some(elapsed()));
             }
             Stage::Post => board.update("後処理", 60.0, "", None, Some(elapsed())),
-            Stage::Extras => {}
+            Stage::Extras => {
+                board.update("同時出力", 95.0, &format!("あと{}形式を同じデータから作成中", fin_in.extras.len()), None, Some(elapsed()))
+            }
         },
         log,
     )?;
@@ -436,6 +454,7 @@ fn finish_local(
     } else {
         let hold = if done.published { String::new() } else { format!(" / 更新保留: {}", done.pending) };
         let mut d = format!("{}件/{}列 / {total:.1}秒{hold}", done.rows, done.cols);
+        d.push_str(&finish::extra_format_note(&done.extra_results));
         d.push_str(&crate::postrun::note(done.post.as_ref()));
         // クエリ: 誤りのセルは空で出す。どの列のどんな誤りかを 2 つまで添える
         let errors = stat.get("error_cells").and_then(Value::as_i64).unwrap_or(0);

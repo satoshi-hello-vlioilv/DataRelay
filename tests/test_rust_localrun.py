@@ -2,7 +2,7 @@
 
 実機の Navigator は要らない。同じ payload を、Python のワーカー（lib/api_worker.py）と Rust のワーカー（`datarelay-core --navi-worker`）へ流して比べる。
 比べるもの: 結果の辞書（秒数・時刻を除く）・実行の記録 record・公開したファイルの中身・控えの並び・失敗の文。
-後処理（手順・M の式・クエリで選ぶ）は Rust も当てる（Python と同じ結果）。Rust のワーカーで取れない対象（同時出力・正規表現の区切り）は、Rust が断ること（＝親は Python へ回す）も確かめる。
+後処理（手順・M の式・クエリで選ぶ）は Rust も当てる（Python と同じ結果）。同時出力（主の形式を公開したあと、同じ中間データから残りの形式も作る）も Rust が仕上げる（2.182.0〜）。Rust のワーカーで取れない対象（ACCESS を含む同時出力・正規表現の区切り）は、Rust が断ること（＝親は Python へ回す）も確かめる。
 実行: python -m unittest tests.test_rust_localrun -v
 """
 import json,os,re,subprocess,sys,tempfile,unittest
@@ -78,7 +78,7 @@ class LocalRunParityTest(unittest.TestCase):
     files={}
     for sub in ('out','backup'):
      for p in sorted((b/sub).rglob('*')):
-      if p.is_file():files[re.sub(r'_\d{8}_\d{6}','_<S>',f'{sub}/{p.relative_to(b/sub)}')]=(dump(p,'sqlite3') if p.suffix=='.sqlite3' else p.read_bytes().decode('utf-8','replace'))
+      if p.is_file():files[re.sub(r'_\d{8}_\d{6}','_<S>',f'{sub}/{p.relative_to(b/sub)}')]=(dump(p,'sqlite3') if p.suffix=='.sqlite3' else dump(p,'xlsx') if p.suffix=='.xlsx' else p.read_bytes().decode('utf-8','replace'))   # XLSX は ZIP の時刻が違うので、中身（XML）で比べる
     s=re.sub(r' / [0-9.]+秒','',json.dumps(strip(res),ensure_ascii=False).replace(str(b),'<B>').replace(str(t),'<T>').replace(str(b).replace('\\','\\\\'),'<B>').replace(str(t).replace('\\','\\\\'),'<T>'))
     out[side]=(json.loads(s),files,res)
   return out
@@ -120,10 +120,45 @@ class LocalRunParityTest(unittest.TestCase):
 
  def test_refusals(self):
   """Rust のワーカーで取れない対象は、Rust が断る（親は Python のワーカーへ回す）"""
-  for job in ({'extra_formats':['txt']},):
+  for job in ({'extra_formats':['accdb']},{'extra_formats':5}):   # 形式を決められない対象も。ACCESS は Access（COM）を起こす。Rust が起こさない PC では Python のワーカー
    o=self.run_both(job=job)
    self.assertFalse(o['rs'][2]['ok'],job)
    self.assertIn('Rust のワーカーでは取れません',o['rs'][2]['error'],job)
+
+ # ---- 同時出力（finish.rs の publish_extras。2.182.0〜）----------------------------
+ def test_extra_formats_on_text(self):
+  """手元のテキストの同時出力: 主の形式を公開したあと、同じ中間 CSV から残りの形式も作って公開する。公開先・控えの中身と、結果の 1 行まで Python と同じ"""
+  r=self.same(job={'extra_formats':['txt','sqlite3'],'table':'仕掛','sheet':'S'})
+  self.assertTrue(r['ok'],r);self.assertIn('同時出力 2/2形式（TXT・SQLite3）',r['detail'])
+  for primary,ext,extras in (('xlsx','.xlsx',['csv']),('sqlite3','.sqlite3',['xlsx','txt','csv']),('txt','.txt',['xlsx'])):
+   r=self.same(job={'output_format':primary,'output_file':'out'+ext,'table':'仕掛','sheet':'S','extra_formats':extras})
+   self.assertTrue(r['ok'],r);self.assertIn('同時出力 %d/%d形式'%(len(extras),len(extras)),r['detail'])
+  # 主と重なる形式・読めない形式は落とす
+  r=self.same(job={'extra_formats':['csv','txt','無い']});self.assertIn('同時出力 1/1形式（TXT）',r['detail'])
+
+ def test_extra_formats_backup_and_pending(self):
+  """同時出力の公開先にも、控え・保留の適用が同じに効く。前回と同じなら更新しない（skip_if_unchanged）は、同時出力があれば止めない"""
+  def pre(b):
+   (b/'out'/'out.csv').write_text('古い',encoding='utf-8');(b/'out'/'out.txt').write_text('古い',encoding='utf-8')
+   (b/'out'/'out.pending_20261201_000000.txt').write_text('保留',encoding='utf-8')
+  self.same(job={'extra_formats':['txt']},pre=pre)
+  r=self.same(job={'extra_formats':['txt'],'skip_if_unchanged':True});self.assertFalse(r['job_result']['unchanged'])
+
+ def test_extra_formats_failure(self):
+  """同時出力の 1 つが公開できなくても、主の出力と残りは続ける。公開先をフォルダーにして公開できなくする。
+  結果は OS で違う（Linux: 失敗 TXT。Windows: フォルダーを使用中と見て更新保留 TXT）。どちらの OS でも Python と Rust が同じ答えになること〈突き合わせ〉と、OS ごとの形を確かめる"""
+  def pre(b):(b/'out'/'out.txt').mkdir()
+  r=self.same(job={'extra_formats':['txt','sqlite3'],'table':'仕掛','sheet':'S'},pre=pre)
+  self.assertTrue(r['ok'],r)
+  self.assertIn('更新保留 TXT' if os.name=='nt' else '失敗 TXT',r['detail'])
+  self.assertIn('同時出力 ',r['detail'])             # 残りの SQLite3 は続く
+
+ def test_extra_formats_with_post_and_sources(self):
+  """後処理・結合・クエリと同時出力を重ねても、Python と同じ"""
+  r=self.same(job={'extra_formats':['txt'],'post':{'enabled':True,'mode':'steps','steps':[{'op':'sort','keys':[['数量','desc']]}]}})
+  self.assertIn('同時出力 1/1形式',r['detail']);self.assertIn('後処理 ',r['detail'])
+  r=self.same(job={'source':'mquery','query_id':'Q1','extra_formats':['txt','sqlite3'],'table':'結果','sheet':'S'},queries=[self.query('let S=#table({"A"},{{"1"}}) in S')])
+  self.assertIn('同時出力 2/2形式',r['detail'])
 
  # ---- 結合（source=join）----------------------------------------------------
  AB={'a.csv':'コード,品名\r\nA,りんご\r\nB,みかん\r\nC,ぶどう\r\n'.encode('cp932'),
@@ -222,7 +257,7 @@ class LocalRunParityTest(unittest.TestCase):
    self.assertFalse(o['py'][2]['ok'],kw)
 
  def test_query_refusals(self):
-  o=self.run_both(job={'source':'mquery','query_id':'Q1','extra_formats':['txt']},queries=[self.query('let S=#table({"A"},{{"1"}}) in S')])
+  o=self.run_both(job={'source':'mquery','query_id':'Q1','extra_formats':['accdb']},queries=[self.query('let S=#table({"A"},{{"1"}}) in S')])
   self.assertIn('Rust のワーカーでは取れません',o['rs'][2]['error'])
 
  # ---- 後処理（postrun.rs）---------------------------------------------------
