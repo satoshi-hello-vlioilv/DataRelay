@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.189.0"
+date = "2026-12-16"
+title = "段 6 の続き: 「Python へ回す」分岐を 5 つに分け直し、集計表の書き出しの「本文が辞書でない」場合を決めた失敗の答えにした"
+notes = [
+  "【変わること】本文が辞書でない真の値（並び・字・数・真）で POST /api/data-viewer/export-pivot を呼ぶと、これまでは Python へ回って Flask の HTML の 500 の頁だった。今回から Rust が JSON の 500 を直接返す。偽の値（null・0・空の並び）は空の辞書として扱い、これまでどおり 400。",
+  "【変わらないこと】画面（集計表の書き出し）は辞書の本文しか送らないので、通常の使い方の答えは何も変わらない。",
+  "【確かめたこと】Python が同じ本文で 500 になることを確かめたうえで、Rust の答えを「決めた答え」で固定する試験を足した（元の「Python へ回す」に戻すと試験が落ちることも確かめた）。分岐の分け直しは migration/tools/classify_pass.py で数えられる（743 か所を、置き換えの候補・利用者の判断・今は触らない・経路の伝え・分からない、に分けた）。",
+]
+
+[[release]]
 version = "2.188.0"
 date = "2026-12-16"
 title = "段 6 の最初の一歩: 「Python へ回す」分岐を棚卸しし、本文が辞書でない場合を決めた失敗の答えにした"

@@ -197,6 +197,19 @@ class ViewerParityTest(unittest.TestCase):
   self.assertIn("filename*=UTF-8''%E9%9B%86%E8%A8%88%20%E7%B5%90%E6%9E%9C_20261102_090507.csv",py[0]['headers']['Content-Disposition'])
   self.assertEqual([p['status'] for p in py],[200,200,200,400,400,400,400,400,400,400,400,200])   # 'text' は形式の別名ではない（未対応の形式）
 
+ def test_export_pivot_non_dict_body_is_a_decided_failure(self):
+  """段 6: 本文が辞書でない真の値（並び・字・数・真）は、Python が `data.get` で落ちる（500）。Rust は回さず、決めた 500 の答えを返す。
+  偽の値（null・0・空の並び）は空の辞書として扱う（400 の「集計結果がありません」）ので、ここには入れない。"""
+  self.make('ndbase');self.twin('ndbase','ndpy','ndrs')
+  P=lambda body:{'method':'POST','path':'/api/data-viewer/export-pivot','body':body}
+  reqs=[P(b) for b in ('[1]','"abc"','5','true')]+[P('null'),P('0'),P('[]')]
+  py=self.py(ASK,'ndpy',json.dumps(reqs,ensure_ascii=False),NOW)
+  rs=self.rust('ndrs',reqs)
+  self.assertEqual([p['status'] for p in py],[500]*4+[400]*3,'前提: Python は辞書でない真の本文で落ちる（500）・偽の本文は空の辞書')
+  self.assertEqual([x['status'] for x in rs],[500]*4+[400]*3)
+  for x in rs[:4]:self.assertEqual(json.loads(x['body']),{'ok':False,'error':'問い合わせの本文が辞書ではありません'})
+  for p,x in zip(py[4:],rs[4:]):self.assertEqual(json.loads(x['body']),json.loads(p['body']))
+
  def test_export_pivot_xlsx(self):
   """EXCEL の集計表（2.171.0）。ZIP の中の部品を、名前の並びと中身で 1 つずつ比べる（ZIP の日時は比べない）。"""
   self.make('xbase');self.twin('xbase','xpy','xrs')

@@ -446,7 +446,7 @@ fn answer_export_pivot(core: &Core, ask: &Ask) -> R<Reply> {
     let bad = |m: String| Ok(Reply::json(400, &json!({"ok": false, "error": m})));
     let data = match crate::writer::body_json(ask, false)? {
         Some(Value::Object(m)) => m,
-        Some(v) if pyish::truthy(&v) => return Err(Pass), // data.get が落ちる
+        Some(v) if pyish::truthy(&v) => return Ok(Reply::body_not_dict()), // data.get が落ちる（Python は 500。段 6 で決めた失敗の答え）（Python は 500。段 6 で決めた失敗の答え）
         _ => Map::new(),
     };
     let want = data.get("format").filter(|v| pyish::truthy(v)).cloned().unwrap_or(json!("csv"));
