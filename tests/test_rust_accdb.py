@@ -143,7 +143,7 @@ class CapabilitiesParityTest(D.DefaultsParityTest):
   """テンプレートが無い（COM が使えても使えない）。Python も Rust も accdb は使えない。"""
   r=self.both('ac1',[get('/api/output-capabilities')])
   self.assertFalse(r[0]['accdb']['ok'])
-  self.assertEqual(sorted(r[0]),['accdb','csv','sqlite3','txt','xlsx'])
+  self.assertEqual(sorted(r[0]),['accdb','csv','parquet','sqlite3','txt','xlsx'])
 
  def test_with_a_template(self):
   """テンプレートが置いてある。使えるかは COM しだい（この環境の事実）なので、Rust が答えたことと形だけを見る。"""

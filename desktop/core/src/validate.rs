@@ -436,12 +436,8 @@ fn answer(core: &Core) -> R<Reply> {
 
 /// OUTPUT_FORMAT_LABEL。
 fn format_label(f: &str) -> &str {
-    match f {
-        "sqlite3" => "SQLite3",
-        "txt" => "TXT",
-        "csv" => "CSV",
-        "xlsx" => "EXCEL",
-        "accdb" => "ACCESS",
-        o => o,
+    match crate::export::label(f) {
+        "" => f,
+        l => l,
     }
 }

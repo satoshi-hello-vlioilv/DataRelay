@@ -418,6 +418,7 @@ pub fn capabilities(accdb: Value) -> Value {
     json!({
         "accdb": accdb,
         "csv": {"ok": true, "detail": "内蔵"},
+        "parquet": {"ok": true, "detail": "内蔵（Parquet を直接書く）"},
         "sqlite3": {"ok": true, "detail": "内蔵（SQLite）"},
         "txt": {"ok": true, "detail": "内蔵"},
         "xlsx": {"ok": true, "detail": "内蔵（ZIP/XML を直接書く）"},
@@ -485,7 +486,7 @@ mod tests {
         assert!(capability(Ok(()), "C:\\t.accdb", false)["detail"].as_str().unwrap().starts_with("ACCDBテンプレート未配置"));
         assert_eq!(capability(Err("x".into()), "", true)["ok"], json!(false));
         let all = capabilities(json!({"ok": false}));
-        assert_eq!(all.as_object().unwrap().keys().cloned().collect::<Vec<_>>(), ["accdb", "csv", "sqlite3", "txt", "xlsx"]);
+        assert_eq!(all.as_object().unwrap().keys().cloned().collect::<Vec<_>>(), ["accdb", "csv", "parquet", "sqlite3", "txt", "xlsx"]);
     }
 
     fn sample() -> (Vec<String>, Vec<Vec<String>>, Vec<&'static str>) {

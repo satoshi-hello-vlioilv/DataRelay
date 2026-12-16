@@ -68,7 +68,8 @@ pub const SOURCE_FORMATS: [(&str, &str); 6] = [
     ("fixed", "固定長テキスト（読取マスタ）"),
 ];
 /// 型をファイルの中に持てる形式（navi_output.format_keeps_types。並びは OUTPUT_FORMAT_LABEL）。
-pub const TYPE_FORMATS: [(&str, bool); 5] = [("sqlite3", true), ("txt", false), ("csv", false), ("xlsx", true), ("accdb", true)];
+pub const TYPE_FORMATS: [(&str, bool); 6] =
+    [("sqlite3", true), ("txt", false), ("csv", false), ("xlsx", true), ("accdb", true), ("parquet", true)];
 const MAX_SCALE: i64 = 9;
 const DATE_FORMAT_DEFAULT: &str = "YYYYMMDD";
 const DATETIME_FORMAT_DEFAULT: &str = "YYYYMMDDHHMMSS";

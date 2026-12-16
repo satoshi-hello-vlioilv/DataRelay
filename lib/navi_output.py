@@ -10,25 +10,30 @@ import json,re,sqlite3
 from pathlib import Path
 from navi_log import log
 
+# 形式の一覧（形式名 → 拡張子）。形式を足すときはここと OUTPUT_FORMAT_LABEL だけを直す。
+OUTPUT_FORMAT_EXT={'sqlite3':'.sqlite3','txt':'.txt','csv':'.csv','xlsx':'.xlsx','accdb':'.accdb','parquet':'.parquet'}
+OUTPUT_FORMAT_LABEL={'sqlite3':'SQLite3','txt':'TXT','csv':'CSV','xlsx':'EXCEL','accdb':'ACCESS','parquet':'Parquet'}
+OUTPUT_FORMAT_ALIAS={'sqlite':'sqlite3','db':'sqlite3','access':'accdb','excel':'xlsx','xls':'xlsx'}
+# Parquet を書けるのは Rust だけ（Python に pyarrow は入れていない）。Python の書き出しに届いたら、この文で断る
+PARQUET_RUST_ONLY='Parquet 出力は Rust の担当です（Python では書けません）。出力の担当を Python にしていると使えません'
+
 def normalize_output_format(value,filename=''):
  fmt=str(value or '').strip().lower()
- aliases={'sqlite':'sqlite3','db':'sqlite3','access':'accdb','excel':'xlsx','xls':'xlsx'}
- fmt=aliases.get(fmt,fmt)
+ fmt=OUTPUT_FORMAT_ALIAS.get(fmt,fmt)
  ext=Path(str(filename or '')).suffix.lower()
- ext_map={'.sqlite':'sqlite3','.sqlite3':'sqlite3','.db':'sqlite3','.accdb':'accdb','.xlsx':'xlsx','.csv':'csv','.txt':'txt'}
- if fmt not in ('sqlite3','txt','csv','xlsx','accdb'):fmt=ext_map.get(ext,'sqlite3')
+ ext_map={'.sqlite':'sqlite3','.sqlite3':'sqlite3','.db':'sqlite3','.accdb':'accdb','.xlsx':'xlsx','.csv':'csv','.txt':'txt','.parquet':'parquet'}
+ if fmt not in OUTPUT_FORMAT_EXT:fmt=ext_map.get(ext,'sqlite3')
  return fmt
 
 def output_extension(fmt):
- return {'sqlite3':'.sqlite3','txt':'.txt','csv':'.csv','xlsx':'.xlsx','accdb':'.accdb'}.get(fmt,'.sqlite3')
-OUTPUT_FORMAT_LABEL={'sqlite3':'SQLite3','txt':'TXT','csv':'CSV','xlsx':'EXCEL','accdb':'ACCESS'}
+ return OUTPUT_FORMAT_EXT.get(fmt,'.sqlite3')
 def parse_output_format(value):
  """形式名として読めたものだけを返す。読めなければ空（既定へ倒さない）。
 
  normalize_output_format は分からない値を sqlite3 として扱う。同時出力の一覧に
  使うと、打ち間違いが黙って sqlite3 として増えてしまうので、ここは厳密にする。"""
  fmt=str(value or '').strip().lower()
- fmt={'sqlite':'sqlite3','db':'sqlite3','access':'accdb','excel':'xlsx','xls':'xlsx'}.get(fmt,fmt)
+ fmt=OUTPUT_FORMAT_ALIAS.get(fmt,fmt)
  return fmt if fmt in OUTPUT_FORMAT_LABEL else ''
 
 def job_extra_formats(job):
@@ -53,9 +58,9 @@ def canonical_output_file(filename,fmt):
  （末尾に形式名を付けるのは、日本語の業務ファイル名ではふつうの付け方）。
  削るのは、本当に拡張子が二重になっているとき（勤怠.csv.csv）だけにする。
  """
- ext={'sqlite3':'.sqlite3','txt':'.txt','csv':'.csv','xlsx':'.xlsx','accdb':'.accdb'}[fmt]
+ ext=OUTPUT_FORMAT_EXT[fmt]
  stem=Path(str(filename or 'output')).stem
- if Path(stem).suffix.lower() in ('.sqlite3','.sqlite','.accdb','.xlsx','.xls','.csv','.txt'):
+ if Path(stem).suffix.lower() in ('.sqlite3','.sqlite','.accdb','.xlsx','.xls','.csv','.txt','.parquet'):
   stem=Path(stem).stem
  return (stem or 'output')+ext
 
@@ -79,7 +84,7 @@ def output_column_limit(fmt):
  if fmt=='accdb':return 255      # Accessの1テーブルあたりフィールド数
  if fmt=='xlsx':return 16384     # Excelのシート列数(XFD)。見出し1行ぶんも同じ枠
  if fmt=='sqlite3':return sqlite_column_limit()
- return None                     # csv/txt は区切って並べるだけなので上限は無い
+ return None                     # csv/txt/parquet は区切って並べるだけなので上限は無い
 
 def check_output_columns(fmt,count,where=''):
  """列が多すぎて入らないなら、書き出す前に、数を添えて断る。
@@ -122,7 +127,7 @@ def normalize_column_type(value):
 
 def format_keeps_types(fmt):
  """その形式が、型をファイルの中に持てるか。CSV・TXTは持てない（値の形は揃う）。"""
- return normalize_output_format(fmt) in ('sqlite3','accdb','xlsx')
+ return normalize_output_format(fmt) in ('sqlite3','accdb','xlsx','parquet')
 
 def sqlite_column_type(t):
  return {'integer':'INTEGER','numeric':'REAL','real':'REAL'}.get(normalize_column_type(t),'TEXT')
@@ -149,7 +154,8 @@ def job_column_types(job,headers=None):
 
 def validate_output_contract(job,stage):
  configured=str(job.get('output_format') or '').lower(); filename=str(job.get('output_file') or '')
- effective=normalize_output_format(configured,filename); expected={'sqlite3':'.sqlite3','txt':'.txt','csv':'.csv','xlsx':'.xlsx','accdb':'.accdb'}[effective]; actual=Path(filename).suffix.lower(); match=configured==effective and actual==expected
+ effective=normalize_output_format(configured,filename); expected=OUTPUT_FORMAT_EXT[effective]; actual=Path(filename).suffix.lower(); match=configured==effective and actual==expected
  log.info('出力形式確認 stage=%s job=%s configured=%s effective=%s file=%s actual_ext=%s expected_ext=%s match=%s',stage,job.get('name'),configured,effective,filename,actual or '(なし)',expected,match)
  if not match:raise ValueError(f'出力形式不一致: 設定={configured}, 実効={effective}, ファイル={filename}, 期待拡張子={expected}')
+ if effective=='parquet' or 'parquet' in job_extra_formats(job):raise ValueError(PARQUET_RUST_ONLY)
  return effective

@@ -326,13 +326,9 @@ fn publish_text(e: publish::PublishErr) -> String {
 
 /// 形式の名前（画面と結果の 1 行に出す言い方。navi_output.OUTPUT_FORMAT_LABEL）。
 fn format_label(fmt: &str) -> &str {
-    match fmt {
-        "sqlite3" => "SQLite3",
-        "txt" => "TXT",
-        "csv" => "CSV",
-        "xlsx" => "EXCEL",
-        "accdb" => "ACCESS",
-        other => other,
+    match crate::export::label(fmt) {
+        "" => fmt,
+        l => l,
     }
 }
 

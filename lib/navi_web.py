@@ -59,7 +59,7 @@ from app import (
     enqueue_command, expand_rule_occurrences, find_nearby_file, freshness_view,
     has_template_variables, inspect_task_blank,
     inspect_task_lock, inspect_task_percent, inspect_task_seconds, inspect_tasks,
-    job_extra_formats, job_output_plan, job_schedule_preview, schedule_pause, set_schedule_pause, json, jsonify, last_run_info, load, sqlite3,
+    PARQUET_RUST_ONLY, job_extra_formats, job_output_plan, job_schedule_preview, schedule_pause, set_schedule_pause, json, jsonify, last_run_info, load, sqlite3,
     load_column_cache, load_job_runs, load_rne_timing, load_split_trials, log, log_files,
     machine_path_view, normalize_output_format, normalize_split_mode, normalize_split_shape,
     split_trial_options,
@@ -1300,7 +1300,7 @@ def path_convert():
 
 @app.get('/api/output-capabilities')
 def output_capabilities():
- result={'sqlite3':{'ok':True,'detail':'Python標準機能'},'csv':{'ok':True,'detail':'Python標準機能'},'txt':{'ok':True,'detail':'Python標準機能'}}
+ result={'sqlite3':{'ok':True,'detail':'Python標準機能'},'csv':{'ok':True,'detail':'Python標準機能'},'txt':{'ok':True,'detail':'Python標準機能'},'parquet':{'ok':False,'detail':PARQUET_RUST_ONLY}}
  try:
   import openpyxl
   result['xlsx']={'ok':True,'detail':'openpyxl '+openpyxl.__version__}

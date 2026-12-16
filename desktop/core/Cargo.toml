@@ -38,6 +38,9 @@ sha1 = "0.10"
 # 出力の XLSX を ZIP/XML として組み立てる（export.rs）
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
+# 出力の Parquet を書く（parquetout.rs）。Arrow や圧縮は入れず、低レベルの書き手と snappy だけにする
+parquet = { version = "60", default-features = false, features = ["snap"] }
+
 # Navigator API（SymNaviA.dll）を名前で引いて呼ぶ（navi.rs。Tauri が使っているのと同じ版）
 libloading = "0.7"
 

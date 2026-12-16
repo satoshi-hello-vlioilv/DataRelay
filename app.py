@@ -512,7 +512,7 @@ def _decode_period(raw):
  return navi_period.normalize(d)
 
 # 出力形式の読み替え・拡張子・同時出力の絞り込み・食い違い検査は navi_output.py。
-from navi_output import (OUTPUT_FORMAT_LABEL,normalize_output_format,output_extension,
+from navi_output import (OUTPUT_FORMAT_LABEL,PARQUET_RUST_ONLY,normalize_output_format,output_extension,
                          parse_output_format,job_extra_formats,canonical_output_file,
                          validate_output_contract,output_column_limit,check_output_columns,
                          sqlite_column_limit,COLUMN_TYPES,COLUMN_TYPE_LABEL,COLUMN_TYPE_NOTE,
@@ -2915,6 +2915,7 @@ def export_data(source,dst,job,reject,expected_rows=None,expected_cols=None,data
     if dst.exists():dst.unlink()
    except:pass
    raise RuntimeError('EXCEL(xlsx)出力失敗: '+str(e)) from e
+ elif fmt=='parquet':raise ValueError(PARQUET_RUST_ONLY)
  elif fmt=='accdb':
   pythoncom=None;access_app=None;current_db=None;dao_rs=None;conn=None;rs=None;bulk_dir=None
   template=Path(str(job.get('_accdb_template') or resolve_path('.\\assets\\empty.accdb')))
@@ -5786,6 +5787,7 @@ def read_preview_data(path,job,limit=500,max_columns=None):
     if conn:conn.Close()
    except:pass
    pythoncom.CoUninitialize()
+ elif fmt=='parquet':raise ValueError('Parquet は画面での確認（データビューワー）に未対応です。Power BI・DuckDB・pandas などで開いてください')
  else:raise ValueError(f'未対応形式です: {fmt}')
  headers=['' if x is None else str(x) for x in headers];total_columns=len(headers)
  if max_columns and total_columns>int(max_columns):

@@ -23,7 +23,7 @@ use serde_json::{json, Map, Value};
 pub struct Fail;
 
 /// 出力の形式（navi_output）。
-pub const FORMATS: [&str; 5] = ["sqlite3", "txt", "csv", "xlsx", "accdb"];
+pub const FORMATS: [&str; 6] = ["sqlite3", "txt", "csv", "xlsx", "accdb", "parquet"];
 
 fn format_alias(f: &str) -> &str {
     match f {
@@ -45,6 +45,7 @@ pub fn normalize_output_format(value: Option<&Value>, filename: Option<&Value>) 
         ".xlsx" => "xlsx",
         ".csv" => "csv",
         ".txt" => "txt",
+        ".parquet" => "parquet",
         _ => "sqlite3",
     }
 }
@@ -56,6 +57,7 @@ pub fn output_extension(fmt: &str) -> &'static str {
         "csv" => ".csv",
         "xlsx" => ".xlsx",
         "accdb" => ".accdb",
+        "parquet" => ".parquet",
         _ => ".sqlite3",
     }
 }
@@ -95,7 +97,10 @@ pub fn job_extra_formats(job: &Map<String, Value>) -> Option<Vec<&'static str>> 
 pub fn canonical_output_file(filename: Option<&Value>, fmt: &str) -> String {
     let raw = pyish::text_or_empty(filename);
     let mut stem = paths::py_stem(if raw.is_empty() { "output" } else { &raw });
-    if matches!(paths::py_suffix(&stem).to_lowercase().as_str(), ".sqlite3" | ".sqlite" | ".accdb" | ".xlsx" | ".xls" | ".csv" | ".txt") {
+    if matches!(
+        paths::py_suffix(&stem).to_lowercase().as_str(),
+        ".sqlite3" | ".sqlite" | ".accdb" | ".xlsx" | ".xls" | ".csv" | ".txt" | ".parquet"
+    ) {
         stem = paths::py_stem(&stem);
     }
     format!("{}{}", if stem.is_empty() { "output" } else { &stem }, output_extension(fmt))
