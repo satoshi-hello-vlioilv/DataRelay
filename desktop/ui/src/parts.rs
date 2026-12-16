@@ -197,7 +197,7 @@ pub fn dialog(card: impl IntoElement) -> Div {
         .child(card)
 }
 
-/// 見出し・中身・足元の 3 段の枠（`.modal`）。幅は `min(width px, 94vw)`、高さは 91vh まで。
+/// 見出し・中身・足元の 3 段の枠（`.modal`）。`small`（見出しの上の小さな字）が空なら出さない。幅は `min(width px, 94vw)`、高さは 91vh まで。
 /// 中身は縮めて足元と見出しを残す（`.modalbody{overflow:auto}`）。足元が要らなければ `None`。
 pub fn modal(width: f32, small: &str, title: &str, body: impl IntoElement, foot: Option<AnyElement>) -> Div {
     modal_with_close(width, small, title, body, foot, None)
@@ -224,7 +224,10 @@ pub fn modal_with_close(
             squeeze(div())
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(size::BASE)).font_weight(FontWeight::BOLD).text_color(c(theme::BLUE)).child(sh(small)))
+                .children(
+                    (!small.is_empty())
+                        .then(|| div().text_size(px(size::BASE)).font_weight(FontWeight::BOLD).text_color(c(theme::BLUE)).child(sh(small))),
+                )
                 .child(ellipsis(div()).mt(px(2.0)).text_size(px(size::TITLE)).font_weight(FontWeight::BOLD).child(sh(title))),
         )
         .child(close_x_with(on_close));

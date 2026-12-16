@@ -16,6 +16,7 @@ pub fn all() -> Vec<Scene> {
     v.extend(crate::screens::group::scenes());
     v.extend(crate::screens::waiting::scenes());
     v.extend(crate::screens::login::scenes());
+    v.extend(crate::screens::candidates::scenes());
     v.extend(crate::screens::diagnostic::scenes());
     v.extend(crate::screens::logs::scenes());
     v.extend(crate::screens::calendar::scenes());

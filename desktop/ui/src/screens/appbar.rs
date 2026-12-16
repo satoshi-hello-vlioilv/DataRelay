@@ -9,7 +9,7 @@
 use crate::backend::Backend;
 use crate::parts::{self, chevron_down, ellipsis, keep, pause_icon, power_icon, sh, squeeze, OnClick, TABS};
 use crate::scene::Scene;
-use crate::screens::logmodel::{days_from_civil, fixed1};
+use crate::screens::logmodel::{civil_from_days, days_from_civil, fixed1};
 use crate::theme::{self, c, ca};
 use gpui::{
     div, linear_color_stop, linear_gradient, prelude::*, px, Animation, AnimationExt as _, AnyElement, AnyView, App, BoxShadow, Context,
@@ -154,6 +154,24 @@ impl Local {
         self.day() * 86_400 + self.h * 3600 + self.mi * 60 + self.s
     }
 
+    /// 秒を足した時刻（日をまたぐ・月をまたぐ・年をまたぐ）。
+    pub fn plus_seconds(&self, secs: i64) -> Local {
+        let t = self.seconds() + secs;
+        let (day, rest) = (t.div_euclid(86_400), t.rem_euclid(86_400));
+        let (y, mo, d) = civil_from_days(day);
+        Local { y, mo, d, h: rest / 3600, mi: rest % 3600 / 60, s: rest % 60 }
+    }
+
+    /// Web の `localIso`: `YYYY-MM-DDTHH:MM`（秒は付けない）。中身へ渡す再開の時刻の形。
+    pub fn iso(&self) -> String {
+        format!("{:04}-{:02}-{:02}T{:02}:{:02}", self.y, self.mo, self.d, self.h, self.mi)
+    }
+
+    /// Web の `hhmm`: `HH:MM`。
+    pub fn hhmm(&self) -> String {
+        format!("{:02}:{:02}", self.h, self.mi)
+    }
+
     /// `nextRunLabel`: 「本日 HH:MM」「明日 HH:MM」「M/D(曜) HH:MM」。
     pub fn label(&self, now: &Local) -> String {
         let hm = format!("{:02}:{:02}", self.h, self.mi);
@@ -221,6 +239,15 @@ impl Pause {
             (at, None)
         }
     }
+}
+
+/// 「自動実行を1時間止める」の再開の時刻（Web の `pauseUntil('hour')`）。いま止めていて再開の時刻があれば、その時刻（いまより先なら）から 1 時間延ばす。
+pub fn pause_hour_until(pause: &Pause, now: &Local) -> Local {
+    let base = match Local::parse(&pause.until) {
+        Some(u) if pause.paused && !pause.until.is_empty() && u.seconds() > now.seconds() => u,
+        _ => *now,
+    };
+    base.plus_seconds(3600)
 }
 
 /// 失敗の知らせの札（`#alert-badge`）。
@@ -694,6 +721,17 @@ impl AppbarView {
     pub fn new(model: Appbar) -> Self {
         AppbarView { model }
     }
+
+    /// 一時停止の答えを受けて、札を替える（Web の `setSchedPause`）。待機中の下の字（「手動の実行だけ」）は、次の読み直し（`reload`）で替わる。
+    pub fn set_pause(&mut self, pause: Pause, cx: &mut Context<Self>) {
+        self.model.pause = pause;
+        cx.notify();
+    }
+
+    /// いまの状態（窓の外枠が、再開の時刻を決めるときに読む）。
+    pub fn model(&self) -> &Appbar {
+        &self.model
+    }
 }
 
 impl Render for AppbarView {
@@ -773,6 +811,36 @@ mod tests {
 
     fn now() -> Local {
         Local::parse("2026-12-13T10:00:00").unwrap()
+    }
+
+    #[test]
+    fn local_time_adds_seconds_across_day_month_and_year() {
+        let l = |t: &str| Local::parse(t).unwrap();
+        assert_eq!(l("2026-12-13T10:00:00").plus_seconds(3600).iso(), "2026-12-13T11:00");
+        assert_eq!(l("2026-12-13T23:30:00").plus_seconds(3600).iso(), "2026-12-14T00:30");
+        assert_eq!(l("2026-12-31T23:30:00").plus_seconds(3600).iso(), "2027-01-01T00:30");
+        assert_eq!(l("2028-02-28T23:59:30").plus_seconds(60).iso(), "2028-02-29T00:00", "うるう日");
+        assert_eq!(l("2026-12-13T10:05:00").hhmm(), "10:05");
+        assert_eq!(l("2026-12-13T10:00:00").plus_seconds(-3600).iso(), "2026-12-13T09:00");
+    }
+
+    #[test]
+    fn pause_hour_extends_from_the_later_of_now_and_the_resume_time() {
+        let n = now();
+        // 止めていない: いまから 1 時間
+        assert_eq!(pause_hour_until(&Pause::default(), &n).iso(), "2026-12-13T11:00");
+        // 止めていて再開が先: その時刻から 1 時間延ばす
+        let on = Pause::parse(&json!({"paused": true, "until": "2026-12-13T10:30"}));
+        assert_eq!(pause_hour_until(&on, &n).iso(), "2026-12-13T11:30");
+        // 再開の時刻が過ぎている: いまから
+        let past = Pause::parse(&json!({"paused": true, "until": "2026-12-13T09:00"}));
+        assert_eq!(pause_hour_until(&past, &n).iso(), "2026-12-13T11:00");
+        // 手で再開するまで（時刻なし）: いまから
+        let manual = Pause::parse(&json!({"paused": true}));
+        assert_eq!(pause_hour_until(&manual, &n).iso(), "2026-12-13T11:00");
+        // 止めていないのに時刻が残っている: いまから
+        let off = Pause::parse(&json!({"paused": false, "until": "2026-12-13T10:30"}));
+        assert_eq!(pause_hour_until(&off, &n).iso(), "2026-12-13T11:00");
     }
 
     #[test]

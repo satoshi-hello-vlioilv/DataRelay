@@ -131,6 +131,13 @@ GPUI は Rust 1.100 以上が要り（手引き）、窓（`desktop/`）は `rus
 - **未確認**: Windows での字体・IME・実描画。Linux の撮影（IPAGothic）では、入力欄の中の下線「_」が欠ける（`DejaVu Sans` では出る。原因は未調査）。Windows の字体で出るかは未確認。
 - **まだ窓の側が未結線**: 診断の結果の窓を開く（`Diagnosed` を受けて `DiagnosticView` を出す）、接続情報・グループの保存の実行（`LoginEvent::Save`・`GroupEvent::Done` を受けて `POST /api/login` などを呼ぶ）、予定の札の `EditJob` で編集の窓を開く。これらは窓（`Root`）を持つ段で結ぶ。→ 下の「窓側のつなぎの結果（2.183.0）」で、窓の外枠（`Shell`）につないだ（予定の編集は外の窓への知らせまで）。
 
+## 窓側のつなぎの続きの結果（2.187.0）
+
+- つないだ物（`desktop/ui/src/shell.rs`）: 予定表の「今すぐ」（`CalendarEvent::RunJob` → `POST /api/run`。並列ライン数は `/api/config` の `settings.api_parallel_lines`〔既定 12、1〜24〕。知らせの言葉は Web の `runJobs` と同じ）、アプリバーの「全件実行」「1時間止める」「再開」（`/api/run`・`/api/schedule-pause`。「1時間止める」は、止めている間はその再開時刻から、そうでなければ今から 1 時間）、診断の「候補 N件」（新しい面 `screens/candidates.rs`。Web の `showPathResult` の 3 つの姿。診断の窓は後ろへ回し、閉じると戻る。「このパスへ修正」は `/api/apply-path-suggestion`）。アプリバーのほかの押下は `ShellEvent::Appbar` で外の窓へ知らせる。
+- 作っていない物と理由: **対象の編集の窓**（Web の `#editor` は「基本と入出力」「抽出期間」「値ごとに分ける」「後処理」「ファイル名」など多くの項目を持ち、1 つの版で作ると確かめきれない。別の段で、項目ごとに分けて作る。それまで `ShellEvent::OpenJobEditor` で外の窓へ渡す形のまま）、**終了の流れ**（確認の窓と停止・終了の送信。`AppbarEvent::Exit` は外の窓へ）、**実行中の待ち窓**。実際の窓（Tauri）の置き換えは、手引き §6 のとおり、利用者に確かめてから。
+- 気づいた物: 「1時間止める」の「今」は、アプリバーが最後に読み込んだ時刻（読み込みの間隔だけ古いことがある）。**Windows での字体・IME・実描画は未確認**。
+- Web との並べ画像: `tests/ui-compare/gpui-stage8/shots/`（1728×1152 と 1536×864、倍率 1.25）。
+
 ## 窓側のつなぎの結果（2.183.0）
 
 - 作った物: `desktop/ui/src/shell.rs` の `Shell`（窓の外枠）。画面どうしは知り合わず、押された物の知らせ（`LogsEvent::Diagnosed`・`DiagnosticEvent::OpenLogin`・`LoginEvent`・`GroupEvent`・`CalendarEvent::EditJob`）を受けるのはここだけ。中身（`Backend`）は裏の糸で呼ぶ。

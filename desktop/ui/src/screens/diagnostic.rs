@@ -50,6 +50,8 @@ pub struct Check {
     pub label: String,
     pub detail: String,
     pub candidates: usize,
+    /// 項目の答えのまま（「候補 N件」を押したとき、パス確認結果の窓へ渡す）
+    pub raw: Value,
     /// 接続情報の項目が済んでいないとき「接続情報を開く」を添える
     pub open_login: bool,
 }
@@ -81,6 +83,7 @@ pub fn parse(v: &Value) -> Model {
             label: s(x, "label"),
             detail: s(x, "detail"),
             candidates: x["candidates"].as_array().map_or(0, Vec::len),
+            raw: x.clone(),
             open_login: s(x, "item") == "login" && level != Level::Ok,
         };
         let name = s(x, "group");
@@ -140,7 +143,15 @@ fn check_row(k: &Check, first: bool, cx: &Context<DiagnosticView>) -> impl IntoE
                 .child(div().text_size(px(11.0)).font_weight(FontWeight::BOLD).text_color(c(0x284853)).child(sh(k.label.clone())))
                 .child(div().text_size(px(10.0)).text_color(c(0x667d85)).child(sh(k.detail.clone()))),
         )
-        .children((k.candidates > 0).then(|| button(&format!("候補 {}件", k.candidates), Kind::Secondary, true)))
+        // Web の `.fix`: パス確認結果の窓を開く（開くのは窓＝Shell が `Candidates` を受けてする）
+        .children((k.candidates > 0).then(|| {
+            let raw = k.raw.clone();
+            div()
+                .id(sh(format!("diag-fix-{}", k.label)))
+                .cursor_pointer()
+                .child(button(&format!("候補 {}件", k.candidates), Kind::Secondary, true))
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(DiagnosticEvent::Candidates(raw.clone()))))
+        }))
         // Web の `.login-go`: 診断の窓を閉じて、接続情報の窓を開く（閉じるのは窓＝Shell が `OpenLogin` を受けてする）
         .children(k.open_login.then(|| {
             div()
@@ -196,6 +207,8 @@ impl gpui::EventEmitter<crate::parts::Closed> for DiagnosticView {}
 pub enum DiagnosticEvent {
     /// 接続情報が済んでいない項目の「接続情報を開く」。診断の窓を閉じて、接続情報の窓を開く
     OpenLogin,
+    /// 「候補 N件」。その項目の答え（`checks[i]`）を持って、パス確認結果の窓を開く
+    Candidates(Value),
 }
 
 impl gpui::EventEmitter<DiagnosticEvent> for DiagnosticView {}
