@@ -458,6 +458,8 @@ fn native(app: AppHandle, shell: Arc<Shell>, info: Value) -> Native {
         ("GET", "/api/desktop-status") => {
             let mut v = shell.backend().map(|b| b.status()).unwrap_or_else(|| json!({"alive": false, "spawned": 0, "restarts": 0}));
             v["shell_version"] = json!(env!("CARGO_PKG_VERSION"));
+            // Python が居ない形（DATARELAY_PYTHON_MODE=off）。中身が答えないのは故障ではないと、画面が分かるように
+            v["python_off"] = json!(datarelay_core::worker::python_off());
             v["python"] = shell.info.get().map(|i| i["python"].clone()).unwrap_or(Value::Null);
             v["program"] = shell.info.get().map(|i| i["program"].clone()).unwrap_or(Value::Null);
             v["last_restart"] = json!(*shell.last_restart.lock().unwrap());

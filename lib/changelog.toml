@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.191.0"
+date = "2026-12-16"
+title = "段 7 の続き: Python が居ない形（DATARELAY_PYTHON_MODE=off）で自己診断が通るようにした。画面の監視欄は「Python 無し」と出す"
+notes = [
+  "【変わること】Python が居ない形で起こしたとき、画面のアプリ監視は「起こし直し中」ではなく「Python 無し」と出す（故障ではないため。「応答なし」のお知らせも出さない）。環境変数を付けない既定の形の表示は変わらない。",
+  "【確かめたこと】自己診断に「off」の型を足し、Python が居ない形で全体・閉じる・手元に置いた形が通る。Python が居ない形だけ、期待値を決めた値（中身は居ない・受け口は 503・後始末は窓の記録で見る）にした。環境変数なしの形の期待値は変えていない。",
+  "【変わらないこと】配る zip・Python のファイル・退避口は消していない。既定は今のまま（Python が居る）。",
+]
+
+[[release]]
 version = "2.190.0"
 date = "2026-12-16"
 title = "段 7 の準備: 「Python が居ない形」（DATARELAY_PYTHON_MODE=off）を選べるようにした。既定は今のまま（Python が居る）"

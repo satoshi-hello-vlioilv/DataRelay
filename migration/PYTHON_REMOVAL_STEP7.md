@@ -1,4 +1,4 @@
-# 段 7（窓から Python を外す）の準備（2.190.0）
+# 段 7（窓から Python を外す）の準備（2.190.0・2.191.0 で自己診断を通した）
 
 PYTHON_REMOVAL.md の 9 節の段 7 は、窓が Python を探す・部品（pip）を入れる・中身（sidecar）を起こす、をやめる段。
 戻しにくい段なので、先に「Python が居ない形」を**選べるだけ**にして、何が落ちるかを見える形にした。**既定は変えていない**（Python が居る今のまま）。
@@ -16,24 +16,29 @@ PYTHON_REMOVAL.md の 9 節の段 7 は、窓が Python を探す・部品（pip
 
 **消していないもの**: 配る zip・Python のファイル・退避口（`DATARELAY_*_WORKER=python`・`DATARELAY_RUNNER=python`）。段 8 以降。
 
-## 2. この形での自己診断（Linux・WebKitGTK・`DATARELAY_PYTHON_MODE=off`）
+## 2. この形での自己診断（Linux・WebKitGTK・`DATARELAY_PYTHON_MODE=off`）（2.191.0 で通した）
 
-`python desktop/selftest_runner.py desktop/target/debug/DataRelay --wrap "dbus-run-session -- xvfb-run -a" --modes full,close,restart,local`（環境変数を付けて）。
+2.190.0 では 4 つ＋後始末の 1 つが不合格だった。手元で再現して原因を 1 つずつ確かめた結果、**窓の不具合ではなく、期待値と画面の表示**だった。
+
+| 不合格だったもの | 原因 | 直し方 |
+|---|---|---|
+| 窓が中身の様子を答える（アプリ監視）`alive=false` | 中身が居ないので当然 | off の形だけ「`python_off=true` で `alive=false`」を期待する。窓の答え（`/api/desktop-status`）に `python_off` を足した |
+| 画面の監視欄が「正常」でなく「起こし直し中」 | 画面が「中身が答えない＝起こし直し中」としか描けず、利用者に故障と誤解させる（**表示の不具合**）。放っておくと 3 回で「応答なし」の知らせも出る | `static/app.js`: `python_off` のときは「Python 無し」と出し、往復の問い合わせ・知らせを出さない。off の形だけ「Python 無し」を期待する |
+| ブラウザ版の受け口 3 本が 404 でなく 503 | 窓が持たない道は中身へ回り、中身が居ないので 503（`python_off`）。決めた答え | off の形だけ 503 を期待する（それ以外は 404 のまま） |
+| 窓の終了コード 1 | `selftest_finish` は結果が 1 つでも不合格なら 1 を返すだけ。上の 3 つが原因 | 上の直しで 0 になった |
+| 終わる前に後始末を頼んだ（close） | `APP_EXIT_PREPARE source=desktop-close` は **Python（app.py）だけが書く行**。窓の後始末（`CLEANUP done still_running=false`）は出ている | off の形だけ、`desktop.log` の `CLEANUP done still_running=false` と、Python の行が無いことを見る |
+
+型の結果（Linux・off の形）:
 
 | 型 | 結果 |
 |---|---|
-| full | 69 項目が合格。不合格は下の 4 つ |
-| local | full と同じ 4 つが不合格（ほかは合格） |
-| close | 「終わったあと Python が残っていない」「常駐の理由が無い」「× で窓が終わる」は合格。「終わる前に後始末を頼んだ」が不合格 |
-| restart | 流し切れなかった（待ちが終わらず、こちらで打ち切った）。「中身を落として起こし直す」前提の型なので、Python が居ない形では意味がない |
-| update・release | この PR では流していない（Python が居ない形は未確認） |
+| `off`（full を off で） | すべて合格 |
+| `off-close` | すべて合格 |
+| `off-local` | すべて合格 |
+| restart | 流さない。「中身（Python）を外から落として起こし直す」前提の型で、中身が居ない形では意味がない（窓が起こし直す相手が居ない） |
+| update・release | 手元で流す型。off の形では流していない（CI の既定の型にも入れていない。CI の時間が増えるため。必要になったら `--modes` で足せる） |
 
-不合格の中身（**直していない。段 7 の本番で、試験の側を Python 無しの前提に直すか、機能を Rust に作る**）:
-
-1. 窓が中身の様子を答える（アプリ監視）: `alive=false pid=null`（中身が居ないので当然）
-2. 画面の監視欄が「正常」と出す: 「起こし直し中」と出る（同上。Python が居ない形の表示を決める必要がある）
-3. ブラウザ版の受け口（心拍・閉じる知らせ）が無い: 3 本とも 503。元は「Python の受け口が無い」ことの確認で、`python_off` の 503 になるため食い違う（試験の期待値の問題。機能の欠けではない）
-4. 窓の終了コード 0: 1。終わるときに中身へ後始末を頼む道（`/api/app-cleanup` の Python 側の返事）が無いため。終わる前の後始末の記録（`APP_EXIT_PREPARE`）が出ていない点と同じ原因とみているが、**確かめていない**
+CI（`desktop.yml`）の自己診断の既定の型には `off` を 1 つだけ足した。環境変数なしの形の型（full・close・restart・local・update・release・rust・rust-close・python）の期待値は変えていない。
 
 ## 3. この形で落ちる機能
 

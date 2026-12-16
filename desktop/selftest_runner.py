@@ -8,6 +8,8 @@
   rust    … 実行役は既定（Rust）のまま full を流し、本物の窓・本物のワーカーで手元の対象を1件流す。
              走っているあいだ中身（Python）にも実行中と見えること・出力ができること・終わるときに実行役の後始末をすることを確かめる
   rust-close … close を、既定（Rust）の実行役で流す。× で終わる前に、実行役の後始末（待機キューを空にして実行を止める）をする
+  off     … Python が居ない形（DATARELAY_PYTHON_MODE=off）で full を流す。窓は Python を探さず・起こさず、中身へ回る道は 503 python_off で断る。
+             同じ形で close・local も流せる（off-close・off-local。既定の型には off だけを入れて、CI の時間を増やさない）
   python  … 退避口（DATARELAY_RUNNER=python）で full を流す。窓は実行役を起こさず、これまでどおり Python が流す
   update  … 手元の exe に古い版のふりをさせて起動 → 自分を入れ替えて起こし直し、入れ替わった exe が full を流す
   release … 配布（1.98.0）。作業ツリーから配る zip を作って置き場へ2つの版を置き、
@@ -93,12 +95,15 @@ def run(exe,wrap,mode,work):
  if rust_close:mode='close'
  python_runner=mode=='python'
  if python_runner:mode='full'
+ python_off=mode=='off' or mode.startswith('off-')   # Python が居ない形。off は full、off-close・off-local は同じ型をその形で
+ if python_off:mode='full' if mode=='off' else mode[4:]
  local=work/'local';result=work/'result.json';checks=[]
  env=dict(os.environ,DATARELAY_PROGRAM=str(ROOT),NAVI_LOCAL_ROOT=str(local),NAVI_CONFIG_DIR=str(work/'config'),
           DATARELAY_SELFTEST=str(result),DATARELAY_SELFTEST_MODE='' if mode in ('full','local','update','rust') else mode,
           NAVI_SECRET_FILE=str(local/'secrets'/'navigator.json'))   # 手元の PC の資格情報マネージャーを上書きしない
  env.pop('DATARELAY_NO_BOOT',None)
  if python_runner:env['DATARELAY_RUNNER']='python'   # 退避口。既定（指定なし）は Rust
+ if python_off:env['DATARELAY_PYTHON_MODE']='off'
  if mode=='rust':
   # 実行役を Rust にする。流す対象の入力は、窓の外で作っておく（画面からは書けない）
   src=work/'in'/'受注.csv';src.parent.mkdir(parents=True);src.write_bytes('番号,品名\r\nA1,ボルト\r\nA2,ナット\r\n'.encode('cp932'))
@@ -163,7 +168,11 @@ def run(exe,wrap,mode,work):
   checks.append(('常駐の理由が無い（× で終わってよい）',reason=='',repr(reason)))
   checks.append(('× で窓が終わる（終了コード 0）',code==0,f'{code}・{took:.1f}秒'))
   log=(local/'logs'/'app.log').read_text(encoding='utf-8',errors='replace') if (local/'logs'/'app.log').exists() else ''
-  checks.append(('終わる前に後始末を頼んだ',('APP_EXIT_PREPARE source=desktop-close' in log),'app.log の APP_EXIT_PREPARE'))
+  if python_off:
+   # Python が居ないので、Python が書く APP_EXIT_PREPARE は出ない。窓（Rust）の後始末が済んで、走っているものが無いことを見る
+   checks.append(('終わる前に窓が後始末をした（Python 無し）','CLEANUP done still_running=false' in dlog and 'APP_EXIT_PREPARE source=' not in log,'desktop.log の CLEANUP'))
+  else:
+   checks.append(('終わる前に後始末を頼んだ',('APP_EXIT_PREPARE source=desktop-close' in log),'app.log の APP_EXIT_PREPARE'))
   if rust_close:
    checks.append(('終わる前に実行役の後始末をした','RUNNER_CLEANUP done still_running=false' in dlog,'desktop.log の RUNNER_CLEANUP'))
  return checks
@@ -276,7 +285,7 @@ def run_release(exe,wrap,work):
 
 def main():
  ap=argparse.ArgumentParser()
- ap.add_argument('exe');ap.add_argument('--wrap',default='');ap.add_argument('--modes',default='full,close,restart,local,update,release,rust,rust-close,python')
+ ap.add_argument('exe');ap.add_argument('--wrap',default='');ap.add_argument('--modes',default='full,close,restart,local,update,release,rust,rust-close,python,off')
  a=ap.parse_args();bad=0
  for mode in a.modes.split(','):
   with tempfile.TemporaryDirectory() as d:
