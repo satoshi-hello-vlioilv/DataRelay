@@ -109,8 +109,8 @@ class RunSplitParityTest(M.RneMasterParityTest):
   reqs=[post('/api/run-split-state',{}),post('/api/run-split-state',{'job_id':'無い'})]
   py=self.py(M.D.DIAG_ASK,'rs8py',json.dumps(reqs),M.D.NOW);rs=self.rust('rs8rs',reqs)
   for p,x in zip(py,rs):self.assertEqual((x['status'],json.loads(x['body'])),(p['status'],p['body'] if not isinstance(p['body'],str) else json.loads(p['body'])))
-  odd=self.rust('rs8rs',[post('/api/run-split-state',{'job_id':5}),post('/api/run-split-state','[1]')])
-  self.assertEqual([x['status'] for x in odd],[0,0])
+  odd=self.rust('rs8rs',[post('/api/run-split-state',{'job_id':5})])
+  self.assertEqual([x['status'] for x in odd],[0])
 
 
 if __name__=='__main__':

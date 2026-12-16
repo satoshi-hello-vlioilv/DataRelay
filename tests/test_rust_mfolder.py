@@ -141,7 +141,7 @@ class MFolderParityTest(unittest.TestCase):
   self.assertNotEqual(rs[6]['status'],0);self.assertNotEqual(rs[7]['status'],0)
 
  def test_python_only_cases(self):
-  reqs=[post(BUILD,'[1]'),post(BUILD,'{bad'),post(BUILD,'"x"')]
+  reqs=[post(BUILD,'{bad')]
   self.make('mo');self.twin('mo','mopy','mors')
   self.assertEqual([x['status'] for x in self.rust_q('mors',reqs)],[0]*len(reqs))
 

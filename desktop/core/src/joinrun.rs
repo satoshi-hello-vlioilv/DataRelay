@@ -11,7 +11,7 @@ use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
 use crate::paths::{self, Bases};
 use crate::viewer::ReadFail;
-use crate::{joinplan, localcopy, naming, pyish, routes::Core, textread, writer};
+use crate::{joinplan, localcopy, naming, pyish, routes::Core, textread};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -606,11 +606,7 @@ pub(crate) fn suggest_keys(lh: &[String], lr: &[Vec<String>], rh: &[String], rr:
 
 /// request.get_json(force=True) or {} と、その中の recipe（normalize_join_recipe）。
 fn body_and_recipe(ask: &Ask) -> R<(Map<String, Value>, Value)> {
-    let d = match writer::body_json(ask, true)? {
-        Some(Value::Object(m)) => m,
-        Some(v) if pyish::truthy(&v) => return Err(Pass),
-        _ => Map::new(),
-    };
+    let d = crate::writer::body_object(ask, true)?;
     let raw = match d.get("recipe") {
         Some(Value::Object(m)) => m.clone(),
         Some(v) if pyish::truthy(v) => return Err(Pass),

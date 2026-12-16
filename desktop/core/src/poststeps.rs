@@ -452,7 +452,7 @@ fn post_starter(steps: &[Value]) -> R<String> {
 }
 
 fn body(ask: &Ask) -> R<Map<String, Value>> {
-    masters::body_dict(ask)
+    crate::writer::body_object(ask, true)
 }
 
 /// POST /api/m-query/add-step … Power Query エディターの「変換」の札: 選んだクエリの最後に、手順を1つ足した式を返す。

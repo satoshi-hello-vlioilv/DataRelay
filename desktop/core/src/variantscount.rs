@@ -9,7 +9,7 @@ use crate::export::ExportErr;
 use crate::http::{Ask, Reply};
 use crate::navi::{self, Navi};
 use crate::routes::Core;
-use crate::variantsroutes::{body_object, count_file, job_of, MAX_FOUND};
+use crate::variantsroutes::{count_file, job_of, MAX_FOUND};
 use crate::{inspectrun, naming, paths, period, periodrun, pyish, rnelayout, runs, writer};
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -187,7 +187,7 @@ fn ok_false(msg: &str) -> Reply {
 }
 
 fn answer_count(core: &Core, ask: &Ask) -> R<Reply> {
-    let data = body_object(ask)?;
+    let data = crate::writer::body_object(ask, false)?;
     let cfg = config::read(core)?;
     let job = job_of(&data);
     let v = config::normalize_variants(job.get("variants").unwrap_or(&Value::Null))?;

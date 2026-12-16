@@ -56,9 +56,7 @@ class ExitParityTest(P.ReleasePubParityTest):
         post('/api/app-cleanup',{'wait_seconds':999,'source':None})]
   r,_=self.go('cl',reqs)
   for x in r:self.assertEqual(x,{'ok':True,'still_running':False})
-  # 辞書でない本文は Python が 500 にするので、Rust は答えずに回す
-  (self.t/'cx').mkdir();app,_p=self.app_tree('cx');self.py_make('cx')
-  self.assertEqual([x['status'] for x in self.rust('cx',[post('/api/app-cleanup','[1]')],app)],[0])
+  # 辞書でない本文は Python が 500 にする。Rust は決めた 500 を返す（tests/test_rust_nondict.py）
 
  def test_dir_save(self):
   s=self.shared();t2=self.t/'shared2';(t2/'versions'/'3.0.0').mkdir(parents=True)
@@ -80,7 +78,7 @@ class ExitParityTest(P.ReleasePubParityTest):
 
  def test_dir_save_odd_goes_to_python(self):
   s=self.shared()
-  reqs=[post('/api/release/dir','[1]'),post('/api/release/dir',{'value':['x']}),post('/api/release/dir',{'value':{'a':1}})]
+  reqs=[post('/api/release/dir',{'value':['x']}),post('/api/release/dir',{'value':{'a':1}})]
   (self.t/'sx').mkdir();app,place=self.app_tree('sx');self.py_make('sx')
   out=self.rust('sx',reqs,app)
   self.assertEqual([x['status'] for x in out],[0]*len(reqs),'決められない形は Python へ回す')

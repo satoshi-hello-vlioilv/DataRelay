@@ -10,7 +10,7 @@
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
 use crate::paths::{self, Bases};
-use crate::{localcopy, naming, pyish, routes::Core, schedule, writer};
+use crate::{localcopy, naming, pyish, routes::Core, schedule};
 use serde_json::{json, Map, Value};
 
 type R<T> = Result<T, Pass>;
@@ -210,11 +210,7 @@ pub(crate) fn post_order(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn answer_order(core: &Core, ask: &Ask) -> R<Reply> {
-    let d = match writer::body_json(ask, true)? {
-        Some(Value::Object(m)) => m,
-        Some(v) if pyish::truthy(&v) => return Err(Pass),
-        _ => Map::new(),
-    };
+    let d = crate::writer::body_object(ask, true)?;
     let (c, runs) = config::read_with(core, |_, conn| schedule::job_runs(conn))?;
     let b = core.bases().ok_or(Pass)?;
     let raw = match d.get("recipe") {
@@ -378,11 +374,7 @@ fn bad(msg: String) -> R<Reply> {
 }
 
 fn answer_source(core: &Core, ask: &Ask) -> R<Reply> {
-    let src = match writer::body_json(ask, true)? {
-        Some(Value::Object(m)) => m,
-        Some(v) if pyish::truthy(&v) => return Err(Pass),
-        _ => Map::new(),
-    };
+    let src = crate::writer::body_object(ask, true)?;
     let c = config::read(core)?;
     let raw = pyish::strip(&naming::text_or(src.get("path"), "")).to_string();
     if raw.is_empty() {

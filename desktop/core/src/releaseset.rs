@@ -11,7 +11,7 @@
 
 use crate::config::Pass;
 use crate::http::{Ask, Reply};
-use crate::releasepub::{base_dir, body_object};
+use crate::releasepub::base_dir;
 use crate::routes::Core;
 use crate::{defaults, defaultswrite, masters, paths, pyish};
 use serde_json::{json, Map, Value};
@@ -134,7 +134,7 @@ pub(crate) fn post_set(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn set(core: &Core, ask: &Ask) -> R<Reply> {
-    let data = body_object(ask)?;
+    let data = crate::writer::body_object(ask, false)?;
     let version = version_of(&data)?;
     if !paths::safe_version(&version) {
         return Ok(Reply::json(400, &json!({"ok": false, "error": format!("版の字が正しくありません: {}", pyish::repr_str(&version))})));
@@ -260,7 +260,7 @@ fn dir_view(program: &Path, data: &Map<String, Value>) -> R<DirView> {
 }
 
 fn dir_answer(core: &Core, ask: &Ask) -> R<Reply> {
-    let data = body_object(ask)?;
+    let data = crate::writer::body_object(ask, false)?;
     let dry = data.get("dry").is_some_and(pyish::truthy);
     if !dry && core.peer_alive() {
         return Err(Pass);
@@ -319,7 +319,7 @@ pub(crate) fn post_remove(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn remove(core: &Core, ask: &Ask) -> R<Reply> {
-    let data = body_object(ask)?;
+    let data = crate::writer::body_object(ask, false)?;
     let version = version_of(&data)?;
     let base_s = base_dir(core)?;
     let base = Path::new(&base_s);

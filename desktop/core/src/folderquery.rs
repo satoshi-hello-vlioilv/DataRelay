@@ -12,7 +12,7 @@ use crate::mlang::{
     value::{force, EvalErr, MErr, Value as MV},
 };
 use crate::poststeps::m_text;
-use crate::{casefold::casefold, masters, paths, pyish, routes::Core};
+use crate::{casefold::casefold, paths, pyish, routes::Core};
 use serde_json::{json, Value};
 use std::rc::Rc;
 
@@ -79,7 +79,7 @@ pub(crate) fn post_build(_: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn answer_build(ask: &Ask) -> R<Reply> {
-    let d = masters::body_dict(ask)?;
+    let d = crate::writer::body_object(ask, true)?;
     let text = |k: &str| pyish::strip(&pyish::text_or_empty(d.get(k))).to_string();
     let folder = text("folder");
     if folder.is_empty() {
@@ -158,7 +158,7 @@ pub(crate) fn post_folder(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn answer_folder(core: &Core, ask: &Ask) -> R<Reply> {
-    let d = masters::body_dict(ask)?;
+    let d = crate::writer::body_object(ask, true)?;
     let folder = pyish::strip(&pyish::text_or_empty(d.get("folder"))).to_string();
     if folder.is_empty() {
         return Ok(Reply::json(400, &json!({"ok": false, "error": "フォルダーを選んでください"})));
@@ -326,7 +326,7 @@ pub(crate) fn post_samples(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn answer_samples(core: &Core, ask: &Ask) -> R<Reply> {
-    let d = masters::body_dict(ask)?;
+    let d = crate::writer::body_object(ask, true)?;
     let code = pyish::text_or_empty(d.get("code"));
     let name = pyish::text_or_empty(d.get("name"));
     let query = match d.get("query") {

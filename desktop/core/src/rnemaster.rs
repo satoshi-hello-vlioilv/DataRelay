@@ -8,7 +8,6 @@
 
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
-use crate::releasepub::body_object;
 use crate::routes::Core;
 use crate::{paths, pyish, runs, writer};
 use rusqlite::Connection;
@@ -506,7 +505,7 @@ pub(crate) fn post_master(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn master(core: &Core, ask: &Ask) -> R<Reply> {
-    let data = body_object(ask)?;
+    let data = crate::writer::body_object(ask, false)?;
     let (cfg, (view, stats)) = config::read_with(core, |cfg, conn| {
         let Some(job) = pick_job(cfg, &data)? else { return Ok((None, None)) };
         let view = master_view(core, conn, &job, cfg)?;
@@ -534,7 +533,7 @@ pub(crate) fn post_clear_blocks(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn clear_blocks(core: &Core, ask: &Ask) -> R<Reply> {
-    let data = body_object(ask)?;
+    let data = crate::writer::body_object(ask, false)?;
     let (cfg, job) = config::read_with(core, |cfg, _| pick_job(cfg, &data))?;
     let Some(job) = job else { return Ok(pick_job_failed()) };
     let rp = config::rne_path(core, &job, &cfg).ok_or(Pass)?;

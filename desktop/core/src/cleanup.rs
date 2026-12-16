@@ -7,7 +7,6 @@
 //! 止める口が無いもの（調べもの・影実行の子のプロセス）は、ここでは止めない。Python が居るときは Python が持つ分を止める。
 
 use crate::http::{Ask, Reply};
-use crate::releasepub::body_object;
 use crate::routes::Core;
 use crate::{pyish, splitbatch};
 use serde_json::{json, Value};
@@ -39,7 +38,7 @@ fn wait_of(v: Option<&Value>) -> f64 {
 
 /// POST /api/app-cleanup
 pub(crate) fn post_cleanup(core: &Core, ask: &Ask, _: &[String]) -> Reply {
-    let Ok(data) = body_object(ask) else { return Reply::pass() };
+    let Ok(data) = crate::writer::body_object(ask, false) else { return Reply::pass() };
     let wait = wait_of(data.get("wait_seconds"));
     let source: String = match data.get("source") {
         Some(v) if pyish::truthy(v) => pyish::py_str(v),

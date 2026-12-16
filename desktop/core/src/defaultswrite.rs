@@ -10,7 +10,7 @@ use crate::config::{self, Pass};
 use crate::defaults::{self, Defaults, COMMON_KEYS, DIR, HAND_SOURCES, KIND, SETTINGS_KIND};
 use crate::http::{Ask, Reply};
 use crate::routes::Core;
-use crate::{bundle, masters, paths, pyish, writer};
+use crate::{bundle, masters, paths, pyish};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -139,14 +139,6 @@ fn fail(msg: &str) -> Reply {
     Reply::error(400, msg)
 }
 
-fn body_object(ask: &Ask) -> R<Map<String, Value>> {
-    match writer::body_json(ask, false)? {
-        Some(Value::Object(m)) => Ok(m),
-        Some(v) if pyish::truthy(&v) => Err(Pass),
-        _ => Ok(Map::new()),
-    }
-}
-
 /// `list(all) if v is None else [n for n in v if n in set(all)]`（並びの字だけ。形が違う値は Pass）。
 fn chosen(v: Option<&Value>, all: &[String]) -> R<Vec<String>> {
     match v {
@@ -181,7 +173,7 @@ pub(crate) fn post_save(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 
 /// `stage` は、いま何をしているか（Pass で回ったとき、どこで回ったかを記録に残すため）。
 fn save(core: &Core, ask: &Ask, stage: &mut &'static str) -> R<Reply> {
-    let data = body_object(ask)?;
+    let data = crate::writer::body_object(ask, false)?;
     *stage = "config";
     let cfg = config::read(core)?;
     *stage = "where";
@@ -334,7 +326,7 @@ pub(crate) fn post_remove_items(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 
 fn remove_items(core: &Core, ask: &Ask) -> R<Reply> {
     const ROUTE: &str = "remove-items";
-    let data = at(core, ROUTE, "body", body_object(ask))?;
+    let data = at(core, ROUTE, "body", crate::writer::body_object(ask, false))?;
     let cfg = at(core, ROUTE, "config", config::read(core))?;
     let part = at(core, ROUTE, "part", defaults::text_of(data.get("part")))?;
     let names: Vec<String> = match data.get("names") {

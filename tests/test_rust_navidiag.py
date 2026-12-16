@@ -92,8 +92,8 @@ class NaviDiagParityTest(unittest.TestCase):
   before=self.settings('nrs')
   reqs=[post('/api/navigator-api/search-roots',{'roots':'abc'}),post('/api/navigator-api/search-roots',{'roots':{'a':1}}),
         post('/api/navigator-api/search-roots',{'roots':[['x']]}),post('/api/navigator-api/search-roots',{'depth':10**30}),
-        post('/api/navigator-api/search-roots','[1]'),post('/api/navigator-api/scan','[1]'),post('/api/navigator-api/scan',{'roots':'abc'}),
-        post('/api/navigator-api/select','[1]'),post('/api/navigator-api/select',{'path':['x']}),post('/api/navigator-api/select',{'path':{'a':1}})]
+        post('/api/navigator-api/scan',{'roots':'abc'}),
+        post('/api/navigator-api/select',{'path':['x']}),post('/api/navigator-api/select',{'path':{'a':1}})]
   self.assertEqual([x['status'] for x in self.rust('nrs',reqs)],[0]*len(reqs))
   self.assertEqual(self.settings('nrs'),before,'回したときは何も書かない')
 

@@ -6,7 +6,7 @@ use crate::config::{self, Json, Pass};
 use crate::http::{Ask, Reply};
 use crate::rnelayout::{self, Cond};
 use crate::routes::Core;
-use crate::{joinplan, paths, period, pyish, runs, variants, writer};
+use crate::{joinplan, paths, period, pyish, runs, variants};
 use serde_json::{json, Map, Value};
 use sha1::{Digest, Sha1};
 
@@ -187,15 +187,6 @@ fn load_variant_count(core: &Core, job: &Map<String, Value>, cfg: &Map<String, V
     Ok(Some(Value::Object(out)))
 }
 
-/// `request.get_json(silent=True) or {}`。辞書でない真の値（Python は .get で落ちる）は Pass。
-pub(crate) fn body_object(ask: &Ask) -> R<Map<String, Value>> {
-    match writer::body_json(ask, false)? {
-        Some(Value::Object(m)) => Ok(m),
-        Some(v) if pyish::truthy(&v) => Err(Pass),
-        _ => Ok(Map::new()),
-    }
-}
-
 /// 画面から来た編集中の対象（保存前の物も）を、値ごとの決まりに渡す形にする（navi_web._variant_job）。
 pub(crate) fn job_of(data: &Map<String, Value>) -> Map<String, Value> {
     let mut job: Map<String, Value> = JOB_KEYS.iter().map(|k| (k.to_string(), data.get(*k).cloned().unwrap_or(Value::Null))).collect();
@@ -208,7 +199,7 @@ pub(crate) fn post_variants_preview(core: &Core, ask: &Ask, _: &[String]) -> Rep
 }
 
 fn answer_preview(core: &Core, ask: &Ask) -> R<Reply> {
-    let data = body_object(ask)?;
+    let data = crate::writer::body_object(ask, false)?;
     let cfg = config::read(core)?;
     let b = core.bases().ok_or(Pass)?;
     let job = job_of(&data);

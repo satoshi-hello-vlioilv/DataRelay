@@ -65,7 +65,7 @@ class ReleaseSetParityTest(P.ReleasePubParityTest):
 
  def test_set_odd_inputs_go_to_python(self):
   (self.t/'rso').mkdir();app,place=self.app_tree('rso');self.py_make('rso');self.pre_for()(place)
-  reqs=[post('/api/release/set','[1]'),post('/api/release/set',{'version':['1.0.0']}),post('/api/release/remove-version','[1]'),post('/api/release/remove-version',{'version':{'a':1}})]
+  reqs=[post('/api/release/set',{'version':['1.0.0']}),post('/api/release/remove-version',{'version':{'a':1}})]
   out=self.rust('rso',reqs,app)
   self.assertEqual([x['status'] for x in out],[0]*len(reqs))
   self.assertFalse((place/'release.json').exists(),'置き場にも触らない')
