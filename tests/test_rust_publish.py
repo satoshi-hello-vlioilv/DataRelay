@@ -32,11 +32,14 @@ def rust(args):
  o=json.loads(r.stdout.strip().splitlines()[-1]);assert o['ok'],o;return o['result']
 
 
-def snapshot(base):
- """作業場所の中のファイルの並び（相対の名前・大きさ・中身・更新時刻の秒）。"""
+def snapshot(base,mtime=True):
+ """作業場所の中のファイルの並び（相対の名前・大きさ・中身・更新時刻の秒）。
+ mtime=False は更新時刻を含めない（Python と Rust が別々の時刻に書く試験では、秒の境目をまたぐと 1 秒ずれるため）。"""
  out={}
  for p in sorted(Path(base).rglob('*')):
-  if p.is_file():out[str(p.relative_to(base))]=(p.stat().st_size,p.read_bytes().decode('utf-8',errors='replace'),int(p.stat().st_mtime))
+  if p.is_file():
+   v=(p.stat().st_size,p.read_bytes().decode('utf-8',errors='replace'))
+   out[str(p.relative_to(base))]=v+(int(p.stat().st_mtime),) if mtime else v
  return out
 
 
@@ -178,7 +181,7 @@ class PublishParityTest(unittest.TestCase):
     self.assertEqual(rust({'fn':'fingerprint','op':'unchanged','target':str(tgt),'digest':d,'local_root':str(t/'rs')}),P.unchanged_since_last(tgt,d))
    P.remember_published(target,d,5,2)
    rust({'fn':'fingerprint','op':'remember','target':str(target),'digest':d,'rows':5,'cols':2,'local_root':str(t/'rs')})
-   self.assertEqual(snapshot(t/'rs'),snapshot(t/'py'),'指紋のファイル')
+   self.assertEqual(snapshot(t/'rs',mtime=False),snapshot(t/'py',mtime=False),'指紋のファイル')   # 指紋の更新時刻は書いた瞬間で、比べる意味がない
    for dig in (d,d+'x','',P.intermediate_fingerprint(target)):
     self.assertEqual(rust({'fn':'fingerprint','op':'unchanged','target':str(target),'digest':dig,'local_root':str(t/'rs')}),P.unchanged_since_last(target,dig),dig)
    target.write_bytes(b'longer than before')                  # 大きさが変わった

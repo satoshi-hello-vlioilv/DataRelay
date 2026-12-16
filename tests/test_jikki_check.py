@@ -24,9 +24,11 @@ import json,sys
 sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib']
 import app
 spec=json.loads(sys.stdin.read());c=app.app.test_client()
-lid=c.post('/api/text-layouts',json={'name':'受注','mode':'delimited','delimiter':'comma','header_row':True,'encoding':'cp932',
-           'columns':[{'name':'番号','field':1},{'name':'数量','field':2}]}).get_json()['layout']['id']
-cfg=app.load();cfg['jobs']=[dict(j,layout_id=lid) for j in spec['jobs']];cfg['settings'].update(spec.get('settings') or {})
+cols=[{'name':'番号','field':1},{'name':'数量','field':2}]
+lid=c.post('/api/text-layouts',json={'name':'受注','mode':'delimited','delimiter':'comma','header_row':True,'encoding':'cp932','columns':cols}).get_json()['layout']['id']
+# 正規表現の区切りは Python の re でしか確かめられないので、Rust のワーカーは受け持たない（実機チェックでは「Rust 未対応」）
+rid=c.post('/api/text-layouts',json={'name':'正規表現','mode':'delimited','delimiter':'regex','delimiter_text':'[,]+','header_row':True,'encoding':'cp932','columns':cols}).get_json()['layout']['id']
+cfg=app.load();cfg['jobs']=[dict(j,layout_id=(rid if j.get('_regex') else lid)) for j in spec['jobs']];cfg['settings'].update(spec.get('settings') or {})
 cfg.update(spec.get('cfg') or {})
 app.save(cfg);app.flush_local_to_master('test')
 print(json.dumps({'ok':True}))
@@ -107,14 +109,14 @@ class JikkiCheckTest(unittest.TestCase):
  def prod_files(self):return sorted(p.name for p in (self.t/'prod_out').rglob('*') if p.is_file())
 
  def test_all_ok_and_it_does_not_touch_production(self):
-  """同じ答えなら全部 OK。未対応（ACCESS の同時出力つき。結合・クエリは 2.166.0 から、後処理は 2.170.0 から Rust が受け持つ）と無効の対象は一覧の別の欄へ。本番の出し先には何も書かない。"""
+  """同じ答えなら全部 OK。未対応（正規表現の区切りの読取マスタ。結合・クエリは 2.166.0 から、後処理は 2.170.0 から、同時出力は 2.186.0 から Rust が受け持つ）と無効の対象は一覧の別の欄へ。本番の出し先には何も書かない。"""
   self.seed([self.job('受注CSV'),self.job('受注DB',output_format='sqlite3',output_file='o.sqlite3',table='仕掛'),
-             self.job('ACCESS同時出力つき',extra_formats=['accdb']),self.job('止めている',enabled=False)])
+             self.job('正規表現の区切り',_regex=True),self.job('止めている',enabled=False)])
   r=self.check()
   self.assertEqual(r.returncode,0,r.stdout+r.stderr)
   self.assertIn('OK 2 件 ／ 違う 0 件 ／ Rust 未対応 1 件 ／ チェックしない 1 件',r.stdout)
   self.assertIn('既定で Rust のままで構いません',r.stdout)
-  self.assertIn('・ACCESS同時出力つき（',r.stdout)
+  self.assertIn('・正規表現の区切り（',r.stdout)
   self.assertEqual(self.prod_files(),[],'本番の出し先に書いていない')
   html=next((self.t/'res').glob('*/report.html')).read_text(encoding='utf-8')
   self.assertIn('banner warn',html)  # 未対応・チェックしないがあるので、全部 OK の緑ではなく注意の色
