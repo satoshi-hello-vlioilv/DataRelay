@@ -54,13 +54,37 @@ pub fn rust_worker_exe(name: &str) -> Option<PathBuf> {
     std::env::current_exe().ok().filter(|p| p.is_file())
 }
 
+/// 「Python が居ない形」を選ぶ環境変数（段 7 の準備。2.190.0〜）。`off` と書いた PC だけ、窓は Python を探さず・pip を入れず・中身（sidecar）を起こさず、
+/// Python のワーカーも起こさない。既定は Python が居る形のまま（`off` 以外は今まで通り）。Python が答える所に当たったら、起こさずに決めた失敗の答えを返す。
+pub const PYTHON_SWITCH: &str = "DATARELAY_PYTHON_MODE";
+
+/// Python が居ない形か（環境変数 `DATARELAY_PYTHON_MODE=off`。大小・前後の空白は問わない）。選び方はここ 1 つだけが持つ。
+pub fn python_off() -> bool {
+    is_off(std::env::var(PYTHON_SWITCH).ok().as_deref())
+}
+
+/// 環境変数の値（未指定は None）が「Python が居ない形」か。環境を触らずに試せるよう、読む所と分けてある。
+fn is_off(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v.trim().eq_ignore_ascii_case("off"))
+}
+
+/// Python が居ない形で、このワーカー（payload）を起こしてよいか。Rust のワーカー（payload に rust_worker）なら起こせる。Python のワーカーなら断る理由（決めた文）。
+fn refused_without_python(payload: &Value, off: bool) -> Option<std::io::Error> {
+    let rust = payload.get("rust_worker").and_then(Value::as_str).is_some_and(|p| !p.is_empty());
+    (off && !rust).then(|| std::io::Error::other(PYTHON_OFF_MESSAGE))
+}
+
+/// Python が居ない形で、Python が答える所に当たったときの利用者向けの文（画面にそのまま出る）。
+pub const PYTHON_OFF_MESSAGE: &str = "この機能は Python 無しでは未対応です（環境変数 DATARELAY_PYTHON_MODE=off の PC）。Python が居る形に戻すには、その環境変数を外してください。";
+
 /// 種類ごとの今の担当を 1 行にした物（記録 `WORKER_DEFAULTS` に残す。実機で「いま Rust か Python か」を後から見分けるため）。
 /// 例: `job=rust split=rust local=rust diag=rust query=rust accdb=python`
 pub fn defaults_note() -> String {
     let who = |name: &str| if rust_chosen(name) { "rust" } else { "python" };
     let accdb = if crate::accdb::rust_enabled() { "rust" } else { "python" };
+    let python = if python_off() { "off" } else { "on" };
     format!(
-        "job={} split={} local={} diag={} query={} accdb={accdb}",
+        "job={} split={} local={} diag={} query={} accdb={accdb} python={python}",
         who(WORKER_SWITCHES[0]),
         who(WORKER_SWITCHES[1]),
         who(WORKER_SWITCHES[2]),
@@ -156,6 +180,10 @@ fn minutes_g(x: f64) -> String {
 impl Worker {
     /// payload.json を書いて、ワーカーを起こす。
     pub fn spawn(s: &Spawn) -> std::io::Result<Worker> {
+        // 段 7 の準備: Python が居ない形では、Python のワーカーを起こさない（何も書かず・数えず、決めた失敗の文を、起こせない理由として返す）
+        if let Some(e) = refused_without_python(s.payload, python_off()) {
+            return Err(e);
+        }
         std::fs::create_dir_all(s.dir)?;
         let payload = s.dir.join("payload.json");
         let status_path = s.dir.join("status.json");
@@ -316,10 +344,32 @@ mod tests {
     }
 
     #[test]
+    fn python_off_only_when_asked_with_off() {
+        assert!(!is_off(None), "既定は Python が居る形");
+        for v in ["off", " OFF ", "Off"] {
+            assert!(is_off(Some(v)), "{v:?} は Python が居ない形");
+        }
+        for v in ["on", "", "python", "0", "false", "offf"] {
+            assert!(!is_off(Some(v)), "{v:?} は off ではない（off と書いた時だけ）");
+        }
+    }
+
+    #[test]
+    fn python_off_refuses_the_python_worker_but_not_the_rust_one() {
+        let py = serde_json::json!({"job": {"name": "x"}});
+        let rust = serde_json::json!({"job": {"name": "x"}, "rust_worker": "C:/app/DataRelay.exe"});
+        let empty = serde_json::json!({"rust_worker": ""});
+        assert_eq!(refused_without_python(&py, true).unwrap().to_string(), PYTHON_OFF_MESSAGE, "決めた文がそのまま理由になる");
+        assert!(refused_without_python(&empty, true).is_some(), "空の rust_worker は Python のワーカー");
+        assert!(refused_without_python(&rust, true).is_none(), "Rust のワーカーは起こせる");
+        assert!(refused_without_python(&py, false).is_none(), "既定（Python が居る形）では断らない");
+    }
+
+    #[test]
     fn every_kind_has_one_switch_and_the_note_names_them_all() {
         assert_eq!(WORKER_SWITCHES.len(), 5);
         let note = defaults_note();
-        for k in ["job=", "split=", "local=", "diag=", "query=", "accdb="] {
+        for k in ["job=", "split=", "local=", "diag=", "query=", "accdb=", "python="] {
             assert!(note.contains(k), "{note}");
         }
     }

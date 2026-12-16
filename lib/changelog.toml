@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.190.0"
+date = "2026-12-16"
+title = "段 7 の準備: 「Python が居ない形」（DATARELAY_PYTHON_MODE=off）を選べるようにした。既定は今のまま（Python が居る）"
+notes = [
+  "【変わること】環境変数 DATARELAY_PYTHON_MODE=off を付けて起こすと、窓は Python を探さず・部品（pip）を入れず・中身（sidecar）を起こさない形になる。Python へ回る道（Rust がまだ答えない API）は「この機能は Python 無しでは未対応です」の決めた失敗（503・kind=python_off）を返す。Python のワーカーも起こさない（Rust のワーカーは動く）。起動時の記録 WORKER_DEFAULTS の末尾に python=on／off が出る。",
+  "【変わらないこと】環境変数を付けなければ何も変わらない（Python が居る今の形。既定のまま）。配る zip・Python のファイル・退避口（DATARELAY_*_WORKER=python・DATARELAY_RUNNER=python）は消していない。",
+  "【確かめたこと】この形で自己診断を流し、通らないものを migration/PYTHON_REMOVAL_STEP7.md に書いた（アプリ監視・終了後の後始末・再起動の型など）。どの機能が Python 無しで落ちるかの一覧も同じ文書にある。",
+]
+
+[[release]]
 version = "2.189.0"
 date = "2026-12-16"
 title = "段 6 の続き: 「Python へ回す」分岐を 5 つに分け直し、集計表の書き出しの「本文が辞書でない」場合を決めた失敗の答えにした"

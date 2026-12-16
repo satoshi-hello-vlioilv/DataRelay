@@ -230,6 +230,9 @@ pub fn tail(path: &Path, lines: usize) -> String {
     v[v.len().saturating_sub(lines)..].join("\n")
 }
 
+/// Python が居ない形（DATARELAY_PYTHON_MODE=off）で、中身を求められたときの理由の種類。
+pub const PYTHON_OFF_KIND: &str = "python_off";
+
 /// 起こせなかった理由。kind は Python 側の知らせ（busy・import・boot）か other。
 #[derive(Debug, Clone)]
 pub struct SpawnError {
@@ -243,7 +246,7 @@ impl SpawnError {
     }
     /// 起こし直しても同じ結果になる理由か（ブラウザ版が動いている・アプリの読み込みに失敗した）。
     pub fn is_permanent(&self) -> bool {
-        matches!(self.kind.as_str(), "busy" | "import")
+        matches!(self.kind.as_str(), "busy" | "import" | PYTHON_OFF_KIND)
     }
 }
 
@@ -258,7 +261,8 @@ impl std::fmt::Display for SpawnError {
 pub type OnSpawn = Box<dyn Fn(&Value, u32) + Send + Sync>;
 
 pub struct Supervisor {
-    py: Python,
+    /// 中身（Python）を起こす Python。None は「Python が居ない形」（DATARELAY_PYTHON_MODE=off）で、何も起こさない
+    py: Option<Python>,
     program: PathBuf,
     log_dir: PathBuf,
     current: Mutex<Option<Arc<Sidecar>>>,
@@ -275,6 +279,15 @@ pub enum Watch {
 
 impl Supervisor {
     pub fn new(py: Python, program: PathBuf, log_dir: PathBuf) -> Self {
+        Self::with(Some(py), program, log_dir)
+    }
+
+    /// Python が居ない形（DATARELAY_PYTHON_MODE=off）。中身は起こさず、問い合わせには決めた失敗（kind=python_off）を返す。
+    pub fn without_python(program: PathBuf, log_dir: PathBuf) -> Self {
+        Self::with(None, program, log_dir)
+    }
+
+    fn with(py: Option<Python>, program: PathBuf, log_dir: PathBuf) -> Self {
         Supervisor {
             py,
             program,
@@ -296,6 +309,9 @@ impl Supervisor {
         if self.stopping.load(Ordering::SeqCst) {
             return Err(SpawnError::other("終了しています"));
         }
+        let Some(py) = &self.py else {
+            return Err(SpawnError { kind: PYTHON_OFF_KIND.into(), message: datarelay_core::worker::PYTHON_OFF_MESSAGE.into() });
+        };
         let mut cur = self.current.lock().unwrap();
         if let Some(s) = cur.as_ref() {
             if s.is_alive() {
@@ -303,7 +319,7 @@ impl Supervisor {
             }
         }
         *cur = None; // 古いものを捨てる（Drop で後始末）
-        let s = Arc::new(Sidecar::spawn(&self.py, &self.program, &self.log_dir, self.start_wait)?);
+        let s = Arc::new(Sidecar::spawn(py, &self.program, &self.log_dir, self.start_wait)?);
         *cur = Some(s.clone());
         let n = self.spawned.fetch_add(1, Ordering::SeqCst) + 1;
         if let Some(f) = self.on_spawn.lock().unwrap().as_ref() {
@@ -323,6 +339,7 @@ impl Supervisor {
         let spawned = self.spawned.load(Ordering::SeqCst);
         json!({
             "alive": alive,
+            "python": if self.py.is_some() { "on" } else { "off" },
             "spawned": spawned,
             "restarts": spawned.saturating_sub(1),
             "backend": cur.as_ref().filter(|_| alive).map(|s| s.ready.clone()),
@@ -370,5 +387,20 @@ impl Supervisor {
         if let Some(s) = self.current.lock().unwrap().take() {
             s.shutdown();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_python_nothing_is_spawned_and_the_reason_is_permanent() {
+        let sup = Supervisor::without_python(PathBuf::from("app"), std::env::temp_dir());
+        let e = sup.get().err().expect("Python が居ない形では起こせない");
+        assert_eq!(e.kind, PYTHON_OFF_KIND);
+        assert!(e.is_permanent(), "待っても起きない");
+        assert!(e.message.contains("Python 無し"), "{}", e.message);
+        assert_eq!(sup.status()["python"], "off");
     }
 }
