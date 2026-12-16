@@ -34,13 +34,14 @@ fn fail<T>(s: impl Into<String>) -> R<T> {
 
 // ---- 形式・列の上限 ----------------------------------------------------------------------------
 
-fn label(fmt: &str) -> &'static str {
+pub(crate) fn label(fmt: &str) -> &'static str {
     match fmt {
         "sqlite3" => "SQLite3",
         "txt" => "TXT",
         "csv" => "CSV",
         "xlsx" => "EXCEL",
         "accdb" => "ACCESS",
+        "parquet" => "Parquet",
         _ => "",
     }
 }
@@ -203,7 +204,7 @@ fn xml_text(s: &str) -> String {
 }
 
 /// Python の float(s) が読める字か（前後の空白は呼ぶ側で落とす）。Unicode の数字は Unsure。
-fn py_float_ok(s: &str) -> R<bool> {
+pub(crate) fn py_float_ok(s: &str) -> R<bool> {
     if s.chars().any(|c| !c.is_ascii() && (c.is_numeric() || c.is_whitespace())) {
         return Err(ExportErr::Unsure);
     }
@@ -234,7 +235,7 @@ fn py_float_ok(s: &str) -> R<bool> {
 const EPOCH: (i32, u32, u32) = (1899, 12, 30);
 
 /// strptime('%Y-%m-%d %H:%M:%S' か '%Y-%m-%d') が読める形か。→ 日時。読めなければ None。Unicode の数字は Unsure。
-fn parse_stamp(s: &str, with_time: bool) -> R<Option<NaiveDateTime>> {
+pub(crate) fn parse_stamp(s: &str, with_time: bool) -> R<Option<NaiveDateTime>> {
     if s.chars().any(|c| !c.is_ascii() && c.is_numeric()) {
         return Err(ExportErr::Unsure);
     }
@@ -555,6 +556,19 @@ pub fn export_data(
                     ExportErr::Fail(m) => fail(format!("EXCEL(xlsx)出力失敗: {m}")),
                     other => Err(other),
                 };
+            }
+        }
+        // Parquet は Rust だけが書く（Python は pyarrow を持たない）。書いたあと開き直して件数と列数を確かめ、壊れた物は残さない
+        "parquet" => {
+            let rne = match job.get("rne") {
+                Some(Value::String(s)) => s.clone(),
+                _ => String::new(),
+            };
+            let r = crate::parquetout::write_parquet(dst, &rne, &now.format("%Y-%m-%dT%H:%M:%S").to_string(), headers, body, &kinds)
+                .and_then(|_| crate::parquetout::verify_parquet(dst, body.len(), headers.len()));
+            if let Err(e) = r {
+                let _ = std::fs::remove_file(dst);
+                return Err(e);
             }
         }
         // ACCESS は COM（ADODB）で書く。DATARELAY_ACCDB=rust のときだけ Rust が書く（既定は Python。実機で確かめるまで切り替えない）

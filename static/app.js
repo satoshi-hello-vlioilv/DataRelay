@@ -93,22 +93,25 @@ function refreshPathControls(root){(root||document).querySelectorAll('[data-path
 async function browse(kind,initial,types){showWaiting('参照画面を準備中','設定中のパスを解決して、その場所から開きます...');try{let url=kind==='folder'?'/api/pick-folder':'/api/pick-file',r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initial,types})}),d=await r.json();if(!r.ok)toast(d.error);return d.path||''}finally{hideWaiting()}}
 async function checkConfiguredPath(item,jobId){showWaiting('ファイル存在確認中','設定場所と周辺フォルダーを検索しています...');try{let r=await fetch('/api/path-check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({item,job_id:jobId})}),d=await r.json();if(!r.ok)return toast(d.error);showPathResult(d)}finally{hideWaiting()}}function showPathResult(d){let box=$('#suggest-content');if(d.ok){box.innerHTML=`<p class="path-ok">存在を確認しました。</p><code>${E(d.resolved)}</code>`}else if(d.candidates?.length){box.innerHTML=`<p class="path-ng">設定先には存在しません。</p><p>設定値: <code>${E(d.configured)}</code></p><p>実在する修正候補:</p><div class="candidate-list">${d.candidates.map(x=>`<div class="candidate"><code>${E(x)}</code><button class="apply-suggestion" data-path="${E(x)}">このパスへ修正</button></div>`).join('')}</div>`;box.querySelectorAll('.apply-suggestion').forEach(b=>b.onclick=async()=>{let r=await fetch('/api/apply-path-suggestion',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({item:d.item,job_id:d.job_id,candidate:b.dataset.path})}),x=await r.json();if(r.ok){$('#path-suggestion').close();toast('設定を修正しました');await init()}else toast(x.error)})}else{box.innerHTML=`<p class="path-ng">ファイルが見つかりません。</p>${(d.tried||[]).length>1?`<p>探した順:</p><ol class="pw-tried">${d.tried.map(x=>`<li><b>${E(x.label)}</b> <code>${E(x.path)}</code></li>`).join('')}</ol>`:`<p>確認先: <code>${E(d.resolved)}</code></p>`}<p class="reselect">上2階層・下1階層の検索範囲にも候補がありません。参照ボタンから再指定してください。</p>`}if(!$('#path-suggestion').open)$('#path-suggestion').showModal()}
 
-function expectedExt(f){return {sqlite3:'.sqlite3',txt:'.txt',csv:'.csv',xlsx:'.xlsx',accdb:'.accdb'}[normalizeFormat(f)]||'.sqlite3'}
+/* 出力形式の一覧はここ1か所（拡張子・表示名・使い道・注記）。形式を足すときは、ここと index.html の選択肢だけを直す。 */
+const FORMATS={sqlite3:{ext:'.sqlite3',name:'SQLite3',use:'アプリ・BIから読む'},csv:{ext:'.csv',name:'CSV',use:'そのまま配る・取り込む'},txt:{ext:'.txt',name:'TXT',use:'タブ区切りで取り込む'},
+ xlsx:{ext:'.xlsx',name:'EXCEL',use:'Excelで開く'},accdb:{ext:'.accdb',name:'ACCESS',use:'Accessで使う'},
+ parquet:{ext:'.parquet',name:'Parquet',use:'BI・分析で読む',note:'Excelでは直接開けません。Power BI・DuckDB・Python(pandas) などで読みます。列の型（数値・日付）はそのまま入ります'}};
+function expectedExt(f){return FORMATS[normalizeFormat(f)]?.ext||'.sqlite3'}
 function normalizeFormat(f){f=String(f||'').trim().toLowerCase();return ({sqlite:'sqlite3',db:'sqlite3',access:'accdb',excel:'xlsx',xls:'xlsx'}[f]||f||'sqlite3')}
 function canonicalOutputFile(name,format){let ext=expectedExt(format),leaf=String(name||'output').trim(),dot=leaf.lastIndexOf('.');if(dot>0)leaf=leaf.slice(0,dot);/* 語幹の末尾にある形式名は削らない（勤怠CSV.csv が 勤怠.csv になっていた）。
    削るのは、本当に拡張子が二重のとき（勤怠.csv.csv）だけ。サーバー側と同じ決まり。 */
-leaf=leaf.replace(/\.(?:sqlite3|sqlite|accdb|xlsx|xls|csv|txt)$/i,'');return (leaf||'output')+ext}
-function outputStem(name){let leaf=String(name||'').trim(),dot=leaf.lastIndexOf('.');if(dot>0)leaf=leaf.slice(0,dot);leaf=leaf.replace(/(?:sqlite3|sqlite|accdb|xlsx|xls|csv|txt)$/i,'');return leaf}
-function updateFixedNameNote(){let f=normalizeFormat($('#m-format')?.value),ext=expectedExt(f),stem=(($('#m-output-file')?.value||'').trim()||'output');if($('#m-ext-suffix'))$('#m-ext-suffix').textContent=ext;if($('#m-format-note'))$('#m-format-note').textContent=`選択中: ${formatName(f)}（拡張子 ${ext}）／ 最終ファイル名 → ${outputStem(stem)||'output'}${ext}`}
+leaf=leaf.replace(/\.(?:sqlite3|sqlite|accdb|xlsx|xls|csv|txt|parquet)$/i,'');return (leaf||'output')+ext}
+function outputStem(name){let leaf=String(name||'').trim(),dot=leaf.lastIndexOf('.');if(dot>0)leaf=leaf.slice(0,dot);leaf=leaf.replace(/(?:sqlite3|sqlite|accdb|xlsx|xls|csv|txt|parquet)$/i,'');return leaf}
+function updateFixedNameNote(){let f=normalizeFormat($('#m-format')?.value),ext=expectedExt(f),stem=(($('#m-output-file')?.value||'').trim()||'output');if($('#m-ext-suffix'))$('#m-ext-suffix').textContent=ext;if($('#m-format-note'))$('#m-format-note').textContent=`選択中: ${formatName(f)}（拡張子 ${ext}）／ 最終ファイル名 → ${outputStem(stem)||'output'}${ext}${FORMATS[f]?.note?' ／ '+FORMATS[f].note:''}`}
 function syncOutputExtension(){let f=normalizeFormat($('#m-format')?.value),i=$('#m-output-file');if($('#m-format'))$('#m-format').value=f;if(i)i.value=outputStem(i.value);updateFixedNameNote();renderAlsoFormats()}
 /* ==== 同時に出す形式 ========================================================
    抽出（問い合わせと転送）は形式に関係なく共通で、そこから先の変換だけが違う。
    だから形式を足しても増えるのは変換と公開だけで、取り直しは起きない。
    選ぶ側にその関係が見えないと「もう1回走らせるのでは」と思えてしまうので、
    選んだ結果できるファイルを、その場に名前で並べる。 */
-const ALL_FORMATS=['sqlite3','csv','txt','xlsx','accdb'];
-const FORMAT_USE={sqlite3:'アプリ・BIから読む',csv:'そのまま配る・取り込む',txt:'タブ区切りで取り込む',
- xlsx:'Excelで開く',accdb:'Accessで使う'};
+const ALL_FORMATS=Object.keys(FORMATS);
+const FORMAT_USE=Object.fromEntries(ALL_FORMATS.map(k=>[k,FORMATS[k].use]));
 function alsoFormats(){
  let f=normalizeFormat($('#m-format')?.value);
  return (editing?.extra_formats||[]).map(normalizeFormat).filter((x,i,a)=>x!==f&&a.indexOf(x)===i);
@@ -163,7 +166,7 @@ function renderAlsoFormats(){
     +(on.includes('accdb')?'ACCESSはテンプレートが要ります（設定 → 変換環境）。':'')+`</small>`
   :`<small>選ばなければ、これまでどおり ${E(formatName(f))} だけを出します。</small>`;
 }
-function formatName(f){return {sqlite3:'SQLite3',txt:'TXT',csv:'CSV',xlsx:'EXCEL',accdb:'ACCESS'}[f]||f}
+function formatName(f){return FORMATS[f]?.name||f}
 function segmentHtml(segments){return (segments||[]).map(s=>s.var?`<span class="fname-var">${E(s.text)}</span>`:E(s.text)).join('')}
 /* 一覧の「管理名称」の下に出す短い説明。入力の種類で、意味を持つ項目が違う。
      テーブル名 … SQLite3・ACCESSへ出すときだけ使う（CSVやEXCELでは使わない）

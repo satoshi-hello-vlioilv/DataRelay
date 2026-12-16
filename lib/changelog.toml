@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.193.0"
+date = "2026-12-16"
+title = "出力形式に Parquet を足した。BI・分析ツールで読めるファイル（.parquet）を、既存の形式と同じく単独でも同時出力でも出せる"
+notes = [
+  "【変わること】出力形式に「Parquet（.parquet）」が選べる。Power BI・DuckDB・Python(pandas) などで読むための形式で、Excel では直接開けない。数値・日付の型（読取マスタで決めた型）はそのまま入り、空欄は未入力として入る。同時に出す形式にも選べる。",
+  "【書き方】列の型は SQLite3・EXCEL と同じ決め方。型を決めた列に、その型で読めない値が1つでもあるときは、その列だけ文字のまま書いて値を落とさない。見出しが空・同じ名前の列があるときは、書く前に断る。作成日時・RNE・件数はファイルの付帯情報に入る（SQLite3 の「_更新情報」に当たる）。",
+  "【できないこと】Parquet を書けるのは Rust だけ（Python に pyarrow は入れていない）。出力の担当を Python に戻している場合は、決めた文で断る。データビューワー・結合の読み手で Parquet を開くことはまだできない。表の名前（table）は Parquet では使わない。",
+]
+
+[[release]]
 version = "2.192.0"
 date = "2026-12-16"
 title = "段 6 の続き: 本文が辞書でない真の値を、48 の道でまとめて決めた失敗の答え（500）にした。本文の読み方の複製も消した"
