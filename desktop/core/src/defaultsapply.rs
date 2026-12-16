@@ -113,11 +113,7 @@ pub(crate) fn post_apply(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn apply(core: &Core, ask: &Ask) -> R<Reply> {
-    let data: Map<String, Value> = match writer::body_json(ask, false)? {
-        Some(Value::Object(m)) => m,
-        Some(v) if pyish::truthy(&v) => return Err(Pass),
-        _ => Map::new(),
-    };
+    let data: Map<String, Value> = crate::writer::body_object(ask, false)?;
     let mode = defaults::text_of(data.get("mode"))?;
     if !MODES.contains(&mode.as_str()) {
         return Ok(fail(400, &format!("当て方が分かりません: {}", pyish::repr_str(&mode))));

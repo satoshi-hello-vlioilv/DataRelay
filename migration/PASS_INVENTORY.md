@@ -96,3 +96,40 @@ Python が**例外で落ちる（Flask の 500）形**。Python と同じ番号�
 
 - `POST /api/data-viewer/export-pivot`（`viewer.rs` の `answer_export_pivot`）の本文が辞書でない真の値。以前は Python へ回り、Python が `data.get` で落ちて 500（Flask の HTML の頁）。以後は `Reply::body_not_dict()` の JSON の 500。
 - 試験: `tests/test_rust_viewer.py` の `test_export_pivot_non_dict_body_is_a_decided_failure`。Python が同じ本文で 500 になる前提と、偽の本文（null・0・空の並び）が Python と同じ 400 のままであることを確かめる。元の `Err(Pass)` に戻すと落ちる（確かめ済み）。
+
+## 9. 段 6 の続き（2.192.0）: 本文が辞書でない真の値を、48 の道でまとめて決めた失敗の答えにした
+
+7 節の 2 を実行した。本文を辞書で読む入口が受け口ごとに散らばっていた（14 か所ほど）ので、次の 2 つに 1 つずつまとめた。
+
+- **番人**（`routes.rs` の `DICT_BODY_ROUTES` と `Core::route`）: 表にある道は、受け口に渡す手前で本文を見て、辞書でない真の値（並び・数・字・真）なら `Reply::body_not_dict()`（500）を返す。表の値は `get_json(force=…)` の force（JSON でない Content-Type でも読む道か）。
+- **読み方**（`writer::body_object(ask, force)`）: 偽の値・読めない本文は空の辞書。辞書でない真の値は番人が先に答えるので、ここへは来ない（来たら Python へ回す）。`releasepub`・`defaultswrite`・`navidiag`・`variantsroutes`・`rnelayout`・`masters` の 6 つの同じ関数と、`edits`・`config`・`joinplan`・`joinrun`・`defaultsapply` の書き写し 9 か所を、これに置き換えて消した。
+
+### 9-1. 前提の確かめ（Python が同じ入力で必ず落ちるか）
+
+48 の道すべてに、本文 `[1]`・`"abc"`・`5`・`true` を送り、Python が 500 を返すことを `tests/test_rust_nondict.py` で確かめた（表を試験が読むので、表に足した道は自動で確かめられる）。受け口のソース（`lib/navi_web.py`・`app.py`）で、本文の読み取りが他の判定より前にあることも 1 本ずつ読んだ。
+
+表に**入れなかった**道（Python が落ちない、または前提が成り立たない）:
+
+| 道 | Python の答え | 理由 |
+|---|---|---|
+| `/api/split-trial-batch/stop`・`/api/release/check`・`/api/log/clear`・`/api/log/rotate`・`/api/login/delete`・`/api/join-cache/clear`・`/api/shortcut/decline`・`/api/validate`・`/api/run/cancel`・`/api/retries/cancel` | 200 | 本文を使わない |
+| `/api/shortcut/make`・`/api/defaults/save`・`/api/defaults/delete`・`/api/bundle/import`・`/api/run`・`/api/run/<job_id>` | 400 | 辞書でない本文を 400 で断る（番号が違う。別の決め直しになる） |
+| `/api/text-layouts` `/api/join-recipes` `/api/m-queries` と各 `/import` | 本文で 500・400・200 が割れる | 同じ道で入力により答えが違う。決めた答え 1 つでは足りない |
+| `/api/inspect-task/<kind>` | 500（`column`） | 知らない `<kind>` は 200 を先に返すので、番人は置けない（`/api/inspect-task/all` だけ表に入れた） |
+| `/api/login`・`/api/login/import`・`/api/login/decline` | 500（Rust も既に 500） | 既に決めた答えがある（文は別）。今回は触らない |
+
+### 9-2. 試験
+
+`tests/test_rust_nondict.py`: ①前提: 表の全部の道で Python が 4 つの本文に 500、②Rust が決めた 500 と決めた文、③force の印が Python と合う（`Content-Type: text/plain` で、force の道だけ落ちる）、④偽の値（null・0・空の並び・空の字）は決めた答えにしない。表から道を外す・force の印を変えると落ちる（確かめ済み）。
+
+### 9-3. 数
+
+`classify_pass.py`: (a) 96 → 82、全体 743 → 729。`count_pass.py`: 分岐の行 1003 → 988。（本文の入口の複製を消した分。受け口の中の `Err(Pass)` のうち、番人より先に本文を見ない物は残っている。）
+
+### 9-4. 置き換えなかったもの（(a) の残り 82）
+
+未確認のまま、**分からない**。推論で埋めていない。
+
+- 辞書でない**項目**（並びの中の要素・辞書の値）が Python で落ちる形（`diag.rs`・`splittrial.rs`・`writer.rs` の `enumerate`、`defaults.rs` など）: 入力ごとに Python の答え（500・400・正常）が割れる。今回の番人は本文の最上位だけ。
+- 辞書の鍵が unhashable・IndexError・ZeroDivision（`diag.rs`・`schedule.rs`・`splitmerge.rs`・`rowplan.rs`・`axisplan.rs`）: Python の落ち方を 1 本ずつ作って確かめる必要がある。次の版。
+- (b) は触っていない（利用者の判断待ち）。

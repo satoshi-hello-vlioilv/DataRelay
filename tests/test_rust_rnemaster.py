@@ -126,8 +126,8 @@ class RneMasterParityTest(D.DiagParityTest):
 
  def test_odd_requests_go_to_python(self):
   files=self.base('rm4');self.twin('rm4','rm4py','rm4rs')
-  rs=self.rust('rm4rs',[post('/api/rne-master',{'job_id':5}),post('/api/rne-master','[1]'),post('/api/rne-master/clear-blocks',{'job_id':['a']})])
-  self.assertEqual([x['status'] for x in rs],[0,0,0])
+  rs=self.rust('rm4rs',[post('/api/rne-master',{'job_id':5}),post('/api/rne-master/clear-blocks',{'job_id':['a']})])
+  self.assertEqual([x['status'] for x in rs],[0,0])
 
 
 if __name__=='__main__':

@@ -441,7 +441,7 @@ pub(crate) fn post_preview(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn answer(core: &Core, ask: &Ask) -> R<Reply> {
-    let d = masters::body_dict(ask)?;
+    let d = crate::writer::body_object(ask, true)?;
     let cfg = config::read(core)?;
     let job_id = pyish::text_or_empty(d.get("job_id"));
     let saved = masters::jobs(&cfg).iter().find(|j| j["id"].as_str() == Some(job_id.as_str()));

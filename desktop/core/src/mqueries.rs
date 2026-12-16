@@ -99,7 +99,7 @@ pub(crate) fn post_m_query(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn answer_save(core: &Core, ask: &Ask) -> R<Reply> {
-    let q = config::normalize_query(&masters::body_dict(ask)?);
+    let q = config::normalize_query(&crate::writer::body_object(ask, true)?);
     let refused = |why: String| Reply::json(400, &json!({"ok": false, "error": why}));
     let (bad, count) = validate(&q)?;
     if !bad.is_empty() {

@@ -7,7 +7,6 @@
 
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
-use crate::releasepub::body_object;
 use crate::rnemaster::{baseline_dir, blocked_row_axes, load_column_cache, load_rne_timing};
 use crate::routes::Core;
 use crate::{
@@ -234,7 +233,7 @@ pub(crate) fn post_period_control_points(core: &Core, ask: &Ask, _: &[String]) -
 }
 
 fn period_control_points(core: &Core, ask: &Ask) -> R<Reply> {
-    let data = body_object(ask)?;
+    let data = crate::writer::body_object(ask, false)?;
     let (cfg, runs) = config::read_with(core, |_, conn| schedule::job_runs(conn))?;
     let jobs = cfg.get("jobs").and_then(Value::as_array).cloned().ok_or(Pass)?;
     let job: Option<Map<String, Value>> = match data.get("job_id").filter(|v| pyish::truthy(v)) {
@@ -375,7 +374,7 @@ pub(crate) fn post_column_plan(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 /// 列分割の下調べ。RNE の列定義を用意し、削除できる列と必ず残る列に分け、分割の効き目を見積もる（lib/navi_web.py の column_plan）。
 /// 列名の入手は安いものから順に試す: 控え → 直近の出力ファイル。分類は RNE を開く子のプロセスが調べる（控えにあれば開かない）。
 fn column_plan(core: &Core, ask: &Ask) -> R<Reply> {
-    let data = body_object(ask)?;
+    let data = crate::writer::body_object(ask, false)?;
     let (cfg, runs) = config::read_with(core, |_, conn| schedule::job_runs(conn))?;
     let jobs = cfg.get("jobs").and_then(Value::as_array).cloned().ok_or(Pass)?;
     let job: Option<Map<String, Value>> = match data.get("job_id").filter(|v| pyish::truthy(v)) {
@@ -604,7 +603,7 @@ fn save_axis_survey(core: &Core, rp: &str, axes: &[Value], parts: i64) -> R<()> 
 /// 行分割の下調べ。分割できる列を探し、実行と転送の内訳を測る（lib/navi_web.py の row_split_plan）。出力ファイルには一切触れない。
 /// 転送なしの実行で内訳を測る probe は、Rust ではまだ測れないので Python へ回す。
 fn row_split_plan(core: &Core, ask: &Ask) -> R<Reply> {
-    let data = body_object(ask)?;
+    let data = crate::writer::body_object(ask, false)?;
     if truthy(data.get("probe")) {
         return Err(Pass);
     }

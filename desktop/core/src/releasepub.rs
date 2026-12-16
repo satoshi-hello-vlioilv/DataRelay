@@ -10,7 +10,7 @@ use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
 use crate::mlang::ZipView;
 use crate::routes::Core;
-use crate::{defaults, defaultswrite, pyish, writer};
+use crate::{defaults, defaultswrite, pyish};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -219,14 +219,6 @@ pub(crate) fn base_dir(core: &Core) -> R<String> {
     Ok(crate::paths::py_path(&crate::paths::release_root(Path::new(&base)).to_string_lossy()))
 }
 
-pub(crate) fn body_object(ask: &Ask) -> R<Map<String, Value>> {
-    match writer::body_json(ask, false)? {
-        Some(Value::Object(m)) => Ok(m),
-        Some(v) if pyish::truthy(&v) => Err(Pass),
-        _ => Ok(Map::new()),
-    }
-}
-
 fn path_of(data: &Map<String, Value>) -> R<String> {
     Ok(pyish::strip(&defaults::text_of(data.get("path"))?).to_string())
 }
@@ -237,7 +229,7 @@ pub(crate) fn post_inspect(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn inspect(core: &Core, ask: &Ask) -> R<Reply> {
-    let data = body_object(ask)?;
+    let data = crate::writer::body_object(ask, false)?;
     let path = path_of(&data)?;
     if path.is_empty() {
         return Ok(Reply::error(400, "ZIP が選ばれていません"));
@@ -365,7 +357,7 @@ pub(crate) fn post_publish(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn publish(core: &Core, ask: &Ask) -> R<Reply> {
-    let data = body_object(ask)?;
+    let data = crate::writer::body_object(ask, false)?;
     let path = path_of(&data)?;
     if path.is_empty() {
         return Ok(Reply::error(400, "ZIP が選ばれていません"));

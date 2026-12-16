@@ -15,6 +15,17 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.192.0"
+date = "2026-12-16"
+title = "段 6 の続き: 本文が辞書でない真の値を、48 の道でまとめて決めた失敗の答え（500）にした。本文の読み方の複製も消した"
+notes = [
+  "【変わること】本文が辞書でない真の値（並び・数・字・真）を受け取った 48 の受け口は、Python へ回さず、Rust が決めた JSON の 500（「問い合わせの本文が辞書ではありません」）を返す。以前は Python が落ちて Flask の HTML の 500 頁が返っていた。画面は辞書しか送らないので、通常の使い方では起きない。",
+  "【確かめたこと】48 の道すべてで、Python が同じ本文（[1]・\"abc\"・5・true）に 500 を返すことを試験で確かめた。force の別（JSON でない種類でも読む道か）、偽の値（null・0・空の並び）が決めた答えにならないことも、Python と並べて確かめた。Python が落ちない・番号が違う道は表に入れていない（migration/PASS_INVENTORY.md の 9 節）。",
+  "【整理】本文を辞書で読む入口が受け口ごとに 15 か所あったのを、`writer::body_object` と、受け口の手前の番人（`DICT_BODY_ROUTES`）の 2 つにまとめた。",
+  "【変わらないこと】配る zip・Python のファイル・退避口は消していない。ファイル・SQLite の失敗の扱いは触っていない（利用者の判断待ち）。",
+]
+
+[[release]]
 version = "2.191.0"
 date = "2026-12-16"
 title = "段 7 の続き: Python が居ない形（DATARELAY_PYTHON_MODE=off）で自己診断が通るようにした。画面の監視欄は「Python 無し」と出す"

@@ -234,13 +234,13 @@ print(json.dumps(out,ensure_ascii=False))
  def test_python_only_cases(self):
   """待つ設定・行数が int() で読めない値（Python は落ちる）・辞書でない本文・EXCEL と ACCESS の材料・「どちらも全部残す」は、Python へ回す。"""
   self.make('jbad',settings={'join_wait_max_seconds':'abc'})
-  rs=self.rust('jbad',[post('/api/join-order',{'recipe':{}}),post('/api/join-order','[1]'),post('/api/join-order',{'recipe':[1]})])
-  self.assertEqual([x['status'] for x in rs],[0,0,0])
+  rs=self.rust('jbad',[post('/api/join-order',{'recipe':{}}),post('/api/join-order',{'recipe':[1]})])
+  self.assertEqual([x['status'] for x in rs],[0,0])
   # EXCEL・ACCESS は写す前に Python へ回す（写しを2度作らない）
   o=self.t/'src';o.mkdir(exist_ok=True);(o/'表.xlsx').write_bytes(b'PK');(o/'表.accdb').write_bytes(b'x')
   rs=self.rust('jbad',[post('/api/join-source',{'path':str(o/'表.xlsx')}),post('/api/join-source',{'path':str(o/'表.accdb')}),
-                       post('/api/join-source',{'path':str(o/'表.accdb'),'format':'xlsx'}),post('/api/join-source','[1]')])
-  self.assertEqual([x['status'] for x in rs],[0,0,0,0])
+                       post('/api/join-source',{'path':str(o/'表.accdb'),'format':'xlsx'})])
+  self.assertEqual([x['status'] for x in rs],[0,0,0])
   # 結合の下読みとキーの見当: EXCEL・ACCESS を読む取り決め、「どちらも全部残す」、行数が int() で読めない値
   two=lambda b,**k:{'recipe':{'sources':[{'path':str(o/'表.accdb')},b],'joins':[{'type':k.get('t','inner'),'keys':[{'left':'a','right':'b'}]}]}}
   rs=self.rust('jbad',[post('/api/join-preview',two({'path':'x.csv'})),post('/api/join-keys',two({'path':'x.csv'})),

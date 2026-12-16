@@ -1023,11 +1023,7 @@ pub(crate) fn post_preview_filename(core: &Core, ask: &crate::http::Ask, _: &[St
 
 fn answer_preview_filename(core: &Core, ask: &crate::http::Ask) -> R<Reply> {
     // request.get_json(force=True) or {}（辞書でない真の値は .get で落ちる）
-    let data = match crate::writer::body_json(ask, true)? {
-        Some(Value::Object(m)) => m,
-        Some(v) if pyish::truthy(&v) => return Err(Pass),
-        _ => Map::new(),
-    };
+    let data = crate::writer::body_object(ask, true)?;
     let c = read(core)?;
     let now = core.now();
     // data.get(k) or 既定

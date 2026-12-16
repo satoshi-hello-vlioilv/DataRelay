@@ -15,15 +15,6 @@ use std::time::Duration;
 
 type R<T> = Result<T, Pass>;
 
-/// request.get_json(silent=True) or {} … 辞書でない真の値（並び・数・字）は .get で落ちる（Python は 500）ので Pass。
-fn body_object(ask: &Ask) -> R<Map<String, Value>> {
-    match writer::body_json(ask, false)? {
-        Some(Value::Object(m)) => Ok(m),
-        Some(v) if pyish::truthy(&v) => Err(Pass),
-        _ => Ok(Map::new()),
-    }
-}
-
 /// `[str(x).strip() for x in (raw or []) if str(x or '').strip()]`。並びでない真の値（字・数・辞書）や、入れ子の値は Python でしか同じに数えられないので Pass。
 fn clean_roots(raw: Option<&Value>) -> R<Vec<String>> {
     let items = match raw {
@@ -122,7 +113,7 @@ pub(crate) fn post_search_roots(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn answer_search_roots(core: &Core, ask: &Ask) -> R<Reply> {
-    let body = body_object(ask)?;
+    let body = crate::writer::body_object(ask, false)?;
     let roots = clean_roots(body.get("roots"))?;
     // int(body.get('depth',3) or 3)
     let depth = match body.get("depth") {
@@ -150,7 +141,7 @@ pub(crate) fn post_scan(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn answer_scan(core: &Core, ask: &Ask) -> R<Reply> {
-    let body = body_object(ask)?;
+    let body = crate::writer::body_object(ask, false)?;
     let cfg = config::read(core)?;
     let raw = clean_roots(body.get("roots"))?;
     let roots: Vec<String> = if raw.is_empty() {
@@ -206,7 +197,7 @@ pub(crate) fn post_select(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn answer_select(core: &Core, ask: &Ask) -> R<Reply> {
-    let body = body_object(ask)?;
+    let body = crate::writer::body_object(ask, false)?;
     // str(body.get('path') or '').strip()
     let path = match body.get("path") {
         Some(Value::String(s)) => pyish::strip(s).to_string(),

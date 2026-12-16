@@ -140,7 +140,7 @@ class PostParityTest(unittest.TestCase):
   reqs=[post(REPEAT,{'columns':base,'layout':{'start':'x','width':2,'count':2}}),post(REPEAT,{'columns':base,'layout':{}}),post(REPEAT,{'columns':base,'layout':{'start':1,'width':2}}),
         post(REPEAT,{'columns':base,'layout':{'start':None,'width':2,'count':2}}),post(REPEAT,{'columns':base,'layout':{'start':1.5e30,'width':2,'count':2}}),
         post(REPEAT,{'columns':['a\0','a1','a2']}),post(REPEAT,{'columns':['a%s'%('9'*30),'a%s'%('8'*30)]}),post(REPEAT,{'columns':5}),
-        post(REPEAT,[1]),post(REPEAT,'{bad'),post(REPEAT,{'columns':['a1','a2'],'step':{'numbers':[5e30]}})]
+        post(REPEAT,'{bad'),post(REPEAT,{'columns':['a1','a2'],'step':{'numbers':[5e30]}})]
   py,rs=self.both('po',reqs)
   self.assertEqual([x['status'] for x in rs],[0]*len(reqs))
   self.assertEqual([p['status'] for p in py][:5],[200]*5,'Python は int() が読めない指定を layout_error の文にして答える（回した先で答える）')

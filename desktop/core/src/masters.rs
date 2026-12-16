@@ -504,15 +504,6 @@ pub(crate) fn validate_recipe(r: &Value) -> R<Vec<String>> {
     Ok(bad)
 }
 
-/// request.get_json(force=True) or {} を辞書として（辞書でない真の値は Python が落ちる）。
-pub(crate) fn body_dict(ask: &Ask) -> R<Map<String, Value>> {
-    match writer::body_json(ask, true)? {
-        Some(Value::Object(m)) => Ok(m),
-        Some(v) if pyish::truthy(&v) => Err(Pass),
-        _ => Ok(Map::new()),
-    }
-}
-
 pub(crate) type Sql = rusqlite::types::Value;
 
 pub(crate) fn text(v: impl Into<String>) -> Sql {
@@ -597,7 +588,7 @@ pub(crate) fn post_text_layout(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn answer_save_layout(core: &Core, ask: &Ask) -> R<Reply> {
-    let l = config::normalize_layout(&body_dict(ask)?)?;
+    let l = config::normalize_layout(&crate::writer::body_object(ask, true)?)?;
     let bad = validate_layout(&l)?;
     if !bad.is_empty() {
         return Ok(refused(&bad));
@@ -663,7 +654,7 @@ pub(crate) fn post_join_recipe(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn answer_save_recipe(core: &Core, ask: &Ask) -> R<Reply> {
-    let r = config::normalize_recipe(&body_dict(ask)?)?;
+    let r = config::normalize_recipe(&crate::writer::body_object(ask, true)?)?;
     let bad = validate_recipe(&r)?;
     if !bad.is_empty() {
         return Ok(refused(&bad));

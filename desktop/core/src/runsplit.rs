@@ -7,7 +7,6 @@
 
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
-use crate::releasepub::body_object;
 use crate::rnemaster::{
     int_or_zero, load_column_cache, load_split_plans, normalize_shape, pick_job, pick_job_failed, plan_view, shape_label, sort_by_speed,
     truthy,
@@ -286,7 +285,7 @@ pub(crate) fn post_state(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn state(core: &Core, ask: &Ask) -> R<Reply> {
-    let data = body_object(ask)?;
+    let data = crate::writer::body_object(ask, false)?;
     let (_, out) = config::read_with(core, |cfg, conn| {
         let Some(mut job) = pick_job(cfg, &data)? else { return Ok(None) };
         // 画面で選び直した直後でも、その設定で判定できるようにする（保存前でも見える）

@@ -10,7 +10,7 @@
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
 use crate::mlang::document::INPUT_NAME;
-use crate::{masters, pychar, pyish, routes::Core};
+use crate::{pychar, pyish, routes::Core};
 use serde_json::{json, Map, Value};
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -422,7 +422,7 @@ pub(crate) fn post_repeat(_: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn answer_repeat(ask: &Ask) -> R<Reply> {
-    let d: Map<String, Value> = masters::body_dict(ask)?;
+    let d: Map<String, Value> = crate::writer::body_object(ask, true)?;
     let cols: Vec<String> = pyish::py_iter(d.get("columns")).ok_or(Pass)?.iter().take(5000).map(pyish::py_str).collect();
     if cols.iter().any(|c| c.contains(MARK)) {
         return Err(Pass);
