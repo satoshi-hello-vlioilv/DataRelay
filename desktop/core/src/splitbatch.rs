@@ -14,7 +14,6 @@
 
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
-use crate::releasepub::body_object;
 use crate::routes::Core;
 use crate::splitfiles::split_how_label;
 use crate::splitmodel::round_n;
@@ -539,7 +538,7 @@ fn to_python(core: &Core) -> Reply {
 pub(crate) fn start(core: &Core, ask: &Ask) -> R<Reply> {
     let Some(me) = core.me() else { return Ok(to_python(core)) };
     let Some((exe, python, program_root, rust_worker)) = env_of(core) else { return Ok(to_python(core)) };
-    let data = body_object(ask)?;
+    let data = crate::writer::body_object(ask, false)?;
     let id = match data.get("job_id") {
         Some(Value::String(s)) => s.clone(),
         _ => return Err(Pass),

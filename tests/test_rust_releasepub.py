@@ -107,8 +107,8 @@ class ReleasePubParityTest(D.DefaultsParityTest):
   text=d/'text.zip';text.write_text('not a zip',encoding='utf-8')
   (self.t/'rop').mkdir()
   app,place=self.app_tree('rop');self.py_make('rop')
-  reqs=[post('/api/release/inspect',{'path':str(text)}),post('/api/release/inspect',{'path':str(d/'none.zip')}),post('/api/release/inspect','[1]'),
-        post('/api/release/inspect',{'path':['x']}),post('/api/release/publish',{'path':str(text)}),post('/api/release/publish','[1]')]
+  reqs=[post('/api/release/inspect',{'path':str(text)}),post('/api/release/inspect',{'path':str(d/'none.zip')}),
+        post('/api/release/inspect',{'path':['x']}),post('/api/release/publish',{'path':str(text)})]
   out=self.rust('rop',reqs,app)
   self.assertEqual([x['status'] for x in out],[0]*len(reqs))
   self.assertFalse((place/'versions').exists(),'置き場にも触らない')

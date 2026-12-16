@@ -11,7 +11,6 @@
 
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
-use crate::releasepub::body_object;
 use crate::rnemaster::{blocked_row_axes, int_or_zero, load_column_cache, load_rne_timing, pick_job_failed, read_axis_survey, truthy};
 use crate::routes::Core;
 use crate::splitmodel::round_n;
@@ -577,7 +576,7 @@ pub(crate) fn post_batch(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn batch(core: &Core, ask: &Ask) -> R<Reply> {
-    let data = body_object(ask)?;
+    let data = crate::writer::body_object(ask, false)?;
     let id = match data.get("job_id") {
         Some(Value::String(s)) => s.clone(),
         Some(v) if pyish::truthy(v) => return Err(Pass),

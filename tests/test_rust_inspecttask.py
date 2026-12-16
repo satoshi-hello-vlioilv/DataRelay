@@ -91,14 +91,14 @@ class InspectTaskParityTest(I.RouteParityTest):
 
  def test_odd_bodies_go_to_python(self):
   P=lambda k,b:post(f'/api/inspect-task/{k}',b)
-  reqs=[P('read','[1]'),P('all','[1]'),P('column','[1]')]
+  reqs=[P('read','[1]'),P('column','[1]')]   # all は決めた 500（tests/test_rust_nondict.py）
   self.base('t2',with_dll=False)
   rs=self.rust_run('t2',reqs)
-  self.assertEqual([x['status'] for x in rs],[0,0,0],'辞書でない本文は Python が答える（始めない）')
+  self.assertEqual([x['status'] for x in rs],[0,0],'辞書でない本文は Python が答える（始めない）')
   rs=self.rust_run('t2',reqs+[get('/api/inspect-task/read'),get('/api/inspect-task/row'),post('/api/inspect-task/read',{}),{'sleep':1.5},get('/api/inspect-task/read')])
-  self.assertEqual(rs[3]['status'],0,'始めるのを Python へ回した種類は、Python が状態を持つので読む側も回す')
-  self.assertEqual(rs[4]['status'],200,'始めていない種類は、空の状態を答える')
-  self.assertEqual((rs[5]['status'],rs[7]['status']),(200,200),'そのあと Rust が始めれば、読む側も Rust が答える')
+  self.assertEqual(rs[2]['status'],0,'始めるのを Python へ回した種類は、Python が状態を持つので読む側も回す')
+  self.assertEqual(rs[3]['status'],200,'始めていない種類は、空の状態を答える')
+  self.assertEqual((rs[4]['status'],rs[6]['status']),(200,200),'そのあと Rust が始めれば、読む側も Rust が答える')
 
  def test_rust_alone_through_the_fake_dll(self):
   """偽の DLL を通る全部の流れ。RNEを調査 → 3 つの結果・steps・控え（master）が付き、控えが残る。"""

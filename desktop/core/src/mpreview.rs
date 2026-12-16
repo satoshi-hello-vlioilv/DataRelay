@@ -11,7 +11,7 @@ use crate::mlang::document::{DocErr, Document, INPUT_NAME};
 use crate::mlang::parse::MType;
 use crate::mlang::value::{force, EvalErr, MErr, Value as MV};
 use crate::mlang::{self, host, ops};
-use crate::{masters, paths, pyish, routes::Core};
+use crate::{paths, pyish, routes::Core};
 use serde_json::{json, Map, Value};
 use std::rc::Rc;
 use std::time::Instant;
@@ -332,7 +332,7 @@ pub(crate) fn post_preview(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn answer(core: &Core, ask: &Ask) -> R<Reply> {
-    let d = masters::body_dict(ask)?;
+    let d = crate::writer::body_object(ask, true)?;
     let code = pyish::text_or_empty(d.get("code"));
     // 後処理のクエリ（取り出した表を参照する式）は、使っている対象の見本を「取り出した表」に入れて下読みする。
     // 見本が見つからないとき（出力ファイルから読む道・見本なしの下読み）は Python

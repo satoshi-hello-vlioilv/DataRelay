@@ -150,9 +150,8 @@ class DiagParityTest(unittest.TestCase):
   """見つからない物の近くを探す・相対の候補・本文が辞書でない・同じに読めない時刻・symnavim.conf の書き方の誤り、は Python へ回す。"""
   sh=self.make('donly')
   rs=self.rust('donly',[post('/api/path-check',{'item':'accdb_template'}),post('/api/path-check',{'item':'rne','job_id':'f8','value':'無い.RNE'}),
-                        post('/api/apply-path-suggestion',{'item':'rne','job_id':'f2','candidate':'候補.RNE'}),post('/api/path-check','null'),
-                        post('/api/apply-path-suggestion','[1]')])
-  self.assertEqual([x['status'] for x in rs],[0,0,0,0,0])
+                        post('/api/apply-path-suggestion',{'item':'rne','job_id':'f2','candidate':'候補.RNE'}),post('/api/path-check','null')])
+  self.assertEqual([x['status'] for x in rs],[0,0,0,0])
   self.assertTrue(sh.is_dir())
   # 実行の時刻が Rust で同じに読めない形（小数の秒が1桁）なら、新しさは Python へ回す
   self.make('dfrac')

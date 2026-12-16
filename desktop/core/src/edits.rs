@@ -55,11 +55,7 @@ pub(crate) fn post_columns(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 
 fn answer_columns(core: &Core, ask: &Ask) -> R<Reply> {
     // request.get_json(silent=True) or {} … 辞書でない真の値（並び・数）は .get で落ちる（Python は 500）
-    let data = match writer::body_json(ask, false)? {
-        Some(Value::Object(m)) => m,
-        Some(v) if pyish::truthy(&v) => return Err(Pass),
-        _ => Map::new(),
-    };
+    let data = crate::writer::body_object(ask, false)?;
     let Some(Value::Object(raw)) = data.get("layout") else {
         return Ok(Reply::json(400, &json!({"ok": false, "error": "列の決め方(layout)がありません"})));
     };
@@ -180,11 +176,7 @@ fn bad(msg: &str) -> Reply {
 
 fn answer_quick_add(core: &Core, ask: &Ask) -> R<Reply> {
     // request.get_json(force=True) or {}
-    let d = match writer::body_json(ask, true)? {
-        Some(Value::Object(m)) => m,
-        Some(v) if pyish::truthy(&v) => return Err(Pass),
-        _ => Map::new(),
-    };
+    let d = crate::writer::body_object(ask, true)?;
     let job_id = d.get("job_id").cloned().unwrap_or(Value::Null);
     let date = pyish::strip(&pyish::text_or_empty(d.get("date"))).to_string();
     let tm = match d.get("time") {
@@ -237,11 +229,7 @@ pub(crate) fn post_schedule_pause(core: &Core, ask: &Ask, _: &[String]) -> Reply
 
 fn answer_pause(core: &Core, ask: &Ask) -> R<Reply> {
     // request.get_json(silent=True) or {}
-    let d = match writer::body_json(ask, false)? {
-        Some(Value::Object(m)) => m,
-        Some(v) if pyish::truthy(&v) => return Err(Pass),
-        _ => Map::new(),
-    };
+    let d = crate::writer::body_object(ask, false)?;
     let paused = d.get("paused").is_some_and(pyish::truthy);
     let now = core.now();
     // set_schedule_pause: 再開する時刻を確かめる（読めない・過ぎている → 400）
@@ -299,11 +287,7 @@ pub(crate) fn post_run_history_delete(core: &Core, ask: &Ask, _: &[String]) -> R
 
 fn answer_history_delete(core: &Core, ask: &Ask) -> R<Reply> {
     // request.get_json(silent=True) or {}
-    let d = match writer::body_json(ask, false)? {
-        Some(Value::Object(m)) => m,
-        Some(v) if pyish::truthy(&v) => return Err(Pass),
-        _ => Map::new(),
-    };
+    let d = crate::writer::body_object(ask, false)?;
     // [int(x) for x in (d.get('ids') or []) if str(x).strip().isdigit()]
     let mut ids: Vec<i64> = Vec::new();
     for x in pyish::py_iter(d.get("ids")).ok_or(Pass)? {

@@ -73,7 +73,7 @@ class ReleaseDirParityTest(P.ReleasePubParityTest):
   self.assertNotEqual(Path(r[0]['dir']),self.shared())
 
  def test_odd_go_to_python(self):
-  reqs=[post('/api/release/dir','[1]'),post('/api/release/dir',{'value':['x'],'dry':True}),post('/api/release/dir',{'value':{'a':1},'dry':True})]
+  reqs=[post('/api/release/dir',{'value':['x'],'dry':True}),post('/api/release/dir',{'value':{'a':1},'dry':True})]
   (self.t/'rdo').mkdir();app,place=self.app_tree('rdo');self.py_make('rdo')
   out=self.rust('rdo',reqs,app)
   self.assertEqual([x['status'] for x in out],[0]*len(reqs),'決められない形は、Python へ回す')

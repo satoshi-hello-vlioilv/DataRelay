@@ -10,7 +10,6 @@
 
 use crate::config::Pass;
 use crate::http::{Ask, Reply};
-use crate::releasepub::body_object;
 use crate::routes::Core;
 use crate::{paths, pyish, release};
 use serde_json::{json, Map, Value};
@@ -283,7 +282,7 @@ fn make(core: &Core, ask: &Ask) -> R<Reply> {
     let Some(shell) = make_shell() else {
         return Ok(Reply::json(400, &json!({"ok": false, "error": "このPCでは起動アイコンを作れません（Windows と pywin32 が要ります）"})));
     };
-    let data = body_object(ask)?;
+    let data = crate::writer::body_object(ask, false)?;
     let where_v = listed(data.get("where").unwrap_or(&json!(["desktop"])))?;
     let mut bad = Vec::new();
     for w in &where_v {

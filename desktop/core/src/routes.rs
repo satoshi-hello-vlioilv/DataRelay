@@ -21,6 +21,60 @@ use std::sync::{Mutex, OnceLock};
 
 type Handler = fn(&Core, &Ask, &[String]) -> Reply;
 
+/// 本文を辞書として読む POST の道（道筋の型, `get_json(force=…)` の force）。Python は本文が辞書でない真の値（並び・数・字・真）だと
+/// 受け口の先頭の `.get` で落ちる（Flask の 500）。Rust は受け口の手前で、決めた失敗の答え（`Reply::body_not_dict`）を返す（段 6）。
+/// 表に足すのは、Python が同じ入力で 500 になると試験（tests/test_rust_nondict.py）で確かめた道だけ。
+pub const DICT_BODY_ROUTES: &[(&str, bool)] = &[
+    ("/api/app-cleanup", false),
+    ("/api/release/inspect", false),
+    ("/api/release/publish", false),
+    ("/api/release/set", false),
+    ("/api/release/dir", false),
+    ("/api/release/remove-version", false),
+    ("/api/run-split-state", false),
+    ("/api/split-trial-batch", true),
+    ("/api/period-control-points", true),
+    ("/api/column-plan", true),
+    ("/api/row-split-plan", true),
+    ("/api/variants/preview", false),
+    ("/api/variants/count", false),
+    ("/api/rne-master", false),
+    ("/api/rne-master/clear-blocks", false),
+    ("/api/rne-shape", true),
+    ("/api/period-targets", true),
+    ("/api/defaults/apply", false),
+    ("/api/defaults/remove-items", false),
+    ("/api/navigator-api/search-roots", false),
+    ("/api/navigator-api/scan", false),
+    ("/api/navigator-api/select", false),
+    ("/api/log/delete-lines", false),
+    ("/api/log/delete-old", false),
+    ("/api/settings/columns", false),
+    ("/api/schedule/quick-add", true),
+    ("/api/schedule-pause", false),
+    ("/api/run-history/delete", false),
+    ("/api/alerts/ack", false),
+    ("/api/execution-queue/<queue_id>/move", false),
+    ("/api/m-query/repeat", true),
+    ("/api/m-query/folder", true),
+    ("/api/m-query/samples", true),
+    ("/api/m-query/preview", true),
+    ("/api/m-query/add-step", true),
+    ("/api/m-query/build", true),
+    ("/api/post/preview", true),
+    ("/api/post/to-query", true),
+    ("/api/preview-filename", true),
+    ("/api/text-preview", true),
+    ("/api/text-sniff", true),
+    ("/api/join-order", true),
+    ("/api/join-source", true),
+    ("/api/join-keys", true),
+    ("/api/join-preview", true),
+    ("/api/path-check", true),
+    ("/api/apply-path-suggestion", true),
+    ("/api/inspect-task/all", true),
+];
+
 /// (メソッド, 道筋の型, 答える係)。型の `<名前>` は1段ぶんの値に当たる（Flask の書き方と同じ）。
 pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/version", get_version),
@@ -331,6 +385,11 @@ impl Core {
             .ok_or(Reason::Unported)?;
         if self.program_root.is_none() && !matches!(pattern, "/api/version" | "/api/period-preview") {
             return Err(Reason::Passed(pattern));
+        }
+        if let Some((_, force)) = DICT_BODY_ROUTES.iter().find(|(p, _)| *p == pattern) {
+            if let Some(reply) = crate::writer::non_dict_reply(ask, *force) {
+                return Ok(reply);
+            }
         }
         Some(f(self, ask, &params)).filter(|r| r.status != 0).ok_or(Reason::Passed(pattern))
     }

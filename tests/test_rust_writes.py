@@ -200,9 +200,8 @@ class WritesParityTest(unittest.TestCase):
   for k in a:self.assertEqual(a[k],b[k],f'写しの {k} が違う')
   self.assertEqual([r['id'] for r in a['run_history']],[4])
   # Python でしか同じに決められない物は回す（全角・上付きの数字は isdigit が真で int が落ちる・数は並びでない）
-  for body in ({'ids':['²']},{'ids':['１']},{'ids':5},'[1]'):
+  for body in ({'ids':['²']},{'ids':['１']},{'ids':5}):
    self.assertEqual(self.rust('hrs',[post('/api/run-history/delete',body)])[0]['status'],0,body)
-  self.assertEqual(self.rust('hrs',[post('/api/preview-filename','[1]')])[0]['status'],0)
 
  def rust_q(self,name,reqs):
   """道と ?以降（query）を分けて Rust の答え口へ送る（取り込みは ?filename= を見る）。"""
@@ -252,7 +251,6 @@ class WritesParityTest(unittest.TestCase):
         post('/api/schedule/quick-add',{'job_id':'j1','date':'２０２６-12-01'}),
         post('/api/schedule-pause',{'paused':True,'until':'2026-12-01T08:00+09:00'}),
         post('/api/schedule-pause',{'paused':True,'until':'2026-12-01T08'}),
-        post('/api/settings/columns','[1]'),
         post('/api/text-layouts','{bad'),
         post('/api/schedule/quick-add',{'job_id':'j1','date':'2026-12-01','name':{'x':1}}),
         # 取り込み: EXCEL（中身の PK・名前の .xlsx）・multipart・JSON として読めない・16 桁を超える数・並びでない一覧

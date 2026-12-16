@@ -115,8 +115,8 @@ class DefaultsApplyParityTest(D.DefaultsParityTest):
 
  def test_refused_and_passed(self):
   files=self.made('arx')
-  reqs=[post('/api/defaults/apply',{'mode':'zzz'}),post('/api/defaults/apply',{}),post('/api/defaults/apply',{'mode':['x']}),post('/api/defaults/apply','[1]')]
-  r=self.both('ar',reqs,installed=True,me='alice',setup=self.setup_for(files),sql=layout_sql(),expect_pass=(2,3))
+  reqs=[post('/api/defaults/apply',{'mode':'zzz'}),post('/api/defaults/apply',{}),post('/api/defaults/apply',{'mode':['x']})]
+  r=self.both('ar',reqs,installed=True,me='alice',setup=self.setup_for(files),sql=layout_sql(),expect_pass=(2,))
   self.assertEqual((r[0]['ok'],r[1]['ok']),(False,False));self.assertIn('当て方が分かりません',r[0]['error'])
 
  def test_not_installed_and_no_defaults(self):

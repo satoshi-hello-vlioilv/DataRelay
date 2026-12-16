@@ -10,7 +10,7 @@ use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
 use crate::routes::Core;
 use crate::textread::{decode, Enc};
-use crate::{naming, period, pyish, writer};
+use crate::{naming, period, pyish};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
@@ -236,15 +236,6 @@ pub fn describe(l: &Layout) -> String {
     )
 }
 
-/// `request.get_json(force=True) or {}`。読めない本文・辞書でない真の値（Python は 400・500）は Pass。
-fn body_object(ask: &Ask) -> R<Map<String, Value>> {
-    match writer::body_json(ask, true)? {
-        Some(Value::Object(m)) => Ok(m),
-        Some(v) if pyish::truthy(&v) => Err(Pass),
-        _ => Ok(Map::new()),
-    }
-}
-
 /// `str(v or '').strip()`。並びや辞書は Python の字の書き方（鍵の順）が決まらないので Pass。
 fn stripped(v: Option<&Value>) -> R<String> {
     match v {
@@ -278,7 +269,7 @@ pub(crate) fn post_shape(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn answer_shape(core: &Core, ask: &Ask) -> R<Reply> {
-    let data = body_object(ask)?;
+    let data = crate::writer::body_object(ask, true)?;
     let cfg = config::read(core)?;
     let value = stripped(data.get("rne_path"))?;
     if value.is_empty() {
@@ -307,7 +298,7 @@ pub(crate) fn post_period_targets(core: &Core, ask: &Ask, _: &[String]) -> Reply
 }
 
 fn answer_period_targets(core: &Core, ask: &Ask) -> R<Reply> {
-    let data = body_object(ask)?;
+    let data = crate::writer::body_object(ask, true)?;
     let cfg = config::read(core)?;
     // job_id の対象（あれば、その RNE を既定にする）
     let job_id = data.get("job_id").filter(|v| pyish::truthy(v));

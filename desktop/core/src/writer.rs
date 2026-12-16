@@ -565,6 +565,23 @@ pub fn body_json(ask: &Ask, force: bool) -> R<Option<Value>> {
     }
 }
 
+/// 本文を辞書で読む（`request.get_json(force=…) or {}`）。偽の値・読めない本文は空の辞書。
+/// 辞書でない真の値（並び・数・字・真）は、受け口の手前の番人（`non_dict_reply`）が決めた失敗の答えで返すので、受け口へは来ない
+/// （来たときは Python へ回す）。受け口ごとに同じ読み方を書き写さない。
+pub fn body_object(ask: &Ask, force: bool) -> R<Map<String, Value>> {
+    match body_json(ask, force)? {
+        Some(Value::Object(m)) => Ok(m),
+        Some(v) if pyish::truthy(&v) => Err(Pass),
+        _ => Ok(Map::new()),
+    }
+}
+
+/// 本文が辞書でない真の値（並び・数・字・真）なら、決めた失敗の答え。Python は `.get` で落ちる（Flask の 500）。
+/// 受け口の表（`routes::DICT_BODY_ROUTES`）にある道だけ、受け口の手前で呼ぶ（段 6）。
+pub fn non_dict_reply(ask: &Ask, force: bool) -> Option<Reply> {
+    matches!(body_json(ask, force), Ok(Some(v)) if !matches!(v, Value::Object(_)) && pyish::truthy(&v)).then(Reply::body_not_dict)
+}
+
 impl Writes {
     /// 保存のあと、裏で書き戻す（app.flush_local_to_master_async）。失敗したら、終わるときにもう一度書き戻す。
     pub fn flush_later(&self, local: PathBuf, master: PathBuf, reason: &'static str) {

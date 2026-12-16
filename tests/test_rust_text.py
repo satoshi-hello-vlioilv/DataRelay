@@ -160,8 +160,7 @@ class TextReadParityTest(unittest.TestCase):
         post('/api/text-preview',{'layout':{'encoding':'euc_jp','columns':[COL('a',1,2)]},'path':str(d/'fixed.txt')}),
         post('/api/text-preview',{'layout':{'encoding':'cp932','columns':[COL('a',1,2)]},'path':str(d/'fixed.txt'),'lines':'x'}),
         post('/api/text-preview',{'layout':{'mode':'delimited','encoding':'utf-8','delimiter':'semicolon','columns':[{'name':'n','type':'numeric'}]},'path':str(self.sci(d))}),
-        post('/api/text-sniff',{'layout':{'encoding':'utf-8'},'path':str(d/'tie.txt')}),
-        post('/api/text-preview','[1]')]
+        post('/api/text-sniff',{'layout':{'encoding':'utf-8'},'path':str(d/'tie.txt')})]
   self.assertEqual([x['status'] for x in self.rust('tp',reqs)],[0]*len(reqs))
 
  def sci(self,d):
