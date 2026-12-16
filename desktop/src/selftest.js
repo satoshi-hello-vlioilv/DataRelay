@@ -90,11 +90,14 @@
     // アプリ監視: 窓が中身（Python）の様子を答え、画面の監視欄がそれを出す
     r = await fetch('/api/desktop-status');
     const mon = await r.json();
-    ok('窓が中身の様子を答える（アプリ監視）', by(r) === 'shell' && mon.alive === true && mon.backend && mon.backend.pid === info.info.backend.pid, `${by(r)} alive=${mon.alive} pid=${mon.backend && mon.backend.pid}`);
+    // Python が居ない形（info.python が null）では、中身は居ないと窓が答える。それ以外の期待は変えない
+    const off = info.info.python === null;
+    ok('窓が中身の様子を答える（アプリ監視）', by(r) === 'shell' && (off ? mon.python_off === true && mon.alive === false : mon.alive === true && mon.backend && mon.backend.pid === info.info.backend.pid), `${by(r)} alive=${mon.alive} pid=${mon.backend && mon.backend.pid} python_off=${mon.python_off}`);
     ok('exe の置き場が分かる（アプリ監視）', ['local', 'beside', 'env', 'installed'].includes(mon.place) && typeof mon.exe === 'string' && mon.exe.length > 0, `place=${mon.place} updated_from=${mon.updated_from || ''} exe=${mon.exe}`);
     let painted = '';
-    for (let i = 0; i < 40 && painted !== '正常'; i++) { await sleep(250); painted = (document.getElementById('mon-state') || {}).textContent || ''; }
-    ok('画面の監視欄が「正常」と出す', painted === '正常' && (document.getElementById('mon-pid') || {}).textContent === String(info.info.backend.pid), `${painted} pid=${(document.getElementById('mon-pid') || {}).textContent}`);
+    const want = off ? 'Python 無し' : '正常';
+    for (let i = 0; i < 40 && painted !== want; i++) { await sleep(250); painted = (document.getElementById('mon-state') || {}).textContent || ''; }
+    ok(off ? '画面の監視欄が「Python 無し」と出す（故障と見せない）' : '画面の監視欄が「正常」と出す', painted === want && (off || (document.getElementById('mon-pid') || {}).textContent === String(info.info.backend.pid)), `${painted} pid=${(document.getElementById('mon-pid') || {}).textContent}`);
 
     // Navigator の接続情報（1.99.0）: 新しい置き場では未登録なので、初めて開いたときに登録を聞く。
     // 画面から保存すると「登録済み」と描き、パスワードはどの答えにも出ない。確かめたら消して元に戻す
@@ -492,7 +495,8 @@
       const g = await fetch(u, m === 'POST' ? json({}) : {});
       gone.push(`${u}=${g.status}`);
     }
-    ok('ブラウザ版の受け口（心拍・閉じる知らせ）が無い', gone.every((x) => x.endsWith('=404')), gone.join(' '));
+    // Python が居ない形では、窓が持たない道は中身へ回って 503（python_off）で断られる。404 でなく 503 になるのが、その形の正しい答え
+    ok('ブラウザ版の受け口（心拍・閉じる知らせ）が無い', gone.every((x) => x.endsWith(off ? '=503' : '=404')), gone.join(' '));
   } catch (e) {
     ok('例外', false, e && e.stack ? e.stack : e);
   }

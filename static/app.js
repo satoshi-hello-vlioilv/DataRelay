@@ -2673,7 +2673,7 @@ const MON_PLACE={local:'手元（共有の中身を読む）',beside:'アプリ�
 function monTime(s){if(!s)return '—';let d=new Date(String(s).replace(' ','T'));return isNaN(d)?String(s):d.toLocaleString('ja-JP',{hour12:false,month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'})}
 function paintMonitor(st,latency){
  let state=$('#mon-state');if(!state)return;
- let alive=!!(st&&st.alive&&latency!=null),label=alive?'正常':(mon.fails<3?'起こし直し中':'応答なし'),cls=alive?'healthy':(mon.fails<3?'reconnecting':'disconnected');
+ let off=!!(st&&st.python_off),alive=!!(st&&st.alive&&latency!=null),label=off?'Python 無し':alive?'正常':(mon.fails<3?'起こし直し中':'応答なし'),cls=(off||alive)?'healthy':(mon.fails<3?'reconnecting':'disconnected');
  state.textContent=label;state.className='hb-status '+cls;
  let b=st&&st.backend||{};
  $('#mon-pid').textContent=b.pid||'—';
@@ -2691,8 +2691,8 @@ function paintMonitor(st,latency){
  $('#mon-place').title=st?[st.exe,st.pointer&&`指し先: ${st.pointer}`].filter(Boolean).join('\n'):'';
  $('#mon-checked').textContent=new Date().toLocaleTimeString('ja-JP',{hour12:false});
  mon.last=st;
- let facts=$('#mon-facts');if(facts)facts.textContent=alive?[b.pid&&`中身 pid ${b.pid}`,b.python&&`Python ${b.bits||'?'}bit`,latency!=null&&`往復 ${latency}ms`,`起こし直し ${st?st.restarts||0:0}回`].filter(Boolean).join(' · '):$('#mon-detail').textContent;
- $('#mon-detail').textContent=alive
+ let facts=$('#mon-facts');if(facts)facts.textContent=off?'Python 無しの形で動いています（中身の見張りはありません）':alive?[b.pid&&`中身 pid ${b.pid}`,b.python&&`Python ${b.bits||'?'}bit`,latency!=null&&`往復 ${latency}ms`,`起こし直し ${st?st.restarts||0:0}回`].filter(Boolean).join(' · '):$('#mon-detail').textContent;
+ $('#mon-detail').textContent=off?'Python 無しの形で動いています。中身（Python）を使う機能は、使えない旨を知らせます。':alive
   ?(st.resident_reason?`通知領域に常駐しています（${st.resident_reason}）。`:'窓が中身を見張っています。止まったときは自動で起こし直します。')
   :'中身が答えていません。窓が起こし直しています。';
 }
@@ -2701,10 +2701,12 @@ async function checkMonitor(){
  let st=null,latency=null;
  try{
   st=await fetch('/api/desktop-status',{cache:'no-store'}).then(r=>r.json());
-  let t=performance.now(),r=await fetch('/api/residency',{cache:'no-store'});
-  if(r.ok)latency=Math.round(performance.now()-t);
+  if(!st.python_off){   // Python 無しの形には、往復を測る相手（中身）が居ない
+   let t=performance.now(),r=await fetch('/api/residency',{cache:'no-store'});
+   if(r.ok)latency=Math.round(performance.now()-t);
+  }
  }catch{}
- mon.fails=(st&&st.alive&&latency!=null)?0:mon.fails+1;
+ mon.fails=(st&&(st.python_off||(st.alive&&latency!=null)))?0:mon.fails+1;
  paintMonitor(st,latency);
  if(mon.fails>=3)showServerLost();else if(mon.fails===0)hideServerLost();
  mon.busy=false;

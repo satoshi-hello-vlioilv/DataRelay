@@ -58,7 +58,7 @@ jobs:
       - name: Python の試験（Windows・ポートなしの窓口と全ルートの突き合わせ・Rust と Python の答えの突き合わせを含む）
         run: python -m unittest discover -s tests -t . -v
 
-      - name: 自己診断（本物の WebView2・ポートなし。全体・閉じるだけ・起こし直し・手元に置いた形・入れ替え）
+      - name: 自己診断（本物の WebView2・ポートなし。全体・閉じるだけ・起こし直し・手元に置いた形・入れ替え・Python 無しの形）
         # Python の場所は指定しない（ブラウザ版と同じ探し方で見つけられることも確かめる）
         run: python desktop/selftest_runner.py desktop/target/release/DataRelay.exe
 
