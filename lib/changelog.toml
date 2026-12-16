@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.188.0"
+date = "2026-12-16"
+title = "段 6 の最初の一歩: 「Python へ回す」分岐を棚卸しし、本文が辞書でない場合を決めた失敗の答えにした"
+notes = [
+  "【変わること】本文が辞書でない真の値（並び・字・数・真）で POST /api/users-root を呼ぶと、これまでは Python へ回って Flask の HTML の 500 の頁だったのが、Rust が決めた 500（JSON の「問い合わせの本文が辞書ではありません」）を返すようになった。置き場には触らない。画面はこの本文を送らないので、通常の使い方では起きない。",
+  "【変わらないこと】ほかの答えは何も変わらない。同じ文を 3 か所が別々に持たないよう、決めた答えを 1 か所（Reply::body_not_dict）にまとめただけ（places.rs・routes.rs の答えは同じ）。",
+  "【確かめたこと】Python が同じ本文で 500 になることを確かめたうえで、Rust の答えを「決めた答え」で固定する試験を足した（決めた答えを元に戻すと落ちる）。Rust の Python へ回す分岐を数え直し、置き換えられるもの・利用者の判断が要るもの・今は触れないものに分けた（migration/PASS_INVENTORY.md。理由が書かれた分岐は 1003 行のうち 40 行だけで、残りは 1 本ずつ読まないと分からない）。",
+]
+
+[[release]]
 version = "2.187.0"
 date = "2026-12-16"
 title = "GPUI 化の窓側のつなぎの続き: 予定表の「今すぐ」・アプリバーの押下・候補の窓をつないだ"

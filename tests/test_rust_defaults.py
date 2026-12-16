@@ -53,7 +53,7 @@ print(json.dumps({n:z.read(n).decode('utf-8') for n in z.namelist() if n.endswit
 
 class DefaultsParityTest(U.UsersRootParityTest):
  # 継いだ試験は、この群では流さない
- test_users_root=test_in_use_and_restart=test_python_only_bodies=None
+ test_users_root=test_in_use_and_restart=test_python_only_bodies=test_non_dict_body_is_a_decided_failure=None
 
  def env(self,name):
   """実行役を載せる（開き直してよいかの判定は、実行役の状態を見る）。"""

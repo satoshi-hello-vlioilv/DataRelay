@@ -145,12 +145,21 @@ class UsersRootParityTest(unittest.TestCase):
   finally:del self.me
 
  def test_python_only_bodies(self):
-  """並び・辞書の値や、辞書でない本文は、Python の字の書き方が決まらないので、Rust は書かずに回す（置き場にも触らない）。"""
+  """並び・辞書の値は、Python の字の書き方が決まらないので、Rust は書かずに回す（置き場にも触らない）。"""
   (self.t/'upy').mkdir();app,place=self.app_tree('up');self.py_make('up')
   before=self.tree(place)
-  out=self.rust('up',[post('/api/users-root',{'value':['x']}),post('/api/users-root',{'value':{'a':1}}),post('/api/users-root','[1]'),post('/api/users-root',{'value':['x'],'dry':True})],app)
-  self.assertEqual([x['status'] for x in out],[0,0,0,0]);self.assertEqual(self.tree(place),before)
+  out=self.rust('up',[post('/api/users-root',{'value':['x']}),post('/api/users-root',{'value':{'a':1}}),post('/api/users-root',{'value':['x'],'dry':True})],app)
+  self.assertEqual([x['status'] for x in out],[0,0,0]);self.assertEqual(self.tree(place),before)
 
+ def test_non_dict_body_is_a_decided_failure(self):
+  """段 6: 本文が辞書でない真の値（並び・字・数・真）は、Python が `.get` で落ちる（500）。Rust は回さず、決めた 500 の答えを返す。
+  試験は「決めた答え」で固定する（Python の Flask の HTML の頁とは文が違う）。偽の値（空の並び・0・null）は空の辞書として扱うので、ここには入れない。"""
+  qs=[post('/api/users-root',b) for b in ('[1]','"abc"','5','true')]
+  py,rs,apps=self.run_both(qs,'nd')
+  self.assertEqual([x['status'] for x in py],[500]*4,'前提: Python は辞書でない本文で落ちる（500）')
+  self.assertEqual([x['status'] for x in rs],[500]*4)
+  for x in rs:self.assertEqual(json.loads(x['body']),{'ok':False,'error':'問い合わせの本文が辞書ではありません'})
+  self.assertEqual(self.mask(self.tree(apps['rs'][1]),'nd','rs'),self.mask(self.tree(apps['py'][1]),'nd','py'),'置き場にも触らない（Python と同じく何も変えない）')
 
 if __name__=='__main__':
  unittest.main()

@@ -34,6 +34,13 @@ impl Reply {
     pub fn error(status: u16, message: &str) -> Reply {
         Reply::json(status, &serde_json::json!({"ok": false, "error": message}))
     }
+
+    /// 本文が辞書でない真の値（並び・数・字）のときの、決めた失敗の答え。
+    /// Python は `request.get_json(...) or {}` のあとの `.get` で落ちる（Flask の 500）ので、同じ番号の 500 で返す。
+    /// 文は Python の例外の文（Flask の HTML の頁）を真似られないので、ここで 1 つに決める。
+    pub fn body_not_dict() -> Reply {
+        Reply::error(500, "問い合わせの本文が辞書ではありません")
+    }
 }
 
 /// 問い合わせの ?… を戻した字が UTF-8 でない（Python は置き換えの字を入れる）。
