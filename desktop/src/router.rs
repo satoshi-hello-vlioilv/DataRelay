@@ -29,7 +29,14 @@ impl Backend for Supervisor {
         for attempt in 0..2 {
             let side = match self.get() {
                 Ok(s) => s,
-                Err(e) => return error_reply(503, if e.kind == "busy" { "busy" } else { "backend_unavailable" }, &e.message),
+                Err(e) => {
+                    let kind = match e.kind.as_str() {
+                        "busy" => "busy",
+                        crate::sidecar::PYTHON_OFF_KIND => crate::sidecar::PYTHON_OFF_KIND,
+                        _ => "backend_unavailable",
+                    };
+                    return error_reply(503, kind, &e.message);
+                }
             };
             match side.request(ask, ASK_WAIT) {
                 Ok(r) => return r,
@@ -321,6 +328,31 @@ mod tests {
         let v = r.handle(&req("GET", "datarelay://localhost/api/version", b""));
         assert_eq!((v.status().as_u16(), v.headers()["x-dr-by"].to_str().unwrap()), (200, "core"), "Rust へ移した API は中身の Rust の側");
         assert_eq!(r.backend.0.lock().unwrap().len(), before, "Rust が答えたものは Python へ送らない");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Python が居ない形（DATARELAY_PYTHON_MODE=off）: 中身へ回る道は、決めた失敗（503 python_off）で返る。静的ファイル・Rust が答える道は変わらない
+    #[test]
+    fn without_python_the_paths_that_need_it_fail_with_a_decided_503() {
+        let dir = std::env::temp_dir().join(format!("dr-router-off-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("js")).unwrap();
+        std::fs::write(dir.join("js").join("app.js"), "x=1").unwrap();
+        let r = Router {
+            static_dir: dir.to_path_buf(),
+            index_file: dir.join("index.html"),
+            backend: Supervisor::without_python(dir.join("app"), dir.join("logs")),
+            core: std::sync::Arc::new(datarelay_core::Core::new()),
+            native: Box::new(|_, _, _| None),
+            saver: Box::new(|_, _| Ok(None)),
+            shadow: None,
+        };
+        let py = r.handle(&req("GET", "datarelay://localhost/api/config", b""));
+        assert_eq!(py.status(), 503);
+        let body: serde_json::Value = serde_json::from_slice(py.body()).unwrap();
+        assert_eq!(body["kind"], "python_off", "{body}");
+        assert!(body["error"].as_str().unwrap_or_default().contains("Python 無し"), "{body}");
+        assert_eq!(r.handle(&req("GET", "datarelay://localhost/static/js/app.js", b"")).status(), 200, "静的ファイルは Rust");
+        assert_eq!(r.handle(&req("GET", "datarelay://localhost/api/version", b"")).status(), 200, "Rust が答える道は変わらない");
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -227,10 +227,14 @@ fn show_main(app: &AppHandle, shell: &Shell) {
 }
 
 /// 実行役を載せて、裏の係（実行を流す・予定の巡回）を起こす。
-fn start_runner(core: &Arc<datarelay_core::Core>, py: &locate::Python, program: &Path) -> Result<(), String> {
+fn start_runner(core: &Arc<datarelay_core::Core>, py: Option<&locate::Python>, program: &Path) -> Result<(), String> {
     let work = datarelay_core::runner::staging_folder().ok_or("作業用の一時フォルダーを作れません")?;
-    let env =
-        datarelay_core::runner::Env { python: py.exe.clone(), program_root: program.to_path_buf(), work, tick: Duration::from_millis(100) };
+    let env = datarelay_core::runner::Env {
+        python: py.map(|p| p.exe.clone()).unwrap_or_default(),
+        program_root: program.to_path_buf(),
+        work,
+        tick: Duration::from_millis(100),
+    };
     let runner = datarelay_core::runner::Runner::new(&format!("{}-web", datarelay_core::version::version()), env);
     core.set_runner(runner.clone());
     // 裏の係は、プロセスが終わるまで動かす（終わる前の後始末は quit_or_restart の prepare_exit）
@@ -613,16 +617,29 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
         Err(e) => return shell.fail(&app, "アプリのフォルダが見つかりません", &e),
     };
     let local = locate::local_root();
-    let Some(py) = find_python(&app, &shell, &program, &local) else { return };
-    rlog(&format!("BACKEND_RUNTIME exe={}", py.exe.display()));
-    shell.step(&app, "python", "ok", "見つかりました");
+    // Python が居ない形（DATARELAY_PYTHON_MODE=off。段 7 の準備。既定は Python が居る形）では、探さず・部品を入れず・中身を起こさない
+    let python_off = datarelay_core::worker::python_off();
+    let py = if python_off {
+        rlog("BACKEND_RUNTIME python=off");
+        shell.step(&app, "python", "ok", "使いません（Python 無しの形）");
+        None
+    } else {
+        let Some(py) = find_python(&app, &shell, &program, &local) else { return };
+        rlog(&format!("BACKEND_RUNTIME exe={}", py.exe.display()));
+        shell.step(&app, "python", "ok", "見つかりました");
+        Some(py)
+    };
+    let py_exe = py.as_ref().map(|p| p.exe.display().to_string()).unwrap_or_default();
     shell.step(&app, "backend", "now", "アプリの中身を読み込んでいます…");
     let pointer = match &place {
         locate::Place::Local { pointer } => pointer.display().to_string(),
         _ => String::new(),
     };
-    rlog(&format!("START program={} place={} pointer={pointer} python={}", program.display(), place.label(), py.exe.display()));
-    let sup = Arc::new(Supervisor::new(py.clone(), program.clone(), local.join("logs")));
+    rlog(&format!("START program={} place={} pointer={pointer} python={py_exe}", program.display(), place.label()));
+    let sup = Arc::new(match &py {
+        Some(py) => Supervisor::new(py.clone(), program.clone(), local.join("logs")),
+        None => Supervisor::without_python(program.clone(), local.join("logs")),
+    });
     // 中身を起こすたびに残す。2回目からは起こし直し（見張りが起こしても、画面の問い合わせが起こしても同じ）
     {
         let (app, shell) = (app.clone(), shell.clone());
@@ -635,8 +652,13 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
             }
         }));
     }
-    let ready = match sup.get() {
-        Ok(s) => s.ready.clone(),
+    let ready = match if python_off {
+        // 中身は起こさない。画面の見せる情報だけ、窓の持つ値で作る
+        Ok(json!({"version": datarelay_core::version::version(), "pid": 0, "elapsed": 0.0, "bits": 64, "python": "off"}))
+    } else {
+        sup.get().map(|s| s.ready.clone())
+    } {
+        Ok(ready) => ready,
         Err(e) if e.kind == "busy" => {
             shell.step(&app, "backend", "bad", "ほかの DataRelay が動いています");
             return shell.fail(
@@ -663,7 +685,7 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
     );
     let exe = locate::exe().map(|p| p.display().to_string()).unwrap_or_default();
     let updated_from = std::env::var("DATARELAY_UPDATED").unwrap_or_default();
-    let info = json!({"shell": "tauri", "shell_version": env!("CARGO_PKG_VERSION"), "program": program, "python": py.exe, "backend": ready, "local": local,
+    let info = json!({"shell": "tauri", "shell_version": env!("CARGO_PKG_VERSION"), "program": program, "python": if python_off { Value::Null } else { json!(py_exe) }, "backend": ready, "local": local,
                       "exe": exe, "place": place.label(), "pointer": pointer, "updated_from": updated_from});
     let release_note = shell.release_note.lock().unwrap().clone();
     if !release_note.is_empty() {
@@ -683,15 +705,18 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
     // 止まったらすぐ起こし直す（常駐中は問い合わせが来ないので、待っていると自動実行が止まったままになる）
     {
         let (app, shell) = (app.clone(), shell.clone());
-        sup.watch(move |w| match w {
-            Watch::Failed { error, retry_in } => {
-                rlog(&format!("BACKEND_RESTART_FAILED kind={} retry_in={}s error={}", error.kind, retry_in.as_secs(), error.message));
-                if error.is_permanent() {
-                    shell.set_tooltip(&format!("{TITLE}（中身を起こせません）"));
-                    notify(&app, &format!("{TITLE}: 中身を起こせません"), &error.message);
+        // Python が居ない形では、見張る中身が無い
+        if !python_off {
+            sup.watch(move |w| match w {
+                Watch::Failed { error, retry_in } => {
+                    rlog(&format!("BACKEND_RESTART_FAILED kind={} retry_in={}s error={}", error.kind, retry_in.as_secs(), error.message));
+                    if error.is_permanent() {
+                        shell.set_tooltip(&format!("{TITLE}（中身を起こせません）"));
+                        notify(&app, &format!("{TITLE}: 中身を起こせません"), &error.message);
+                    }
                 }
-            }
-        });
+            });
+        }
     }
     let index_file = program.join("templates").join("index.html");
     // 実行役（既定は窓の Rust が持つ。DATARELAY_RUNNER=python のときだけ Python。中身（Python）へは起こすときに同じ値を渡し、実行を流す係と予定の巡回を止める）
@@ -712,7 +737,7 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
     }
     let runner_on = runner_wanted();
     if runner_on {
-        match start_runner(&core, &py, &program) {
+        match start_runner(&core, py.as_ref(), &program) {
             Ok(()) => {
                 rlog("RUNNER started mode=rust");
                 // どの種類のワーカーが Rust か Python か（実機で後から見分けるため）。切り替えは環境変数 DATARELAY_*_WORKER=python（ACCESS は =rust）
