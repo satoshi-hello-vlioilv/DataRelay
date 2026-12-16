@@ -43,10 +43,10 @@ pub(crate) fn post_set(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn set(core: &Core, ask: &Ask) -> R<Reply> {
-    // request.get_json(silent=True) or {}。辞書でない真の値は Python が落ちる（500）ので Pass
+    // request.get_json(silent=True) or {}。辞書でない真の値は Python が落ちる（500）ので、決めた失敗の答え（段 6）
     let data: Map<String, Value> = match writer::body_json(ask, false)? {
         Some(Value::Object(m)) => m,
-        Some(v) if pyish::truthy(&v) => return Err(Pass),
+        Some(v) if pyish::truthy(&v) => return Ok(Reply::body_not_dict()),
         _ => Map::new(),
     };
     let bases = core.bases().ok_or(Pass)?;

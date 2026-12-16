@@ -12,7 +12,7 @@ use std::path::Path;
 fn body_silent(ask: &Ask) -> Result<serde_json::Map<String, Value>, Reply> {
     match serde_json::from_slice::<Value>(ask.body) {
         Ok(Value::Object(m)) => Ok(m),
-        Ok(v) if pyish::truthy(&v) => Err(Reply::error(500, "問い合わせの本文が辞書ではありません")),
+        Ok(v) if pyish::truthy(&v) => Err(Reply::body_not_dict()),
         _ => Ok(Default::default()),
     }
 }

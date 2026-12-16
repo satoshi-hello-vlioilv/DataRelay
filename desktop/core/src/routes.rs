@@ -427,7 +427,7 @@ fn post_period_preview(core: &Core, ask: &Ask, _: &[String]) -> Reply {
         Err(r) => return r,
     };
     // Python は {**d, 'enabled': True} で辞書を広げる。辞書でない本文（並び・数）はそこで失敗する
-    let Value::Object(mut m) = d else { return Reply::error(500, "問い合わせの本文が辞書ではありません") };
+    let Value::Object(mut m) = d else { return Reply::body_not_dict() };
     let sample = crate::pyish::text_or_empty(m.get("sample"));
     m.insert("enabled".into(), json!(true));
     let now = core.now();
