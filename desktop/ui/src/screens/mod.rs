@@ -3,6 +3,7 @@
 pub mod alert;
 pub mod appbar;
 pub mod calendar;
+pub mod candidates;
 pub mod diagnostic;
 pub mod group;
 pub mod login;

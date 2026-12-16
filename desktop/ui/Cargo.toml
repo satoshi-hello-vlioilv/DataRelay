@@ -1,6 +1,6 @@
 [package]
 name = "datarelay-ui"
-version = "2.183.0"
+version = "2.187.0"
 description = "DataRelay の画面（GPUI）。中身（datarelay-core）を関数で直接呼ぶ"
 edition = "2021"
 rust-version = "1.100"
