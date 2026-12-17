@@ -8,6 +8,7 @@
 //!                             {"sleep": 秒} の行は、その秒だけ待って {"status":0,…,"slept":true} を返す（流している実行を進める間を作る）。
 //!                             環境変数 DATARELAY_RUNNER=rust のときは、実行役を載せて裏の係（実行を流す・予定の巡回）も動かす
 //!                             （ワーカーを動かす Python は DATARELAY_PYTHON、無ければ python3。ワーカーの置き場は DATARELAY_WORKER_ROOT、無ければ --base）
+//!                             {"method":"TICK","path":"/defaults"} の行は、既定の設定の巡回（defaultsapply::tick）を 1 回流す（試験だけ）。
 //!   datarelay-core init-settings [--base <アプリの場所>]
 //!                           … 設定の手元の写しを使える形にそろえる（settings_init.rs。突き合わせの試験が Python の init_settings_db と比べる）
 //!   datarelay-core shortcut-make <.lnk> <行き先> <作業フォルダー> / shortcut-target <.lnk>
@@ -147,6 +148,14 @@ fn answer() -> ExitCode {
             Some(t) => unb64(t),
             None => body.into_bytes(),
         };
+        // 試験だけ: 既定の設定の巡回（窓は起動の直後と配る版を読み直すたびに回す）を 1 回流す
+        if method == "TICK" && path == "/defaults" {
+            datarelay_core::defaultsapply::tick(&core);
+            if writeln!(out, "{}", json!({"status": 200, "headers": [], "body": "{}"})).and_then(|_| out.flush()).is_err() {
+                return ExitCode::FAILURE;
+            }
+            continue;
+        }
         let ask = Ask { method: &method, path: &path, query: &query, headers, body: &raw };
         let reply = match core.handle(&ask) {
             Some(r) => {

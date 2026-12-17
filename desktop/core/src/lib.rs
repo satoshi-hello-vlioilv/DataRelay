@@ -23,7 +23,7 @@ pub mod commands;
 pub mod config;
 mod cp932_diff;
 mod defaults;
-mod defaultsapply;
+pub mod defaultsapply;
 mod defaultswrite;
 pub mod diag;
 mod diagworker;

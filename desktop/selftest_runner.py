@@ -272,13 +272,9 @@ def run_release(exe,wrap,work,python_off=False):
  checks.append(('置き場（共有）の直下に設定のマスターを作らない',not any((share/d/'app_settings.sqlite3').exists() for d in ('Config','config')),share))
  rnes=sorted(p.name for p in (mine/'rne').glob('*.RNE'));want_rnes=sorted(p.name for p in (share/'defaults'/'rne').glob('*.RNE'))
  acked=bool((json.loads((mine/'data.json').read_text(encoding='utf-8')) if (mine/'data.json').exists() else {}).get('ack'))
- if python_off:
-  # 既知の未対応（2.197.0）: 置き場の既定の設定を新しい PC の最初に当てる手順（app の defaults_tick）は Python の裏の仕事で、Python が居ない形では走らない。
-  # 移すまでは、何も入らないことをそのまま確かめる（移したらここが落ちるので、下の Python が居る形の期待に揃える）
-  checks.append(('［既知の未対応］Python 無しでは、既定の RNE はユーザーのフォルダーに入らない（移すまで）',rnes==[] and not acked,mine/'rne'))
- else:
-  checks.append(('既定の RNE がユーザーのフォルダーに入った',rnes==want_rnes,mine/'rne'))
-  checks.append(('ユーザーのフォルダーの印（data.json）が既定を見たことを持つ',acked,mine/'data.json'))
+ # Python が居ない形でも、Rust の defaults_tick（2.198.0〜）が既定の設定を最初に当てる
+ checks.append(('既定の RNE がユーザーのフォルダーに入った',rnes==want_rnes,mine/'rne'))
+ checks.append(('ユーザーのフォルダーの印（data.json）が既定を見たことを持つ',acked,mine/'data.json'))
  if name:checks.append(('写しの data は作らない（新しいPCはユーザーのフォルダーから始める）',not (root/'data'/'data.json').exists(),root/'data'))
 
  R.set_release(v2,share,uid='selftest')

@@ -66,7 +66,7 @@ Rust が答えない道（中身＝Python へ回る道）が落ちる。**全部
 - `FULL OUTER JOIN` を含む結合（SQLite の版の違い）
 - 近くのファイルを探す `find_nearby_file`（`diag.rs`）・出力ファイルから読む後処理の見本（`postpreview.rs`）
 
-- **置き場の既定の設定を、新しい PC の最初に当てる手順**（`lib/navi_web.py` の `defaults_tick`。起動の少しあとと配る版を確かめるたびに Python の裏の仕事 `release_watch_loop` が呼ぶ）: Python が居ない形（2.197.0〜の既定）では走らない。すでに設定を持つ PC は影響を受けない（手元に対象があるので）が、**配る zip で新しく写した PC では、最初の既定の設定が入らない**（自己診断の `off-release` で「対象 0 件のまま」を確かめている〈`［既知の未対応］`の確かめ〉）。画面の「既定の設定」からの手動の適用（`POST /api/defaults/apply`）は Rust が答える。段 8 の前に、この手順を Rust へ移すこと（移したら自己診断の `［既知の未対応］` が落ちるので、Python が居る形の期待〈対象 6 件・既定の RNE・data.json の印〉に揃える）
+- **置き場の既定の設定を、新しい PC の最初に当てる手順**（`defaults_tick`）: 2.198.0 で Rust（`defaultsapply::tick`。起動の少しあとと配る版を確かめるたびに `releasewatch` が呼ぶ）へ移した。Python が居ない形でも、新しく写した PC の最初の既定の設定が入る。実機の起動順・共有フォルダー（UNC）上の置き場は未確認
 
 ### 3-2. 利用者の判断が要るもの
 

@@ -189,8 +189,19 @@ pub(crate) fn post_check(core: &Core, _: &Ask, _: &[String]) -> Reply {
     }
 }
 
+/// 既定の設定の巡回（新しく写した PC へ既定を入れる・選んだ当て方を当てる。defaultsapply::tick）。
+/// Python が居る形では Python の側が同じ巡回を回す（app.release_watch_loop）ので、二重に当てない。
+fn defaults_round(core: &Core) {
+    if crate::worker::python_off() {
+        crate::defaultsapply::tick(core);
+    }
+}
+
 /// 10 分おきに配る版を読み直す糸を起こす（窓が、実行役を載せたあとに 1 度だけ）。最初は起動の少しあと。
+/// 既定の設定の巡回は、起動の直後に 1 度（新しく写した PC へ既定をすぐ入れる）と、読み直すたびに回す。
 pub fn spawn_loop(core: Arc<Core>) {
+    let first = core.clone();
+    let _ = std::thread::Builder::new().name("defaults-first".into()).spawn(move || defaults_round(&first));
     let _ = std::thread::Builder::new().name("release-watch".into()).spawn(move || {
         std::thread::sleep(Duration::from_secs(FIRST_CHECK_SEC));
         loop {
@@ -204,6 +215,7 @@ pub fn spawn_loop(core: Arc<Core>) {
                 Ok(_) => {}
                 Err(_) => core.log("RELEASE_WATCH_SKIPPED note=置き場か設定を読めなかったので、今回は読み直しません"),
             }
+            defaults_round(&core);
             std::thread::sleep(Duration::from_secs(EVERY_SEC));
         }
     });

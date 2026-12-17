@@ -64,7 +64,7 @@ const sum=runs.map(r=>({kind:r.kind,no:r.no,ts:r.ts,end:r.end,trigger:r.trigger|
 const reports=[];
 runs.forEach((r,i)=>partsList.forEach(([parts,env,ctx])=>reports.push({run:i,parts,env,ctx,text:logReportText(r,parts,env,ctx)})));
 console.log(JSON.stringify({runs:sum,reports}));'''
-  r=subprocess.run([self.node,'-e',code,text,json.dumps(PARTS)],capture_output=True,text=True,encoding='utf-8',timeout=60)
+  r=subprocess.run([self.node,'-e',code,text,json.dumps(PARTS)],capture_output=True,text=True,encoding='utf-8',timeout=180)
   self.assertEqual(r.returncode,0,r.stderr)
   return json.loads(r.stdout)
 

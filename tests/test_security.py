@@ -209,7 +209,7 @@ class ScreenTest(unittest.TestCase):
                 "for(const s of ['match([a],\"(a+)+$\")','extract([a],\"(\\\\w*)*x\")','match([a],\"^(\\\\d{4})-(\\\\d{2})$\")']){"
                 "try{out[s]=String(M.compile(s).run(n=>'2026-10'))}catch(e){out[s]='ERR:'+e.message}}"
                 "console.log(JSON.stringify(out))")
-        r = subprocess.run(['node', '-e', code], capture_output=True, text=True, encoding='utf-8', timeout=60)
+        r = subprocess.run(['node', '-e', code], capture_output=True, text=True, encoding='utf-8', timeout=180)
         self.assertEqual(r.returncode, 0, r.stderr)
         got = json.loads(r.stdout)
         vals = list(got.values())

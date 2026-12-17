@@ -120,7 +120,8 @@ fn write_defaults(
 /// `navi_defaults.write_mark`: 手元の印を書く（前の値に重ねる）。
 pub(crate) fn write_mark(core: &Core, data_root: &str, kw: &[(&str, Value)]) -> R<()> {
     let now = core.now().format("%Y-%m-%dT%H:%M:%S").to_string();
-    let mut m = defaults::read_mark(data_root)?.unwrap_or_else(|| {
+    // 空の印（{}）は無いのと同じ（Python の `read_mark(...) or {'createdAt': ...}`）
+    let mut m = defaults::read_mark(data_root)?.filter(|m| !m.is_empty()).unwrap_or_else(|| {
         let mut n = Map::new();
         n.insert("createdAt".into(), json!(now));
         n
