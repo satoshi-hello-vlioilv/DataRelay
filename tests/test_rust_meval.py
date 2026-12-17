@@ -102,6 +102,12 @@ _GOLD={}   # 試験の名前 → {鍵: Python の答え}
 
 def _gold_path(mod):return GOLDEN_DIR/f'{mod}.json.gz'
 
+def _use_gold(mod):
+ """写した答えで比べるのは Linux だけ。写した答えは Linux（glibc の libm）の Python 3.12 の答えなので、Windows では、
+ sin・pow・fsum の最後の 1 ビットや、errno の文言（OS が作る文）が食い違う（#238 の Windows CI で 3 件割れた）。
+ Windows などは、これまでどおり生の Python と比べる（その OS の Python と同じ OS の Rust を比べる）。"""
+ return not RECORD and sys.platform.startswith('linux') and _gold_path(mod).exists()
+
 def _gold(mod):
  g=_GOLD.get(mod)
  if g is None:
@@ -119,7 +125,9 @@ def _gold_flush():
  GOLDEN_DIR.mkdir(parents=True,exist_ok=True)
  for mod,g in _GOLD.items():
   if g:_gold_path(mod).write_bytes(gzip.compress(json.dumps(g,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode('utf-8'),9,mtime=0))
-if RECORD:atexit.register(_gold_flush)
+if RECORD:
+ assert sys.platform.startswith('linux'),'写した答えは Linux で取る'
+ atexit.register(_gold_flush)
 
 
 CASES=[
@@ -188,7 +196,7 @@ class MEvalTest(unittest.TestCase):
  def setUpClass(cls):
   cls.exe=core_exe()
   if not cls.exe:raise AssertionError(f'Rust の答え口（desktop/target/debug/{EXE}）がありません。先に `cd desktop && cargo build --locked` を流してください')
-  cls.py=ref_python() if RECORD or not _gold_path(cls.__module__.split('.')[-1]).exists() else None   # 段 9a: 取り直すとき・写した答えが無い試験だけ Python が要る
+  cls.py=ref_python() if not _use_gold(cls.__module__.split('.')[-1]) else None   # 段 9a: 写した答えを使えない（取り直す・Linux 以外・写しが無い）ときだけ Python が要る
 
  def both(self,sources,now=None,tz=None,row_cap=None):
   """now: 「いま」を固定する時刻（'2026-03-15T10:20:30'。Python は Host(now=…)、Rust は m_eval の now）。tz: TZ の名前（現地時刻の時差の試験）。"""
@@ -204,7 +212,7 @@ class MEvalTest(unittest.TestCase):
   self.assertEqual(r.returncode,0,r.stderr[-2000:])
   a=json.loads(r.stdout.strip().split('\n')[-1]);self.assertTrue(a['ok'],a)
   mod=type(self).__module__.split('.')[-1];g=_gold(mod);key=_gold_key(sources,now,tz,row_cap)
-  if RECORD or not _gold_path(mod).exists():   # 写し取った答えが無い試験（実ファイル・EXCEL に依る物）は、これまでどおり Python を流す
+  if not _use_gold(mod):   # 取り直すとき・Linux 以外・写し取った答えが無い試験（実ファイル・EXCEL に依る物）は、Python を流す
    self.assertTrue(self.py,'この試験は写し取った答えが無い。Python が要る（ref_python）')
    p=subprocess.run([self.py,'-c',PY,str(ROOT)],input=json.dumps(sources,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=900,env=env)
    self.assertEqual(p.returncode,0,p.stderr[-2000:])

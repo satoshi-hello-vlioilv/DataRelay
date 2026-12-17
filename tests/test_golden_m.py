@@ -45,8 +45,9 @@ class GoldenMTest(unittest.TestCase):
   hits=[m.start() for m in re.finditer(r"subprocess\.run\(\[self\.py,'-c',PY",src)]
   self.assertEqual(len(hits),1)
   before=src[:hits[0]]
-  self.assertIn('if RECORD or not _gold_path(mod).exists():',before.split('\n')[-3])   # 取り直すとき・写した答えが無い試験だけ
-  self.assertIn('cls.py=ref_python() if RECORD or not _gold_path(',src)
+  self.assertIn('if not _use_gold(mod):',before.split('\n')[-3])   # 写した答えを使えないときだけ
+  self.assertIn('cls.py=ref_python() if not _use_gold(',src)
+  self.assertIn("sys.platform.startswith('linux')",src)   # 写した答えは Linux だけで使う
 
 
 if __name__=='__main__':unittest.main()
