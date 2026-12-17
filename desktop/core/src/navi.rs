@@ -424,6 +424,54 @@ const BOUND_IF_EXPORTED: [&str; 24] = [
     "NaviRemoveDataItem",
 ];
 
+/// 読み込みの失敗の文。libloading の Display は Windows で「LoadLibraryExW failed」とだけ言い、
+/// 肝心の OS の答え（126 モジュールが見つからない／193 不正な形式／5 アクセス拒否 など）を source に隠す。
+/// source があればそれも並べて、実機の記録だけで失敗の種類が分かるようにする。
+pub(crate) fn load_error_text(e: &libloading::Error) -> String {
+    use std::error::Error as _;
+    match e.source() {
+        Some(src) => format!("{e} ({src})"),
+        None => e.to_string(),
+    }
+}
+
+/// DLL を開く。Windows では、Python の `ctypes.WinDLL(絶対パス)` と同じ探し方（DLL のあるフォルダーと既定の場所から依存 DLL を探す）を先に試し、
+/// だめなら以前の標準の探し方（フラグ 0）で試す。以前の標準の探し方は、DLL のあるフォルダーを依存 DLL の探索に含めない。
+/// Python 版（2.172.0 まで）は読めて Rust 版（2.176.0 から）が読めなかった実機の差の、コード上の違いがここだった。
+/// 先の試しが失敗しても以前の動きは残るので、読めていた環境は読めたままになる。両方だめなら、両方の OS の答えを並べる。
+fn open_library(path: &Path) -> Result<Library, String> {
+    #[cfg(windows)]
+    {
+        use libloading::os::windows::{Library as Win, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR};
+        // 絶対パスのときだけ（相対パスに DLL_LOAD_DIR を付けると、読み込み自体が失敗する）
+        if path.is_absolute() {
+            match unsafe { Win::load_with_flags(path, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR) } {
+                Ok(l) => return Ok(l.into()),
+                Err(first) => {
+                    return unsafe { Library::new(path) }.map_err(|second| {
+                        format!("{} / DLL のあるフォルダーを含む探し方でも失敗: {}", load_error_text(&second), load_error_text(&first))
+                    });
+                }
+            }
+        }
+    }
+    unsafe { Library::new(path) }.map_err(|e| load_error_text(&e))
+}
+
+/// 読み込みに失敗したときの、探し方に効く周りの状態（記録用）。
+/// 標準の探し方（フラグ 0）では、依存 DLL は DLL のあるフォルダーではなく、
+/// 実行ファイルのフォルダー・システム・作業フォルダー・PATH から探される。どれが効いたかを後から読めるようにする。
+pub fn load_context() -> String {
+    let cwd = std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_else(|e| format!("取れません: {e}"));
+    let path_head: Vec<String> =
+        std::env::var_os("PATH").map(|v| std::env::split_paths(&v).take(3).map(|p| p.display().to_string()).collect()).unwrap_or_default();
+    format!(
+        "pid={} 読み込み=DLLのあるフォルダーを含む探し方→標準の探し方（フラグ0）の順 作業フォルダー={cwd} PATH先頭={}",
+        std::process::id(),
+        path_head.join(";")
+    )
+}
+
 /// 読み込んだ DLL と、その上の操作。
 pub struct Navi {
     lib: Library,
@@ -449,7 +497,7 @@ macro_rules! call {
 impl Navi {
     /// DLL を読み込む（`ctypes.WinDLL(path)`）。道の選び方（候補・bit 数・共有上の拒否）は、呼ぶ側（診断の層）が決める。
     pub fn load(path: &Path) -> R<Navi> {
-        let lib = unsafe { Library::new(path) }.map_err(|e| Fail::Other(format!("{}: {e}", path.display())))?;
+        let lib = open_library(path).map_err(|e| Fail::Other(format!("{}: {e}", path.display())))?;
         Ok(Navi {
             lib,
             dll_path: path.to_path_buf(),
@@ -802,6 +850,33 @@ mod tests {
         assert_eq!(hex(255), "FF");
         assert_eq!(hex(-1), "-1");
         assert_eq!(hex(-255), "-FF");
+    }
+
+    /// 読み込めないときの文に、パスと OS の答えが入る（Windows では source に隠れる 126/193/5 を拾う）。
+    #[test]
+    fn load_failure_text_names_path_and_cause() {
+        let missing = std::env::temp_dir().join("datarelay-no-such-dir-xyz").join("SymNaviA.dll");
+        let msg = match Navi::load(&missing) {
+            Ok(_) => panic!("無い DLL が読み込めてしまった"),
+            Err(e) => e.to_string(),
+        };
+        assert!(msg.starts_with(&missing.display().to_string()), "先頭は DLL のパス: {msg}");
+        let tail = &msg[missing.display().to_string().len()..];
+        assert!(tail.trim_start_matches(':').trim().len() > 5, "OS の答えが付く: {msg}");
+        // Windows の libloading は Display を「LoadLibraryExW failed」だけにする。OS の番号付きの文が source から並ぶこと
+        let e = unsafe { Library::new(&missing) }.expect_err("失敗するはず");
+        assert!(load_error_text(&e).len() >= e.to_string().len());
+        #[cfg(windows)]
+        assert!(load_error_text(&e).contains("os error"), "{}", load_error_text(&e));
+    }
+
+    #[test]
+    fn load_context_lists_what_decides_the_search() {
+        let c = load_context();
+        assert!(c.contains(&format!("pid={}", std::process::id())), "{c}");
+        assert!(c.contains("標準の探し方（フラグ0）"), "{c}");
+        assert!(c.contains("作業フォルダー="), "{c}");
+        assert!(c.contains("PATH先頭="), "{c}");
     }
 
     #[test]

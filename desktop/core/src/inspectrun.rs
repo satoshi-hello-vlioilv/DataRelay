@@ -121,6 +121,7 @@ pub fn open_navi_traced(core: &Core, cfg: &Map<String, Value>) -> Result<Opened,
                         )
                     };
                 }
+                detail = format!("{detail} [{}]", crate::navi::load_context());
                 attempts.push(json!({"path": shown, "exists": cand.is_file(), "dll_bits": bits, "python_bits": pybits, "result": "load_error", "error": detail}));
                 errors.push(format!("{shown}: {detail}"));
             }

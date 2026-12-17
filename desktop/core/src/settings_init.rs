@@ -17,7 +17,7 @@ use crate::pyish;
 use crate::settings;
 use crate::writer;
 use crate::{applog, Core};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, TransactionBehavior};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -120,6 +120,33 @@ fn connect(local: &Path) -> Result<Connection, String> {
     Ok(c)
 }
 
+/// 書き込みの取引を、最初から書き手として始める（BEGIN IMMEDIATE）。
+/// 既定（DEFERRED）は、読んだあとで書き手へ格上げするとき、別のプロセスが先に書き手になっていると、待たずに「database is locked」を返す
+/// （待ち合って行き詰まるのを避ける SQLite の決まり。busy_timeout は効かない）。並列ラインが同時に起きる起動で、これが出ていた。
+/// IMMEDIATE なら、錠が取れるまで busy_timeout（30 秒）まで待つ。
+fn write_tx(c: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
+    c.transaction_with_behavior(TransactionBehavior::Immediate)
+}
+
+/// 表を整える手順の失敗。`busy` は「錠が取れなかった」（ほかのプロセスが書いている）で、写しが壊れているのではない。
+struct SchemaFail {
+    busy: bool,
+    msg: String,
+}
+
+impl From<rusqlite::Error> for SchemaFail {
+    fn from(e: rusqlite::Error) -> Self {
+        let busy = matches!(e.sqlite_error_code(), Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked));
+        SchemaFail { busy, msg: e.to_string() }
+    }
+}
+
+impl From<String> for SchemaFail {
+    fn from(msg: String) -> Self {
+        SchemaFail { busy: false, msg }
+    }
+}
+
 /// 1度だけ init を行う（失敗したら false。呼び出し側は、これまでどおり Python へ回す）。
 pub fn ensure(core: &Core) -> bool {
     static DONE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
@@ -176,15 +203,24 @@ pub fn init(core: &Core) -> E {
     drop_foreign_cache(&p);
     pull(&p);
     // 持ち主の記録
+    // すでに同じ中身なら書かない。書くたびに空へ切り詰めるので、同時に起きたほかのラインが空を読んで「別のマスターの写し」と取り違え、
+    // 使用中の写しを取り上げてしまう
     let owner = p.local.with_file_name("app_settings.master.txt");
-    if std::fs::write(&owner, config::owner_text(&p.master.to_string_lossy())).is_err() {
+    let now = config::owner_text(&p.master.to_string_lossy());
+    let same = std::fs::read(&owner).is_ok_and(|raw| String::from_utf8(raw).is_ok_and(|had| had == now));
+    if !same && std::fs::write(&owner, now).is_err() {
         log("ERROR", "SETTINGS_OWNER_WRITE_FAILED");
     }
     if let Err(e) = schema(&p.local) {
+        // 錠が取れないだけ（ほかのラインが書いている）なら、控えは壊れていない。取り上げずに、失敗として返す
+        if e.busy {
+            log("ERROR", &format!("SETTINGS_SCHEMA_BUSY（控えは退避しません） {}", e.msg));
+            return Err(e.msg);
+        }
         // 開けない形の控えが残っていると画面が二度と出ない。退避して作り直す
-        log("ERROR", &format!("SETTINGS_SCHEMA_FAILED（控えを退避して作り直します） {e}"));
+        log("ERROR", &format!("SETTINGS_SCHEMA_FAILED（控えを退避して作り直します） {}", e.msg));
         let _ = std::fs::rename(&p.local, with_stem(&p.local, ".broken"));
-        schema(&p.local)?;
+        schema(&p.local).map_err(|e| e.msg)?;
     }
     upgrades(&p.local)?;
     migrations(core, &p.local);
@@ -202,7 +238,8 @@ fn drop_foreign_cache(p: &Places) {
     let Ok(had) = String::from_utf8(raw) else { return };
     let had = pyish::strip(&had).to_string();
     let now = config::owner_text(&p.master.to_string_lossy());
-    if had == now || !p.local.is_file() {
+    // 空は、ほかのラインがいま書いている最中の記録（書き始めに空へ切り詰める）。別のマスターの物ではない
+    if had.is_empty() || had == now || !p.local.is_file() {
         return;
     }
     let aside = with_stem(&p.local, ".other.bak");
@@ -278,12 +315,12 @@ fn pull(p: &Places) {
 }
 
 /// 表を作る（_settings_schema）。
-fn schema(local: &Path) -> E {
+fn schema(local: &Path) -> Result<(), SchemaFail> {
     let mut c = connect(local)?;
-    let tx = c.transaction().map_err(|e| e.to_string())?;
-    tx.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
-    tx.execute("INSERT OR REPLACE INTO schema_info(key,value) VALUES('schema_version','2')", []).map_err(|e| e.to_string())?;
-    tx.commit().map_err(|e| e.to_string())
+    let tx = write_tx(&mut c)?;
+    tx.execute_batch(SCHEMA)?;
+    tx.execute("INSERT OR REPLACE INTO schema_info(key,value) VALUES('schema_version','2')", [])?;
+    Ok(tx.commit()?)
 }
 
 fn columns(c: &Connection, table: &str) -> Vec<String> {
@@ -295,7 +332,7 @@ fn columns(c: &Connection, table: &str) -> Vec<String> {
 /// 既存の写しへ、後方互換で列を足す（ensure_schema_upgrades）。
 fn upgrades(local: &Path) -> E {
     let mut c = connect(local)?;
-    let tx = c.transaction().map_err(|e| e.to_string())?;
+    let tx = write_tx(&mut c).map_err(|e| e.to_string())?;
     // 列の有無は、はじめに1度だけ読む（Python と同じ）
     let tables = ["jobs", "text_layouts", "rne_columns", "split_trials", "job_runs", "split_plans"];
     let have: Vec<(&str, Vec<String>)> = tables.iter().map(|t| (*t, columns(&tx, t))).collect();
@@ -348,7 +385,7 @@ fn decode(value: &str, kind: &str) -> Result<Value, String> {
 fn migrations(core: &Core, local: &Path) {
     let r = (|| -> Result<bool, String> {
         let mut c = connect(local)?;
-        let tx = c.transaction().map_err(|e| e.to_string())?;
+        let tx = write_tx(&mut c).map_err(|e| e.to_string())?;
         let done: Vec<String> = tx
             .prepare("SELECT key FROM schema_info WHERE key LIKE 'migrated_%'")
             .and_then(|mut s| s.query_map([], |r| r.get::<_, String>(0)).and_then(|m| m.collect()))
