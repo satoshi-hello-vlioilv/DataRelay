@@ -38,10 +38,40 @@ pub enum Json {
     Unsure,
 }
 
+/// 字（"…"）の外に、19 桁以上の数字の並びがあるか（64 ビットに収まらない数かもしれない）。
+/// 字の中は数ではなく文字なので数えない（乱数の 16 進の id が、たまたま 19 桁以上の数字だけで並ぶことがある。Windows の CI で、
+/// 既定を書いた直後の読み直しがこれで Python へ回り、試験が落ちた）。
+fn has_long_digits(text: &str) -> bool {
+    let (mut in_str, mut esc, mut run) = (false, false, 0usize);
+    for &b in text.as_bytes() {
+        if in_str {
+            match (esc, b) {
+                (true, _) => esc = false,
+                (false, b'\\') => esc = true,
+                (false, b'"') => in_str = false,
+                _ => {}
+            }
+            continue;
+        }
+        if b == b'"' {
+            in_str = true;
+            run = 0;
+        } else if b.is_ascii_digit() {
+            run += 1;
+            if run >= 19 {
+                return true;
+            }
+        } else {
+            run = 0;
+        }
+    }
+    false
+}
+
 /// json.loads と同じに読めたか。Python だけが読める書き方（NaN・Infinity・ひとりのサロゲート）と、
-/// 64 ビットに収まらない数（19 桁以上の数字の並び）は Unsure。
+/// 64 ビットに収まらない数（字の外の 19 桁以上の数字の並び）は Unsure。
 pub fn py_json(text: &str) -> Json {
-    let long_digits = text.as_bytes().split(|b| !b.is_ascii_digit()).any(|run| run.len() >= 19);
+    let long_digits = has_long_digits(text);
     match serde_json::from_str::<Value>(text) {
         Ok(_) if long_digits => Json::Unsure,
         Ok(v) => Json::Ok(v),
@@ -1254,6 +1284,9 @@ mod tests {
         assert!(matches!(py_json("{"), Json::Bad));
         assert!(matches!(py_json("[NaN]"), Json::Unsure));
         assert!(matches!(py_json("[12345678901234567890]"), Json::Unsure));
+        // 字の中の長い数字（16 進の id がたまたま数字だけ）は数ではないので読める
+        assert!(matches!(py_json(r#"{"id":"1234567890123456789012"}"#), Json::Ok(_)));
+        assert!(matches!(py_json(r#"{"a":"x\"12345678901234567890","b":[12345678901234567890]}"#), Json::Unsure));
     }
 
     #[test]

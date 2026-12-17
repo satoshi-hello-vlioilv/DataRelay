@@ -26,6 +26,16 @@ notes = [
 ]
 
 [[release]]
+version = "2.198.0"
+date = "2026-12-17"
+title = "置き場の既定の設定を新しい PC の最初に当てる手順（defaults_tick）を Rust へ移した。Python が居ない形でも、新しく写した PC に既定が入る"
+notes = [
+  "【変わること】Python が居ない形（2.197.0〜の既定）で、置き場の既定の設定を「新しい PC の最初に当てる」手順が走らなかった。この手順（`defaults_tick`）を Rust（`defaultsapply::tick`）へ移し、起動の少しあとと、配る版を確かめるたびに走らせる。手元が空の PC には既定を入れて「既定の設定から始めました」と知らせ、選んだ印（pending）があればそのとおりに当て、違いが無ければ答え済みにする。",
+  "【確かめたこと】Python の `defaults_tick` と Rust の答え（設定の表・控え・印・知らせ）を突き合わせる試験を足した（手元が空・二度回しても同じ・選んだ印・別の既定への印・違い無し・違い有り・答え済み・不正な印）。印が空の `{}` のときの書き込みが Python と食い違っていたのも直した。",
+  "【確かめていない】実機（Windows）の起動順、共有フォルダー（UNC）上の置き場での動き。",
+]
+
+[[release]]
 version = "2.197.0"
 date = "2026-12-17"
 title = "窓の既定を「Python が居ない形」に切り替えた。ACCESS の書き出しも既定を Rust にした（戻す環境変数は DATARELAY_PYTHON_MODE=python・DATARELAY_ACCDB=python）"

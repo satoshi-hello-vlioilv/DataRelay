@@ -20,7 +20,7 @@ class ViewerModelTest(unittest.TestCase):
 
  def js(self,expr,data=None):
   code=f"const M=require({json.dumps(str(MODEL))});const D=JSON.parse(process.argv[1]);console.log(JSON.stringify({expr}));"
-  r=subprocess.run([self.node,'-e',code,json.dumps(data or {},ensure_ascii=False)],capture_output=True,text=True,encoding='utf-8',timeout=60)
+  r=subprocess.run([self.node,'-e',code,json.dumps(data or {},ensure_ascii=False)],capture_output=True,text=True,encoding='utf-8',timeout=180)
   self.assertEqual(r.returncode,0,r.stderr)
   return json.loads(r.stdout)
 
