@@ -2,7 +2,7 @@
 //!
 //! 見出し（headers）と本体（body。1 行ずつ、見出しと同じ数の文字）を受け取り、SQLite3・CSV・TXT・XLSX のファイルにする。
 //! 書き出す前に、形式と拡張子の食い違い・列の数の上限を確かめ、書いたあとに件数・整合性・列数を確かめる（Python と同じ文で断る）。
-//! ACCDB は Access（COM）を起動して書くので、Rust では書かない（Python が受け持つ）。
+//! ACCDB は Access（COM）を起動して書く（既定は Rust が `accdb.rs` で書く。DATARELAY_ACCDB=python の PC だけ Python が受け持つ）。
 //! 値の読み方で Python と同じに決められない場合（Unicode の数字など）は `Unsure` で返し、呼ぶ側が Python へ回す。
 use crate::{naming, pyish};
 use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
@@ -571,7 +571,7 @@ pub fn export_data(
                 return Err(e);
             }
         }
-        // ACCESS は COM（ADODB）で書く。DATARELAY_ACCDB=rust のときだけ Rust が書く（既定は Python。実機で確かめるまで切り替えない）
+        // ACCESS は COM（ADODB）で書く。既定は Rust が書く（DATARELAY_ACCDB=python の PC だけ Python へ回す）
         "accdb" if crate::accdb::rust_enabled() => {
             let template = match job.get("_accdb_template") {
                 Some(Value::String(t)) if !t.is_empty() => t.clone(),

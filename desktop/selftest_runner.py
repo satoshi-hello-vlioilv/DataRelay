@@ -8,8 +8,9 @@
   rust    … 実行役は既定（Rust）のまま full を流し、本物の窓・本物のワーカーで手元の対象を1件流す。
              走っているあいだ中身（Python）にも実行中と見えること・出力ができること・終わるときに実行役の後始末をすることを確かめる
   rust-close … close を、既定（Rust）の実行役で流す。× で終わる前に、実行役の後始末（待機キューを空にして実行を止める）をする
-  off     … Python が居ない形（DATARELAY_PYTHON_MODE=off）で full を流す。窓は Python を探さず・起こさず、中身へ回る道は 503 python_off で断る。
-             同じ形で close・local も流せる（off-close・off-local。既定の型には off だけを入れて、CI の時間を増やさない）
+  off     … Python が居ない形（2.197.0〜の既定。環境変数 DATARELAY_PYTHON_MODE は付けない）で full を流す。窓は Python を探さず・起こさず、中身へ回る道は 503 python_off で断る。
+             同じ形で close・local・update・release も流せる（off-close・off-local・off-update・off-release）。
+             上の full・close・restart・local・update・release・rust・rust-close・python は、環境変数 DATARELAY_PYTHON_MODE=python（逃げ道。Python が居る形）で流す（段 8 まで残す）
   python  … 退避口（DATARELAY_RUNNER=python）で full を流す。窓は実行役を起こさず、これまでどおり Python が流す
   update  … 手元の exe に古い版のふりをさせて起動 → 自分を入れ替えて起こし直し、入れ替わった exe が full を流す
   release … 配布（1.98.0）。作業ツリーから配る zip を作って置き場へ2つの版を置き、
@@ -90,12 +91,18 @@ def show_shadow(local,mode):
  for x in lines:print('    '+x.split('] ',2)[-1][:260])
 
 
+def python_mode_env(env,python_off):
+ """Python が居ない形（既定）では環境変数を付けない（既定そのものを確かめる）。Python が居る形（逃げ道）は python と書く。"""
+ env.pop('DATARELAY_PYTHON_MODE',None)
+ if not python_off:env['DATARELAY_PYTHON_MODE']='python'
+
+
 def run(exe,wrap,mode,work):
  rust_close=mode=='rust-close'
  if rust_close:mode='close'
  python_runner=mode=='python'
  if python_runner:mode='full'
- python_off=mode=='off' or mode.startswith('off-')   # Python が居ない形。off は full、off-close・off-local は同じ型をその形で
+ python_off=mode=='off' or mode.startswith('off-')   # Python が居ない形（既定）。off は full、off-close・off-local・off-update は同じ型をその形で
  if python_off:mode='full' if mode=='off' else mode[4:]
  local=work/'local';result=work/'result.json';checks=[]
  env=dict(os.environ,DATARELAY_PROGRAM=str(ROOT),NAVI_LOCAL_ROOT=str(local),NAVI_CONFIG_DIR=str(work/'config'),
@@ -103,7 +110,7 @@ def run(exe,wrap,mode,work):
           NAVI_SECRET_FILE=str(local/'secrets'/'navigator.json'))   # 手元の PC の資格情報マネージャーを上書きしない
  env.pop('DATARELAY_NO_BOOT',None)
  if python_runner:env['DATARELAY_RUNNER']='python'   # 退避口。既定（指定なし）は Rust
- if python_off:env['DATARELAY_PYTHON_MODE']='off'
+ python_mode_env(env,python_off)
  if mode=='rust':
   # 実行役を Rust にする。流す対象の入力は、窓の外で作っておく（画面からは書けない）
   src=work/'in'/'受注.csv';src.parent.mkdir(parents=True);src.write_bytes('番号,品名\r\nA1,ボルト\r\nA2,ナット\r\n'.encode('cp932'))
@@ -197,7 +204,7 @@ def build_zip(exe,out,version=None,exe_tail=b''):
  return out
 
 
-def run_release(exe,wrap,work):
+def run_release(exe,wrap,work,python_off=False):
  """配布の型。置き場に2つの版を置き、入口から写す → 次の版へそろえる → 前の版へ戻す。"""
  sys.path.insert(0,str(ROOT/'lib'))
  import navi_release as R
@@ -217,6 +224,7 @@ def run_release(exe,wrap,work):
   env=dict(os.environ,NAVI_LOCAL_ROOT=str(local),DATARELAY_INSTALL_ROOT=str(root),DATARELAY_SELFTEST=str(result),
            DATARELAY_SELFTEST_MODE=mode,NAVI_SECRET_FILE=str(local/'secrets'/'navigator.json'))
   for k in ('DATARELAY_PROGRAM','NAVI_CONFIG_DIR','NAVI_DATA_ROOT','DATARELAY_NO_BOOT','DATARELAY_UPDATE_FORCE'):env.pop(k,None)
+  python_mode_env(env,python_off)
   cmd=shlex.split(wrap)+[str(launch)] if wrap else [str(launch)]
   p=subprocess.Popen(cmd,env=env,cwd=str(launch.parent),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
   try:code=p.wait(240)
@@ -262,8 +270,15 @@ def run_release(exe,wrap,work):
  mine=share/'users'/name if name else root/'data'
  checks.append(('設定のマスターは共有のユーザーのフォルダーに作られる（ログオン名が無ければ写しの data）',(mine/'Config'/'app_settings.sqlite3').is_file(),mine/'Config'))
  checks.append(('置き場（共有）の直下に設定のマスターを作らない',not any((share/d/'app_settings.sqlite3').exists() for d in ('Config','config')),share))
- checks.append(('既定の RNE がユーザーのフォルダーに入った',sorted(p.name for p in (mine/'rne').glob('*.RNE'))==sorted(p.name for p in (share/'defaults'/'rne').glob('*.RNE')),mine/'rne'))
- checks.append(('ユーザーのフォルダーの印（data.json）が既定を見たことを持つ',bool((json.loads((mine/'data.json').read_text(encoding='utf-8')) if (mine/'data.json').exists() else {}).get('ack')),mine/'data.json'))
+ rnes=sorted(p.name for p in (mine/'rne').glob('*.RNE'));want_rnes=sorted(p.name for p in (share/'defaults'/'rne').glob('*.RNE'))
+ acked=bool((json.loads((mine/'data.json').read_text(encoding='utf-8')) if (mine/'data.json').exists() else {}).get('ack'))
+ if python_off:
+  # 既知の未対応（2.197.0）: 置き場の既定の設定を新しい PC の最初に当てる手順（app の defaults_tick）は Python の裏の仕事で、Python が居ない形では走らない。
+  # 移すまでは、何も入らないことをそのまま確かめる（移したらここが落ちるので、下の Python が居る形の期待に揃える）
+  checks.append(('［既知の未対応］Python 無しでは、既定の RNE はユーザーのフォルダーに入らない（移すまで）',rnes==[] and not acked,mine/'rne'))
+ else:
+  checks.append(('既定の RNE がユーザーのフォルダーに入った',rnes==want_rnes,mine/'rne'))
+  checks.append(('ユーザーのフォルダーの印（data.json）が既定を見たことを持つ',acked,mine/'data.json'))
  if name:checks.append(('写しの data は作らない（新しいPCはユーザーのフォルダーから始める）',not (root/'data'/'data.json').exists(),root/'data'))
 
  R.set_release(v2,share,uid='selftest')
@@ -285,12 +300,12 @@ def run_release(exe,wrap,work):
 
 def main():
  ap=argparse.ArgumentParser()
- ap.add_argument('exe');ap.add_argument('--wrap',default='');ap.add_argument('--modes',default='full,close,restart,local,update,release,rust,rust-close,python,off')
+ ap.add_argument('exe');ap.add_argument('--wrap',default='');ap.add_argument('--modes',default='full,close,restart,local,update,release,rust,rust-close,python,off,off-update,off-release')
  a=ap.parse_args();bad=0
  for mode in a.modes.split(','):
   with tempfile.TemporaryDirectory() as d:
    exe=Path(a.exe).resolve()
-   checks=run_release(exe,a.wrap,Path(d)) if mode=='release' else run(exe,a.wrap,mode,Path(d))
+   checks=run_release(exe,a.wrap,Path(d),mode=='off-release') if mode in ('release','off-release') else run(exe,a.wrap,mode,Path(d))
   print(f'■ {mode}')
   for name,ok,detail in checks:
    print(f"  {'合格' if ok else '★不合格'} {name} | {str(detail)[:160]}")

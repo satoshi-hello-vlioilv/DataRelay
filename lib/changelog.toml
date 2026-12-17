@@ -15,6 +15,18 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.197.0"
+date = "2026-12-17"
+title = "窓の既定を「Python が居ない形」に切り替えた。ACCESS の書き出しも既定を Rust にした（戻す環境変数は DATARELAY_PYTHON_MODE=python・DATARELAY_ACCDB=python）"
+notes = [
+  "【変わること】窓は、既定で Python を探さず・部品（pip）を入れず・中身（sidecar）を起こさず、Python のワーカーも起こさない（これまで `DATARELAY_PYTHON_MODE=off` と書いた PC だけだった形が、何も書かなくても既定になった）。Python が答える所に当たったときは、画面に「この機能は Python 無しでは未対応です。これまでの形（Python が居る形）で使うには、環境変数 DATARELAY_PYTHON_MODE に python と書いて、DataRelay を起こし直してください。」と出る。",
+  "【戻し方】環境変数 DATARELAY_PYTHON_MODE に python と書いて起こし直すと、これまでどおり Python が居る形で動く。配る版は選べる（自動では入らない）ので、版ごと前の版へ戻してもよい。この逃げ道は、配る zip から Python を外す段 8 のときに消す。",
+  "【ACCESS】ACCESS（.accdb）の書き出しは、Python 無しでも動くよう、既定を Rust（COM。accdb.rs）に切り替えた。環境変数 DATARELAY_ACCDB=python と書いた PC だけ Python が書く。**実機の ACE（ACCESS のデータベースエンジン）ではまだ確かめていない**（確かめるまで、ACCESS に出す対象がある PC は、書き出しの結果を見てほしい）。",
+  "【確かめたこと】手元（Linux・WebKitGTK）の自己診断を、環境変数なし（既定）の Python が居ない形で full・close・local・update・release、Python が居る形（逃げ道）で full・close・restart・local・update・release・rust・rust-close・python を通した。cargo test・Python の試験は、試験の既定を「Python が居る形・ACCESS は Python」に固定したうえで通した（既定そのものを見る試験は別にある）。",
+  "【確かめていない】実機（Windows）で Python 無しの形で使い切れるか（UNC の共有・実機の DLL・ACCESS の ACE）。Python が答える所の一覧は migration/PYTHON_REMOVAL_STEP7.md（実機で全画面を操作して確かめたものではない）。",
+]
+
+[[release]]
 version = "2.195.0"
 date = "2026-12-17"
 title = "並列ラインが同時に起きても、設定の手元の写しを整える手順が「database is locked」で失敗せず、使用中の写しを取り上げない"

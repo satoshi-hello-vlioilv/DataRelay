@@ -5,7 +5,7 @@
 //!   ・書き出す中身の決まり（列の型の対応・テーブルを作る DDL・取り込み定義 schema.ini の 1 行）。純粋な関数なので Linux で Python と突き合わせて試験できる。
 //!   ・COM の薄い層（`com_probe`。ADODB.Connection を起こせるか）。Windows だけで動く。Linux では「使えません」と答える。
 //!
-//! 書く本体（`write`。2.153.0）は、環境変数 `DATARELAY_ACCDB=rust` のときだけ使う（既定は Python のまま。実機で確かめるまで切り替えない）。
+//! 書く本体（`write`。2.153.0）は、既定で使う（2.197.0〜。Python が居ない形でも ACCESS を書けるように切り替えた。実機の ACE では未確認）。環境変数 `DATARELAY_ACCDB=python` と書いた PC だけ、これまでどおり Python が書く（逃げ道）。
 //! 流れ: 空のテンプレートを複製 → 取り込み用の bulk.csv と schema.ini を cp932 で書く（Python と同じ中身。純粋な関数なので Linux で突き合わせる）
 //!   → ADODB（ACE の OLEDB。16.0 → 12.0）で開き、DROP/CREATE で表を作り、`INSERT INTO … SELECT * FROM [Text;…].[bulk#csv]` で一括で取り込む → 件数を数えて確かめる。
 //! Python の既定の道（Access.Application を起こして DoCmd.TransferText）は使わない。起こさずに済むので速く、Access の窓も出ない。
@@ -56,9 +56,9 @@ pub fn schema_line(index: usize, header: &str, t: Option<&Value>) -> String {
     format!("Col{}=\"{}\" {}", index, header.replace('"', "\"\""), schema_type(t))
 }
 
-/// Rust で ACCESS を書くか（環境変数 DATARELAY_ACCDB=rust）。既定は Python。
+/// Rust で ACCESS を書くか。既定は Rust（2.197.0〜）。環境変数 `DATARELAY_ACCDB=python`（大小・前後の空白は問わない）と書いた PC だけ Python。
 pub fn rust_enabled() -> bool {
-    std::env::var("DATARELAY_ACCDB").is_ok_and(|v| v.trim().eq_ignore_ascii_case("rust"))
+    !std::env::var("DATARELAY_ACCDB").is_ok_and(|v| v.trim().eq_ignore_ascii_case("python"))
 }
 
 /// 列の型の呼び名（正規化済みの text・integer・…）から、DDL の型。

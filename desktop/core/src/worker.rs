@@ -35,7 +35,7 @@ pub fn worker_mode(payload: &Value) -> &'static str {
 }
 
 /// ワーカーの担当を選ぶ環境変数（種類ごと）。どれも未指定なら **Rust**（2.176.0〜）。`python` を申し出た PC だけ、その種類を Python のワーカーで動かす
-/// （逃げ道。実機チェックで差が出たときや、Rust のワーカーで困ったときに戻す）。ACCESS の COM 書き出し（DATARELAY_ACCDB）は別で、既定は Python のまま。
+/// （逃げ道。実機チェックで差が出たときや、Rust のワーカーで困ったときに戻す）。ACCESS の COM 書き出し（DATARELAY_ACCDB）は別で、既定は Rust（2.197.0〜。`python` と書いた PC だけ Python）。
 pub const WORKER_SWITCHES: [&str; 5] =
     ["DATARELAY_JOB_WORKER", "DATARELAY_SPLIT_WORKER", "DATARELAY_LOCAL_WORKER", "DATARELAY_DIAG_WORKER", "DATARELAY_QUERY_WORKER"];
 
@@ -54,18 +54,19 @@ pub fn rust_worker_exe(name: &str) -> Option<PathBuf> {
     std::env::current_exe().ok().filter(|p| p.is_file())
 }
 
-/// 「Python が居ない形」を選ぶ環境変数（段 7 の準備。2.190.0〜）。`off` と書いた PC だけ、窓は Python を探さず・pip を入れず・中身（sidecar）を起こさず、
-/// Python のワーカーも起こさない。既定は Python が居る形のまま（`off` 以外は今まで通り）。Python が答える所に当たったら、起こさずに決めた失敗の答えを返す。
+/// 「Python が居ない形」を選ぶ環境変数（2.190.0〜。**2.197.0 から既定は Python が居ない形**）。窓は Python を探さず・pip を入れず・中身（sidecar）を起こさず、
+/// Python のワーカーも起こさない。Python が答える所に当たったら、起こさずに決めた失敗の答えを返す。
+/// 逃げ道: `python` と書いた PC だけ、これまでどおり Python が居る形で動く（配る zip から Python を外す段 8 まで残す）。
 pub const PYTHON_SWITCH: &str = "DATARELAY_PYTHON_MODE";
 
-/// Python が居ない形か（環境変数 `DATARELAY_PYTHON_MODE=off`。大小・前後の空白は問わない）。選び方はここ 1 つだけが持つ。
+/// Python が居ない形か（既定は居ない。環境変数 `DATARELAY_PYTHON_MODE=python` の PC だけ居る形。大小・前後の空白は問わない）。選び方はここ 1 つだけが持つ。
 pub fn python_off() -> bool {
     is_off(std::env::var(PYTHON_SWITCH).ok().as_deref())
 }
 
 /// 環境変数の値（未指定は None）が「Python が居ない形」か。環境を触らずに試せるよう、読む所と分けてある。
 fn is_off(value: Option<&str>) -> bool {
-    value.is_some_and(|v| v.trim().eq_ignore_ascii_case("off"))
+    !value.is_some_and(|v| v.trim().eq_ignore_ascii_case("python"))
 }
 
 /// Python が居ない形で、このワーカー（payload）を起こしてよいか。Rust のワーカー（payload に rust_worker）なら起こせる。Python のワーカーなら断る理由（決めた文）。
@@ -75,7 +76,7 @@ fn refused_without_python(payload: &Value, off: bool) -> Option<std::io::Error> 
 }
 
 /// Python が居ない形で、Python が答える所に当たったときの利用者向けの文（画面にそのまま出る）。
-pub const PYTHON_OFF_MESSAGE: &str = "この機能は Python 無しでは未対応です（環境変数 DATARELAY_PYTHON_MODE=off の PC）。Python が居る形に戻すには、その環境変数を外してください。";
+pub const PYTHON_OFF_MESSAGE: &str = "この機能は Python 無しでは未対応です。これまでの形（Python が居る形）で使うには、環境変数 DATARELAY_PYTHON_MODE に python と書いて、DataRelay を起こし直してください。";
 
 /// 種類ごとの今の担当を 1 行にした物（記録 `WORKER_DEFAULTS` に残す。実機で「いま Rust か Python か」を後から見分けるため）。
 /// 例: `job=rust split=rust local=rust diag=rust query=rust accdb=python`
@@ -344,13 +345,13 @@ mod tests {
     }
 
     #[test]
-    fn python_off_only_when_asked_with_off() {
-        assert!(!is_off(None), "既定は Python が居る形");
-        for v in ["off", " OFF ", "Off"] {
-            assert!(is_off(Some(v)), "{v:?} は Python が居ない形");
+    fn python_is_off_unless_asked_with_python() {
+        assert!(is_off(None), "既定は Python が居ない形");
+        for v in ["python", " PYTHON ", "Python"] {
+            assert!(!is_off(Some(v)), "{v:?} は Python が居る形（逃げ道）");
         }
-        for v in ["on", "", "python", "0", "false", "offf"] {
-            assert!(!is_off(Some(v)), "{v:?} は off ではない（off と書いた時だけ）");
+        for v in ["off", "on", "", "py", "0", "false", "pythonn"] {
+            assert!(is_off(Some(v)), "{v:?} は Python が居ない形（python と書いた時だけ居る形）");
         }
     }
 
