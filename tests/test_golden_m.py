@@ -3,7 +3,7 @@
 見張るもの:
 - 20 本それぞれに、`tests/parity/golden_m/<名前>.json.gz`（写し取った Python の答え）があり、空でない・形が正しい
 - 20 本の試験ファイルは、Python の部品（lib の navi_*）を読み込まず、Python を起こさない（`both`・`check` を meval から借りるだけ）
-- 写した答えを使う道（meval の `both`）は、取り直す印（DATARELAY_GOLDEN=record）が無いと Python を起こさない
+- 写した答えを使う道（meval の `both`）は、取り直す印（DATARELAY_GOLDEN=record）が無く、写した答えがある試験では Python を起こさない
 実行: python -m unittest tests.test_golden_m -v
 """
 import gzip,json,re,sys,unittest
@@ -41,12 +41,12 @@ class GoldenMTest(unittest.TestCase):
 
  def test_python_is_started_only_when_recording(self):
   src=(ROOT/'tests'/'test_rust_meval.py').read_text(encoding='utf-8')
-  # Python を起こす所（PY を -c で渡す所）は 1 か所で、取り直す道（if RECORD:）の中だけ
+  # Python を起こす所（PY を -c で渡す所）は 1 か所で、取り直す道（RECORD）か、写した答えが無い試験の中だけ
   hits=[m.start() for m in re.finditer(r"subprocess\.run\(\[self\.py,'-c',PY",src)]
   self.assertEqual(len(hits),1)
   before=src[:hits[0]]
-  self.assertEqual(before.split('\n')[-2].strip(),'if RECORD:')
-  self.assertIn("cls.py=ref_python() if RECORD else None",src)
+  self.assertIn('if RECORD or not _gold_path(mod).exists():',before.split('\n')[-3])   # 取り直すとき・写した答えが無い試験だけ
+  self.assertIn('cls.py=ref_python() if RECORD or not _gold_path(',src)
 
 
 if __name__=='__main__':unittest.main()

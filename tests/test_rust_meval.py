@@ -188,7 +188,7 @@ class MEvalTest(unittest.TestCase):
  def setUpClass(cls):
   cls.exe=core_exe()
   if not cls.exe:raise AssertionError(f'Rust の答え口（desktop/target/debug/{EXE}）がありません。先に `cd desktop && cargo build --locked` を流してください')
-  cls.py=ref_python() if RECORD else None   # 段 9a: 取り直すときだけ Python が要る
+  cls.py=ref_python() if RECORD or not _gold_path(cls.__module__.split('.')[-1]).exists() else None   # 段 9a: 取り直すとき・写した答えが無い試験だけ Python が要る
 
  def both(self,sources,now=None,tz=None,row_cap=None):
   """now: 「いま」を固定する時刻（'2026-03-15T10:20:30'。Python は Host(now=…)、Rust は m_eval の now）。tz: TZ の名前（現地時刻の時差の試験）。"""
@@ -204,10 +204,12 @@ class MEvalTest(unittest.TestCase):
   self.assertEqual(r.returncode,0,r.stderr[-2000:])
   a=json.loads(r.stdout.strip().split('\n')[-1]);self.assertTrue(a['ok'],a)
   mod=type(self).__module__.split('.')[-1];g=_gold(mod);key=_gold_key(sources,now,tz,row_cap)
-  if RECORD:
+  if RECORD or not _gold_path(mod).exists():   # 写し取った答えが無い試験（実ファイル・EXCEL に依る物）は、これまでどおり Python を流す
+   self.assertTrue(self.py,'この試験は写し取った答えが無い。Python が要る（ref_python）')
    p=subprocess.run([self.py,'-c',PY,str(ROOT)],input=json.dumps(sources,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=900,env=env)
    self.assertEqual(p.returncode,0,p.stderr[-2000:])
-   g[key]=json.loads(p.stdout.strip().split('\n')[-1])
+   if RECORD:g[key]=json.loads(p.stdout.strip().split('\n')[-1])
+   else:return a['result'],json.loads(p.stdout.strip().split('\n')[-1])
   elif key not in g:
    self.fail(f'写し取った Python の答えがありません（{mod}。式 {len(sources)} 件・now={now}・tz={tz}）。Python が居る PC で DATARELAY_GOLDEN=record を付けて、その試験ファイルを丸ごと流して作り直してください')
   return a['result'],g[key]
