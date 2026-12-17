@@ -15,6 +15,17 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.199.0"
+date = "2026-12-17"
+title = "配る zip から Python を外した。戻したいときは配る版を前の版へ選び直す（窓が新しいアプリのフォルダーの印を見分ける・旧い exe 向けの目印だけ残す）"
+notes = [
+  "【変わること】配る zip（DataRelay.zip）に Python のアプリ（app.py・sidecar.py・lib の Python・config/requirements.txt）を入れなくした。圧縮後の大きさは約 1.27 MB から約 0.58 MB。窓はアプリのフォルダーを lib/navi_version.py と templates/index.html で見分ける。",
+  "【旧い exe のため】2.198.0 以前の exe は app.py・sidecar.py でフォルダーを見分けるので、中身の無い 1 行の目印だけを zip に足した。",
+  "【戻し方】Python が要るときは、配る版を前の版（Python が入っている版）へ選び直す。この版では DATARELAY_PYTHON_MODE=python を書いても、Python のアプリが無ければ Python 無しのまま動く（app.log に PYTHON_NOT_SHIPPED）。--jikki-check は Python の答えとの突き合わせなので、この版では使えない旨を出して止まる。",
+  "【確かめていない】実機（Windows）での展開・起動、旧い exe からこの zip への入れ替え、UNC・DLL・ACCESS の ACE。",
+]
+
+[[release]]
 version = "2.197.0"
 date = "2026-12-17"
 title = "窓の既定を「Python が居ない形」に切り替えた。ACCESS の書き出しも既定を Rust にした（戻す環境変数は DATARELAY_PYTHON_MODE=python・DATARELAY_ACCDB=python）"

@@ -86,7 +86,7 @@ class ReleasePubParityTest(D.DefaultsParityTest):
   odd=make_zip(d/'odd.zip',extra=[('Other/lib/navi_version.py',VERSION_PY),('x/y/z/lib/navi_version.py',VERSION_PY),('stray.txt','x'),('../up.txt','x'),('/abs.txt','x'),('DataRelay/data','ファイルの名前が data'),('DataRelay/lib/../escape.txt','x')])
   nested=make_zip(d/'nested.zip',head='root/versions/DataRelay/')
   nomarker=make_zip(d/'nomarker.zip',drop=('lib/navi_version.py',))
-  lack=make_zip(d/'lack.zip',drop=('sidecar.py','DataRelay.exe'))
+  lack=make_zip(d/'lack.zip',drop=('DataRelay.exe',))
   badver=make_zip(d/'badver.zip',version_text="APP_VERSION='abc'\n")
   nover=make_zip(d/'nover.zip',version_text="x=1\n")
   stored=make_zip(d/'stored.zip',method=zipfile.ZIP_STORED)
@@ -95,12 +95,13 @@ class ReleasePubParityTest(D.DefaultsParityTest):
   reqs=[post('/api/release/inspect',{'path':p}) for p in (ok,odd,nested,nomarker,lack,badver,nover,stored,top)]
   reqs+=[post('/api/release/inspect',{'path':str(text)}),post('/api/release/inspect',{'path':str(d/'none.zip')}),post('/api/release/inspect',{}),post('/api/release/inspect',{'path':'  '})]
   # 壊れた ZIP・無いファイル・辞書でない本文は Python が答える（test_odd_inputs_go_to_python）。ここは Rust が答える物だけ
-  main=reqs[:9]+[reqs[11],reqs[12]]
+  nopy=make_zip(d/'nopy.zip',drop=('app.py','sidecar.py'))   # 2.199.0〜: Python を同梱しない zip も受ける
+  main=reqs[:9]+[reqs[11],reqs[12],post('/api/release/inspect',{'path':nopy})]
   r,_=self.go('ri',main)
   self.assertEqual((r[0]['ok'],r[0]['version'],r[0]['files']),(True,'9.9.9',8),'置き場・PC の物（install・local・data・versions）と __pycache__ は入れない');self.assertIn('config/install.json（1ファイル）',r[0]['warnings'][0])
   self.assertEqual(len(r[1]['warnings']),3,'DataRelay が複数・外のファイル・置かない物');self.assertEqual(r[1]['files'],9,'data というファイルは入れる・.. を含む道は入れない');self.assertIn('versions',r[2]['warnings'][0])
-  self.assertIn('lib/navi_version.py',r[3]['error']);self.assertIn('sidecar.py',r[4]['error']);self.assertIn('版を読めません',r[5]['error']);self.assertIn('版を読めません',r[6]['error'])
-  self.assertTrue(r[7]['ok'] and r[8]['ok']);self.assertEqual(r[9]['error'],'ZIP が選ばれていません');self.assertEqual(r[10]['error'],'ZIP が選ばれていません')
+  self.assertIn('lib/navi_version.py',r[3]['error']);self.assertIn('DataRelay.exe',r[4]['error']);self.assertIn('版を読めません',r[5]['error']);self.assertIn('版を読めません',r[6]['error'])
+  self.assertTrue(r[7]['ok'] and r[8]['ok'] and r[11]['ok'],'app.py・sidecar.py の無い zip も受ける');self.assertEqual(r[9]['error'],'ZIP が選ばれていません');self.assertEqual(r[10]['error'],'ZIP が選ばれていません')
 
  def test_odd_inputs_go_to_python(self):
   d=self.t/'zips2';d.mkdir(exist_ok=True)

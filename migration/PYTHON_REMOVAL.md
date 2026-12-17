@@ -138,7 +138,7 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
 | 5 | **済み（既定を切替、逃げ道あり）**（2.176.0。job・split・local・diag・query の 5 種の既定を Rust に。`=python` で戻す。`DATARELAY_ACCDB` は実機の ACE が未確認のため既定のまま Python） | 実機（済） |
 | 6 | **A の置き換え**: `Pass` を、Rust が決めた失敗の答えに替える。試験は「Python の答え」ではなく「決めた答え」で固定。**2.188.0 で最初の一歩**: 分岐の棚卸しと (a)(b)(c) の分け方は `migration/PASS_INVENTORY.md`、置き換えたのは `POST /api/users-root` の「本文が辞書でない」だけ（残りは同文書の 2〜4 節） | CI |
 | 7 | **窓から Python を外す**: `find_python`・pip・`Supervisor`・`sidecar.py` の起動をやめ、Python が居ない形で全部の自己診断（full・close・restart・local・update・release）を通す。`DATARELAY_RUNNER=python` の退避口を消す。**2.190.0 で準備・2.191.0 で自己診断を通し、2.197.0 で既定を「Python が居ない形」に切り替えた**（逃げ道は `DATARELAY_PYTHON_MODE=python`。段 8 まで残す。ACCESS の既定も Rust にした〈実機の ACE は未確認〉。落ちる機能と自己診断の結果は `migration/PYTHON_REMOVAL_STEP7.md`） | CI（自己診断）＋実機 |
-| 8 | **配る zip から Python 一式を外す**（`app.py`・`lib/*.py`・`sidecar.py`・`config/requirements.txt`・`install_local.cmd` の Python 前提）。`.github` の `setup-python`・pip を外す | CI＋実機（新しい PC で入れる） |
+| 8 | **配る zip から Python 一式を外す**（`app.py`・`lib/*.py`・`sidecar.py`・`config/requirements.txt`・`install_local.cmd` の Python 前提）。`.github` の `setup-python`・pip を外す。**2.199.0（段 8a）で、配る zip から Python を外した**（`.gitattributes` の export-ignore。旧い exe〈2.198.0 以前〉が app.py・sidecar.py でフォルダーを見分けるため、中身の無い 1 行の目印だけを `release.py` が足す。窓の見分けは `lib/navi_version.py`＋`templates/index.html`〈`locate.rs` の `PROGRAM_MARKERS`〉。圧縮後 約 1.27 MB → 約 0.58 MB）。`setup-python`・pip と目印の 2 ファイルは、段 9（試験の整理）のあとで外す | CI＋実機（新しい PC で入れる） |
 | 9 | **試験の整理**: Python との突き合わせの基準（`app.py`）が無くなるので、期待値を記録（固定）して残し、Python 側の試験を外す。突き合わせの道具（`probe`・`parity`）の扱いを決める | CI |
 | 10 | 起動画面を作り直す（CLAUDE.md の 3） | 画面の評価 |
 

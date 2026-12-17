@@ -49,7 +49,7 @@ CONFIG_KEY = 'update_dir'          # 置き場を指す鍵（local.json・update
 DATA_KEY = navi_paths.DATA_KEY     # データの基準を指す鍵（install.json・local.json）
 FROM_KEY = 'from'                  # 写しの config\install.json が持つ「入れた元の置き場」
 # 版に欠かせない物（無い ZIP は断る）。
-REQUIRED = ('app.py', 'sidecar.py', 'lib/navi_version.py', 'templates/index.html', ENTRY_EXE)
+REQUIRED = ('lib/navi_version.py', 'templates/index.html', ENTRY_EXE)   # 2.199.0〜: Python のファイル（app.py・sidecar.py）は要らない
 # データと配る物が同じフォルダーに同居している名前。項目を1段下で数える（config\rne を入れ替えても、
 # 同じフォルダーの install.json・local.json・update.json は残る）。Windows は大文字小文字を区別しない。
 MIXED = ('config',)
