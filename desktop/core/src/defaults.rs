@@ -169,9 +169,19 @@ pub(crate) fn read_mark(data_root: &str) -> R<Option<Map<String, Value>>> {
 }
 
 /// このPCの登録を持ち出しと同じ形で（navi_web._local_payloads）。→ 部分ごとの中身。
-fn local_payloads(core: &Core, cfg: &Map<String, Value>) -> R<Vec<(&'static str, Value)>> {
+pub(crate) fn local_payloads(core: &Core, cfg: &Map<String, Value>) -> R<Vec<(&'static str, Value)>> {
     let jobs: Vec<&Value> = masters::jobs(cfg).iter().collect();
     bundle::PARTS.iter().map(|p| Ok((*p, bundle::part_payload(core, cfg, p, &jobs, false)?))).collect()
+}
+
+/// 手元に何か登録してあるか（`navi_defaults.has_data`。無ければ聞かずに既定を当てる）。
+pub(crate) fn has_data(local: &[(&'static str, Value)]) -> R<bool> {
+    for (p, payload) in local {
+        if ["jobs", "layouts", "recipes", "queries"].contains(p) && !names_of(p, payload)?.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// GET /api/defaults … 画面「既定の設定」。
@@ -257,13 +267,7 @@ fn answer_offer(core: &Core) -> R<Reply> {
             return Ok(said(json!({"show": false, "kind": kind})));
         }
         // 手元が空の写しには聞かない（起動のあとの巡回が、聞かずに既定を入れる）
-        let mut has_data = false;
-        for (p, payload) in local_payloads(core, &cfg)? {
-            if ["jobs", "layouts", "recipes", "queries"].contains(&p) && !names_of(p, &payload)?.is_empty() {
-                has_data = true;
-            }
-        }
-        if !has_data {
+        if !has_data(&local_payloads(core, &cfg)?)? {
             return Ok(said(json!({"show": false, "kind": kind, "auto": true})));
         }
     }

@@ -135,7 +135,7 @@ fn apply(core: &Core, ask: &Ask) -> R<Reply> {
     let (base, _) = defaults::where_of(core, &cfg)?;
     let (d, rwhy) = defaults::read_checked(&base)?;
     let Some(d) = d else { return Ok(fail(400, &if rwhy.is_empty() { "既定の設定がありません".to_string() } else { rwhy })) };
-    let result = apply_defaults(core, &cfg, &bases, &base, &d, &mode)?;
+    let result = apply_defaults(core, &cfg, &bases, &base, &d, &mode, &mode)?;
     let id = d.manifest.get("id").cloned().unwrap_or(Value::Null);
     super::defaultswrite::write_mark(core, &bases.data_root, &[("ack", id), ("lastMode", json!(mode)), ("pending", Value::Null)])?;
     let mut out = result;
@@ -144,7 +144,7 @@ fn apply(core: &Core, ask: &Ask) -> R<Reply> {
     Ok(Reply::json(200, &Value::Object(out)))
 }
 
-/// 既定 d を、いまの手元の設定へ mode で当てる（`_apply_defaults`）。当てる前に控えを取る。→ 何をしたか。
+/// 既定 d を、いまの手元の設定へ mode で当てる（`_apply_defaults`）。当てる前に控えを取る（控えの名前の終わりは label）。→ 何をしたか。
 fn apply_defaults(
     core: &Core,
     cfg: &Map<String, Value>,
@@ -152,6 +152,7 @@ fn apply_defaults(
     base: &str,
     d: &Defaults,
     mode: &str,
+    label: &str,
 ) -> R<Map<String, Value>> {
     let jobs: Vec<&Value> = masters::jobs(cfg).iter().collect();
     let mut local = Vec::new();
@@ -174,7 +175,7 @@ fn apply_defaults(
         core,
         data_root,
         &[("app_settings.sqlite3", Path::new(&config_dir).join("app_settings.sqlite3")), ("rne", Path::new(data_root).join("rne"))],
-        mode,
+        label,
     )?;
     let part = |p: &str| d.parts.iter().find(|(k, _)| *k == p).map(|(_, v)| v.clone()).unwrap_or(Value::Null);
     // 順番が要る。対象は読取マスタ・結合マスタ・クエリを名前で引き、予定は対象を名前で引く（持ち込みと同じ）
@@ -261,4 +262,69 @@ fn apply_defaults(
     out.insert("done".into(), Value::Object(done));
     out.insert("backup".into(), json!(kept));
     Ok(out)
+}
+
+/// 巡回の錠（`DEFAULTS_LOCK`）。取れなければ今回は見送る（画面の当てる操作と重ならないよう、待たない）。
+static TICK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// 起動の少しあとと、配る版を確かめるたびに呼ぶ（`navi_web.defaults_tick`）。手元の写しで、聞かずに済むことをする:
+/// 手元が空（新しく写した）なら既定をそのまま当てる・開き直す前に選んだ当て方（印の pending）があれば当てる・
+/// 既定が新しくなっても手元との違いが 1 つも無ければ、聞かずに「答えた」と印を付ける。
+/// 失敗は記録に残して見送る（Python の DEFAULTS_TICK_FAILED と同じ。次の巡回でまた試す）。
+pub fn tick(core: &Core) {
+    let Ok(_lock) = TICK_LOCK.try_lock() else { return };
+    if tick_once(core).is_err() {
+        core.log("DEFAULTS_TICK_FAILED note=既定の設定を確かめられませんでした（次の巡回でもう一度試します）");
+    }
+}
+
+fn tick_once(core: &Core) -> R<()> {
+    let bases = core.bases().ok_or(Pass)?;
+    if defaults::offer_kind(core, &bases.data_source)? != "update" {
+        return Ok(());
+    }
+    let data_root = bases.data_root.as_str();
+    let mark = match defaults::read_mark(data_root)? {
+        Some(m) => m,
+        None => {
+            super::defaultswrite::write_mark(core, data_root, &[("origin", json!("new"))])?;
+            defaults::read_mark(data_root)?.ok_or(Pass)?
+        }
+    };
+    let cfg = config::read(core)?;
+    let (base, _) = defaults::where_of(core, &cfg)?;
+    let (d, _) = defaults::read_checked(&base)?;
+    let Some(d) = d else { return Ok(()) };
+    let id = d.manifest.get("id").cloned().unwrap_or(Value::Null);
+    let running = || core.runner().is_some_and(|r| r.is_running());
+    let local = || defaults::local_payloads(core, &cfg);
+    let pending = mark.get("pending").filter(|p| pyish::truthy(p));
+    if let Some(p) = pending.filter(|p| p.get("id").unwrap_or(&Value::Null) == &id && !running()) {
+        // 開き直す前に選んだ当て方（無い・空なら差分追加）
+        let mode = match p.get("mode").filter(|m| pyish::truthy(m)) {
+            None => "add".to_string(),
+            Some(Value::String(s)) if MODES.contains(&s.as_str()) => s.clone(),
+            Some(_) => return Err(Pass),
+        };
+        apply_defaults(core, &cfg, &bases, &base, &d, &mode, "pending")?;
+        super::defaultswrite::write_mark(core, data_root, &[("pending", Value::Null), ("ack", id), ("lastMode", json!(mode))])?;
+    } else if mark.get("ack").unwrap_or(&Value::Null) != &id && defaults::has_data(&local()?)? {
+        // 既定が新しくなっても、手元との違いが 1 つも無ければ聞かない（選ぶ意味のない 3 択を出さない）
+        let dif = defaults::diff(&d, &local()?, &base, data_root)?;
+        let differs = bundle::PARTS.iter().chain(["rne"].iter()).any(|p| {
+            ["add", "change"].iter().any(|k| dif.get(*p).and_then(|v| v.get(*k)).and_then(Value::as_array).is_some_and(|a| !a.is_empty()))
+        });
+        if !differs {
+            super::defaultswrite::write_mark(core, data_root, &[("ack", id), ("lastMode", json!("same"))])?;
+        }
+    } else if mark.get("ack").unwrap_or(&Value::Null) != &id && !defaults::has_data(&local()?)? && !running() {
+        apply_defaults(core, &cfg, &bases, &base, &d, "overwrite", "first")?;
+        super::defaultswrite::write_mark(core, data_root, &[("ack", id), ("lastMode", json!("first"))])?;
+        let saved = pyish::py_str(d.manifest.get("savedAt").unwrap_or(&json!("")));
+        if let Some(runner) = core.runner() {
+            let detail = format!("置き場の既定の設定（{saved}）を、このPCの手元に入れました");
+            runner.lock_cmds(|c| c.add_alert("info", "既定の設定から始めました", &detail, &[], core.now()));
+        }
+    }
+    Ok(())
 }
