@@ -139,7 +139,7 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
 | 6 | **A の置き換え**: `Pass` を、Rust が決めた失敗の答えに替える。試験は「Python の答え」ではなく「決めた答え」で固定。**2.188.0 で最初の一歩**: 分岐の棚卸しと (a)(b)(c) の分け方は `migration/PASS_INVENTORY.md`、置き換えたのは `POST /api/users-root` の「本文が辞書でない」だけ（残りは同文書の 2〜4 節） | CI |
 | 7 | **窓から Python を外す**: `find_python`・pip・`Supervisor`・`sidecar.py` の起動をやめ、Python が居ない形で全部の自己診断（full・close・restart・local・update・release）を通す。`DATARELAY_RUNNER=python` の退避口を消す。**2.190.0 で準備・2.191.0 で自己診断を通し、2.197.0 で既定を「Python が居ない形」に切り替えた**（逃げ道は `DATARELAY_PYTHON_MODE=python`。段 8 まで残す。ACCESS の既定も Rust にした〈実機の ACE は未確認〉。落ちる機能と自己診断の結果は `migration/PYTHON_REMOVAL_STEP7.md`） | CI（自己診断）＋実機 |
 | 8 | **配る zip から Python 一式を外す**（`app.py`・`lib/*.py`・`sidecar.py`・`config/requirements.txt`・`install_local.cmd` の Python 前提）。`.github` の `setup-python`・pip を外す。**2.199.0（段 8a）で、配る zip から Python を外した**（`.gitattributes` の export-ignore。旧い exe〈2.198.0 以前〉が app.py・sidecar.py でフォルダーを見分けるため、中身の無い 1 行の目印だけを `release.py` が足す。窓の見分けは `lib/navi_version.py`＋`templates/index.html`〈`locate.rs` の `PROGRAM_MARKERS`〉。圧縮後 約 1.27 MB → 約 0.58 MB）。`setup-python`・pip と目印の 2 ファイルは、段 9（試験の整理）のあとで外す | CI＋実機（新しい PC で入れる） |
-| 9 | **試験の整理**: Python との突き合わせの基準（`app.py`）が無くなるので、期待値を記録（固定）して残し、Python 側の試験を外す。突き合わせの道具（`probe`・`parity`）の扱いを決める | CI |
+| 9 | **試験の整理**: Python との突き合わせの基準（`app.py`）が無くなるので、期待値を記録（固定）して残し、Python 側の試験を外す。突き合わせの道具（`probe`・`parity`）の扱いを決める **2.200.0（段 9a）で最初の 1 まとまり**: M 言語の突き合わせ 20 本（`tests/test_rust_m*.py` のうち `meval` の `both`・`check` だけを使う物）を、Python を流さず `tests/parity/golden_m/*.json.gz`（写し取った Python の答え）で比べる形にした。残りは 11 節の「9a の記録」 | CI |
 | 10 | 起動画面を作り直す（CLAUDE.md の 3） | 画面の評価 |
 
 段 5 までは Python が居るまま戻せる。段 7 から先は戻しにくいので、**段 5 の実機の確認が通るまで進めない**。
@@ -184,3 +184,10 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
 手順の案: (1) 記録を作る道具（今の試験の「Python 側の呼び出し」を、記録に書き出す形にしただけの物）を `tests/` の外ではなく `desktop/tools/` に作る。(2) 記録を Git に入れ、Rust の試験（`cargo test`）が読む形に替える。(3) 記録で通ることを確かめてから、Python 側の呼び出しと `lib`・`app.py` を消す（段 7・8）。(4) 記録が古くなる（Rust の答えを意図して変えた）ときは、道具で作り直さず、変えた理由を PR に書いて手で直す。
 
 件数は大きいので、1 回ではなく種類ごとの PR に分けるのが安全（①→②→③ の順。⑥ は最後）。
+
+### 11.3 9a の記録（2.200.0）
+
+- **やったこと**: `tests/test_rust_meval.py` の `both`（M の式を Rust と Python に流して比べる口）を、写し取った答えを読む形にした。鍵は頼み（式の並び・now・TZ・row_cap）の SHA-256。Python は `DATARELAY_GOLDEN=record` を付けたときだけ起こす（取り直す道具としてコードは残した）。`both` を借りている 20 本（mbinary・mbuild・mcalendar・mclock・mconvert・mcsvjson・mdatefmt・mdatetext・meval・mignorecase・mlist・mmisc・mnumfmt・mrecord・mtable・mtemporal・mtext・mtypes・munavailable・mvalues。66 試験）は、試験の中身を変えずにこの形になった。写した答えは約 0.6 MB（gzip）。見張りは `tests/test_golden_m.py`。
+- **守りが減らないことの確かめ**: Rust の `Text.Upper` を小文字へ・`Number.Round` の既定の丸めを変える・`Date.IsInCurrentMonth` を壊す、の 3 つをわざと入れ、`mtext`・`mvalues`・`mclock` が赤くなることを確かめた（戻して緑）。
+- **減る守り**: (1) Python の `lib/navi_m*.py` を直したとき、Rust との食い違いが自動では出ない（写した答えは古いまま）。段 8a で配る zip から外れ、Python 側は以後直さない前提。(2) 式の並びや now・TZ を試験で変えると、鍵が合わず「写し取った答えが無い」で赤くなる（取り直しが要る）。(3) 写した答えは、写した PC の Python 3.13 の答え（基準は 3.12 以上）。
+- **残り**: `mdoceval`・`mdocument`・`mlib`（`m_libnames`）・`mfiles`・`mfolder`・`mxlsx`（実ファイル・LibreOffice に依る）・`mlex`・`mops` と、①〜⑤ の他の約 90 本。`setup-python`・pip・Python の試験を CI から外すのは、全部が固定の期待値になり、Rust 側の試験（`cargo test`）へ移したあと。

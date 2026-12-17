@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.200.0"
+date = "2026-12-17"
+title = "M 言語の突き合わせ試験 20 本を、Python を流さず写し取った固定の答えで比べる形にした（段 9a。動くアプリの中身は変わらない）"
+notes = [
+  "【変わること】アプリの動きは変わらない（試験の整理だけ）。M 言語の突き合わせ試験 20 本（66 試験）が、Python を起こさず、写し取った Python の答え（tests/parity/golden_m）と Rust の答えを比べる。",
+  "【守り】Rust の答えをわざと壊して（Text.Upper・Number.Round の既定・Date.IsInCurrentMonth）、試験が赤くなることを確かめた。Python 側を直しても自動では食い違いが出なくなる。",
+  "【残り】ほかの突き合わせ試験と、CI の setup-python・pip・Python の試験は、段 9 の続きで外す。",
+]
+
+[[release]]
 version = "2.199.0"
 date = "2026-12-17"
 title = "配る zip から Python を外した。戻したいときは配る版を前の版へ選び直す（窓が新しいアプリのフォルダーの印を見分ける・旧い exe 向けの目印だけ残す）"
