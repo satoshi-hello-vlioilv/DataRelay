@@ -3,6 +3,7 @@
 //! 1本移すたびに、ここへ足し、migration/route_plan.json を "core" にし、tests/parity/cases.json に突き合わせる場合を足す
 //! （tests/test_route_plan.py と tests/test_rust_parity.py が、どれかを忘れると止める）。
 
+use crate::fieldshape::Shape;
 use crate::http::{Ask, Reply};
 use crate::paths::{self, Bases};
 use crate::{
@@ -73,6 +74,27 @@ pub const DICT_BODY_ROUTES: &[(&str, bool)] = &[
     ("/api/path-check", true),
     ("/api/apply-path-suggestion", true),
     ("/api/inspect-task/all", true),
+];
+
+/// 本文は辞書だが、ある項目が Python の読み方では必ず落ちる形のときの、決めた失敗の答え（`fieldshape`）が要る道（道筋の型, (項目名, 形) の並び）。
+/// 道は `DICT_BODY_ROUTES` にもあること（force の別を借りる）。表に足すのは、Python がその項目で必ず 500 になると、
+/// 受け口のソースを読み、試験（tests/test_rust_fieldshape.py）で確かめた項目だけ。項目は Python が読む順に並べ、読む前に答える枝が無い物に限る。
+pub const FIELD_SHAPE_ROUTES: &[(&str, &[(&str, Shape)])] = &[
+    ("/api/defaults/remove-items", &[("names", Shape::Iter)]),
+    ("/api/navigator-api/search-roots", &[("roots", Shape::Iter)]),
+    ("/api/navigator-api/scan", &[("roots", Shape::Iter)]),
+    ("/api/log/delete-lines", &[("lines", Shape::SetOf)]),
+    ("/api/log/delete-old", &[("days", Shape::Int)]),
+    ("/api/run-history/delete", &[("ids", Shape::Iter)]),
+    ("/api/alerts/ack", &[("ids", Shape::SetOf)]),
+    ("/api/m-query/repeat", &[("columns", Shape::Iter)]),
+    ("/api/post/to-query", &[("post", Shape::HasGet)]),
+    ("/api/text-preview", &[("layout", Shape::Dict)]),
+    ("/api/text-sniff", &[("layout", Shape::Dict)]),
+    ("/api/join-order", &[("recipe", Shape::Dict)]),
+    ("/api/join-keys", &[("recipe", Shape::Dict), ("index", Shape::Int)]),
+    ("/api/join-preview", &[("recipe", Shape::Dict), ("lines", Shape::Int)]),
+    ("/api/apply-path-suggestion", &[("candidate", Shape::Str)]),
 ];
 
 /// (メソッド, 道筋の型, 答える係)。型の `<名前>` は1段ぶんの値に当たる（Flask の書き方と同じ）。
@@ -389,6 +411,11 @@ impl Core {
         if let Some((_, force)) = DICT_BODY_ROUTES.iter().find(|(p, _)| *p == pattern) {
             if let Some(reply) = crate::writer::non_dict_reply(ask, *force) {
                 return Ok(reply);
+            }
+            if let Some((_, rules)) = FIELD_SHAPE_ROUTES.iter().find(|(p, _)| *p == pattern) {
+                if let Some(reply) = crate::fieldshape::check(ask, *force, rules) {
+                    return Ok(reply);
+                }
             }
         }
         Some(f(self, ask, &params)).filter(|r| r.status != 0).ok_or(Reason::Passed(pattern))
