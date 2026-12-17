@@ -1,4 +1,4 @@
-//! 置き場所を探す: アプリのフォルダ（app.py・sidecar.py がある所）・Python・この PC の作業場所。
+//! 置き場所を探す: アプリのフォルダ（lib\navi_version.py と templates\index.html がある所）・Python・この PC の作業場所。
 //! 決まりは 1.95.0 までのブラウザ版（start.vbs・start_app.py）を引き継いだ。同じ Python・同じ作業場所を使う。
 //! Defect-Pitch-Analyzer の desktop/src/locate.rs（版 2.0.0）を土台にした。
 
@@ -43,10 +43,10 @@ impl Place {
     }
 }
 
-/// アプリのフォルダー（app.py・sidecar.py・lib がある所）と、どこで知ったか。探す順:
+/// アプリのフォルダー（版の目印 lib\navi_version.py と画面の templates\index.html がある所。2.199.0 から app.py・sidecar.py は要らない）と、どこで知ったか。探す順:
 ///   1. DATARELAY_PROGRAM
 ///   2. exe の隣の DataRelay.program.txt（exe を手元に置いた形。中身は共有から読む）
-///   3. exe の場所から上へたどって app.py と sidecar.py が並ぶ所（配る形: exe を app.py の隣に置く。作る途中: desktop/target/release/ から3つ上）
+///   3. exe の場所から上へたどって上の 2 つが並ぶ所（配る形: exe を templates の隣に置く。作る途中: desktop/target/release/ から3つ上）
 ///      そこに `config\install.json` があれば、配布の置き場から写したアプリ（`Place::Installed`）
 pub fn program_dir() -> Result<(PathBuf, Place), String> {
     if let Some(p) = env::var_os("DATARELAY_PROGRAM") {
@@ -54,7 +54,7 @@ pub fn program_dir() -> Result<(PathBuf, Place), String> {
         return if is_program(&p) {
             Ok((p, Place::Env))
         } else {
-            Err(format!("DATARELAY_PROGRAM に app.py と sidecar.py がありません: {}", p.display()))
+            Err(format!("DATARELAY_PROGRAM に {PROGRAM_MARKERS_TEXT} がありません: {}", p.display()))
         };
     }
     let exe = exe()?;
@@ -64,7 +64,7 @@ pub fn program_dir() -> Result<(PathBuf, Place), String> {
             Ok((p, Place::Local { pointer }))
         } else {
             Err(format!(
-                "共有のアプリのフォルダーに届きません（または app.py がありません）: {}\n\
+                "共有のアプリのフォルダーに届きません（または {PROGRAM_MARKERS_TEXT} がありません）: {}\n\
                  BOX Drive が動いているか・ネットワークにつながっているかを確かめてください。\n\
                  場所を変えたときは、アプリのフォルダーの install_local.cmd をもう一度実行するか、次のファイルを書き直してください: {}",
                 p.display(),
@@ -75,7 +75,7 @@ pub fn program_dir() -> Result<(PathBuf, Place), String> {
     find_program_from(&exe).map(|p| if crate::release::installed(&p) { (p, Place::Installed) } else { (p, Place::Beside) }).ok_or_else(
         || {
             format!(
-                "アプリのフォルダ（app.py と sidecar.py がある所）が見つかりません。この exe を app.py と同じフォルダに置くか、\n\
+                "アプリのフォルダ（{PROGRAM_MARKERS_TEXT} がある所）が見つかりません。この exe を templates と同じフォルダに置くか、\n\
              アプリのフォルダの install_local.cmd で手元に置き直してください。\n探し始めた場所: {}",
                 exe.parent().unwrap_or(&exe).display()
             )
@@ -96,8 +96,24 @@ pub fn read_pointer(file: &Path) -> Result<Option<PathBuf>, String> {
         .ok_or_else(|| format!("{} にアプリのフォルダーが書かれていません。install_local.cmd をもう一度実行してください。", file.display()))
 }
 
-fn is_program(d: &Path) -> bool {
-    d.join("app.py").is_file() && d.join("sidecar.py").is_file() && d.join("lib").is_dir()
+/// アプリのフォルダーの目印（版の記録・画面）。配る zip にも入る物だけ。Python のファイル（app.py・sidecar.py）は要らない（段 8）。
+pub const PROGRAM_MARKERS: [&str; 2] = ["lib/navi_version.py", "templates/index.html"];
+const PROGRAM_MARKERS_TEXT: &str = "lib\\navi_version.py と templates\\index.html";
+
+pub fn is_program(d: &Path) -> bool {
+    PROGRAM_MARKERS.iter().all(|m| d.join(m).is_file())
+}
+
+/// 旧い exe（段 8 より前）が「アプリのフォルダー」と認めるための目印。配る zip には中身の無い app.py・sidecar.py が入り、
+/// この 1 行で始まる。本物の Python のアプリ（中身がある app.py）と見分けるために使う。
+pub const STUB_MARK: &str = "# DataRelay: 旧い exe がアプリのフォルダーと見分けるための目印です。Python のアプリは入っていません。";
+
+/// この版は Python のアプリ（app.py・sidecar.py の本物）を同梱しているか。目印だけ・無い、なら false。
+pub fn python_shipped(program: &Path) -> bool {
+    ["app.py", "sidecar.py"].iter().all(|f| match std::fs::read_to_string(program.join(f)) {
+        Ok(text) => !text.starts_with(STUB_MARK),
+        Err(_) => false,
+    })
 }
 
 pub fn find_program_from(start: &Path) -> Option<PathBuf> {
@@ -329,13 +345,43 @@ mod tests {
     fn finds_program_next_to_the_exe_or_above() {
         let tmp = env::temp_dir().join(format!("dr-locate-{}", std::process::id()));
         std::fs::create_dir_all(tmp.join("lib")).unwrap();
-        std::fs::write(tmp.join("app.py"), "").unwrap();
-        std::fs::write(tmp.join("sidecar.py"), "").unwrap();
+        std::fs::create_dir_all(tmp.join("templates")).unwrap();
+        std::fs::write(tmp.join("lib").join("navi_version.py"), "APP_VERSION='1.0.0'\n").unwrap();
+        std::fs::write(tmp.join("templates").join("index.html"), "<html>").unwrap();
         let deep = tmp.join("desktop").join("target").join("release");
         std::fs::create_dir_all(&deep).unwrap();
-        assert_eq!(find_program_from(&tmp.join("DataRelay.exe")), Some(tmp.clone()), "配る形（exe を app.py の隣に置く）");
+        assert!(!tmp.join("app.py").exists(), "Python のファイルが無くても、アプリのフォルダーと分かる");
+        assert_eq!(find_program_from(&tmp.join("DataRelay.exe")), Some(tmp.clone()), "配る形（exe を templates の隣に置く）");
         assert_eq!(find_program_from(&deep.join("DataRelay.exe")), Some(tmp.clone()), "作る途中（3つ上）");
         assert_eq!(find_program_from(&env::temp_dir().join("nowhere").join("x.exe")), None);
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn a_program_folder_needs_the_version_mark_and_the_screen_but_no_python_files() {
+        let tmp = env::temp_dir().join(format!("dr-marks-{}", std::process::id()));
+        std::fs::create_dir_all(tmp.join("lib")).unwrap();
+        std::fs::create_dir_all(tmp.join("templates")).unwrap();
+        assert!(!is_program(&tmp), "何も無い");
+        std::fs::write(tmp.join("lib").join("navi_version.py"), "APP_VERSION='1.0.0'\n").unwrap();
+        assert!(!is_program(&tmp), "画面が無い");
+        std::fs::write(tmp.join("templates").join("index.html"), "<html>").unwrap();
+        assert!(is_program(&tmp), "app.py・sidecar.py が無くても、アプリのフォルダー");
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn python_is_shipped_only_when_the_real_app_is_there() {
+        let tmp = env::temp_dir().join(format!("dr-shipped-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        assert!(!python_shipped(&tmp), "無い");
+        std::fs::write(tmp.join("app.py"), format!("{STUB_MARK}\n")).unwrap();
+        std::fs::write(tmp.join("sidecar.py"), format!("{STUB_MARK}\n")).unwrap();
+        assert!(!python_shipped(&tmp), "目印だけ");
+        std::fs::write(tmp.join("app.py"), "from flask import Flask\n").unwrap();
+        assert!(!python_shipped(&tmp), "sidecar.py が目印のまま");
+        std::fs::write(tmp.join("sidecar.py"), "import sys\n").unwrap();
+        assert!(python_shipped(&tmp), "本物");
         std::fs::remove_dir_all(&tmp).ok();
     }
 

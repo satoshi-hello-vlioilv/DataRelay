@@ -11,8 +11,10 @@ sys.path.insert(0,str(ROOT/'lib'))
 import navi_version
 
 # 窓（desktop/src/locate.rs の is_program）がアプリのフォルダーと認める印と、起動に要るもの
-NEEDED=['DataRelay.exe','install_local.cmd','app.py','sidecar.py','lib/navi_web.py','lib/navi_instance.py','static/app.js','static/viewer-model.js','templates/index.html',
-        'config/requirements.txt','config/app_settings.template.sqlite3','assets/empty.accdb','README.md']
+NEEDED=['DataRelay.exe','install_local.cmd','app.py','sidecar.py','lib/navi_version.py','static/app.js','static/viewer-model.js','templates/index.html',
+        'config/app_settings.template.sqlite3','assets/empty.accdb','README.md']
+# 8a: Python は配らない。旧い exe（2.198.0 以前）がアプリのフォルダーと見分ける app.py・sidecar.py だけ、1行の見張り（stub）で置く
+STUBS=['app.py','sidecar.py']
 # 作る側・確かめる側だけが使うもの（.gitattributes の export-ignore）と、1.96.0 で外したブラウザ版の入口
 NOT_SHIPPED=['tests/','desktop/','migration/','samples/','.github/','.gitattributes','.gitignore','CLAUDE.md',
              'start.vbs','start.bat','start_app.py','stop_app.bat','loading.html']
@@ -28,7 +30,8 @@ class PackageTest(unittest.TestCase):
                      capture_output=True,text=True,encoding='utf-8',timeout=120)
   if out.returncode:raise AssertionError(out.stderr)
   cls.stdout=out.stdout
-  cls.names=zipfile.ZipFile(d/'out'/'DataRelay.zip').namelist()
+  cls.zpath=d/'out'/'DataRelay.zip'
+  cls.names=zipfile.ZipFile(cls.zpath).namelist()
   cls.notes=(d/'out'/'notes.md').read_text(encoding='utf-8')
   cls.exe=(d/'out'/'DataRelay.exe').read_bytes()
 
@@ -39,6 +42,15 @@ class PackageTest(unittest.TestCase):
   self.assertTrue(all(n.startswith('DataRelay/') for n in self.names),'展開すると DataRelay フォルダーが1つできる')
   missing=[x for x in NEEDED if 'DataRelay/'+x not in self.names]
   self.assertEqual(missing,[])
+
+ def test_python_is_not_shipped(self):
+  zf=zipfile.ZipFile(self.zpath)
+  py=sorted(n for n in self.names if n.endswith('.py'))
+  self.assertEqual(py,['DataRelay/app.py','DataRelay/lib/navi_version.py','DataRelay/sidecar.py'])
+  mark=re.search(r'STUB_MARK: &str = "([^"]+)"',(ROOT/'desktop'/'src'/'locate.rs').read_text(encoding='utf-8')).group(1)
+  for s in STUBS:
+   self.assertEqual(zf.read('DataRelay/'+s).decode('utf-8').strip(),mark,'stub の1行は窓（locate.rs）の STUB_MARK と同じ')
+  self.assertNotIn('DataRelay/config/requirements.txt',self.names)
 
  def test_build_and_test_files_are_not_shipped(self):
   shipped=[x for x in NOT_SHIPPED if any(n.startswith('DataRelay/'+x) for n in self.names)]

@@ -190,15 +190,20 @@ def build_zip(exe,out,version=None,exe_tail=b''):
  git archive は commit した物しか入らないので、手元の変更も入るよう ls-files（追跡している物＋まだ追跡していない物）から
  .gitattributes の export-ignore を外して詰める。version を渡すと navi_version.py の版を差し替える（次の版のふり）。
  exe_tail は exe の後ろに足す（中身の違う exe にする。後ろに足した物は読み込まれない）。"""
- ignore={l.split()[0].strip('/') for l in (ROOT/'.gitattributes').read_text(encoding='utf-8').splitlines()
-         if 'export-ignore' in l and not l.lstrip().startswith('#')}
- names=subprocess.run(['git','-C',str(ROOT),'ls-files','-co','--exclude-standard','-z'],capture_output=True,check=True).stdout.decode('utf-8').split('\0')
+ names=[n for n in subprocess.run(['git','-C',str(ROOT),'ls-files','-co','--exclude-standard','-z'],capture_output=True,check=True).stdout.decode('utf-8').split('\0') if n and (ROOT/n).is_file()]
+ # 外す物は git に聞く（/lib/* のような型や、外さない例外 -export-ignore も .gitattributes のとおりに効く）。release.py の git archive と同じ決め方
+ ca=subprocess.run(['git','-C',str(ROOT),'check-attr','-z','--stdin','export-ignore'],input='\0'.join(sorted({n for f in names for n in [f,*[f.rsplit('/',i)[0] for i in range(1,f.count('/')+1)]]})).encode('utf-8'),capture_output=True,check=True).stdout.decode('utf-8').split('\0')
+ ignore={ca[i] for i in range(0,len(ca)-2,3) if ca[i+2]=='set'}
+ stub=[l for l in (ROOT/'.github'/'scripts'/'release.py').read_text(encoding='utf-8').splitlines() if l.startswith('STUB_MARK=')]
+ stub_mark=__import__('ast').literal_eval(stub[0].split('=',1)[1]) if stub else None
  with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
   for n in sorted(set(names)):
-   if not n or n.split('/')[0] in ignore or not (ROOT/n).is_file():continue
+   if any(n==i or n.startswith(i+'/') for i in ignore):continue
    data=(ROOT/n).read_bytes()
    if version and n=='lib/navi_version.py':data=re.sub(rb"APP_VERSION='[^']*'",f"APP_VERSION='{version}'".encode(),data,count=1)
    z.writestr('DataRelay/'+n,data)
+  for st in (('app.py','sidecar.py') if stub_mark else ()):
+   if 'DataRelay/'+st not in z.namelist():z.writestr('DataRelay/'+st,stub_mark+'\n')   # 旧い exe 向けの目印（release.py と同じ）
   info=zipfile.ZipInfo('DataRelay/DataRelay.exe',time.localtime()[:6]);info.external_attr=0o755<<16;info.compress_type=zipfile.ZIP_DEFLATED
   z.writestr(info,exe.read_bytes()+exe_tail)
  return out
@@ -241,7 +246,7 @@ def run_release(exe,wrap,work,python_off=False):
   have=R.version_in(vf.read_text(encoding='utf-8')) if vf.exists() else '(写していない)'
   checks.append((f'[{name}] 写しの版は {want}',have==want,have))
   if name!='install':checks.append((f'[{name}] アプリ監視の exe は写しの DataRelay.exe（退いた先ではない）',f"exe={root/'DataRelay.exe'} " in ' '.join(c['detail']+' ' for c in r.get('checks',[])),root/'DataRelay.exe'))
-  dlog=dlog_path.read_text(encoding='utf-8',errors='replace')[start:] if dlog_path.exists() else ''
+  dlog=dlog_path.read_bytes()[start:].decode('utf-8',errors='replace') if dlog_path.exists() else ''   # start は字数ではなくバイト数（日本語の行があると字で切るとずれる）
   for label,needle in expect:checks.append((f'[{name}] {label}',needle in dlog,needle))
   if not r.get('ok'):
    for line in dlog.splitlines()[-12:]:checks.append((f'[{name}]   desktop.log',False,line[:300]))

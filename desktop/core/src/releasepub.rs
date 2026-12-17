@@ -24,8 +24,8 @@ const ENTRY_EXE: &str = "DataRelay.exe";
 const MANIFEST: &str = "manifest.json";
 const VERSIONS: &str = "versions";
 const MARKER: &str = "lib/navi_version.py";
-/// 版に欠かせない物（無い ZIP は断る）。
-const REQUIRED: [&str; 5] = ["app.py", "sidecar.py", "lib/navi_version.py", "templates/index.html", ENTRY_EXE];
+/// 版に欠かせない物（無い ZIP は断る）。2.199.0 から Python のファイル（app.py・sidecar.py）は要らない（配る zip は Python を同梱しない）。
+const REQUIRED: [&str; 3] = ["lib/navi_version.py", "templates/index.html", ENTRY_EXE];
 /// 版に入れない名前（どの段でも）。
 const SKIP: [&str; 3] = ["__pycache__", ".update", ".git"];
 /// 置き場・PC ごとの物で、版に入れない最上位の名前と道。

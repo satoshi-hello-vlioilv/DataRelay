@@ -39,7 +39,7 @@ if defined REMOVE goto remove
 echo DataRelay.exe を手元に置きます。
 echo   置き場: %DEST%
 echo   アプリの中身（共有）: %APPDIR%
-if not exist "%APPDIR%\app.py" goto not_app
+if not exist "%APPDIR%\lib\navi_version.py" goto not_app
 if not exist "%SRC%" goto no_source
 if not exist "%DEST%" mkdir "%DEST%" >nul 2>&1
 if not exist "%DEST%" goto cannot_write
@@ -89,7 +89,7 @@ exit /b 0
 
 :not_app
 echo.
-echo このファイルはアプリのフォルダー（app.py がある所）に置いたまま実行してください。
+echo このファイルはアプリのフォルダー（lib フォルダーがある所）に置いたまま実行してください。
 goto fail
 :no_source
 echo.

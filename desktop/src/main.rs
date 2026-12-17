@@ -619,7 +619,15 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
         Err(e) => return shell.fail(&app, "アプリのフォルダが見つかりません", &e),
     };
     let local = locate::local_root();
-    // Python が居ない形（DATARELAY_PYTHON_MODE=off。段 7 の準備。既定は Python が居る形）では、探さず・部品を入れず・中身を起こさない
+    // この版に Python のアプリが同梱されていなければ（2.199.0〜の配る形）、逃げ道（DATARELAY_PYTHON_MODE=python）を頼まれても、居ない形で動く
+    if !datarelay_core::worker::python_off() && !locate::python_shipped(&program) {
+        rlog(&format!(
+            "PYTHON_NOT_SHIPPED program={}（この版は Python のアプリを同梱していません。Python が居ない形で動きます。必要なら配る版を前の版へ選び直してください）",
+            program.display()
+        ));
+        datarelay_core::worker::force_python_off();
+    }
+    // Python が居ない形（既定。環境変数 DATARELAY_PYTHON_MODE=python の PC だけ居る形）では、探さず・部品を入れず・中身を起こさない
     let python_off = datarelay_core::worker::python_off();
     let py = if python_off {
         rlog("BACKEND_RUNTIME python=off");
@@ -812,7 +820,7 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
 /// → true なら起動を続けない（新しい exe で開き直す・初回に写せなかった）。
 fn align_release(app: &AppHandle, shell: &Arc<Shell>) -> bool {
     let Some(root) = locate::exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) else { return false };
-    let fresh = !root.join("app.py").is_file(); // まだ中身が無い（初回のインストール）
+    let fresh = !locate::is_program(&root); // まだ中身が無い（初回のインストール）
     if let Some(dir) = install::from_arg() {
         match release::mirror_seed(&root, &dir) {
             Ok(changed) => rlog(&format!("INSTALL_SEED dir={} changed={changed}", dir.display())),
@@ -1032,6 +1040,9 @@ fn jikki_check(args: &[String]) -> i32 {
         Ok((p, _)) => p,
         Err(e) => return fail(format!("アプリの場所が分かりません: {e}")),
     };
+    if !locate::python_shipped(&program) {
+        return fail("この版は Python を同梱していないため、Python の答えと突き合わせる実機チェックは使えません。突き合わせが要るときは、配る版を前の版へ選び直してください。".into());
+    }
     let python = match locate::python() {
         Ok(p) => p.exe,
         Err(e) => return fail(e.message),
