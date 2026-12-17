@@ -154,7 +154,7 @@ class PostStepsParityTest(unittest.TestCase):
   reqs=[post(ADD,{'code':LET2,'step':[1]}),post(ADD,{'code':LET2,'step':'x'}),post(ADD,{'code':LET2,'step':5}),post(ADD,{'code':'section Section1;','step':STEPS['select']}),
         post(ADD,'{bad'),post(TO,{'post':'x','steps':[STEPS['select']]}),post(TO,{'steps':'abc'}),post(TO,{'steps':5}),
         post(TO,{'steps':['x']})]
-  self.assertEqual([x['status'] for x in self.rust_q('ors',reqs)],[0]*len(reqs))
+  self.assertEqual([x['status'] for x in self.rust_q('ors',reqs)],[0]*5+[500]+[0]*3,'post が字のとき（6 番目）は決めた失敗の答え（tests/test_rust_fieldshape.py）。ほかは回す')
   self.assertEqual(dump(self.paths('ors')[0]),before,'回したときは何も書かない')
 
 

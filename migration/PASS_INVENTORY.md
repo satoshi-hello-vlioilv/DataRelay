@@ -133,3 +133,41 @@ Python が**例外で落ちる（Flask の 500）形**。Python と同じ番号�
 - 辞書でない**項目**（並びの中の要素・辞書の値）が Python で落ちる形（`diag.rs`・`splittrial.rs`・`writer.rs` の `enumerate`、`defaults.rs` など）: 入力ごとに Python の答え（500・400・正常）が割れる。今回の番人は本文の最上位だけ。
 - 辞書の鍵が unhashable・IndexError・ZeroDivision（`diag.rs`・`schedule.rs`・`splitmerge.rs`・`rowplan.rs`・`axisplan.rs`）: Python の落ち方を 1 本ずつ作って確かめる必要がある。次の版。
 - (b) は触っていない（利用者の判断待ち）。
+
+## 10. 段 6 の続き（2.194.0）: 本文の項目の形が違うとき（Python が必ず落ちる形）を、15 の道で決めた失敗の答えにした
+
+9 節は本文の最上位（辞書かどうか）まで。ここは、本文は辞書だが**ある項目の形**で Python が落ちる場合。(a)「辞書でない項目」の残りのうち、**道が決まり・Python が入力だけで必ず落ちると確かめられた物**を、同じ番人の形（`routes.rs`）で決めた 500 にした。
+
+### 10-1. 仕組み
+
+- `desktop/core/src/fieldshape.rs`: 項目の形（`Shape`）ごとの「Python が必ず落ちる値」の条件を 1 か所に持つ。偽の値（無い・null・0・空）は既定が使われるので落ちない。
+- `routes.rs` の `FIELD_SHAPE_ROUTES`: 道ごとの (項目名, 形)。受け口の手前で、本文の辞書の番人（9 節）の次に当てる。force の別は `DICT_BODY_ROUTES` から借りる（JSON でない種類の本文を読まない道は、落ちない）。
+- 決めた文は、項目名つきの 1 つの文（`問い合わせの「項目名」の形が正しくありません`）。Python の例外の文は真似られない。
+
+| 形 | Python の読み方 | 落ちる値（Python が例外） | 落ちない値（決めた答えにしない） |
+|---|---|---|---|
+| `Dict` | `dict(v or {})` | 字・数・真、要素が長さ 2 でない並び、鍵にできない要素 | 辞書、長さ 2 の並び・2 字の字の並び |
+| `HasGet` | `(v or {}).get(…)` | 辞書でない真の値（並びも） | 辞書 |
+| `Iter` | `for x in (v or [])` | 数・真 | 字（1 字ずつ）・辞書（鍵）・並び |
+| `SetOf` | `set(v or [])` | 数・真、並びの要素に並び・辞書 | 字・辞書・要素が並び・辞書でない並び |
+| `Str` | `Path(v)` など | 字でない真の値 | 字 |
+| `Int` | `int(v or 既定)` | 並び・辞書、ASCII だけの字で整数に読めない物 | 数・真・読める字。ASCII 以外の字は決めない（Python の `int` が読むかを表で言い切れないため） |
+
+### 10-2. 置いた道（15 の道・17 の項目）
+
+`/api/defaults/remove-items`（names）、`/api/navigator-api/search-roots`・`/scan`（roots）、`/api/log/delete-lines`（lines）、`/api/log/delete-old`（days）、`/api/run-history/delete`（ids）、`/api/alerts/ack`（ids）、`/api/m-query/repeat`（columns）、`/api/post/to-query`（post）、`/api/text-preview`・`/api/text-sniff`（layout）、`/api/join-order`（recipe）、`/api/join-keys`（recipe・index）、`/api/join-preview`（recipe・lines）、`/api/apply-path-suggestion`（candidate）。
+どれも、受け口のソースを 1 本ずつ読み、**その項目を読む前に答える枝が無い**（本文を読む前後に `load()` など落ちても 500 になるだけの文しか無い）ことを確かめた。
+
+### 10-3. 試験
+
+`tests/test_rust_fieldshape.py`: ①表と試験の仕様が同じ道・項目・形、②落ちる値で Python が 500、Rust が決めた 500、③偽の値・読める値は決めた答えにならない（Python も 500 にならない。ログを書き換える 2 つの道は、手元の置き場で確かめられないので Rust 側だけ）、④force の別。`fieldshape.rs` の形ごとの条件も Rust の単体で固定。変異（`Iter` が字も落とす）で ③ が落ちることを確かめた。
+
+### 10-4. 数と、置き換えなかったもの
+
+- **分岐の行は 988、(a) は 82 のまま**。番人は受け口の手前に置いただけで、受け口の中の `Err(Pass)` は消していない（並びの対の読み方など、落ちない入力でまだ回す物が残るため）。「決めた失敗にできる入口」が増えただけで、Pass の数は減っていない。
+- 決めなかった物（落ちると言い切れない・答えが割れる）:
+  - `/api/post/to-query` の `steps` の要素: `dict(要素 or {})` なので、長さ 2 の並びは落ちない。要素ごとの型の判定が要る。
+  - `/api/m-query/add-step` の `step`: 例外を受けて、Python の例外の文を入れた 500 を返す道（文を決めると画面の文が変わる）。(b) に近い。
+  - 数の項目（`days`・`index`・`lines`）の ASCII 以外の字、巨大な数・無限大（`int(inf)` は別の例外）。
+  - 保存済みの設定の中の形（`jobs` の要素が辞書でない等）: 道の本文ではなく置き場の中身で、利用者の操作では起きない。
+- **分からない**: 表に入れた道以外の POST・PUT の道で、同じ形の項目があるか。全道を機械で探る試みは、実行に時間がかかる道があり 5 分で止まった（未完）。表に入れた道は、受け口の名前から項目を拾って探した物だけ。

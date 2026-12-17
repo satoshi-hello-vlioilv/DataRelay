@@ -199,9 +199,11 @@ class WritesParityTest(unittest.TestCase):
   a,b=dump(self.paths('hpy')[0]),dump(self.paths('hrs')[0])
   for k in a:self.assertEqual(a[k],b[k],f'写しの {k} が違う')
   self.assertEqual([r['id'] for r in a['run_history']],[4])
-  # Python でしか同じに決められない物は回す（全角・上付きの数字は isdigit が真で int が落ちる・数は並びでない）
-  for body in ({'ids':['²']},{'ids':['１']},{'ids':5}):
+  # Python でしか同じに決められない物は回す（全角・上付きの数字は isdigit が真で int が落ちる）
+  for body in ({'ids':['²']},{'ids':['１']}):
    self.assertEqual(self.rust('hrs',[post('/api/run-history/delete',body)])[0]['status'],0,body)
+  # 数は並びでない（for で落ちる）→ 決めた失敗の答え（tests/test_rust_fieldshape.py）
+  self.assertEqual(self.rust('hrs',[post('/api/run-history/delete',{'ids':5})])[0]['status'],500)
 
  def rust_q(self,name,reqs):
   """道と ?以降（query）を分けて Rust の答え口へ送る（取り込みは ?filename= を見る）。"""
