@@ -251,6 +251,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_silent_worker_is_cut_off_at_the_limit() {
+        // 偽の Python のワーカーを起こす試験。既定（Python が居ない形）は Python のワーカーを断るので、Python が居る形（逃げ道）を明示する
+        std::env::set_var(crate::worker::PYTHON_SWITCH, "python");
         let t = std::env::temp_dir().join(format!("racers_t_{}", std::process::id()));
         std::fs::create_dir_all(t.join("lib")).unwrap();
         std::fs::write(t.join("lib/api_worker.py"), "import time\ntime.sleep(60)\n").unwrap();

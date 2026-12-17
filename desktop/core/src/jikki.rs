@@ -226,16 +226,12 @@ pub struct Opts {
 }
 
 /// ワーカーの担当を切り替える。ワーカーは子のプロセスで、この環境を引き継ぐ。
-/// Rust の側: 種類ごとの switch を `rust`（既定と同じだが、はっきり書く）、ACCESS も `rust`。Python の側: 種類ごとの switch を `python`、ACCESS は外す（既定の Python）。
+/// Rust の側: 種類ごとの switch を `rust`（既定と同じだが、はっきり書く）、ACCESS も `rust`。Python の側: 種類ごとの switch を `python`、ACCESS も `python`。
 fn switch_to(rust: bool) {
     for k in worker::WORKER_SWITCHES {
         std::env::set_var(k, if rust { "rust" } else { "python" });
     }
-    if rust {
-        std::env::set_var("DATARELAY_ACCDB", "rust");
-    } else {
-        std::env::remove_var("DATARELAY_ACCDB");
-    }
+    std::env::set_var("DATARELAY_ACCDB", if rust { "rust" } else { "python" });
 }
 
 fn fmt_of(job: &Map<String, Value>) -> String {

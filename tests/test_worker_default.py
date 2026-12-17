@@ -6,8 +6,8 @@
 - 5 つの switch の名前を、`rust_chosen("…")`・`rust_worker_exe("…")` の引数以外の形（`env::var("…") == "rust"` など）で読む所が、Rust の本体にも app.py にも無い
   （変異: わざと生の読み方を足した見本では、この見張りが必ず「ある」と言う）
 - 分割の 1 片を起こす app.split_worker_command は、窓の実行ファイルがあれば既定で Rust、python と書けば Python（test_rust_splitpart と同じ入口で、ここでは環境を外した状態を明示）
-- ACCESS（DATARELAY_ACCDB）は、Rust にするには `rust` と書く形のまま（既定は Python。実機の ACE で確かめるまで切り替えない）
-- 実機チェック（jikki.rs）の切り替えは、種類ごとに rust / python を明示し、ACCESS は Rust の側だけ rust にする
+- ACCESS（DATARELAY_ACCDB）は、既定が Rust（2.197.0〜。Python が居ない形でも書けるように）。`python` と書いた PC だけ Python（逃げ道。実機の ACE では未確認）
+- 実機チェック（jikki.rs）の切り替えは、種類ごとに rust / python を明示し、ACCESS も rust / python を明示する
 実行: python -m unittest tests.test_worker_default -v
 """
 import os,re,sys,tempfile,unittest
@@ -78,12 +78,12 @@ class SplitCommandTest(unittest.TestCase):
   self.assertEqual(self.cmd(DATARELAY_EXE=str(self.exe),DATARELAY_SPLIT_WORKER='python')[0],sys.executable)
 
 class JikkiAndAccessTest(unittest.TestCase):
- def test_accdb_stays_opt_in(self):
+ def test_accdb_is_rust_unless_python(self):
   src=(CORE/'accdb.rs').read_text(encoding='utf-8')
-  self.assertIn('std::env::var("DATARELAY_ACCDB").is_ok_and(|v| v.trim().eq_ignore_ascii_case("rust"))',src,'ACCESS は rust と書いた PC だけ（既定は Python）')
+  self.assertIn('!std::env::var("DATARELAY_ACCDB").is_ok_and(|v| v.trim().eq_ignore_ascii_case("python"))',src,'ACCESS は python と書いた PC だけ Python（既定は Rust）')
  def test_jikki_switches_each_kind_explicitly(self):
   src=(CORE/'jikki.rs').read_text(encoding='utf-8')
   self.assertIn('std::env::set_var(k, if rust { "rust" } else { "python" })',src,'Python の側は python と明示する（未指定だと Rust になってしまうため）')
-  self.assertIn('std::env::remove_var("DATARELAY_ACCDB")',src,'ACCESS は Python の側で外す（既定が Python）')
+  self.assertIn('std::env::set_var("DATARELAY_ACCDB", if rust { "rust" } else { "python" })',src,'ACCESS も Python の側は python と明示する（未指定は Rust になるため）')
 
 if __name__=='__main__':unittest.main()

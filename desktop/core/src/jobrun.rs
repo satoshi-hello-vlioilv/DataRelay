@@ -89,7 +89,7 @@ fn text(v: Option<&Value>) -> String {
 }
 
 /// この対象を、Rust のワーカーで取れるか。取れなければ理由（親は Python のワーカーへ回す）。
-/// ACCESS で出す（DATARELAY_ACCDB=rust でないとき）・Rust の M が読めない後処理・同時出力の形式を決められない、のどれかなら取れない（値ごとに分ける回・後処理・同時出力は取れる）。
+/// ACCESS で出す（DATARELAY_ACCDB=python の PC のとき）・Rust の M が読めない後処理・同時出力の形式を決められない、のどれかなら取れない（値ごとに分ける回・後処理・同時出力は取れる）。
 /// 分割の要否は、親が保存済みの裏付けから決める（plan_run_split）ので、ここでは見ない（呼ぶ側が、先に見る）。
 pub fn eligible(job: &Map<String, Value>, cfg: &Map<String, Value>) -> Result<(), &'static str> {
     let fmt = naming::normalize_output_format(job.get("output_format"), job.get("output_file"));

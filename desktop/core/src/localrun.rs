@@ -1,7 +1,7 @@
 //! 手元のファイルから作る対象 1 件の実行（lib/navi_textrun.py の process_local_job・run_local_in_worker。ワーカーの `local`）。
 //!
 //! 受け持つのは、**固定長・区切りのテキスト（source=text）・複数ファイルの結合（join）・クエリ（mquery）**。
-//! 同時出力（主の形式を公開したあと、同じ中間データから残りの形式も作る）は、2.186.0 から Rust が仕上げ（`finish`）の中でする（後処理は 2.170.0 から）。ACCESS は DATARELAY_ACCDB=rust のときだけ。
+//! 同時出力（主の形式を公開したあと、同じ中間データから残りの形式も作る）は、2.186.0 から Rust が仕上げ（`finish`）の中でする（後処理は 2.170.0 から）。ACCESS は DATARELAY_ACCDB=python の PC だけ Python のワーカー。
 //! 結合は、EXCEL・ACCESS の材料と「どちらも全部残す」（Python の SQLite の版で決まる）、クエリは Rust の M が読めない式が Python のワーカー。
 //! 流れ: 入口の確認（出力名・形式・読取マスタ／結合マスタ／クエリ・ファイル） → 保留の適用 → 全件を読んで中間 CSV（UTF-8 BOM 付き）へ →
 //! 仕上げ（変換・公開・指紋。finish::finish）。中間 CSV の作り方だけが入力の種類で違い、仕上げは 1 本（別に書くと片方にしか直しが入らない）。
