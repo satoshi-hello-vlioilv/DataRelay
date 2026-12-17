@@ -31,6 +31,7 @@ pub mod edits;
 pub mod export;
 pub mod extract;
 mod favicon;
+mod fieldshape;
 pub mod finish;
 pub mod finishvariants;
 mod folderquery;

@@ -41,6 +41,11 @@ impl Reply {
     pub fn body_not_dict() -> Reply {
         Reply::error(500, "問い合わせの本文が辞書ではありません")
     }
+
+    /// 本文の項目の形が、Python の読み方では必ず落ちる形のときの、決めた失敗の答え（`fieldshape`）。番号は Python（Flask の 500）と同じ。
+    pub fn bad_field(name: &str) -> Reply {
+        Reply::error(500, &format!("問い合わせの「{name}」の形が正しくありません"))
+    }
 }
 
 /// 問い合わせの ?… を戻した字が UTF-8 でない（Python は置き換えの字を入れる）。

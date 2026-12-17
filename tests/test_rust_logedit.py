@@ -132,13 +132,14 @@ class LogEditParityTest(unittest.TestCase):
   self.assertEqual(snap['app.log'],[]);self.assertEqual(snap['app.1.log'],['世代1'],'世代は触らない')
 
  def test_unreadable_input_goes_to_python(self):
-  """読めない入力は Rust が答えず（status 0）、Python が答える。"""
+  """読めない入力のうち、Python が必ず落ちる値（整数に読めない days）は決めた失敗の答え（500。tests/test_rust_fieldshape.py）。
+  lines は並びの要素が数・字なら Python は落ちない（集合にするだけ）ので、Rust は答えず（status 0）、Python が答える。"""
   qs=[ask('POST','/api/log/delete-old',{'days':'abc'}),ask('POST','/api/log/delete-old',{'days':[1]}),
       ask('POST','/api/log/delete-lines',{'lines':[1,2]}),ask('POST','/api/log/delete-lines',{'lines':'x'})]
   self.base('lgu');self.twin('lgu','lgupy','lgurs')
   rs=self.serve('lgurs',qs)
-  self.assertEqual([x['status'] for x in rs],[0,0,0,0])
-  self.assertEqual(snapshot(self.t/'lgurs'/'local'/'logs')['app.log'],[*fixture_lines()],'回しただけで、置き場は変えない')
+  self.assertEqual([x['status'] for x in rs],[500,500,0,0])
+  self.assertEqual(snapshot(self.t/'lgurs'/'local'/'logs')['app.log'],[*fixture_lines()],'回した・断っただけで、置き場は変えない')
 
  def test_without_runner_everything_goes_to_python(self):
   self.base('lgn')

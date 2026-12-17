@@ -235,7 +235,7 @@ print(json.dumps(out,ensure_ascii=False))
   """待つ設定・行数が int() で読めない値（Python は落ちる）・辞書でない本文・EXCEL と ACCESS の材料・「どちらも全部残す」は、Python へ回す。"""
   self.make('jbad',settings={'join_wait_max_seconds':'abc'})
   rs=self.rust('jbad',[post('/api/join-order',{'recipe':{}}),post('/api/join-order',{'recipe':[1]})])
-  self.assertEqual([x['status'] for x in rs],[0,0])
+  self.assertEqual([x['status'] for x in rs],[0,500],'recipe が辞書として読めない値は、決めた失敗の答え（tests/test_rust_fieldshape.py）。空の辞書は回す')
   # EXCEL・ACCESS は写す前に Python へ回す（写しを2度作らない）
   o=self.t/'src';o.mkdir(exist_ok=True);(o/'表.xlsx').write_bytes(b'PK');(o/'表.accdb').write_bytes(b'x')
   rs=self.rust('jbad',[post('/api/join-source',{'path':str(o/'表.xlsx')}),post('/api/join-source',{'path':str(o/'表.accdb')}),
@@ -246,7 +246,7 @@ print(json.dumps(out,ensure_ascii=False))
   rs=self.rust('jbad',[post('/api/join-preview',two({'path':'x.csv'})),post('/api/join-keys',two({'path':'x.csv'})),
                        post('/api/join-preview',{'recipe':{'sources':[{'path':'a.csv'},{'path':'b.csv'}],'joins':[{'type':'full','keys':[{'left':'a','right':'b'}]}]}}),
                        post('/api/join-preview',{'recipe':{},'lines':'x'}),post('/api/join-keys',{'recipe':{},'index':'x'}),post('/api/join-preview',{'recipe':[1]})])
-  self.assertEqual([x['status'] for x in rs],[0,0,0,0,0,0])
+  self.assertEqual([x['status'] for x in rs],[0,0,0,500,500,500],'lines・index が整数に読めない字、recipe が並びのときは、決めた失敗の答え（tests/test_rust_fieldshape.py）。ほかは回す')
   self.assertFalse([n for n in os.listdir(self.t/'jbad'/'local'/'work'/'read-cache') if n.endswith('.xlsx') or n.endswith('.accdb')])
   os.remove(self.paths('jbad')[1])
   self.assertEqual(self.rust('jbad',[get('/api/join-candidates')])[0]['status'],200,'マスターが無くても、Rust が写しから作り直して答える')
