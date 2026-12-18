@@ -72,8 +72,9 @@ class DefaultsWriteParityTest(D.DefaultsParityTest):
    r=self.both(name,reqs,setup=setup,installed=installed,me=me,cfg=cfg,expect_pass=expect_pass,local=local,git=git)
   finally:os.environ.pop('COMPUTERNAME',None)
   marks=lambda s:[self.t/(name+s)/'place'/'users'/'alice'/'data.json',self.t/(name+s)/'app'/'data'/'data.json']
-  a=self.snap(self.t/(name+'rs')/'place',marks('rs'));b=self.snap(self.t/(name+'py')/'place',marks('py'))
-  if not expect_pass:self.assertEqual(self.mask(a,name,'rs'),self.mask(b,name,'py'),'置き場に残った物が違う')
+  a=self.snap(self.t/(name+'rs')/'place',marks('rs'))
+  b=self.gold_side(name,'snap',lambda:self.mask(self.snap(self.t/(name+'py')/'place',marks('py')),name,'py'))
+  if not expect_pass:self.assertEqual(self.mask(a,name,'rs'),b,'置き場に残った物が違う')
   return r,b
 
  def test_save_everything_and_selected(self):

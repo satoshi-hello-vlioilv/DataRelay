@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_releasepub as P  # noqa: E402
+import golden  # noqa: E402
 
 post,get=P.post,P.get
 FAKE=r"""
@@ -40,9 +41,14 @@ class ShortcutParityTest(P.ReleasePubParityTest):
   else:e.pop('DATARELAY_EXE',None)
   return e
 
+ def asks(self):return P.ASK_SLEEP.replace("import app,navi_web",FAKE.replace('\n',';') if False else "exec(%r)\nimport app,navi_web"%FAKE,1)
+
+ def gold_salt(self):return self.asks()
+
+ def gold_body(self,p):return self._body(p['body'])
+
  def py(self,name,reqs,app):
-  asks=P.ASK_SLEEP.replace("import app,navi_web",FAKE.replace('\n',';') if False else "exec(%r)\nimport app,navi_web"%FAKE,1)
-  r=subprocess.run([P.D.U.ref_python(),'-c',asks,str(app),P.D.U.NOW],input=json.dumps(reqs,ensure_ascii=False),env=self.env(name),cwd=str(app),capture_output=True,text=True,encoding='utf-8',timeout=300)
+  r=subprocess.run([P.D.U.ref_python(),'-c',self.asks(),str(app),P.D.U.NOW],input=json.dumps(reqs,ensure_ascii=False),env=self.env(name),cwd=str(app),capture_output=True,text=True,encoding='utf-8',timeout=300)
   if r.returncode:raise AssertionError(r.stderr[-3000:])
   return json.loads(r.stdout.strip().split('\n')[-1])
 
@@ -56,7 +62,7 @@ class ShortcutParityTest(P.ReleasePubParityTest):
   for sub in ('shell','local/runtime'):
    root=top/sub
    for f in sorted(root.rglob('*')) if root.exists() else []:
-    if f.is_file():out[sub+'/'+f.relative_to(root).as_posix()]=f.read_text(encoding='utf-8').replace(str(top),'<T>').replace(str(top).replace('\\','\\\\'),'<T>')
+    if f.is_file():out[sub+'/'+f.relative_to(root).as_posix()]=f.read_text(encoding='utf-8').replace(str(top),'<top>').replace(str(top).replace('\\','\\\\'),'<top>')
     else:out[sub+'/'+f.relative_to(root).as_posix()+'/']=None
   return out
 
@@ -71,7 +77,7 @@ class ShortcutParityTest(P.ReleasePubParityTest):
   for s in ('py','rs'):(self.t/(name+s)).mkdir()
   apps={}
   for s in ('py','rs'):
-   apps[s]=self.app_tree(name+s,installed=(kind=='installed'));self.py_make(name+s)
+   apps[s]=self.app_tree(name+s,installed=(kind=='installed'))
    app=apps[s][0]
    if kind=='dev':(app/'.git').mkdir()
    if exe:(app/'DataRelay.exe').write_text('MZ',encoding='utf-8')
@@ -79,15 +85,17 @@ class ShortcutParityTest(P.ReleasePubParityTest):
    if pre:pre(self.t/(name+s)/'shell',app,self.t/(name+s))
   self.me='tester'
   try:
-   py=self.py(name+'py',reqs,apps['py'][0]);rs=self.rust(name+'rs',reqs,apps['rs'][0])
+   self.gold_case(name,reqs,kind=kind,exe=exe,running=running)
+   for s in (('rs',) if self.gold_on() else ('py','rs')):self.py_make(name+s)   # Python 側の答えを写しで読むときは、Python 側の材料づくりは要らない
+   pm=self.gold_answers(name,reqs,lambda:self.py(name+'py',reqs,apps['py'][0]));rs=self.rust(name+'rs',reqs,apps['rs'][0])
   finally:del self.me
-  for i,(q,p,x) in enumerate(zip(reqs,py,rs)):
+  for i,(q,m,x) in enumerate(zip(reqs,pm,rs)):
    what=f'{i}: {q.get("method","")} {q.get("path","")} {q.get("body","")[:100]}'
    if i in expect_pass:self.assertEqual(x['status'],0,what);continue
    self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {what}')
-   self.assertEqual(self.mask((x['status'],self._body(x['body'])),name,'rs'),self.mask((p['status'],self._body(p['body'])),name,'py'),what)
-  if not expect_pass:self.assertEqual(self.mask(self.tree_of(name,'rs'),name,'rs'),self.mask(self.tree_of(name,'py'),name,'py'),'残った物が違う')
-  return [self._body(x['body']) for x in py]
+   self.assertEqual(golden.rt(self.mask((x['status'],self._body(x['body'])),name,'rs')),m['m'],what)
+  if not expect_pass:self.assertEqual(self.mask(self.tree_of(name,'rs'),name,'rs'),self.gold_side(name,'tree',lambda:self.mask(self.tree_of(name,'py'),name,'py')),'残った物が違う')
+  return [m['b'] for m in pm]
 
  @staticmethod
  def seed(shell,app,top):

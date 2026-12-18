@@ -28,6 +28,11 @@ class ReleaseDirParityTest(P.ReleasePubParityTest):
    home=str(self.t/'Users'/'me');e.update(HOME=home,USERPROFILE=home)
   return e
 
+ def mask(self,v,name,side):
+  """偽のホームの下の名前（Users）は、写しに「ほかの PC の利用者の置き場」の目印（/Users/）を残さないよう、印にする（両側に同じに当てる）。"""
+  text=json.dumps(super().mask(v,name,side),ensure_ascii=False)
+  return json.loads(text.replace('/Users/','/<Users>/').replace('\\\\Users\\\\','\\\\<Users>\\\\'))
+
  def shared(self):
   """両方の側が同じ道で見る置き場（versions の下に版が並ぶ）。"""
   s=self.t/'shared'
@@ -62,7 +67,8 @@ class ReleaseDirParityTest(P.ReleasePubParityTest):
   r,_=self.go('rdp',[post('/api/release/dir',{'value':v,'dry':True}) for v in vals])
   by=dict(zip(vals,r))
   self.assertEqual(by[str(home/'Box'/'place')]['value'],'%USERPROFILE%\\Box\\place','自分のプロファイルの下は %USERPROFILE% へ直す')
-  self.assertEqual(by[str(self.t/'Users'/'other'/'Box')]['value'],str(self.t/'Users'/'other'/'Box'),'ほかの人のプロファイルは直さない')
+  other=str(self.t/'Users'/'other'/'Box')
+  self.assertEqual(by[other]['value'],self.mask(other,'rdp','py'),'ほかの人のプロファイルは直さない')
 
  def test_default_ignores_the_shared_setting(self):
   """空にしたときの置き場は、共有の設定を見ない（local → このPCを入れた元 → アプリのフォルダー）。控え（update.json）があっても同じ。"""
