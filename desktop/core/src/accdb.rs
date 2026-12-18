@@ -5,11 +5,16 @@
 //!   ・書き出す中身の決まり（列の型の対応・テーブルを作る DDL・取り込み定義 schema.ini の 1 行）。純粋な関数なので Linux で Python と突き合わせて試験できる。
 //!   ・COM の薄い層（`com_probe`。ADODB.Connection を起こせるか）。Windows だけで動く。Linux では「使えません」と答える。
 //!
-//! 書く本体（`write`。2.153.0）は、既定で使う（2.197.0〜。Python が居ない形でも ACCESS を書けるように切り替えた。実機の ACE では未確認）。環境変数 `DATARELAY_ACCDB=python` と書いた PC だけ、これまでどおり Python が書く（逃げ道）。
-//! 流れ: 空のテンプレートを複製 → 取り込み用の bulk.csv と schema.ini を cp932 で書く（Python と同じ中身。純粋な関数なので Linux で突き合わせる）
-//!   → ADODB（ACE の OLEDB。16.0 → 12.0）で開き、DROP/CREATE で表を作り、`INSERT INTO … SELECT * FROM [Text;…].[bulk#csv]` で一括で取り込む → 件数を数えて確かめる。
-//! Python の既定の道（Access.Application を起こして DoCmd.TransferText）は使わない。起こさずに済むので速く、Access の窓も出ない。
-//! Python が失敗したときの退避の道（Recordset.AddNew の 1 行ずつ）も入れない（Jet の SQL は 1 つの文字が 255 字までで、長い文字を行ごとの INSERT では入れられない）。
+//! 書く本体（`write`）は、既定で使う（2.197.0〜）。環境変数 `DATARELAY_ACCDB=python` と書いた PC だけ、これまでどおり Python が書く（逃げ道）。
+//! 道は 2 つ。
+//!   ・DAO の道（既定。Python が実機で動かしていた道と同じ呼び方）: `Access.Application` を起こし、`Visible=False`・`AutomationSecurity=3`・`OpenCurrentDatabase`・
+//!     `CurrentDb().Execute`（DROP・CREATE）・`DoCmd.TransferText(0, Null, 表, bulk.csv, True)`・`OpenRecordset("SELECT COUNT(*) …")` で件数を数え、
+//!     `Close`・`CloseCurrentDatabase`・`Quit(2)` で終える。
+//!   ・ADO の道（退避）: ADODB（ACE の OLEDB。16.0 → 12.0）で開き、`INSERT INTO … SELECT * FROM [Text;…].[bulk#csv]` で一括で取り込む（2.197.0 で入れたが実機の実績が無い）。
+//!     DAO の道が失敗したとき（Access 本体・ランタイムが無い、件数が合わない、など）だけ、自動でこちらへ後退する。後退した理由は app.log（ACCDB_DAO_FAILED・ACCDB_FALLBACK）と、両方失敗したときのエラー文に出す。
+//!     `DATARELAY_ACCDB=ado` と書いた PC は、最初から ADO の道だけを使う（利用者向けの逃げ道）。
+//! どちらの道でも、空のテンプレートを複製し、取り込み用の bulk.csv と schema.ini を cp932 で書き（Python と同じ中身。純粋な関数なので Linux で突き合わせる）、型・DDL・SQL は共通の部品で作る。
+//! 流れと COM の呼び方の形（名前・flags・引数・VT 型）は `#[cfg(windows)]` の外に出してあり、本物の COM は `Dao`・`Ado` という薄い口の裏にだけある。試験は偽の口で、Linux でも呼ぶ順・引数・後始末を固定の期待値と比べる。
 //! 取り込みで件数が合わなければ、ファイルを消して失敗として返す。Python へ戻すかは、呼ぶ側が決める。
 
 use crate::config::{self, Pass};
@@ -160,8 +165,11 @@ pub fn write(dst: &Path, template: &Path, table: &str, headers: &[String], body:
             insert: insert_select_sql(table, &bulk_dir.to_string_lossy()),
             count: count_sql(table),
             columns: headers.len(),
+            table_raw: table.to_string(),
+            bulk_csv: bulk_dir.join(BULK_FILE).to_string_lossy().into_owned(),
+            expected: body.len(),
         };
-        let actual = run_ado(&steps)?;
+        let actual = run_com(&steps)?;
         if actual != body.len() as i64 {
             return Err(format!("ACCDB件数検査に失敗 expected={} actual={actual}", body.len()));
         }
@@ -191,6 +199,12 @@ struct Steps {
     count: String,
     /// 列の数（診断に出す。SQL 全文は出さない）。
     columns: usize,
+    /// 表の名前（TransferText へ渡す。] を ]] にしない元の名前。Python の table_raw）。
+    table_raw: String,
+    /// 取り込む bulk.csv の道（TransferText へ渡す）。
+    bulk_csv: String,
+    /// 入れるはずの行数（DAO の道は、合わなければ ADO へ後退する。Python と同じ）。
+    expected: usize,
 }
 
 /// 接続の文字列（ACE の新しい順）。
@@ -210,12 +224,18 @@ fn connection_string(provider: &str, dst: &str) -> String {
 #[cfg_attr(not(windows), allow(dead_code))]
 const FLAGS_METHOD_OR_GET: u16 = 1 | 2;
 
-/// 引数の種類（BSTR の文字か、32 ビット整数）。
+/// IDispatch::Invoke の flags。DISPATCH_PROPERTYPUT（4）。プロパティの設定（Python の `obj.Visible = False`）。名前付き引数 DISPID_PROPERTYPUT（-3）を 1 つ付けて呼ぶ。
+#[cfg_attr(not(windows), allow(dead_code))]
+const FLAGS_PROPERTY_PUT: u16 = 4;
+
+/// 引数の種類（BSTR の文字・32 ビット整数・VT_BOOL・VT_NULL）。Python の str・int・bool・None と同じ型で渡す（pywin32 は None を VT_NULL にする）。
 #[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq)]
 enum Arg {
     Text(String),
     Int(i32),
+    Bool(bool),
+    Null,
 }
 
 /// 1 回の IDispatch の呼び出し（名前・flags・引数を、先頭から読む順で）。
@@ -230,6 +250,12 @@ struct Call {
 #[cfg_attr(not(windows), allow(dead_code))]
 fn call(name: &'static str, args: Vec<Arg>) -> Call {
     Call { name, flags: FLAGS_METHOD_OR_GET, args }
+}
+
+/// プロパティの設定（`obj.名前 = 値`）。flags は DISPATCH_PROPERTYPUT。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn put_call(name: &'static str, value: Arg) -> Call {
+    Call { name, flags: FLAGS_PROPERTY_PUT, args: vec![value] }
 }
 
 /// ADODB.Connection.Open(ConnectionString)。残りの引数（UserID・Password・Options）は渡さない。
@@ -248,6 +274,271 @@ fn execute_call(sql: &str) -> Call {
 #[cfg_attr(not(windows), allow(dead_code))]
 fn count_read_chain() -> [Call; 3] {
     [call("Fields", vec![]), call("Item", vec![Arg::Int(0)]), call("Value", vec![])]
+}
+
+// ---- DAO の道（Python の app.py の accdb の枝と同じ呼び方。Access.Application を起こす） ----
+
+/// 呼び出しの先（COM の物の置き場。本物の物は `Dao` の裏にだけある）。
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Node {
+    /// Access.Application
+    App,
+    /// access_app.CurrentDb()（DAO.Database）
+    Db,
+    /// access_app.DoCmd
+    DoCmd,
+    /// current_db.OpenRecordset(...)（DAO.Recordset）
+    Rs,
+    /// dao_rs.Fields(0)（DAO.Field）
+    Field,
+}
+
+/// msoAutomationSecurityForceDisable。自動操作で起こした Access に、仕込まれた AutoExec・VBA を動かさせない（Python の AutomationSecurity=3。2.5.3）。
+#[cfg_attr(not(windows), allow(dead_code))]
+const AUTOMATION_SECURITY_FORCE_DISABLE: i32 = 3;
+/// acQuitSaveNone。保存の確認を出さずに終わる（Python の Quit(2)）。
+#[cfg_attr(not(windows), allow(dead_code))]
+const AC_QUIT_SAVE_NONE: i32 = 2;
+/// acImportDelim。区切り文字の文字ファイルを取り込む（Python の TransferText(0, …)）。
+#[cfg_attr(not(windows), allow(dead_code))]
+const AC_IMPORT_DELIM: i32 = 0;
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn dao_visible_call() -> Call {
+    put_call("Visible", Arg::Bool(false))
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn dao_security_call() -> Call {
+    put_call("AutomationSecurity", Arg::Int(AUTOMATION_SECURITY_FORCE_DISABLE))
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn dao_open_database_call(path: &str) -> Call {
+    call("OpenCurrentDatabase", vec![Arg::Text(path.to_string())])
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn dao_current_db_call() -> Call {
+    call("CurrentDb", vec![])
+}
+
+/// DoCmd（プロパティの取得。戻りの物から TransferText を呼ぶ）。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn dao_docmd_call() -> Call {
+    call("DoCmd", vec![])
+}
+
+/// DoCmd.TransferText(TransferType=0, SpecificationName=None, TableName, FileName, HasFieldNames=True)。Python は table_raw（] を ]] にしない名前）を渡す。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn dao_transfer_call(table_raw: &str, csv: &str) -> Call {
+    call(
+        "TransferText",
+        vec![Arg::Int(AC_IMPORT_DELIM), Arg::Null, Arg::Text(table_raw.to_string()), Arg::Text(csv.to_string()), Arg::Bool(true)],
+    )
+}
+
+/// Database.OpenRecordset(SQL)。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn dao_recordset_call(sql: &str) -> Call {
+    call("OpenRecordset", vec![Arg::Text(sql.to_string())])
+}
+
+/// 戻りの Recordset から件数を読む道（Python の `dao_rs.Fields(0).Value`）。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn dao_count_read_chain() -> [Call; 2] {
+    [call("Fields", vec![Arg::Int(0)]), call("Value", vec![])]
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn dao_close_call() -> Call {
+    call("Close", vec![])
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn dao_hwnd_call() -> Call {
+    call("hWndAccessApp", vec![])
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn dao_close_database_call() -> Call {
+    call("CloseCurrentDatabase", vec![])
+}
+
+/// Quit(acQuitSaveNone)。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn dao_quit_call() -> Call {
+    call("Quit", vec![Arg::Int(AC_QUIT_SAVE_NONE)])
+}
+
+/// DAO の道の失敗（どの段で・何が起きたか）。
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq)]
+struct DaoFail {
+    stage: &'static str,
+    detail: String,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn dao_fail(stage: &'static str, e: &AdoError) -> DaoFail {
+    DaoFail { stage, detail: e.detail() }
+}
+
+/// DAO の薄い口（試験では偽の物を差し込む。本物は com 層）。
+#[cfg_attr(not(windows), allow(dead_code))]
+trait Dao {
+    /// Access.Application を新しく起こす（Python の DispatchEx）。
+    fn start(&mut self) -> Result<(), AdoError>;
+    /// `on` の物を 1 回呼ぶ。`into` があれば、戻りの物をそこへ置く（戻り値は None）。無ければ、戻りが数なら数を返す。
+    fn invoke(&mut self, on: Node, c: &Call, into: Option<Node>) -> Result<Option<i64>, AdoError>;
+    /// 置いてある物の参照を手放す（Python の `x = None`）。
+    fn release(&mut self, n: Node);
+    /// 窓の持ち主のプロセス番号（診断。分からなければ 0）。
+    fn process_id(&mut self, _hwnd: i64) -> i64 {
+        0
+    }
+}
+
+/// DAO の道の本体（Python の app.py の accdb の枝と同じ順）。失敗しても、Access を終わらせ、参照を手放す。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn run_dao(dao: &mut dyn Dao, s: &Steps, env: &Env, log: &mut dyn FnMut(String)) -> Result<i64, DaoFail> {
+    dao.start().map_err(|e| dao_fail("start", &e))?;
+    log(format!("ACCDB_DAO_START columns={} {}", s.columns, env.summary()));
+    let r = dao_body(dao, s, log).and_then(|n| dao_finish(dao, log).map(|_| n));
+    if r.is_err() {
+        // Python の except の枝（dao_rs.Close → Quit）。Quit は保存の確認で止まらないよう、引数を付ける
+        let _ = dao.invoke(Node::Rs, &dao_close_call(), None);
+        let _ = dao.invoke(Node::App, &dao_quit_call(), None);
+    }
+    for n in [Node::Field, Node::Rs, Node::DoCmd, Node::Db, Node::App] {
+        dao.release(n);
+    }
+    r
+}
+
+/// 設定 → 開く → 表を作る → TransferText → 件数。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn dao_body(dao: &mut dyn Dao, s: &Steps, log: &mut dyn FnMut(String)) -> Result<i64, DaoFail> {
+    // Python は Visible の失敗を許さない（失敗すると ADO へ後退する）。AutomationSecurity は失敗しても警告だけで続ける
+    dao.invoke(Node::App, &dao_visible_call(), None).map_err(|e| dao_fail("visible", &e))?;
+    if let Err(e) = dao.invoke(Node::App, &dao_security_call(), None) {
+        log(format!("ACCDB_DAO_AUTOMATION_SECURITY_UNSET {}", e.detail()));
+    }
+    dao.invoke(Node::App, &dao_open_database_call(&s.dst), None).map_err(|e| dao_fail("open", &e))?;
+    dao.invoke(Node::App, &dao_current_db_call(), Some(Node::Db)).map_err(|e| dao_fail("current_db", &e))?;
+    if let Err(e) = dao.invoke(Node::Db, &execute_call(&s.drop), None) {
+        // 表が無ければ失敗する。それは構わない
+        log(format!("ACCDB_DAO_DROP_IGNORED {}", e.detail()));
+    }
+    dao.invoke(Node::Db, &execute_call(&s.create), None).map_err(|e| dao_fail("create", &e))?;
+    dao.invoke(Node::App, &dao_docmd_call(), Some(Node::DoCmd)).map_err(|e| dao_fail("docmd", &e))?;
+    dao.invoke(Node::DoCmd, &dao_transfer_call(&s.table_raw, &s.bulk_csv), None).map_err(|e| dao_fail("transfer", &e))?;
+    dao.release(Node::DoCmd);
+    dao.invoke(Node::Db, &dao_recordset_call(&s.count), Some(Node::Rs)).map_err(|e| dao_fail("count", &e))?;
+    let [fields, value] = dao_count_read_chain();
+    dao.invoke(Node::Rs, &fields, Some(Node::Field)).map_err(|e| dao_fail("count", &e))?;
+    let actual = dao.invoke(Node::Field, &value, None).map_err(|e| dao_fail("count", &e))?;
+    let actual = actual.ok_or_else(|| DaoFail { stage: "count", detail: "件数を数値に読めません".into() })?;
+    dao.invoke(Node::Rs, &dao_close_call(), None).map_err(|e| dao_fail("count", &e))?;
+    dao.release(Node::Rs);
+    dao.release(Node::Field);
+    if actual != s.expected as i64 {
+        return Err(DaoFail {
+            stage: "count_mismatch", detail: format!("ACCDB件数検査に失敗 expected={} actual={actual}", s.expected)
+        });
+    }
+    log(format!("ACCDB_DAO_PIPELINE rows={actual} columns={}", s.columns));
+    Ok(actual)
+}
+
+/// 正常に終わるときの後始末（DAO の参照を内側から手放し → CloseCurrentDatabase → Quit(2)）。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn dao_finish(dao: &mut dyn Dao, log: &mut dyn FnMut(String)) -> Result<(), DaoFail> {
+    let hwnd = dao.invoke(Node::App, &dao_hwnd_call(), None).ok().flatten().unwrap_or(0);
+    let pid = if hwnd != 0 { dao.process_id(hwnd) } else { 0 };
+    log(format!("ACCDB_ACCESS_PROCESS hwnd={hwnd} pid={pid}"));
+    if let Err(e) = dao.invoke(Node::Db, &dao_close_call(), None) {
+        log(format!("ACCDB_DAO_DATABASE_CLOSE_SKIPPED {}", e.detail()));
+    }
+    dao.release(Node::Db);
+    dao.invoke(Node::App, &dao_close_database_call(), None).map_err(|e| dao_fail("close_database", &e))?;
+    dao.invoke(Node::App, &dao_quit_call(), None).map_err(|e| dao_fail("quit", &e))?;
+    log(format!("ACCDB_ACCESS_QUIT_CALL pid={pid}"));
+    Ok(())
+}
+
+/// DAO の失敗の文言（利用者向け。次にすることを書く。SQL 全文は出さない）。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn dao_failure_message(f: &DaoFail, env: &Env, columns: usize) -> String {
+    format!(
+        "Access 本体の道（DAO）で失敗しました [{}]。{}。{}。列は {} 個。\
+         次にすること: Microsoft Access（本体、またはランタイム）が入っているか確かめてください",
+        f.stage,
+        f.detail,
+        env.summary(),
+        columns
+    )
+}
+
+/// 道の選び方。既定は DAO（Python が実機で動かしていた道）。DAO が使えないときだけ ADO へ後退する。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Way {
+    /// DAO → だめなら ADO。
+    Auto,
+    /// ADO だけ（`DATARELAY_ACCDB=ado`）。
+    AdoOnly,
+}
+
+/// 環境変数 `DATARELAY_ACCDB` の値から道を決める（`ado` と書いた PC だけ ADO のみ。大小・前後の空白は問わない）。
+pub fn way_from(v: Option<&str>) -> Way {
+    match v {
+        Some(x) if x.trim().eq_ignore_ascii_case("ado") => Way::AdoOnly,
+        _ => Way::Auto,
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn way() -> Way {
+    way_from(std::env::var("DATARELAY_ACCDB").ok().as_deref())
+}
+
+/// ADO の口を起こす道具（失敗したら ADODB.Connection を起こせない）。
+#[cfg_attr(not(windows), allow(dead_code))]
+type MakeAdo<'a> = &'a mut dyn FnMut() -> Result<Box<dyn Ado>, AdoError>;
+
+/// 道を選んで流す。DAO が失敗したら理由を残して ADO へ後退し、両方失敗したら両方の理由を並べて返す。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn run_ways(way: Way, s: &Steps, env: &Env, dao: &mut dyn Dao, make_ado: MakeAdo, log: &mut dyn FnMut(String)) -> Result<i64, String> {
+    let mut dao_reason: Option<String> = None;
+    if way == Way::Auto {
+        match run_dao(dao, s, env, log) {
+            Ok(n) => {
+                log(format!("ACCDB_WAY way=dao rows={n}"));
+                return Ok(n);
+            }
+            Err(f) => {
+                log(format!("ACCDB_DAO_FAILED stage={} {} columns={} {}", f.stage, f.detail, s.columns, env.summary()));
+                log("ACCDB_FALLBACK from=DAO to=ADO".to_string());
+                dao_reason = Some(dao_failure_message(&f, env, s.columns));
+            }
+        }
+    }
+    let ado_result = (|| -> Result<i64, String> {
+        let mut ado = make_ado().map_err(|e| {
+            log(format!("ACCDB_ADO_FAILED stage=create_object {} {}", e.detail(), env.summary()));
+            format!("ADODB.Connection を起こせません: {}。{}。次にすること: この文を報告してください。", e.detail(), env.summary())
+        })?;
+        run_steps(&mut *ado, s, env, log)
+    })();
+    match (ado_result, dao_reason) {
+        (Ok(n), _) => {
+            log(format!("ACCDB_WAY way=ado rows={n}"));
+            Ok(n)
+        }
+        (Err(a), None) => Err(a),
+        (Err(a), Some(d)) => Err(format!("{d} → 退避の ADO（ACE）の道でも失敗しました: {a}")),
+    }
 }
 
 // ---- 失敗の診断（どの文が・どの HRESULT で・どんな説明で失敗したか） ----
@@ -420,13 +711,13 @@ fn run_steps(ado: &mut dyn Ado, s: &Steps, env: &Env, log: &mut dyn FnMut(String
 }
 
 #[cfg(not(windows))]
-fn run_ado(_: &Steps) -> Result<i64, String> {
+fn run_com(_: &Steps) -> Result<i64, String> {
     Err("Windows 以外では Access の COM を使えません".into())
 }
 
-/// ADODB を開いて、表を作り、取り込み、件数を数えて返す。専用の糸で COM を初期化し、終わりに片付ける。
+/// 道（DAO → ADO）を選んで、表を作り、取り込み、件数を数えて返す。専用の糸で COM を初期化し、終わりに片付ける。
 #[cfg(windows)]
-fn run_ado(s: &Steps) -> Result<i64, String> {
+fn run_com(s: &Steps) -> Result<i64, String> {
     let steps = Steps {
         dst: s.dst.clone(),
         drop: s.drop.clone(),
@@ -434,21 +725,32 @@ fn run_ado(s: &Steps) -> Result<i64, String> {
         insert: s.insert.clone(),
         count: s.count.clone(),
         columns: s.columns,
+        table_raw: s.table_raw.clone(),
+        bulk_csv: s.bulk_csv.clone(),
+        expected: s.expected,
     };
     std::thread::spawn(move || com::run(&steps)).join().unwrap_or_else(|_| Err("COM の糸が落ちました".into()))
 }
 
 #[cfg(windows)]
 mod com {
-    //! ADODB を遅延束縛（IDispatch）で呼ぶ薄い層。Python の win32com.client.Dispatch と同じ呼び方。
+    //! ADODB・Access.Application を遅延束縛（IDispatch）で呼ぶ薄い層。Python の win32com.client.Dispatch／DispatchEx と同じ呼び方。
     //! 呼び方の形（名前・flags・引数）は、Windows の外でも試験できる `Call` で組み、ここは流すだけ。
-    use super::{connection_string, count_read_chain, execute_call, open_call, providers, Ado, AdoError, Arg, Call, Env, Stage, Steps};
-    use windows::core::{BSTR, GUID, PCWSTR};
-    use windows::Win32::System::Com::{
-        CLSIDFromProgID, CoCreateInstance, CoInitializeEx, CoUninitialize, IDispatch, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
-        DISPATCH_FLAGS, DISPPARAMS, EXCEPINFO,
+    use super::{
+        connection_string, count_read_chain, execute_call, open_call, providers, Ado, AdoError, Arg, Call, Dao, Env, Node, Stage, Steps,
+        FLAGS_PROPERTY_PUT,
     };
-    use windows::Win32::System::Variant::VARIANT;
+    use windows::core::{BSTR, GUID, PCWSTR};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{
+        CLSIDFromProgID, CoCreateInstance, CoInitializeEx, CoUninitialize, IDispatch, CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER,
+        COINIT_APARTMENTTHREADED, DISPATCH_FLAGS, DISPPARAMS, EXCEPINFO,
+    };
+    use windows::Win32::System::Variant::{VARIANT, VT_NULL};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+
+    /// DISPID_PROPERTYPUT。プロパティの設定は、この名前付き引数 1 つに値を載せて呼ぶ。
+    const DISPID_PROPERTYPUT: i32 = -3;
 
     /// 既定の言語（LOCALE_USER_DEFAULT）。
     const LOCALE_USER: u32 = 0x0400;
@@ -460,7 +762,8 @@ mod com {
     }
 
     impl Obj {
-        fn create(prog_id: &str) -> Result<Obj, AdoError> {
+        /// `ctx` は、DLL の中の物（ADODB）なら CLSCTX_INPROC_SERVER、別のプロセスで動く物（Access.Application）なら CLSCTX_LOCAL_SERVER。
+        fn create(prog_id: &str, ctx: windows::Win32::System::Com::CLSCTX) -> Result<Obj, AdoError> {
             let w = wide(prog_id);
             let err = |e: windows::core::Error| AdoError {
                 hresult: e.code().0,
@@ -471,7 +774,7 @@ mod com {
             // SAFETY: w は NUL で終わる。結果は IDispatch として受ける
             unsafe {
                 let clsid = CLSIDFromProgID(PCWSTR(w.as_ptr())).map_err(err)?;
-                CoCreateInstance::<_, IDispatch>(&clsid, None, CLSCTX_INPROC_SERVER).map(Obj).map_err(err)
+                CoCreateInstance::<_, IDispatch>(&clsid, None, ctx).map(Obj).map_err(err)
             }
         }
 
@@ -496,19 +799,37 @@ mod com {
                 .map(|a| match a {
                     Arg::Text(t) => VARIANT::from(BSTR::from(t.as_str())),
                     Arg::Int(n) => VARIANT::from(*n),
+                    Arg::Bool(b) => VARIANT::from(*b),
+                    Arg::Null => {
+                        let mut v = VARIANT::default();
+                        // SAFETY: 空の VARIANT の型の欄だけを VT_NULL にする（持ち物は無い）
+                        unsafe { (*v.Anonymous.Anonymous).vt = VT_NULL };
+                        v
+                    }
                 })
                 .collect();
+            let put = c.flags == FLAGS_PROPERTY_PUT;
+            let mut named = [DISPID_PROPERTYPUT];
             let params = DISPPARAMS {
                 rgvarg: if rev.is_empty() { std::ptr::null_mut() } else { rev.as_mut_ptr() },
-                rgdispidNamedArgs: std::ptr::null_mut(),
+                rgdispidNamedArgs: if put { named.as_mut_ptr() } else { std::ptr::null_mut() },
                 cArgs: rev.len() as u32,
-                cNamedArgs: 0,
+                cNamedArgs: u32::from(put),
             };
             let mut result = VARIANT::default();
             let mut excep = EXCEPINFO::default();
             // SAFETY: params の指す配列は rev（この関数の間は生きる）。結果と例外の置き場は自分の物
             let r = unsafe {
-                self.0.Invoke(id, &GUID::zeroed(), LOCALE_USER, DISPATCH_FLAGS(c.flags), &params, Some(&mut result), Some(&mut excep), None)
+                self.0.Invoke(
+                    id,
+                    &GUID::zeroed(),
+                    LOCALE_USER,
+                    DISPATCH_FLAGS(c.flags),
+                    &params,
+                    if put { None } else { Some(&mut result) },
+                    Some(&mut excep),
+                    None,
+                )
             };
             match r {
                 Ok(()) => Ok(result),
@@ -573,10 +894,56 @@ mod com {
         }
     }
 
-    /// この PC の様子（窓のビット数・ACE の登録）。
+    /// 数の戻りを i64 に読む（Python の int(...)。VT_I4 でも VT_R8 でも）。数でなければ None。
+    fn number(v: &VARIANT) -> Option<i64> {
+        i32::try_from(v).map(i64::from).or_else(|_| f64::try_from(v).map(|f| f as i64)).ok()
+    }
+
+    /// Access.Application とその子の物（Python の access_app・current_db・DoCmd・dao_rs・Fields(0)）。
+    #[derive(Default)]
+    struct ComDao {
+        slots: [Option<Obj>; 5],
+    }
+
+    impl Dao for ComDao {
+        fn start(&mut self) -> Result<(), AdoError> {
+            // Python の DispatchEx（新しい Access を起こす）
+            self.slots[Node::App as usize] = Some(Obj::create("Access.Application", CLSCTX_LOCAL_SERVER)?);
+            Ok(())
+        }
+
+        fn invoke(&mut self, on: Node, c: &Call, into: Option<Node>) -> Result<Option<i64>, AdoError> {
+            let obj = self.slots[on as usize]
+                .as_ref()
+                .ok_or_else(|| AdoError { method: format!("{}（呼ぶ先の物がありません）", c.name), ..AdoError::default() })?;
+            match into {
+                Some(n) => {
+                    let child = obj.child(c)?;
+                    self.slots[n as usize] = Some(child);
+                    Ok(None)
+                }
+                None => Ok(number(&obj.invoke(c)?)),
+            }
+        }
+
+        fn release(&mut self, n: Node) {
+            self.slots[n as usize] = None;
+        }
+
+        fn process_id(&mut self, hwnd: i64) -> i64 {
+            let mut pid = 0u32;
+            // SAFETY: pid は自分の置き場。窓の番号が古くても、答えが 0 になるだけ
+            unsafe { GetWindowThreadProcessId(HWND(hwnd as isize as *mut _), Some(&mut pid)) };
+            i64::from(pid)
+        }
+    }
+
+    /// この PC の様子（窓のビット数・ACE と Access の登録）。
     fn environment() -> Env {
         let registered = providers()
             .iter()
+            .copied()
+            .chain(std::iter::once("Access.Application"))
             .map(|p| {
                 let w = wide(p);
                 // SAFETY: w は NUL で終わる
@@ -592,13 +959,15 @@ mod com {
 
     fn run_in_com(s: &Steps) -> Result<i64, String> {
         let env = environment();
-        let conn = Obj::create("ADODB.Connection").map_err(|e| {
-            log_line(format!("ACCDB_ADO_FAILED stage=create_object {} {}", e.detail(), env.summary()));
-            format!("ADODB.Connection を起こせません: {}。{}。次にすること: この文を報告してください。", e.detail(), env.summary())
-        })?;
-        let mut ado = ComAdo { conn };
-        super::run_steps(&mut ado, s, &env, &mut |l| {
-            if l.starts_with("ACCDB_ADO_FAILED") || l.starts_with("ACCDB_ADO_DROP_IGNORED") {
+        let mut dao = ComDao::default();
+        let mut make_ado = || -> Result<Box<dyn Ado>, AdoError> {
+            let conn = Obj::create("ADODB.Connection", CLSCTX_INPROC_SERVER)?;
+            Ok(Box::new(ComAdo { conn }))
+        };
+        super::run_ways(super::way(), s, &env, &mut dao, &mut make_ado, &mut |l| {
+            const WARN: [&str; 5] =
+                ["ACCDB_ADO_FAILED", "ACCDB_ADO_DROP_IGNORED", "ACCDB_DAO_FAILED", "ACCDB_DAO_AUTOMATION_SECURITY_UNSET", "ACCDB_FALLBACK"];
+            if WARN.iter().any(|w| l.starts_with(w)) {
                 log_line(l)
             } else {
                 crate::applog::write(&crate::paths::local_root(), "INFO", &l)
@@ -621,7 +990,8 @@ mod com {
     /// 1 本の SQL（SELECT … INTO で CSV へ書き出す）を流す。
     fn dump_in_com(dst: &str, sql: &str) -> Result<(), String> {
         let env = environment();
-        let conn = Obj::create("ADODB.Connection").map_err(|e| format!("ADODB.Connection を起こせません: {}", e.detail()))?;
+        let conn = Obj::create("ADODB.Connection", CLSCTX_INPROC_SERVER)
+            .map_err(|e| format!("ADODB.Connection を起こせません: {}", e.detail()))?;
         let mut ado = ComAdo { conn };
         let mut last: Vec<(String, AdoError)> = Vec::new();
         let mut opened = false;
@@ -954,11 +1324,21 @@ mod tests {
             insert: insert_select_sql("仕掛", "C:\\out\\a_bulk"),
             count: count_sql("仕掛"),
             columns: hs.len(),
+            table_raw: "仕掛".into(),
+            bulk_csv: "C:\\out\\a_bulk\\bulk.csv".into(),
+            expected: 3,
         }
     }
 
     fn env() -> Env {
-        Env { process_bits: 64, registered: vec![("Microsoft.ACE.OLEDB.16.0".into(), false), ("Microsoft.ACE.OLEDB.12.0".into(), true)] }
+        Env {
+            process_bits: 64,
+            registered: vec![
+                ("Microsoft.ACE.OLEDB.16.0".into(), false),
+                ("Microsoft.ACE.OLEDB.12.0".into(), true),
+                ("Access.Application".into(), false),
+            ],
+        }
     }
 
     fn ado_err(method: &str, hresult: u32, description: &str) -> AdoError {
@@ -1089,5 +1469,297 @@ mod tests {
     #[test]
     fn no_com_off_windows() {
         assert!(com_probe().is_err());
+    }
+
+    // ---- DAO の道（偽の DAO で、Linux でも呼ぶ順・引数・後始末・後退を確かめる） ----
+
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    fn show(on: Node, c: &Call) -> String {
+        let args: Vec<String> = c
+            .args
+            .iter()
+            .map(|a| match a {
+                Arg::Text(t) => format!("Text({t:?})"),
+                Arg::Int(n) => format!("Int({n})"),
+                Arg::Bool(b) => format!("Bool({b})"),
+                Arg::Null => "Null".to_string(),
+            })
+            .collect();
+        format!("{on:?}.{}[{}]({})", c.name, c.flags, args.join(", "))
+    }
+
+    /// 呼ばれた順の記録を残す偽の DAO。置いていない物への呼び出しは、本物と同じく失敗する（記録しない）。
+    #[derive(Default)]
+    struct FakeDao {
+        calls: Vec<String>,
+        present: [bool; 5],
+        /// この呼び出し名のとき失敗させる。
+        fail_on: Vec<(&'static str, AdoError)>,
+        start_error: Option<AdoError>,
+        count: i64,
+    }
+
+    impl Dao for FakeDao {
+        fn start(&mut self) -> Result<(), AdoError> {
+            if let Some(e) = &self.start_error {
+                return Err(e.clone());
+            }
+            self.calls.push("start".into());
+            self.present[Node::App as usize] = true;
+            Ok(())
+        }
+
+        fn invoke(&mut self, on: Node, c: &Call, into: Option<Node>) -> Result<Option<i64>, AdoError> {
+            if !self.present[on as usize] {
+                return Err(ado_err(c.name, 0x80070057, "物が無い"));
+            }
+            self.calls.push(show(on, c));
+            if let Some((_, e)) = self.fail_on.iter().find(|(n, _)| *n == c.name) {
+                return Err(e.clone());
+            }
+            if let Some(n) = into {
+                self.present[n as usize] = true;
+                return Ok(None);
+            }
+            Ok(match c.name {
+                "Value" => Some(self.count),
+                "hWndAccessApp" => Some(1234),
+                _ => None,
+            })
+        }
+
+        fn release(&mut self, n: Node) {
+            if self.present[n as usize] {
+                self.present[n as usize] = false;
+                self.calls.push(format!("release {n:?}"));
+            }
+        }
+    }
+
+    /// 偽の ADO を、後から記録を見られるように共有する。
+    struct SharedAdo(Rc<RefCell<Fake>>);
+
+    impl Ado for SharedAdo {
+        fn open(&mut self, cs: &str) -> Result<(), AdoError> {
+            self.0.borrow_mut().open(cs)
+        }
+
+        fn execute(&mut self, sql: &str) -> Result<(), AdoError> {
+            self.0.borrow_mut().execute(sql)
+        }
+
+        fn count(&mut self, sql: &str) -> Result<i64, AdoError> {
+            self.0.borrow_mut().count(sql)
+        }
+
+        fn close(&mut self) {
+            self.0.borrow_mut().close()
+        }
+    }
+
+    /// (結果, DAO の記録, ADO の記録, ログ)。
+    type Ran = (Result<i64, String>, Vec<String>, Rc<RefCell<Fake>>, Vec<String>);
+
+    /// DAO の道を流し、結果と記録を返す。
+    fn run_with(way: Way, dao: &mut FakeDao, ado: Fake) -> Ran {
+        let s = steps();
+        let shared = Rc::new(RefCell::new(ado));
+        let made = Rc::clone(&shared);
+        let mut make = move || -> Result<Box<dyn Ado>, AdoError> { Ok(Box::new(SharedAdo(Rc::clone(&made)))) };
+        let mut log = vec![];
+        let r = run_ways(way, &s, &env(), dao, &mut make, &mut |l| log.push(l));
+        (r, dao.calls.clone(), shared, log)
+    }
+
+    /// Python（app.py の accdb の枝）の呼び出しを 1 行ずつ書き写した期待値。
+    ///   DispatchEx('Access.Application') / access_app.Visible=False / access_app.AutomationSecurity=3 / access_app.OpenCurrentDatabase(dst)
+    ///   current_db=access_app.CurrentDb() / current_db.Execute(DROP) / current_db.Execute(CREATE)
+    ///   access_app.DoCmd.TransferText(0,None,table_raw,bulk_csv,True) / current_db.OpenRecordset(COUNT) / dao_rs.Fields(0).Value / dao_rs.Close()
+    ///   access_app.hWndAccessApp / current_db.Close() / access_app.CloseCurrentDatabase() / access_app.Quit(2)
+    fn python_dao_calls() -> Vec<String> {
+        let s = steps();
+        let g: Value = serde_json::from_str(include_str!("../../../tests/parity/accdb_dao_calls.json")).unwrap();
+        g["calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c.as_str().unwrap().replace("<DROP>", &s.drop).replace("<CREATE>", &s.create))
+            .collect()
+    }
+
+    #[test]
+    fn dao_calls_match_the_python_path_exactly() {
+        let mut dao = FakeDao { count: 3, ..FakeDao::default() };
+        let (r, calls, ado, log) = run_with(Way::Auto, &mut dao, Fake::new(3));
+        assert_eq!(r, Ok(3));
+        assert_eq!(calls, python_dao_calls());
+        assert!(ado.borrow().calls.is_empty(), "DAO が通れば ADO は触らない");
+        assert!(log.iter().any(|l| l == "ACCDB_WAY way=dao rows=3"), "{log:?}");
+        assert!(log.iter().any(|l| l == "ACCDB_ACCESS_PROCESS hwnd=1234 pid=0"), "{log:?}");
+        assert!(log.iter().all(|l| !l.contains("[件数]") && !l.contains("bulk#csv")), "SQL 全文は記録しない: {log:?}");
+    }
+
+    #[test]
+    fn dao_call_shapes() {
+        let v = dao_visible_call();
+        assert_eq!((v.name, v.flags, v.args), ("Visible", 4, vec![Arg::Bool(false)]));
+        let a = dao_security_call();
+        assert_eq!((a.name, a.flags, a.args), ("AutomationSecurity", 4, vec![Arg::Int(3)]));
+        let t = dao_transfer_call("表]x", "C:\\a\\bulk.csv");
+        assert_eq!(t.flags, 3);
+        assert_eq!(t.args, vec![Arg::Int(0), Arg::Null, Arg::Text("表]x".into()), Arg::Text("C:\\a\\bulk.csv".into()), Arg::Bool(true)]);
+        assert_eq!(dao_quit_call().args, vec![Arg::Int(2)]);
+        assert_eq!(dao_count_read_chain()[0].args, vec![Arg::Int(0)]);
+    }
+
+    #[test]
+    fn dao_failure_quits_access_and_releases_everything() {
+        // 失敗させる呼び出し → その後に Access を終わらせ、参照を手放すこと。CloseCurrentDatabase は通らない
+        for name in ["Visible", "OpenCurrentDatabase", "CurrentDb", "DoCmd", "TransferText", "OpenRecordset", "Fields", "Value"] {
+            let mut dao = FakeDao { count: 3, ..FakeDao::default() };
+            dao.fail_on.push((name, ado_err(name, 0x80040E14, "この操作は、このタイプのオブジェクトには実行できません。")));
+            let (r, calls, ado, log) = run_with(Way::Auto, &mut dao, Fake::new(3));
+            assert_eq!(r, Ok(3), "{name}: ADO へ後退して通る");
+            assert!(calls.iter().any(|c| c == "App.Quit[3](Int(2))"), "{name}: Access を終わらせる: {calls:?}");
+            assert!(!calls.iter().any(|c| c.contains("CloseCurrentDatabase")), "{name}: {calls:?}");
+            assert_eq!(calls.last().map(String::as_str), Some("release App"), "{name}: 最後に Access の参照を手放す: {calls:?}");
+            assert!(dao.present.iter().all(|p| !p), "{name}: 手放していない物がある");
+            let quit_at = calls.iter().position(|c| c == "App.Quit[3](Int(2))").unwrap();
+            assert!(calls[..quit_at].iter().all(|c| !c.starts_with("release App")), "{name}: 終わらせる前に手放した");
+            assert!(log.iter().any(|l| l.starts_with("ACCDB_DAO_FAILED") && l.contains("0x80040E14")), "{name}: {log:?}");
+            assert!(log.iter().any(|l| l.starts_with("ACCDB_FALLBACK")), "{name}: {log:?}");
+            assert!(!ado.borrow().calls.is_empty(), "{name}: ADO を試す");
+        }
+        // 表の作成の失敗（Execute が 2 回あるので、CREATE の文だけ失敗させる）
+        let mut dao = FakeDao { count: 3, ..FakeDao::default() };
+        dao.fail_on.push(("Execute", ado_err("Execute", 0x80040E14, "x")));
+        let (r, calls, _, _) = run_with(Way::Auto, &mut dao, Fake::new(3));
+        assert_eq!(r, Ok(3));
+        assert_eq!(calls.last().map(String::as_str), Some("release App"));
+        assert!(calls.iter().any(|c| c == "App.Quit[3](Int(2))"));
+    }
+
+    #[test]
+    fn an_open_recordset_is_closed_before_quitting_on_failure() {
+        let mut dao = FakeDao { count: 3, ..FakeDao::default() };
+        dao.fail_on.push(("Value", ado_err("Value", 0x80020009, "x")));
+        let (_, calls, _, _) = run_with(Way::Auto, &mut dao, Fake::new(3));
+        let close = calls.iter().position(|c| c == "Rs.Close[3]()").expect("Recordset を閉じる");
+        let quit = calls.iter().position(|c| c == "App.Quit[3](Int(2))").unwrap();
+        assert!(close < quit, "{calls:?}");
+    }
+
+    #[test]
+    fn a_missing_access_goes_straight_to_ado_and_is_logged() {
+        let mut dao = FakeDao {
+            count: 3,
+            start_error: Some(ado_err("CoCreateInstance(Access.Application)", 0x80040154, "クラスが登録されていません")),
+            ..FakeDao::default()
+        };
+        let (r, calls, ado, log) = run_with(Way::Auto, &mut dao, Fake::new(3));
+        assert_eq!(r, Ok(3));
+        assert!(calls.is_empty(), "起こせないなら何も呼ばない: {calls:?}");
+        assert!(ado.borrow().calls.iter().any(|c| c.starts_with("open ")), "ADO を使う");
+        let l = log.iter().find(|l| l.starts_with("ACCDB_DAO_FAILED")).expect("理由を app.log へ");
+        assert!(l.contains("stage=start") && l.contains("0x80040154") && l.contains("Access.Application") && l.contains("64bit"), "{l}");
+        assert!(log.iter().any(|l| l == "ACCDB_FALLBACK from=DAO to=ADO"));
+        assert!(log.iter().any(|l| l == "ACCDB_WAY way=ado rows=3"), "{log:?}");
+    }
+
+    #[test]
+    fn a_wrong_count_falls_back_like_python() {
+        let mut dao = FakeDao { count: 2, ..FakeDao::default() };
+        let (r, calls, ado, log) = run_with(Way::Auto, &mut dao, Fake::new(3));
+        assert_eq!(r, Ok(3));
+        assert!(calls.iter().any(|c| c == "App.Quit[3](Int(2))") && calls.last().map(String::as_str) == Some("release App"));
+        assert!(!ado.borrow().calls.is_empty());
+        assert!(log.iter().any(|l| l.contains("stage=count_mismatch") && l.contains("expected=3 actual=2")), "{log:?}");
+    }
+
+    #[test]
+    fn automation_security_and_drop_failures_do_not_stop_the_dao_path() {
+        let mut dao = FakeDao { count: 3, ..FakeDao::default() };
+        dao.fail_on.push(("AutomationSecurity", ado_err("AutomationSecurity", 0x80020006, "x")));
+        let (r, calls, ado, log) = run_with(Way::Auto, &mut dao, Fake::new(3));
+        assert_eq!(r, Ok(3));
+        assert!(ado.borrow().calls.is_empty());
+        assert!(calls.iter().any(|c| c.starts_with("DoCmd.TransferText")));
+        assert!(log.iter().any(|l| l.starts_with("ACCDB_DAO_AUTOMATION_SECURITY_UNSET")));
+        // DROP（表が無い）の失敗。Execute は DROP も CREATE も同じ名前なので、1 回目だけ失敗させるには別の偽が要る → 文で見分ける
+        struct DropFails(FakeDao);
+        impl Dao for DropFails {
+            fn start(&mut self) -> Result<(), AdoError> {
+                self.0.start()
+            }
+            fn invoke(&mut self, on: Node, c: &Call, into: Option<Node>) -> Result<Option<i64>, AdoError> {
+                let r = self.0.invoke(on, c, into);
+                if matches!(c.args.first(), Some(Arg::Text(t)) if t.starts_with("DROP TABLE")) {
+                    return Err(ado_err("Execute", 0x80004005, "表が無い"));
+                }
+                r
+            }
+            fn release(&mut self, n: Node) {
+                self.0.release(n)
+            }
+        }
+        let mut d = DropFails(FakeDao { count: 3, ..FakeDao::default() });
+        let s = steps();
+        let mut log = vec![];
+        let mut never = || -> Result<Box<dyn Ado>, AdoError> { panic!("ADO は要らない") };
+        assert_eq!(run_ways(Way::Auto, &s, &env(), &mut d, &mut never, &mut |l| log.push(l)), Ok(3));
+        assert!(log.iter().any(|l| l.starts_with("ACCDB_DAO_DROP_IGNORED")));
+    }
+
+    #[test]
+    fn both_paths_failing_reports_both_reasons_with_the_next_step() {
+        let mut dao = FakeDao {
+            start_error: Some(ado_err("CoCreateInstance(Access.Application)", 0x80040154, "クラスが登録されていません")),
+            ..FakeDao::default()
+        };
+        let mut ado = Fake::new(0);
+        ado.fail_on.push(("ACE.OLEDB", ado_err("Open", 0x80004005, "プロバイダが見つかりません")));
+        let (r, _, _, log) = run_with(Way::Auto, &mut dao, ado);
+        let e = r.unwrap_err();
+        for want in [
+            "Access 本体の道（DAO）で失敗しました [start]",
+            "0x80040154",
+            "クラスが登録されていません",
+            "次にすること: Microsoft Access（本体、またはランタイム）",
+            "退避の ADO（ACE）の道でも失敗しました",
+            "ADO 接続に失敗",
+            "16.0",
+            "12.0",
+            "Access.Application=",
+            "次にすること: Microsoft Access Database Engine（ACE）",
+            "2.196.0",
+        ] {
+            assert!(e.contains(want), "{want} が無い: {e}");
+        }
+        assert!(log.iter().any(|l| l.starts_with("ACCDB_DAO_FAILED")) && log.iter().any(|l| l.starts_with("ACCDB_ADO_FAILED")), "{log:?}");
+    }
+
+    #[test]
+    fn ado_only_never_touches_dao() {
+        let mut dao = FakeDao { count: 3, ..FakeDao::default() };
+        let (r, calls, ado, log) = run_with(Way::AdoOnly, &mut dao, Fake::new(3));
+        assert_eq!(r, Ok(3));
+        assert!(calls.is_empty());
+        assert!(ado.borrow().calls.len() >= 5);
+        assert!(!log.iter().any(|l| l.contains("DAO")), "{log:?}");
+        // ADO だけの失敗は、DAO の理由を付けない
+        let mut ado = Fake::new(3);
+        ado.fail_on.push(("CREATE TABLE", ado_err("Execute", 0x80040E14, "x")));
+        let (r, _, _, _) = run_with(Way::AdoOnly, &mut FakeDao::default(), ado);
+        assert!(!r.unwrap_err().contains("DAO"));
+    }
+
+    #[test]
+    fn way_follows_the_environment_variable() {
+        assert_eq!(way_from(None), Way::Auto);
+        assert_eq!(way_from(Some("")), Way::Auto);
+        assert_eq!(way_from(Some("rust")), Way::Auto);
+        assert_eq!(way_from(Some(" ADO ")), Way::AdoOnly);
     }
 }

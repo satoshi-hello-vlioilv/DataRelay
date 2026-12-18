@@ -1,0 +1,27 @@
+{
+ "note": "DAO の道の呼び出しの記録（成功の道）。Python の app.py の accdb の枝を 1 行ずつ読んで書き写した物。<DROP>・<CREATE> は試験が文で置き換える。Rust は accdb.rs の試験、Python は tests/test_rust_accdb.py が、それぞれ自分の側と比べる",
+ "calls": [
+  "start",
+  "App.Visible[4](Bool(false))",
+  "App.AutomationSecurity[4](Int(3))",
+  "App.OpenCurrentDatabase[3](Text(\"C:\\\\out\\\\a.accdb\"))",
+  "App.CurrentDb[3]()",
+  "Db.Execute[3](Text(\"<DROP>\"))",
+  "Db.Execute[3](Text(\"<CREATE>\"))",
+  "App.DoCmd[3]()",
+  "DoCmd.TransferText[3](Int(0), Null, Text(\"仕掛\"), Text(\"C:\\\\out\\\\a_bulk\\\\bulk.csv\"), Bool(true))",
+  "release DoCmd",
+  "Db.OpenRecordset[3](Text(\"SELECT COUNT(*) AS C FROM [仕掛]\"))",
+  "Rs.Fields[3](Int(0))",
+  "Field.Value[3]()",
+  "Rs.Close[3]()",
+  "release Rs",
+  "release Field",
+  "App.hWndAccessApp[3]()",
+  "Db.Close[3]()",
+  "release Db",
+  "App.CloseCurrentDatabase[3]()",
+  "App.Quit[3](Int(2))",
+  "release App"
+ ]
+}
