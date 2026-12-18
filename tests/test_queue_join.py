@@ -30,9 +30,18 @@ def fake_join(jobs,cfg,trigger):
 def fake_process(ids,trigger,lines,run_id):
  runs.append(list(ids));here.clear();time.sleep(spec['board_after']);live.set()
  # 黒板が開いている間（合流を受け付ける間）
- time.sleep(spec['open_for']);live.clear()
+ # 固定の秒数だけ開けると、設定の読みが遅い PC（Windows の CI など）で最後の実行が間に合わず、時間の余裕の不足で赤くなる。
+ # 入れる予定の実行がすべて合流するまで開け、上限（open_for）は、合流が起きない不具合のときに試験が止まらないための保険にする
+ end=time.time()+spec['open_for']
+ while time.time()<end and len(joined)<spec.get('expect_joined',0):time.sleep(0.05)
+ if not spec.get('expect_joined'):time.sleep(spec['open_for'])
+ live.clear()
  if len(runs)>=spec['expect_runs']:done.set()
 navi_lanerun.join_live=fake_join;app.process=fake_process
+_load=app.load
+def slow_load(*a,**k):
+ time.sleep(spec.get('load_delay',0));return _load(*a,**k)
+app.load=slow_load
 app.after_command=lambda *a,**k:None
 t=threading.Thread(target=app.command_dispatcher,daemon=True);t.start()
 for i,(jid,gap) in enumerate(spec['enqueue']):
@@ -54,7 +63,15 @@ class QueueJoinTest(unittest.TestCase):
 
  def test_one_by_one_joins_the_running_run(self):
   """黒板ができる前に入れた実行も、できたら走っている実行へ合流する（1件ずつ順に流れない）。"""
-  out=self.run_case('qj',cap=12,board_after=1.0,open_for=2.5,expect_runs=1,timeout=6,
+  out=self.run_case('qj',cap=12,board_after=1.0,open_for=12,expect_joined=4,expect_runs=1,timeout=30,
+                    enqueue=[['j1',0],['j2',0.2],['j3',0.2],['j4',0.2],['j5',1.5]])
+  self.assertEqual(out['runs'],[['j1']],'実行は1回だけ（ほかは合流）')
+  self.assertEqual(out['joined'],['j2','j3','j4','j5'],'入れた順に合流する')
+  self.assertEqual(out['queue'],[])
+
+ def test_one_by_one_joins_even_when_enqueueing_is_slow(self):
+  """設定の読みが遅くて実行を入れるのが遅れても、黒板が開いている間に入れた分は合流する（時間の余裕で赤くならない）。"""
+  out=self.run_case('qjs',cap=12,load_delay=0.9,board_after=1.0,open_for=20,expect_joined=4,expect_runs=1,timeout=40,
                     enqueue=[['j1',0],['j2',0.2],['j3',0.2],['j4',0.2],['j5',1.5]])
   self.assertEqual(out['runs'],[['j1']],'実行は1回だけ（ほかは合流）')
   self.assertEqual(out['joined'],['j2','j3','j4','j5'],'入れた順に合流する')

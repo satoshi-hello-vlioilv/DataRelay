@@ -4,5 +4,5 @@
 changelog.toml（navi_changelog.py が読む）にある ―― 3000行余りの読みものなので、それを必要としない経路
 （抽出ワーカー）が読み込まずに済むように分けてある。
 """
-APP_VERSION='2.208.0'; APP_VERSION_TITLE='段 9b の直し: 写し取った Python の答えから、作業フォルダーの絶対パスを取り除いた（試験の直し。画面と動きは変えていない）'; APP_RELEASED_AT='2026-12-18'
+APP_VERSION='2.209.0'; APP_VERSION_TITLE='段 10: 起動画面を作り直した（速い起動では何も出さず、遅いときだけ、点と一行で進みを見せる。止まったときは「次にすること」を先に出す）'; APP_RELEASED_AT='2026-12-18'
 BUILD_VERSION=f'{APP_VERSION}-web'
