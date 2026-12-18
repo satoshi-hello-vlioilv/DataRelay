@@ -254,7 +254,7 @@ main>nav,main>section.on{align-self:stretch}
 .rp-elapsed{font:10px Consolas,monospace;color:#647983;flex:none}
 .rp-track{height:6px;background:#dce7ea;border-radius:99px;overflow:hidden;margin-top:4px}
 .rp-bar{display:block;height:100%;width:0;background:#1ca3ae;transition:width .3s ease}
-.rp-detail{font-size:10px;color:#5d737d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;font-variant-numeric:tabular-nums}
+.rp-detail{font-size:10px;color:#5d737d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;min-height:1.3em;font-variant-numeric:tabular-nums}
 .rowprogress.is-running .rp-schedule,.rowprogress.is-wait .rp-schedule,.rowprogress.is-done .rp-schedule,.rowprogress.is-error .rp-schedule{display:none}
 .rowprogress.is-running .rp-live,.rowprogress.is-wait .rp-live,.rowprogress.is-done .rp-live,.rowprogress.is-error .rp-live{display:block}
 .rowprogress.is-running,.rowprogress.is-wait,.rowprogress.is-done,.rowprogress.is-error{cursor:pointer}
@@ -3603,3 +3603,10 @@ main:has(#layouts.on,#joins.on,#mqueries.on)>.subnav{margin-bottom:0}
 #m-period-preview-meta{flex:0 1 auto}
 .pd-chip.is-ng{border-color:#e3a39c;color:#a8352c;background:#fff6f5}
 .pd-ng{color:#a8352c}
+
+/* 全件実行ボタン: 受け付けた直後（押せない・淡い色＋回る輪）と、実行中（完了の割合だけ濃く塗る） */
+#run-all.run-busy,#run-all.run-prog{transition:none}
+#run-all.run-busy,#run-all.run-busy:disabled{background:#cfe6e9;color:#1f5c66;opacity:1;cursor:progress;box-shadow:none}
+#run-all.run-busy::before{content:"";display:inline-block;width:.8em;height:.8em;margin-right:.45em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:run-spin .7s linear infinite;vertical-align:-.1em}
+@keyframes run-spin{to{transform:rotate(360deg)}}
+#run-all.run-prog{background:linear-gradient(90deg,#0b7983 0,#0b7983 var(--run-p,0%),#16b3ac var(--run-p,0%),#16b3ac 100%)}

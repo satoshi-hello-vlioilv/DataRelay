@@ -4,5 +4,5 @@
 changelog.toml（navi_changelog.py が読む）にある ―― 3000行余りの読みものなので、それを必要としない経路
 （抽出ワーカー）が読み込まずに済むように分けてある。
 """
-APP_VERSION='2.201.0'; APP_VERSION_TITLE='出力形式の既定を Parquet にし、並びを Parquet・SQLite3・TXT・CSV・EXCEL・ACCESS にそろえ、データビューワーで Parquet を読めるようにした'; APP_RELEASED_AT='2026-12-18'
+APP_VERSION='2.202.0'; APP_VERSION_TITLE='実行ボタンを押してからの画面の応えを速くした（押した瞬間に、押した行・右上の札・「全件実行」ボタン・実行キューの欄をそろって「開始中」にし、状態の取り直しを 100 ミリ秒間隔にした）'; APP_RELEASED_AT='2026-12-18'
 BUILD_VERSION=f'{APP_VERSION}-web'

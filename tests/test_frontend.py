@@ -154,6 +154,43 @@ class LogParseTest(unittest.TestCase):
   full=self.run_js("logReportText(runs[3],{full:true},null)")
   self.assertIn('■ この実行のログの全文',full);self.assertIn('処理開始 trigger=schedule-batch:3',full)
 
+class RunResponseTest(unittest.TestCase):
+ """実行ボタンを押してからの応え（2.202.0。案の比べ方は tests/ui-proposals/2026-12-run-response）。
+ 何も走っていないときに押したら、押した行と右上を「開始中」にし、実際の実行が見えたら外す。最終完了の時刻は「前回 12/18 03:05」の形。
+ 待ち表示（showWaiting）は、描画の前に閉じて見えないので出さない。"""
+
+ @classmethod
+ def setUpClass(cls):
+  cls.node=shutil.which('node')
+  if not cls.node:raise unittest.SkipTest('node がありません')
+  a=JS.index('let runPend=null;');b=JS.index('async function runBurstPoll')
+  l=JS.index('function lastDoneLabel');l2=JS.index('\n',l)
+  cls.block=JS[a:b]+JS[l:l2]
+
+ def run_js(self,expr):
+  code=self.block+'\nconsole.log(JSON.stringify('+expr+'));'
+  r=subprocess.run([self.node,'-e',code],capture_output=True,text=True,encoding='utf-8',timeout=60)
+  self.assertEqual(r.returncode,0,r.stderr)
+  return json.loads(r.stdout)
+
+ def test_pending_row_until_the_real_run_is_seen(self):
+  self.assertEqual(self.run_js("runPendRow('a')"),None,'押す前は何も出さない')
+  self.assertEqual(self.run_js("(runPend={t:Date.now(),ids:new Set(['a']),rid0:'x',seen:false},[runPendRow('a').state,runPendRow('b')])"),['開始中',None],'押した行だけ「開始中」')
+  self.assertEqual(self.run_js("(runPend={t:Date.now(),ids:new Set(['a']),rid0:'x',seen:false},runPendSeen({running:true,run_id:'x'}),runPendOn())"),True,'前の実行の run_id のままなら、まだ見えていない')
+  self.assertEqual(self.run_js("(runPend={t:Date.now(),ids:new Set(['a']),rid0:'x',seen:false},runPendSeen({running:true,run_id:'y'}),[runPendOn(),runPendRow('a')])"),[False,None],'実際の実行が見えたら外す')
+  self.assertEqual(self.run_js("(runPend={t:Date.now(),ids:new Set(['a']),rid0:'x',seen:true},runPendSeen({running:false,run_id:'y'}),runPend)"),None,'実行が終わったら、ボタンの「完了 n/N」も含めて元に戻す')
+  self.assertEqual(self.run_js("(runPend={t:Date.now()-RUN_PEND_MS-1,ids:new Set(['a']),rid0:'x',seen:false},runPendSeen({running:true,run_id:'y'}),runPend)"),None,'見えないまま時間が切れたら、あとで始まった別の実行を自分の物と取り違えない')
+  self.assertEqual(self.run_js("(runPend={t:Date.now()-RUN_PEND_MS-1,ids:new Set(['a']),rid0:'x',seen:false},runPendOn())"),False,'いつまでも「開始中」のままにしない')
+
+ def test_last_done_label(self):
+  self.assertEqual(self.run_js("lastDoneLabel('2026-12-18T03:05:31')"),'前回 12/18 03:05')
+  self.assertEqual(self.run_js("[lastDoneLabel(''),lastDoneLabel(null),lastDoneLabel('実行待ち')]"),['','','実行待ち'])
+
+ def test_run_does_not_flash_the_unseen_waiting_dialog(self):
+  a=JS.index('async function runJobs(ids){');b=JS.index("$('#run-all').onclick")
+  self.assertNotIn('showWaiting',JS[a:b],'押した応答は数十 ms で返るので、待機ダイアログは描画の前に閉じて見えなかった')
+
+
 class OutputFormatOrderTest(unittest.TestCase):
  """出力形式の並び（2.201.0）: Parquet・SQLite3・TXT・CSV・EXCEL・ACCESS。並びを決めるのは app.js の FORMATS の 1 か所で、
  出力形式のプルダウンも「同時に出す形式」のボタンもそこから作る。サーバー側（Python・Rust）の一覧も同じ並びにそろえる。
