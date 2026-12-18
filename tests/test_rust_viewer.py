@@ -11,6 +11,8 @@ Rust（desktop/core の viewer.rs・localcopy.rs）で同じ答えになるか�
 - 集計表の書き出し（POST /api/data-viewer/export-pivot。2.32.0）: CSV・TXT の中身（BOM・囲み・行の終わり）と、ファイル名・見出しを比べる。
   CSV の書き方は乱数の字で csv.writer と比べる。EXCEL（2.171.0）は、ZIP の中の部品（名前の並びと中身）を 1 つずつ比べる
 - 同じ名前になる値（道が決まらない）・写しを替える場合・EXCEL の見出しが 0 列の集計表は、Rust が Python へ回す
+- Parquet（2.201.0）: Python は pyarrow を持たず読めないので、Python との突き合わせはしない。Rust が実際に書いた Parquet を、ルートで読み戻す
+  （型・NULL・日本語・空・行グループをまたぐ大きさ・壊れたファイル・拡張子だけで形式を決める対象）
 実行: python -m unittest tests.test_rust_viewer -v
 """
 import base64,csv,io,json,os,random,sqlite3,subprocess,sys,unittest,zipfile
@@ -21,6 +23,7 @@ import test_rust_save  # noqa: E402
 from test_rust_writes import ASK  # noqa: E402
 from test_rust_config import MAKE  # noqa: E402
 from test_rust_parity import ROOT  # noqa: E402
+from test_rust_parquet import rust_export  # noqa: E402
 
 NOW='2026-11-02T09:05:07.123456'
 
@@ -254,6 +257,41 @@ class ViewerParityTest(unittest.TestCase):
   os.remove(self.paths('vonly')[1])
   self.assertEqual(self.rust('vonly',[get('/api/data-viewer/v1')])[0]['status'],200,'マスターが無くても、Rust が写しから作り直して答える')
   self.assertTrue(os.path.isfile(self.paths('vonly')[1]))
+
+ def test_parquet_viewer(self):
+  """Rust が書いた Parquet を、データビュワーのルートで読み戻す（Python は読めないので突き合わせは無い）。"""
+  o=self.t/'viewer';o.mkdir(exist_ok=True)
+  kinds={'数量':'integer','単価':'numeric','日付':'date','日時':'datetime'}
+  hs=['品番','数量','単価','日付','日時','混在']
+  body=[['A001','12','1.5','2026-08-14','2026-08-14 09:30:00','7'],['','','','','','x'],['日本語','-3','1e2','2026-08-15','2026-08-15','8']]
+  job=lambda f,**k:{'output_format':'parquet','output_file':f,'rne':'A.RNE','table':'仕掛','_column_types':dict(kinds,混在='integer'),**k}
+  big=[[str(i)] for i in range(100005)]
+  rust_export([{'dst':str(o/'型.parquet'),'job':job('型.parquet'),'headers':hs,'body':body},
+               {'dst':str(o/'空.parquet'),'job':job('空.parquet'),'headers':['a','b'],'body':[]},
+               {'dst':str(o/'大.parquet'),'job':job('大.parquet'),'headers':['n'],'body':big}])
+  (o/'壊れ.parquet').write_bytes('品番,数\nA,1\n'.encode('utf-8'))
+  pj=lambda i,n,f,**k:dict(id=i,name=n,output_folder=str(o),output_file=f,naming_mode='fixed',**k)
+  self.make('vpq',extra_jobs=[pj('q1','型','型.parquet',output_format='parquet'),pj('q2','空','空.parquet',output_format='parquet'),
+                              pj('q3','大','大.parquet',output_format='parquet'),pj('q4','壊れ','壊れ.parquet',output_format='parquet'),
+                              pj('q5','拡張子だけ','型.parquet',output_format='')])
+  rs=self.rust('vpq',[get('/api/data-viewer/jobs')]+[get(f'/api/data-viewer/q{i}') for i in range(1,6)])
+  for x in rs:self.assertEqual(x['status'],200,'Parquet は Python へ回さず Rust が答える')
+  jobs={i['id']:i for i in json.loads(rs[0]['body'])['items']}
+  self.assertEqual([jobs[k]['format'] for k in ('q1','q2','q3','q4','q5')],['parquet']*5)
+  self.assertTrue(all(jobs[k]['exists'] for k in ('q1','q2','q3','q4','q5')))
+  b=[json.loads(x['body']) for x in rs[1:]]
+  self.assertTrue(b[0]['ok'])
+  self.assertEqual((b[0]['format'],b[0]['headers'],b[0]['total_rows'],b[0]['truncated']),('parquet',hs,3,False))
+  self.assertEqual(b[0]['rows'],[['A001','12','1.5','2026-08-14','2026-08-14 09:30:00','7'],['','','','','','x'],
+                                 ['日本語','-3','100.0','2026-08-15','2026-08-15 00:00:00','8']])
+  self.assertEqual((b[1]['ok'],b[1]['headers'],b[1]['rows'],b[1]['total_rows']),(True,['a','b'],[],0))
+  # 大きなファイルは先頭だけ（ビュワーの上限 100000 行）。全体の件数は付帯情報から
+  self.assertEqual((b[2]['preview_limit'],b[2]['total_rows'],b[2]['truncated']),(100000,100005,True))
+  self.assertEqual((b[2]['rows'][0],b[2]['rows'][-1]),(['0'],['99999']))
+  # 壊れたファイルは、Python へ回さず理由を画面へ返す
+  self.assertFalse(b[3]['ok']);self.assertIn('Parquet を開けません',b[3]['error'])
+  # 形式が空でも、拡張子 .parquet で決まる
+  self.assertEqual((b[4]['ok'],b[4]['format'],b[4]['total_rows']),(True,'parquet',3))
 
 
 if __name__=='__main__':unittest.main()

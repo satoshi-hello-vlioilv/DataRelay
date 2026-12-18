@@ -11,8 +11,9 @@ from pathlib import Path
 from navi_log import log
 
 # 形式の一覧（形式名 → 拡張子）。形式を足すときはここと OUTPUT_FORMAT_LABEL だけを直す。
-OUTPUT_FORMAT_EXT={'sqlite3':'.sqlite3','txt':'.txt','csv':'.csv','xlsx':'.xlsx','accdb':'.accdb','parquet':'.parquet'}
-OUTPUT_FORMAT_LABEL={'sqlite3':'SQLite3','txt':'TXT','csv':'CSV','xlsx':'EXCEL','accdb':'ACCESS','parquet':'Parquet'}
+# 並びは画面（static/app.js の FORMATS）と同じ: Parquet・SQLite3・TXT・CSV・EXCEL・ACCESS（プルダウンと「同時に出す形式」の並び）。
+OUTPUT_FORMAT_EXT={'parquet':'.parquet','sqlite3':'.sqlite3','txt':'.txt','csv':'.csv','xlsx':'.xlsx','accdb':'.accdb'}
+OUTPUT_FORMAT_LABEL={'parquet':'Parquet','sqlite3':'SQLite3','txt':'TXT','csv':'CSV','xlsx':'EXCEL','accdb':'ACCESS'}
 OUTPUT_FORMAT_ALIAS={'sqlite':'sqlite3','db':'sqlite3','access':'accdb','excel':'xlsx','xls':'xlsx'}
 # Parquet を書けるのは Rust だけ（Python に pyarrow は入れていない）。Python の書き出しに届いたら、この文で断る
 PARQUET_RUST_ONLY='Parquet 出力は Rust の担当です（Python では書けません）。出力の担当を Python にしていると使えません'

@@ -5787,7 +5787,7 @@ def read_preview_data(path,job,limit=500,max_columns=None):
     if conn:conn.Close()
    except:pass
    pythoncom.CoUninitialize()
- elif fmt=='parquet':raise ValueError('Parquet は画面での確認（データビューワー）に未対応です。Power BI・DuckDB・pandas などで開いてください')
+ elif fmt=='parquet':raise ValueError('Parquet の表示は Rust の担当です（Python では読めません）。Power BI・DuckDB・pandas などでも開けます')
  else:raise ValueError(f'未対応形式です: {fmt}')
  headers=['' if x is None else str(x) for x in headers];total_columns=len(headers)
  if max_columns and total_columns>int(max_columns):

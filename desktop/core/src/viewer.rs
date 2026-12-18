@@ -7,6 +7,7 @@
 //! CSV は CPython の _csv.c（excel の決まり: 区切り , か \t・囲み " ・"" は " ・strict でない）と同じ順で読む。
 //! 文字コードは utf-8-sig → cp932 → utf-8 の順に、読み切れた物を使う（textread.rs と同じ読み方）。
 //! 値ごとに分けて出す対象は、値ごとのファイルを並べる（variants.rs。2.29.0〜）。
+//! Parquet（2.201.0〜）は、書き手と同じ crate の読み手で先頭から読む（parquetout::read_table）。Python は pyarrow を持たないので Rust だけが読む。
 //! EXCEL・ACCESS、1 欄が 131072 字を超える CSV、SQLite のバイト列・数でない小数は Python へ回す。
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
@@ -258,10 +259,20 @@ pub(crate) fn read_sqlite(path: &str, job: &Map<String, Value>, limit: usize) ->
     Ok(Ok(Data { fmt: "sqlite3", headers, rows, total: total.max(0) as usize }))
 }
 
+/// Parquet を先頭から読む（行は VIEWER_MAX_ROWS と、列数ごとの上限の手前まで。大きなファイルを丸ごとは読まない）。
+/// 開けない・壊れているときは、Python へ回さず画面へ理由を返す（Python は Parquet を読めない）。
+pub(crate) fn read_parquet(path: &str, limit: usize) -> R<Result<Data, ReadFail>> {
+    let want = |columns: usize| limit.min(row_budget(columns).saturating_add(1));
+    Ok(match crate::parquetout::read_table(std::path::Path::new(path), &want) {
+        Ok(t) => Ok(Data { fmt: "parquet", headers: t.headers, rows: t.rows, total: t.total }),
+        Err(m) => Err(ReadFail::Message(m)),
+    })
+}
+
 /// 形式（normalize_output_format(job.output_format, 道の名前)）。ビュワーが Rust で読める形式でなければ None。
 fn readable_format(job: &Map<String, Value>, name: &str) -> Option<&'static str> {
     match naming::normalize_output_format(job.get("output_format"), Some(&json!(name))) {
-        f @ ("csv" | "txt" | "sqlite3") => Some(f),
+        f @ ("csv" | "txt" | "sqlite3" | "parquet") => Some(f),
         _ => None,
     }
 }
@@ -379,6 +390,8 @@ fn answer_viewer(core: &Core, ask: &Ask, job_id: &str) -> R<Reply> {
     };
     let read = if fmt == "sqlite3" {
         read_sqlite(&copy, job, VIEWER_MAX_ROWS)?
+    } else if fmt == "parquet" {
+        read_parquet(&copy, VIEWER_MAX_ROWS)?
     } else {
         let bytes = std::fs::read(&copy).map_err(|_| Pass)?;
         read_text_table(&bytes, fmt, VIEWER_MAX_ROWS)?
@@ -545,5 +558,22 @@ mod tests {
         assert_eq!(csv("a,\"open"), vec![vec!["a", "open"]]);
         assert_eq!(csv("x\ry"), vec![vec!["x"], vec!["y"]]);
         assert_eq!(csv(",\n"), vec![vec!["", ""]]);
+    }
+
+    #[test]
+    fn parquet_is_readable_and_limited_by_the_viewer_budget() {
+        let job = Map::new();
+        assert_eq!(readable_format(&job, "a.parquet"), Some("parquet"));
+        assert_eq!(readable_format(&job, "a.xlsx"), None);
+        let p = std::env::temp_dir().join(format!("dr-viewer-pq-{}.parquet", std::process::id()));
+        let body: Vec<Vec<String>> = (0..50).map(|i| vec![i.to_string(), format!("名{i}")]).collect();
+        crate::parquetout::write_parquet(&p, "A", "t", &["n".into(), "名".into()], &body, &["integer", "text"]).unwrap();
+        let Ok(Ok(d)) = read_parquet(p.to_str().unwrap(), 10) else { panic!("読めるはず") };
+        assert_eq!((d.fmt, d.headers, d.rows.len(), d.total), ("parquet", vec!["n".to_string(), "名".to_string()], 10, 50));
+        assert_eq!(d.rows[9], vec!["9", "名9"]);
+        // 壊れた物は Python へ回さず、理由を返す
+        std::fs::write(&p, b"not parquet").unwrap();
+        assert!(matches!(read_parquet(p.to_str().unwrap(), 10), Ok(Err(ReadFail::Message(m))) if m.contains("開けません")));
+        let _ = std::fs::remove_file(&p);
     }
 }

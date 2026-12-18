@@ -154,6 +154,61 @@ class LogParseTest(unittest.TestCase):
   full=self.run_js("logReportText(runs[3],{full:true},null)")
   self.assertIn('■ この実行のログの全文',full);self.assertIn('処理開始 trigger=schedule-batch:3',full)
 
+class OutputFormatOrderTest(unittest.TestCase):
+ """出力形式の並び（2.201.0）: Parquet・SQLite3・TXT・CSV・EXCEL・ACCESS。並びを決めるのは app.js の FORMATS の 1 か所で、
+ 出力形式のプルダウンも「同時に出す形式」のボタンもそこから作る。サーバー側（Python・Rust）の一覧も同じ並びにそろえる。
+ 新しく作る対象の初期値は Parquet。読めない値の戻し先は、これまでどおり SQLite3。"""
+ ORDER=['parquet','sqlite3','txt','csv','xlsx','accdb']
+
+ @classmethod
+ def setUpClass(cls):
+  cls.node=shutil.which('node')
+  if not cls.node:raise unittest.SkipTest('node がありません')
+  a=JS.index('const FORMATS=');b=JS.index('function expectedExt')
+  n=JS.index('function normalizeFormat');m=JS.index('\n',n)
+  e=JS.index('function expectedExt');e2=JS.index('\n',e)
+  cls.block=JS[a:b]+JS[e:e2]+'\n'+JS[n:m]
+
+ def run_js(self,expr):
+  code=self.block+'\nconsole.log(JSON.stringify('+expr+'));'
+  r=subprocess.run([self.node,'-e',code],capture_output=True,text=True,encoding='utf-8',timeout=60)
+  self.assertEqual(r.returncode,0,r.stderr)
+  return json.loads(r.stdout)
+
+ def test_screen_order_and_default(self):
+  self.assertEqual(self.run_js('Object.keys(FORMATS)'),self.ORDER)
+  self.assertEqual(self.run_js('DEFAULT_FORMAT'),'parquet')
+  self.assertEqual(self.run_js('FORMATS[DEFAULT_FORMAT].ext'),'.parquet')
+  # 読めない値・空の戻し先は変えない（既存の設定・別名の読み方が変わらない）
+  self.assertEqual(self.run_js("['',null,'zzz','sqlite','db','excel','access'].map(normalizeFormat)"),['sqlite3','sqlite3','zzz','sqlite3','sqlite3','xlsx','accdb'])
+
+ def test_pulldown_and_chips_come_from_the_one_list(self):
+  self.assertRegex(HTML,r'<select id="m-format"></select>','プルダウンの選択肢は HTML に書かず、FORMATS から作る')
+  self.assertIn("document.getElementById('m-format')",JS)
+  self.assertIn("ALL_FORMATS.map(k=>`<option value=\"${k}\">${FORMATS[k].name} (${FORMATS[k].ext})</option>`)",JS)
+  self.assertIn('const ALL_FORMATS=Object.keys(FORMATS);',JS)
+  self.assertEqual(JS.count('ALL_FORMATS.map(x=>'),2,'同時に出す形式のボタン（対象の編集・一括）は ALL_FORMATS の並び')
+
+ def test_new_job_starts_as_default_format(self):
+  i=JS.index('function openEditor(job)');head=JS[i:i+700]
+  self.assertIn('output_format:DEFAULT_FORMAT,output_file:\'NEW\'+expectedExt(DEFAULT_FORMAT)',head)
+  self.assertNotIn("output_format:'sqlite3'",head)
+  self.assertEqual(self.run_js("'NEW'+expectedExt(DEFAULT_FORMAT)"),'NEW.parquet')
+
+ def test_server_lists_have_the_same_order(self):
+  import sys
+  sys.path.insert(0,str(ROOT/'lib'))
+  import navi_output as o
+  self.assertEqual(list(o.OUTPUT_FORMAT_EXT),self.ORDER)
+  self.assertEqual(list(o.OUTPUT_FORMAT_LABEL),self.ORDER)
+  names=self.run_js('Object.fromEntries(Object.entries(FORMATS).map(([k,v])=>[k,[v.name,v.ext]]))')
+  self.assertEqual(names,{k:[o.OUTPUT_FORMAT_LABEL[k],o.OUTPUT_FORMAT_EXT[k]] for k in self.ORDER},'画面とサーバーで表示名・拡張子が同じ')
+  self.assertEqual(o.normalize_output_format(''),'sqlite3');self.assertEqual(o.normalize_output_format('zzz'),'sqlite3')
+  naming=(ROOT/'desktop'/'core'/'src'/'naming.rs').read_text(encoding='utf-8')
+  self.assertEqual(re.findall(r'"(\w+)"',re.search(r'pub const FORMATS: \[&str; 6\] = \[([^\]]*)\]',naming).group(1)),self.ORDER)
+  masters=(ROOT/'desktop'/'core'/'src'/'masters.rs').read_text(encoding='utf-8')
+  self.assertEqual(re.findall(r'\("(\w+)", (?:true|false)\)',re.search(r'pub const TYPE_FORMATS[^=]*=\s*\[([^;]*)\];',masters).group(1)),self.ORDER)
+
 
 if __name__=='__main__':
  unittest.main()
