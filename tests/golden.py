@@ -58,33 +58,41 @@ if RECORD:
 def key_of(*parts):return hashlib.sha256(json.dumps(parts,ensure_ascii=False,sort_keys=True,default=str).encode('utf-8')).hexdigest()
 
 
-def _env_pairs():
- """環境に依る置き場（この作業フォルダーと、その親）の、JSON にしたときの書き方と記号。写しや鍵に絶対パス（別の PC・別の作業フォルダーで割れる物）を残さないため、記号に直す。
- アプリが Windows の書き方（\\ 区切り）に直して答える物もあるので、/ の形・\\ の形（JSON の中で 2 つ・本文の入れ子で 4 つに見える）も直す。長い方（作業フォルダー）が先。"""
- out=[]
- for mark,r in (('R',ROOT),('P',ROOT.parent)):
-  r=str(r);w=r.replace('/','\\')
-  out+=[(f'<{mark}>',r),(f'<{mark}w>',w.replace('\\','\\\\')),(f'<{mark}w2>',w.replace('\\','\\\\\\\\'))]
+def env_roots():
+ """環境に依る置き場（この作業フォルダーと、その親）。この OS の書き方のまま（Linux は / 区切り、Windows は \\ 区切りの D:\\a\\… のような形）。"""
+ return [('R',str(ROOT)),('P',str(ROOT.parent))]
+
+
+def _env_pairs(roots=None):
+ """環境に依る置き場の、JSON にしたときの書き方と記号。写しや鍵に絶対パス（別の PC・別の作業フォルダーで割れる物）を残さないため、記号に直す。
+ 書き方は 3 通り（OS が違っても、答えが他の OS の書き方に直す物があるため）: そのままの形（<R>）・\\ 区切りの形（<Rw>。JSON の中で \\ が 2 つ）・
+ 本文の入れ子で \\ が 4 つに見える形（<Rw2>）・/ 区切りの形（<Rf>）。同じ文字になる形は 1 つだけ使う。長い方（作業フォルダー）が先。
+ roots: [(名前, 置き場の文字)]。省くとこの作業フォルダーとその親（試験が固定の見本の文字で確かめるときに渡す）。"""
+ out=[];seen=set()
+ for mark,r in (roots if roots is not None else env_roots()):
+  w=r.replace('/','\\')
+  for m,form in ((f'<{mark}>',r),(f'<{mark}w>',w.replace('\\','\\\\')),(f'<{mark}w2>',w.replace('\\','\\\\\\\\')),(f'<{mark}f>',r.replace('\\','/'))):
+   if form and form not in seen:seen.add(form);out.append((m,form))
  return sorted(out,key=lambda x:-len(x[1]))
 
 
-def tok(v,*roots):
+def tok(v,*roots,env=None):
  """頼み・答えの中の一時フォルダーの名前を <T>、この作業フォルダーを <R>、その親を <P> に直す（鍵や写しが、場所で変わらないように）。文字・辞書・並びを渡せる。"""
  s=json.dumps(v,ensure_ascii=False,sort_keys=True,default=str)
  for r in roots:
   r=str(r)
   for form in (r,r.replace('\\','\\\\'),r.replace('\\','/')):
    if form:s=s.replace(form,'<T>')
- for mark,form in _env_pairs():
-  if form:s=s.replace(form,mark)
+ for mark,form in _env_pairs(env):
+  s=s.replace(form,mark)
  return json.loads(s)
 
 
-def untok(v,t):
+def untok(v,t,env=None):
  """<T> を、いまの一時フォルダー t に、<R>・<P> を、いまの作業フォルダーとその親に戻す（写すとき tok で直した物）。t が None なら <T> はそのまま。"""
  s=json.dumps(v,ensure_ascii=False,sort_keys=True)
  if t is not None:s=s.replace('<T>',json.dumps(str(t),ensure_ascii=False)[1:-1])
- for mark,form in _env_pairs():s=s.replace(mark,form)
+ for mark,form in _env_pairs(env):s=s.replace(mark,form)
  return json.loads(s)
 
 

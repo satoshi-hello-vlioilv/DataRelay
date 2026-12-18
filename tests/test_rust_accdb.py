@@ -164,5 +164,51 @@ class CapabilitiesParityTest(D.DefaultsParityTest):
   cfg=full_cfg('');cfg['accdb_template']=5
   self.both('ac4',[get('/api/output-capabilities')],cfg=cfg,expect_pass=(0,))
 
+class DaoCallsTest(unittest.TestCase):
+ """Rust の DAO の道（accdb.rs の run_dao）の呼び出しの記録が、Python の DAO の道（app.py の accdb の枝）と同じ順・同じ引数か。
+
+ tests/parity/accdb_dao_calls.json の記録を、Rust の側は cargo test（偽の DAO が記録した物と比べる）で、
+ Python の側はこの試験（app.py の同じ呼び出しの文を、同じ順に探す）で、それぞれ自分と比べる。
+ 左が記録の行（先頭から。start・release の行は呼び出しではないので対応が無い）、右が app.py にある文。"""
+ PAIRS=[
+  ('App.Visible[4](Bool(false))',"access_app.Visible=False"),
+  ('App.AutomationSecurity[4](Int(3))',"access_app.AutomationSecurity=3"),
+  ('App.OpenCurrentDatabase[3](Text(',"access_app.OpenCurrentDatabase(str(dst))"),
+  ('App.CurrentDb[3]()',"current_db=access_app.CurrentDb()"),
+  ('Db.Execute[3](Text("<DROP>"))',"current_db.Execute(f'DROP TABLE [{table}]')"),
+  ('Db.Execute[3](Text("<CREATE>"))',"current_db.Execute(f'CREATE TABLE [{table}] ({cols})')"),
+  ('DoCmd.TransferText[3](Int(0), Null, Text("仕掛"), Text(',"access_app.DoCmd.TransferText(0,None,table_raw,str(bulk_csv),True)"),
+  ('Db.OpenRecordset[3](Text("SELECT COUNT(*) AS C FROM [仕掛]"))',"current_db.OpenRecordset(f'SELECT COUNT(*) AS C FROM [{table}]')"),
+  ('Rs.Fields[3](Int(0))',"dao_rs.Fields(0).Value"),
+  ('Rs.Close[3]()',"dao_rs.Close()"),
+  ('App.hWndAccessApp[3]()',"access_app.hWndAccessApp"),
+  ('Db.Close[3]()',"current_db.Close()"),
+  ('App.CloseCurrentDatabase[3]()',"access_app.CloseCurrentDatabase()"),
+  ('App.Quit[3](Int(2))',"access_app.Quit(2)"),
+ ]
+
+ def test_record_follows_app_py_in_order(self):
+  rec=json.loads((ROOT/'tests'/'parity'/'accdb_dao_calls.json').read_text(encoding='utf-8'))['calls']
+  calls=[c for c in rec if not c.startswith('release ') and c!='start' and not c.startswith('App.DoCmd[') and not c.startswith('Field.Value')]
+  self.assertEqual(len(calls),len(self.PAIRS),'記録の呼び出しと、app.py の文の対応の数')
+  src=(ROOT/'app.py').read_text(encoding='utf-8')
+  branch=src[src.index("DispatchEx('Access.Application');dispatch_elapsed=time.perf_counter()-dispatch_started;access_app.Visible=False"):]
+  at=0
+  for rust,py in self.PAIRS:
+   self.assertTrue(any(c.startswith(rust.split('<')[0]) for c in calls),f'記録に無い: {rust}')
+   i=branch.find(py,at)
+   self.assertGreaterEqual(i,0,f'app.py に無い、または順が違う: {py}')
+   at=i+len(py)
+  # 記録の順も、対応表の順と同じ
+  order=[next(i for i,c in enumerate(calls) if c.startswith(r.split('<')[0])) for r,_ in self.PAIRS]
+  self.assertEqual(order,sorted(order),'記録の順が、app.py の順と違う')
+
+ def test_python_failure_path_quits_and_falls_back_to_ado(self):
+  """Python の except の枝（Rust の後退・後始末の元）が、いまの app.py にあること。"""
+  src=(ROOT/'app.py').read_text(encoding='utf-8')
+  self.assertIn("access_error=e;log.warning('ACCDB_ACCESS_PIPELINE_FAILED error=%s fallback=ADO.Recordset',e)",src)
+  self.assertIn("if access_app:access_app.Quit()",src)
+  self.assertIn("if access_error is not None:",src)
+
 
 if __name__=='__main__':unittest.main()
