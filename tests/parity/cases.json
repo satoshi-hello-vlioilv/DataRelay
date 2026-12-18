@@ -263,6 +263,7 @@
   },
   {
    "name": "パス（絶対→相対）",
+   "resolve_value": true,
    "method": "POST",
    "path": "/api/path-convert",
    "body": {
