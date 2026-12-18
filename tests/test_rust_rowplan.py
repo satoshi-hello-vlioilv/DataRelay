@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
+import golden  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 
 
@@ -39,10 +40,16 @@ class RowPlanParityTest(unittest.TestCase):
 
  @classmethod
  def setUpClass(cls):
-  import app
-  cls.app=app
+  cls.app=None   # 段 9c: Python の答えは写し取った固定の値（tests/parity/expected）で比べる。生の Python は、写しが使えないとき（Windows・取り直し）だけ読む
+
+ def pyans(self,t,fn,c):
+  """Python の答え。写し取った答えがあればそれ（Linux だけ。理由は tests/golden.py）。頼みに、読ませるファイルの中身の控えを入れる。"""
+  return golden.answer(__name__,fn,{'c':c,'sha':golden.file_sha(c['path']) if c.get('path') else ''},t,lambda:json.loads(json.dumps(self.py(fn,dict(c)),ensure_ascii=False,default=str)))
 
  def py(self,fn,c):
+  if self.app is None:
+   import app
+   type(self).app=app
   a=self.app
   try:
    job=c.get('job') or {}
@@ -84,7 +91,7 @@ class RowPlanParityTest(unittest.TestCase):
     parts=rnd.choice([2,2,3,4])
     jobs=[('scores',{'path':str(p),'job':job,'names':names+extra}),('candidates',{'path':str(p),'job':job,'columns':names+extra,'removable':removable,'parts':parts})]
     for fn,c in jobs:
-     r=run_rust([dict(c,fn=fn)])[0];py=json.loads(json.dumps(self.py(fn,dict(c)),ensure_ascii=False,default=str));n+=1
+     r=run_rust([dict(c,fn=fn)])[0];py=self.pyans(t,fn,c);n+=1
      if py not in (None,{'pass':True},{}):answered+=1
      if r=={'pass':True}:
       passes+=1
@@ -101,13 +108,13 @@ class RowPlanParityTest(unittest.TestCase):
    with contextlib.closing(sqlite3.connect(p)) as c:
     c.execute('CREATE TABLE "出力" ("a","b")');c.execute('INSERT INTO "出力" VALUES (1,2)');c.commit()
    c={'path':str(p),'job':{'output_format':'sqlite3','table':'出力'},'names':['軸1','軸2'],'fn':'scores'}
-   self.assertEqual(self.py('scores',dict(c)),{});self.assertEqual(run_rust([c])[0],{})
+   self.assertEqual(self.pyans(Path(tmp),'scores',c),{});self.assertEqual(run_rust([c])[0],{})
 
  def test_numbers_are_sorted_as_numbers(self):
   with tempfile.TemporaryDirectory() as tmp:
    p=Path(tmp)/'n.csv';p.write_text('金額,区分\n999,a\n1898,b\n20,a\n5,b\n1000,a\n300,b\n',encoding='utf-8')
    c={'path':str(p),'job':{'output_format':'csv'},'columns':['金額','区分'],'removable':['金額'],'parts':2,'fn':'candidates'}
-   r=run_rust([c])[0];py=json.loads(json.dumps(self.py('candidates',dict(c)),ensure_ascii=False))
+   r=run_rust([c])[0];py=self.pyans(Path(tmp),'candidates',c)
    self.assertEqual(r,py);first=r['candidates'][0]
    self.assertEqual((first['column'],first['order'],first['method']),('金額','numeric','range'))
    self.assertEqual(first['api']['calls'][0]['lcheck'],0);self.assertEqual(first['api']['calls'][1]['lcheck'],1)
@@ -117,11 +124,11 @@ class RowPlanParityTest(unittest.TestCase):
   for c in cs:
    r=run_rust([dict(c,fn='breakdown')])[0]
    if c['timing']==({'execute':'x'}):continue
-   self.assertEqual(r,json.loads(json.dumps(self.py('breakdown',dict(c)))))
+   self.assertEqual(r,self.pyans(None,'breakdown',c))
 
  def cand(self,p,job,columns,removable,parts=2):
   c={'path':str(p),'job':job,'columns':columns,'removable':removable,'parts':parts,'fn':'candidates'}
-  r=run_rust([c])[0];py=json.loads(json.dumps(self.py('candidates',dict(c)),ensure_ascii=False))
+  r=run_rust([c])[0];py=self.pyans(Path(p).parent,'candidates',c)
   self.assertEqual(r,py);return r
 
  def test_digit_limits_value_count_limits_and_top_eight(self):
@@ -183,7 +190,7 @@ class RowPlanParityTest(unittest.TestCase):
     job={'output_format':ext,'table':'出力'}
     for removable,parts in [(['伝票','金額'],2),(['伝票','得意先','金額','偏り'],3),(['偏り'],2),([],4)]:
      for fn,c in (('scores',{'path':str(p),'job':job,'names':names}),('candidates',{'path':str(p),'job':job,'columns':names,'removable':removable,'parts':parts})):
-      r=run_rust([dict(c,fn=fn)])[0];py=json.loads(json.dumps(self.py(fn,dict(c)),ensure_ascii=False,default=str));n+=1
+      r=run_rust([dict(c,fn=fn)])[0];py=self.pyans(t,fn,c);n+=1
       self.assertNotEqual(r,{'pass':True},f'{rows}行 {ext} {fn}: Rust は標本の列も答える')
       self.assertEqual(r,py,f'{rows}行 {ext} {fn} {removable}')
       if fn=='candidates' and rows>5000:
@@ -209,7 +216,7 @@ class RowPlanParityTest(unittest.TestCase):
    r=self.cand(p,job,['得意先','区分'],[],2)
    self.assertEqual([x['column'] for x in r['candidates']],['区分']);self.assertEqual(r['examined'],2)
    c={'path':str(p),'job':job,'names':['得意先','区分'],'fn':'scores'}
-   self.assertEqual(run_rust([c])[0],json.loads(json.dumps(self.py('scores',dict(c)))))
+   self.assertEqual(run_rust([c])[0],self.pyans(t,'scores',c))
    self.assertEqual(list(run_rust([c])[0]),['区分'])
 
 

@@ -15,6 +15,18 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.210.0"
+date = "2026-12-18"
+title = "段 9c: Python の関数を直に呼ぶ・台本を流す突き合わせ試験 13 本を、写し取った Python の答えで比べる形にした（試験の整理。画面と動きは変えていない）"
+notes = [
+  "【変わること】アプリの画面・動きは変えていない。開発用の試験の整理（段 9c）。",
+  "【やったこと】`import app`・`lib/navi_*.py` を直に呼ぶ、または Python の台本を流して Rust と比べていた試験 13 本（variantsplit・rowaxis・rowplan・splitmerge・splitdata・splitmodel・racers・variantsrun・finishvariants・export・extract・mparse・mops）を、9a・9b と同じ仕組み（tests/golden.py）で、写し取った Python の答え（tests/parity/expected）と比べる形にした。共通の道具は 1 つ足しただけ（ファイルの中身の控え）。",
+  "【棚卸し】残りの試験を群ごとに数え、難しさと順番を migration/PYTHON_REMOVAL.md の 11.5 に書いた。設定の写し（SQLite）を Python が作る約 44 本は、材料そのものを固定ファイルにする段が先に要る。",
+  "【確かめたこと】Rust をわざと壊すと写しで比べる試験が赤くなる・写しを 1 件壊しても赤・写しの全件を取り直して同じ中身・別の名前と深さのフォルダーでも通る。",
+  "【確かめていない】Windows での結果（Windows は写しを使わず生の Python と比べる。CI 待ち）。",
+]
+
+[[release]]
 version = "2.209.0"
 date = "2026-12-18"
 title = "段 10: 起動画面を作り直した（速い起動では何も出さず、遅いときだけ、点と一行で進みを見せる。止まったときは「次にすること」を先に出す）"

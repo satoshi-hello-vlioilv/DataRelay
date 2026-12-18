@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
+import golden  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 
 
@@ -35,10 +36,12 @@ class ExtractParityTest(unittest.TestCase):
 
  @classmethod
  def setUpClass(cls):
-  import app
-  cls.app=app
+  cls.app=None   # 段 9c: Python の答えは写し取った固定の値（tests/parity/expected）で比べる。生の Python は、写しが使えないとき（Windows・取り直し）だけ読む
 
  def py(self,path,job,layout,reject,er,ec):
+  if self.app is None:
+   import app
+   type(self).app=app
   j=dict(job)
   if layout:j['_rne_layout']=dict(layout,crosstab=True,detail_only=False)
   try:
@@ -49,12 +52,14 @@ class ExtractParityTest(unittest.TestCase):
  def compare(self,cases):
   """cases: [(bytes, job, layout, reject, expected_rows, expected_cols, name)]"""
   with tempfile.TemporaryDirectory() as tmp:
-   t=Path(tmp);todo=[];py=[]
+   t=Path(tmp);todo=[];files=[]
    for i,(data,job,layout,reject,er,ec,*name) in enumerate(cases):
-    p=t/(name[0] if name else f'm{i}.csv');p.write_bytes(data)
-    py.append(self.py(p,job,layout,reject,er,ec))
+    p=t/(name[0] if name else f'm{i}.csv');p.write_bytes(data);files.append(p)
     todo.append({'path':str(p),'job':job,'layout':layout,'reject':reject,'expected_rows':er,'expected_cols':ec})
    rs=rust_read(todo)
+   # 段 9c: Python の側は、写し取った答えで比べる（Linux だけ。理由は tests/golden.py）
+   py=golden.answer(__name__,'read_extract',[[data.hex(),job,layout,reject,er,ec,*name] for data,job,layout,reject,er,ec,*name in cases],t,
+                    lambda:[self.py(p,job,layout,reject,er,ec) for p,(data,job,layout,reject,er,ec,*name) in zip(files,cases)])
    bad=[];unsure=0
    norm=lambda v:json.loads(json.dumps(v,ensure_ascii=False).replace(str(t),'<T>'))
    for i,(p,r) in enumerate(zip(py,rs)):

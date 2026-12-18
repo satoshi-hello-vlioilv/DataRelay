@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
+import golden  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 
 MOCK=r'''
@@ -60,24 +61,24 @@ class VariantsRunParityTest(unittest.TestCase):
    parts=[dict(job,_variant_value=v) for v in values]
    ov={'item':'拠点','values':list(values),'all':False,'rne_keys':[],'side_index':0}
    cfg=dict({'settings':{'api_worker_timeout_minutes':120}},**(cfg_extra or {}))
-   res={}
-   for side in ('py','rs'):
-    work=t/side/'work';work.mkdir(parents=True)
+   def py_side():
+    work=t/'py'/'work';work.mkdir(parents=True)
     c=dict(job=job,parts=parts,ov=ov,cfg=cfg,work=str(work),backup=str(t/'backup'),line='ライン 1',rne='/r/x.RNE')
-    if side=='py':
-     r=subprocess.run([sys.executable,'-c',PY,str(ROOT),str(t/'lib'/'api_worker.py'),'cancel' if cancel else 'run'],input=json.dumps(c,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=300,cwd=str(ROOT),
-                      env=dict(os.environ,DATARELAY_NO_BOOT='1',PYTHONIOENCODING='utf-8'))
-     if r.returncode:raise AssertionError(r.stderr[-2500:])
-     res[side]=json.loads(r.stdout.strip().split('\n')[-1])
-    else:
-     # Python は dde_work の下に variants_<時刻> を作る。Rust は渡した場所を作業場所にそのまま使う
-     a=dict(c,python=sys.executable,base=str(t),user='ok',server='',cancel=cancel,job_index=0,total_jobs=1,work=str(work/'variants_x'))
-     r=subprocess.run([str(core_exe()),'call'],input=json.dumps({'fn':'variants_parallel','args':a},ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=300)
-     if r.returncode:raise AssertionError(r.stderr[-2500:])
-     o=json.loads(r.stdout.strip().split('\n')[-1]);self.assertTrue(o['ok'],o);self.assertNotIn('unsure',o['result'],o)
-     res[side]=o['result']
-   self.assertEqual(clean(res['rs']),clean(res['py']),values)
-   return clean(res['py'])['result']
+    r=subprocess.run([sys.executable,'-c',PY,str(ROOT),str(t/'lib'/'api_worker.py'),'cancel' if cancel else 'run'],input=json.dumps(c,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=300,cwd=str(ROOT),
+                     env=dict(os.environ,DATARELAY_NO_BOOT='1',PYTHONIOENCODING='utf-8'))
+    if r.returncode:raise AssertionError(r.stderr[-2500:])
+    return clean(json.loads(r.stdout.strip().split('\n')[-1]))
+   # 段 9c: Python の側は、写し取った答えで比べる（Linux だけ。理由は tests/golden.py）
+   py=golden.answer(__name__,'variants_parallel',{'values':values,'budget':budget,'cancel':cancel,'cfg':cfg},t,py_side,salt=PY+MOCK)
+   work=t/'rs'/'work';work.mkdir(parents=True)
+   c=dict(job=job,parts=parts,ov=ov,cfg=cfg,work=str(work),backup=str(t/'backup'),line='ライン 1',rne='/r/x.RNE')
+   # Python は dde_work の下に variants_<時刻> を作る。Rust は渡した場所を作業場所にそのまま使う
+   a=dict(c,python=sys.executable,base=str(t),user='ok',server='',cancel=cancel,job_index=0,total_jobs=1,work=str(work/'variants_x'))
+   r=subprocess.run([str(core_exe()),'call'],input=json.dumps({'fn':'variants_parallel','args':a},ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=300)
+   if r.returncode:raise AssertionError(r.stderr[-2500:])
+   o=json.loads(r.stdout.strip().split('\n')[-1]);self.assertTrue(o['ok'],o);self.assertNotIn('unsure',o['result'],o)
+   self.assertEqual(clean(o['result']),py,values)
+   return py['result']
 
  def test_all_ok(self):
   r=self.both(['東京','大阪','名古屋'])

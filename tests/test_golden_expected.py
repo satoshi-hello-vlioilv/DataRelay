@@ -1,8 +1,8 @@
-"""段 9b: ルート・ワーカーの突き合わせ試験（tests/test_rust_*.py の 12 本）が、写し取った固定の Python の答えで比べる形を保っているか。
+"""段 9b・9c: ルート・ワーカー・純関数の突き合わせ試験（tests/test_rust_*.py の 9b の 12 本と 9c の 13 本）が、写し取った固定の Python の答えで比べる形を保っているか。
 
 見張るもの:
-- 12 本それぞれに、`tests/parity/expected/<名前>.json.gz`（写し取った Python の答え）があり、空でない・鍵と形が正しい
-- 12 本は、Python の答えを `golden.answer(...)` の道だけで取っている（直に流す Python は、写しが使えないときの `live` の中だけ）
+- 25 本それぞれに、`tests/parity/expected/<名前>.json.gz`（写し取った Python の答え）があり、空でない・鍵と形が正しい
+- 25 本は、Python の答えを `golden.answer(...)` の道だけで取っている（直に流す Python は、写しが使えないときの `live` の中だけ）
 - 共通の道具（tests/golden.py）の動き: 写しがあれば Python（live）を流さない・写しが無ければ流す・写しの有る試験で鍵が無ければ落ちる・
   bytes とタプルを往復できる・一時フォルダーの名前を直して戻す・同じ頼みで答えが割れたら取り直しを断る
 実行: python -m unittest tests.test_golden_expected -v
@@ -17,6 +17,8 @@ import golden  # noqa: E402
 EXPECTED=ROOT/'tests'/'parity'/'expected'
 # 写しに置き換えた試験。config・writes は、関数ごとの突き合わせ 1 本・from_iso の 1 本だけ（残りは Python が作る写しの見本に依るので、生の Python のまま）
 NAMES='parity variantfile variantsperiod inspectrun periodrun splitpart axisnow splitrun axisplan variantcond config writes'.split()
+# 段 9c: import app・lib/navi_*.py を直に呼んでいた物と、Python の台本を流していた物
+NAMES+='variantsplit rowaxis rowplan splitmerge splitdata splitmodel racers variantsrun finishvariants export extract mparse mops'.split()
 
 
 class ExpectedRecordingsTest(unittest.TestCase):
@@ -83,10 +85,22 @@ class ExpectedRecordingsTest(unittest.TestCase):
 
  def test_recordings_are_not_huge(self):
   total=sum(p.stat().st_size for p in EXPECTED.glob('*.json.gz'))
-  self.assertLess(total,400*1024,'写した答えが大きすぎます（gzip で 400 KB まで）')
+  self.assertLess(total,2*1024*1024,'写した答えが大きすぎます（gzip で 2 MB まで）')
 
 
 class GoldenToolTest(unittest.TestCase):
+ def test_file_sha_follows_content_not_the_file_form(self):
+  """ファイルの中身の控え: 中身が同じなら同じ・違えば違う・無いファイルは空。SQLite は中身の SQL で控える（Python の版で変わるファイルの形に依らない）。"""
+  import sqlite3
+  d=self.store()
+  (d/'a.csv').write_bytes(b'x');(d/'b.csv').write_bytes(b'x');(d/'c.csv').write_bytes(b'y')
+  self.assertEqual(golden.file_sha(d/'a.csv'),golden.file_sha(d/'b.csv'));self.assertNotEqual(golden.file_sha(d/'a.csv'),golden.file_sha(d/'c.csv'))
+  self.assertEqual(golden.file_sha(d/'none.csv'),'')
+  shas=[]
+  for n,v in (('1.sqlite3',1),('2.sqlite3',1),('3.sqlite3',2)):
+   c=sqlite3.connect(str(d/n));c.execute('CREATE TABLE t(a)');c.execute('INSERT INTO t VALUES(?)',(v,));c.commit();c.close();shas.append(golden.file_sha(d/n))
+  self.assertEqual(shas[0],shas[1]);self.assertNotEqual(shas[0],shas[2])
+
  def store(self):
   d=tempfile.TemporaryDirectory();self.addCleanup(d.cleanup);return Path(d.name)
 

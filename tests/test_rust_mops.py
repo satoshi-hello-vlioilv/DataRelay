@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'tests'))
+import golden  # noqa: E402
 from test_rust_parity import core_exe,EXE  # noqa: E402
 from test_rust_paths import ref_python  # noqa: E402
 
@@ -103,9 +104,11 @@ class MOpsTest(unittest.TestCase):
   r=subprocess.run([str(self.exe),'call'],input=json.dumps({'fn':'m_ops','args':{'cases':cases}},ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=600)
   self.assertEqual(r.returncode,0,r.stderr[-2000:])
   a=json.loads(r.stdout.strip().splitlines()[-1]);self.assertTrue(a['ok'],a);rs=a['result']
-  p=subprocess.run([self.py,'-c',PY,str(ROOT)],input=json.dumps(cases,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=600)
-  self.assertEqual(p.returncode,0,p.stderr[-2000:])
-  return rs,json.loads(p.stdout.strip().splitlines()[-1])
+  def live():
+   p=subprocess.run([self.py,'-c',PY,str(ROOT)],input=json.dumps(cases,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=600)
+   self.assertEqual(p.returncode,0,p.stderr[-2000:])
+   return json.loads(p.stdout.strip().splitlines()[-1])
+  return rs,golden.answer(__name__,'m_ops',cases,None,live,salt=PY)   # 段 9c: 写し取った Python の答えで比べる（Linux だけ。理由は tests/golden.py）
 
  def check(self,cases):
   rs,py=self.both(cases);self.assertEqual(len(rs),len(py));used=0

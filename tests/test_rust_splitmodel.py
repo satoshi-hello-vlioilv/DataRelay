@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
+import golden  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 
 
@@ -61,11 +62,13 @@ class SplitModelParityTest(unittest.TestCase):
 
  @classmethod
  def setUpClass(cls):
-  import app  # noqa: F401  navi_split は本体から名前を借りる
-  import navi_split
-  cls.app=app;cls.ns=navi_split
+  cls.app=cls.ns=None   # 段 9c: Python の答えは写し取った固定の値（tests/parity/expected）で比べる。生の Python は、写しが使えないとき（Windows・取り直し）だけ読む
 
  def py(self,fn,c):
+  if self.app is None:
+   import app  # noqa: F401  navi_split は本体から名前を借りる
+   import navi_split
+   type(self).app=app;type(self).ns=navi_split
   a=self.app;n=self.ns
   try:
    if fn=='payload':return a.split_payload_profile(c['columns'],c['removable'],c['weights'])
@@ -85,10 +88,9 @@ class SplitModelParityTest(unittest.TestCase):
  def check(self,fn,cases,key=None):
   for c in cases:c['fn']=fn
   rs=run_rust(cases);bad=[]
-  for c,r in zip(cases,rs):
-   p=self.py(fn,c)
-   # 空の割り当て・None は JSON へ寄せてから比べる
-   p=json.loads(json.dumps(p,ensure_ascii=False))
+  # 段 9c: Python の答えは、写し取った答えで比べる（Linux だけ。理由は tests/golden.py）。空の割り当て・None は JSON へ寄せてから比べる
+  pys=golden.answer(__name__,'split_model:'+fn,cases,None,lambda:[json.loads(json.dumps(self.py(fn,c),ensure_ascii=False)) for c in cases])
+  for c,r,p in zip(cases,rs,pys):
    if r!=p:bad.append((c,p,r))
   self.assertEqual(bad[:2],[],f'{fn}: {len(bad)}/{len(cases)} 件が食い違う')
   return rs

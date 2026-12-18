@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'tests'))
+import golden  # noqa: E402
 from test_rust_parity import core_exe,EXE  # noqa: E402
 from test_rust_paths import ref_python  # noqa: E402
 from test_rust_mlex import CASES as LEX_CASES  # noqa: E402
@@ -119,9 +120,11 @@ class MParseTest(unittest.TestCase):
   a=json.loads(r.stdout.strip().splitlines()[-1]);self.assertTrue(a['ok'],a);return a['result']
 
  def python(self,sources):
-  r=subprocess.run([self.py,'-c',PY_PARSE,str(ROOT)],input=json.dumps(sources,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=600)
-  self.assertEqual(r.returncode,0,r.stderr[-2000:])
-  return json.loads(r.stdout.strip().splitlines()[-1])
+  def live():
+   r=subprocess.run([self.py,'-c',PY_PARSE,str(ROOT)],input=json.dumps(sources,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=600)
+   self.assertEqual(r.returncode,0,r.stderr[-2000:])
+   return json.loads(r.stdout.strip().splitlines()[-1])
+  return golden.answer(__name__,'m_parse',sources,None,live,salt=PY_PARSE)   # 段 9c: 写し取った Python の答えで比べる（Linux だけ。理由は tests/golden.py）
 
  def check(self,sources):
   rs,py=self.rust(sources),self.python(sources)
