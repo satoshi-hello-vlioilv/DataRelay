@@ -1,4 +1,4 @@
-"""段 9a: M 言語の突き合わせ試験（tests/test_rust_m*.py の 20 本）が、Python を流さずに、写し取った固定の答えで比べる形を保っているか。
+"""段 9a・9d: M 言語の突き合わせ試験（tests/test_rust_m*.py の 20 本＋mlib）が、Python を流さずに、写し取った固定の答えで比べる形を保っているか。
 
 見張るもの:
 - 20 本それぞれに、`tests/parity/golden_m/<名前>.json.gz`（写し取った Python の答え）があり、空でない・形が正しい
@@ -11,8 +11,9 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 GOLD=ROOT/'tests'/'parity'/'golden_m'
-# meval は、取り直す道具（PY）を持つので別に数える
-NAMES='mbinary mbuild mcalendar mclock mconvert mcsvjson mdatefmt mdatetext mignorecase mlist mmisc mnumfmt mrecord mtable mtemporal mtext mtypes munavailable mvalues meval'.split()
+# meval は、取り直す道具（PY）を持つので別に数える。mlib（段 9d）は、名前の一覧の突き合わせだけ tests/parity/expected の写しで比べ、関数の答えは meval の `both` を借りる
+
+NAMES='mbinary mbuild mcalendar mclock mconvert mcsvjson mdatefmt mdatetext mignorecase mlist mmisc mnumfmt mrecord mtable mtemporal mtext mtypes munavailable mvalues meval mlib'.split()
 
 
 class GoldenMTest(unittest.TestCase):
@@ -33,7 +34,7 @@ class GoldenMTest(unittest.TestCase):
 
  def test_replaced_tests_do_not_load_python_parts(self):
   for n in NAMES:
-   if n=='meval':continue
+   if n in ('meval','mlib'):continue
    src=(ROOT/'tests'/f'test_rust_{n}.py').read_text(encoding='utf-8')
    self.assertNotRegex(src,r'(?m)^\s*(import|from)\s+navi_',f'{n}: Python の部品を読み込んでいる')
    self.assertNotIn('ref_python',src,n)

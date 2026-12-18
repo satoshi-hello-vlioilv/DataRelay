@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'tests'))
+import golden  # noqa: E402
 from test_rust_parity import core_exe,EXE  # noqa: E402
 from test_rust_paths import ref_python  # noqa: E402
 import test_rust_meval as me  # noqa: E402
@@ -41,8 +42,11 @@ class MLibTest(unittest.TestCase):
  def test_names_match_python(self):
   r=subprocess.run([str(self.exe),'call'],input=json.dumps({'fn':'m_libnames','args':{}})+'\n',capture_output=True,text=True,encoding='utf-8',timeout=60)
   a=json.loads(r.stdout.strip().splitlines()[-1])['result']
-  p=subprocess.run([self.py,'-c',PY_NAMES,str(ROOT)],capture_output=True,text=True,encoding='utf-8',timeout=60)
-  self.assertEqual(p.returncode,0,p.stderr[-1500:]);py=json.loads(p.stdout.strip().splitlines()[-1])
+  def live():
+   p=subprocess.run([self.py,'-c',PY_NAMES,str(ROOT)],capture_output=True,text=True,encoding='utf-8',timeout=60)
+   self.assertEqual(p.returncode,0,p.stderr[-1500:]);return json.loads(p.stdout.strip().splitlines()[-1])
+  # 段 9d: 名前の一覧は、写し取った固定の値（Python 3.12）で比べる（Windows・取り直しのときだけ生の Python）
+  py=golden.answer(__name__,'names',{},None,live,salt=PY_NAMES)
   self.assertEqual(a['names'],py['names'],'名前の一覧が古い。python3.12 desktop/tools/gen_mlib_names.py で作り直す')
   self.assertEqual(a['namespaces'],py['namespaces'],'名前空間の一覧が古い。python3.12 desktop/tools/gen_mlib_names.py で作り直す')
   self.assertEqual([n for n in a['ported'] if n not in set(py['names'])],[],'Python に無い名前を Rust が持っている')
@@ -102,7 +106,11 @@ class MLibTest(unittest.TestCase):
   self.check(['Number.Factorial(-1)','Number.Factorial("x")','Number.IsEven(null)','Number.IsEven(#nan)','Number.IsOdd(#infinity)'])
 
  def test_unported_names_go_to_python(self):
-  rs,_=self.both(["Expression.Evaluate(\"1\")","Text.NewGuid()","Number.Random()","Number.RandomBetween(1,2)","Expression.Constant(1)"])
+  # Rust だけに問う（Python の答えは比べない。Text.NewGuid・Number.Random は流すたびに違うので、写しに入れると取り直すたびに割れる）
+  srcs=["Expression.Evaluate(\"1\")","Text.NewGuid()","Number.Random()","Number.RandomBetween(1,2)","Expression.Constant(1)"]
+  r=subprocess.run([str(self.exe),'call'],input=json.dumps({'fn':'m_eval','args':{'sources':srcs}},ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=120)
+  self.assertEqual(r.returncode,0,r.stderr[-2000:])
+  a=json.loads(r.stdout.strip().split('\n')[-1]);self.assertTrue(a['ok'],a);rs=a['result']
   self.assertEqual(rs,[{'unsupported':True}]*5)
 
  def test_unknown_names_are_errors_like_python(self):

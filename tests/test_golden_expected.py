@@ -1,8 +1,8 @@
-"""段 9b・9c: ルート・ワーカー・純関数の突き合わせ試験（tests/test_rust_*.py の 9b の 12 本と 9c の 13 本）が、写し取った固定の Python の答えで比べる形を保っているか。
+"""段 9b・9c・9d: ルート・ワーカー・純関数の突き合わせ試験（tests/test_rust_*.py の 9b の 12 本・9c の 13 本・9d の 12 本）が、写し取った固定の Python の答えで比べる形を保っているか。
 
 見張るもの:
-- 25 本それぞれに、`tests/parity/expected/<名前>.json.gz`（写し取った Python の答え）があり、空でない・鍵と形が正しい
-- 25 本は、Python の答えを `golden.answer(...)` の道だけで取っている（直に流す Python は、写しが使えないときの `live` の中だけ）
+- 37 本それぞれに、`tests/parity/expected/<名前>.json.gz`（写し取った Python の答え）があり、空でない・鍵と形が正しい
+- 37 本は、Python の答えを `golden.answer(...)` の道だけで取っている（直に流す Python は、写しが使えないときの `live` の中だけ）
 - 共通の道具（tests/golden.py）の動き: 写しがあれば Python（live）を流さない・写しが無ければ流す・写しの有る試験で鍵が無ければ落ちる・
   bytes とタプルを往復できる・一時フォルダーの名前を直して戻す・同じ頼みで答えが割れたら取り直しを断る
 実行: python -m unittest tests.test_golden_expected -v
@@ -19,6 +19,8 @@ EXPECTED=ROOT/'tests'/'parity'/'expected'
 NAMES='parity variantfile variantsperiod inspectrun periodrun splitpart axisnow splitrun axisplan variantcond config writes'.split()
 # 段 9c: import app・lib/navi_*.py を直に呼んでいた物と、Python の台本を流していた物
 NAMES+='variantsplit rowaxis rowplan splitmerge splitdata splitmodel racers variantsrun finishvariants export extract mparse mops'.split()
+# 段 9d: 純関数・台本の答えを写しに置き換えた物（login・diagworker・accdb・inspect・log・paths は、材料を Python が作る部分を除く）
+NAMES+='navistatus mlex mlib casefold paths log inspect diagworker accdb login mdocument mdoceval'.split()
 
 
 class ExpectedRecordingsTest(unittest.TestCase):

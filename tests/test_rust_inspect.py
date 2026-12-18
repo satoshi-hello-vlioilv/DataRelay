@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
+import golden  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 from test_rust_navi import fake_dll  # noqa: E402
 
@@ -62,7 +63,8 @@ class InspectParityTest(unittest.TestCase):
   dll=fake_dll()
   with tempfile.TemporaryDirectory() as tmp:
    p=Path(tmp).resolve()/case.pop('rne');p.write_text('x',encoding='utf-8');case['path']=str(p)
-   py=run_python(dll,case);rs=run_rust(dll,case)
+   # 段 9d: Python の答えは、写し取った固定の値（tests/parity/expected）で比べる（Windows・取り直しのときだけ生の Python。偽の DLL は頼みに入れない）
+   py=golden.answer(__name__,'compare',case,Path(tmp).resolve(),lambda:run_python(dll,case));rs=run_rust(dll,case)
   self.assertEqual(rs,py,json.dumps({k:v for k,v in case.items() if k!='path'},ensure_ascii=False))
   return py
 
@@ -97,15 +99,17 @@ class DataSourceProfilesTest(unittest.TestCase):
         {'profiles':[{'kind':'Oracle'}]},{'profiles':[{}]}]
 
  def test_matches_python(self):
-  import app
   for conn in self.CASES:
    for user,pw in (('利用者','pw'),('','')):
-    app.navi_connection=lambda cfg=None,c=conn:(c,'vault' if c else '')
-    want=app.data_source_profiles({},user,pw)
+    def live(conn=conn,user=user,pw=pw):
+     import app
+     app.navi_connection=lambda cfg=None,c=conn:(c,'vault' if c else '')
+     return json.loads(json.dumps(app.data_source_profiles({},user,pw),ensure_ascii=False))
+    want=golden.answer(__name__,'profiles',{'conn':conn,'user':user,'password':pw},None,live)
     q=json.dumps({'fn':'data_source_profiles','args':{'conn':conn,'user':user,'password':pw}},ensure_ascii=False)+'\n'
     r=subprocess.run([str(core_exe()),'call'],input=q,capture_output=True,text=True,encoding='utf-8',timeout=60)
     self.assertEqual(r.returncode,0,r.stderr[-1500:]);a=json.loads(r.stdout.strip().splitlines()[-1]);self.assertTrue(a['ok'],a)
-    self.assertEqual(a['result'],json.loads(json.dumps(want,ensure_ascii=False)),json.dumps(conn,ensure_ascii=False))
+    self.assertEqual(a['result'],want,json.dumps(conn,ensure_ascii=False))
 
 
 if __name__=='__main__':
