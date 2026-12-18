@@ -14,6 +14,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
+import golden  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 from test_rust_navi import fake_dll,read_trace  # noqa: E402
 
@@ -62,20 +63,24 @@ class InspectRunTest(unittest.TestCase):
   with tempfile.TemporaryDirectory() as tmp:
    t,job,cfg,want=self.setup(tmp,**kw)
    pt=t/'py.trace';rt=t/'rs.trace'
-   r=subprocess.run([sys.executable,'-c',PY_RUNNER,str(ROOT)],input=json.dumps({'job':job,'cfg':cfg,'want':want},ensure_ascii=False),capture_output=True,text=True,
-                    encoding='utf-8',timeout=180,env=self.env(t,pt))
-   if r.returncode:raise AssertionError(r.stderr[-2500:])
-   py=json.loads(r.stdout.strip().splitlines()[-1])
+   norm=lambda v:json.loads(json.dumps(v,ensure_ascii=False).replace(str(t),'<T>').replace(str(t).replace('\\','\\\\'),'<T>'))
+   def py_side():
+    r=subprocess.run([sys.executable,'-c',PY_RUNNER,str(ROOT)],input=json.dumps({'job':job,'cfg':cfg,'want':want},ensure_ascii=False),capture_output=True,text=True,
+                     encoding='utf-8',timeout=180,env=self.env(t,pt))
+    if r.returncode:raise AssertionError(r.stderr[-2500:])
+    return {'res':norm(json.loads(r.stdout.strip().splitlines()[-1])),'trace':norm(read_trace(pt))}
+   # 段 9b: Python の側（答えと、偽の DLL が記録した呼び出し）は、写し取った答えで比べる（Linux だけ。理由は tests/golden.py）
+   pyv=golden.answer(__name__,'inspect_run',{'job':job,'cfg':cfg,'want':want,'kw':kw},t,py_side,salt=PY_RUNNER,restore=False)
+   py=pyv['res']
    payload=t/'payload.json';payload.write_text(json.dumps({'job':job,'cfg':cfg,'inspect':{'want':want},'program':str(ROOT)},ensure_ascii=False),encoding='utf-8')
    res=t/'result.json'
    e=self.env(t,rt);e['NAVI_WORKER_RESULT']=str(res)
    p=subprocess.run([str(core_exe()),'--navi-worker',str(payload)],capture_output=True,text=True,encoding='utf-8',timeout=180,env=e)
    rs=json.loads(res.read_text(encoding='utf-8'));rs.pop('elapsed',None)
-   norm=lambda v:json.loads(json.dumps(v,ensure_ascii=False).replace(str(t),'<T>').replace(str(t).replace('\\','\\\\'),'<T>'))
-   self.assertEqual(norm(rs),norm(py),'答え')
-   self.assertEqual(norm(read_trace(rt)),norm(read_trace(pt)),'呼び出しの順序と引数')
+   self.assertEqual(norm(rs),py,'答え')
+   self.assertEqual(norm(read_trace(rt)),pyv['trace'],'呼び出しの順序と引数')
    self.assertEqual(p.returncode,0 if py.get('ok') else 2)
-   return py,read_trace(pt)
+   return py,pyv['trace']
 
  def test_inspect_through_login_and_connections(self):
   prof=[{'section':'ApiRda','kind':'rda','user':'ok','password':'x','server':'srv','option':'','resource':'','resource_kind':'0'}]

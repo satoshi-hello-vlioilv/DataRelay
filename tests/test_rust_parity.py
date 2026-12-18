@@ -12,6 +12,8 @@ import itertools,json,os,re,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
+sys.path.insert(0,str(ROOT/'tests'))
+import golden  # noqa: E402
 CASES=ROOT/'tests'/'parity'/'cases.json'
 EXE='datarelay-core'+('.exe' if os.name=='nt' else '')
 
@@ -90,8 +92,9 @@ class RustParityTest(unittest.TestCase):
   exe=core_exe()
   if not exe:raise AssertionError(f'Rust の答え口（desktop/target/debug/{EXE}）がありません。先に `cd desktop && cargo build --locked` を流してください')
   cls.cases=json.loads(CASES.read_text(encoding='utf-8'))['cases']+period_sweep()
-  cls.tmp=tempfile.TemporaryDirectory();env=test_env(Path(cls.tmp.name).resolve())
-  cls.py=ask_python(cls.cases,env);cls.rs=ask_rust(exe,cls.cases,env)
+  cls.tmp=tempfile.TemporaryDirectory();t=Path(cls.tmp.name).resolve();env=test_env(t)
+  # 段 9b: Python の答えは、写し取った固定の値（tests/parity/expected/test_rust_parity.json.gz）で比べる（Linux だけ。写しが無い・Windows では生の Python）
+  cls.py=golden.answer(__name__,'routes',cls.cases,t,lambda:ask_python(cls.cases,env),salt=PY,dirs=True);cls.rs=ask_rust(exe,cls.cases,env)
 
  @classmethod
  def tearDownClass(cls):cls.tmp.cleanup()

@@ -16,6 +16,7 @@ ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
 import test_rust_rnelayout as L  # noqa: E402
 from test_rust_navi import fake_dll,read_trace  # noqa: E402
+import golden  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 
 PY_RUNNER=r"""
@@ -65,10 +66,15 @@ class PeriodRunParityTest(unittest.TestCase):
    rp=t/'rne'/'cats.RNE';cond_rne(rp,items,dates)
    case={'job':job,'ensure':ensure,'disturb':disturb,'today':today,'catalog':str(rp),'rne_path':str(rp) if rne else ''}
    res={}
-   r=subprocess.run([sys.executable,'-c',PY_RUNNER,str(ROOT)],input=json.dumps(case,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',
-                    timeout=180,env=self.env(t,t/'py.trace'))
-   if r.returncode:raise AssertionError(r.stderr[-2500:])
-   res['py']=json.loads(r.stdout.strip().splitlines()[-1])
+   norm=lambda v:json.loads(json.dumps(v,ensure_ascii=False).replace(str(t),'<T>').replace(str(t).replace('\\','\\\\'),'<T>'))
+   def py_side():
+    r=subprocess.run([sys.executable,'-c',PY_RUNNER,str(ROOT)],input=json.dumps(case,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',
+                     timeout=180,env=self.env(t,t/'py.trace'))
+    if r.returncode:raise AssertionError(r.stderr[-2500:])
+    return {'res':norm(json.loads(r.stdout.strip().splitlines()[-1])),'trace':norm(read_trace(t/'py.trace'))}
+   # 段 9b: Python の側（結果と、偽の DLL が記録した呼び出し）は、写し取った答えで比べる（Linux だけ。理由は tests/golden.py）
+   pyv=golden.answer(__name__,'period_flow',{'case':case,'items':list(items),'dates':dates},t,py_side,salt=PY_RUNNER,restore=False)
+   res['py']=pyv['res']
    ops=[{'op':'open_session','user':'ok','password':'pw','server':''},{'op':'open_catalog','path':str(rp)},
         {'op':'period_flow','job':job,'today':today,'ensure':ensure,'disturb':disturb,'rne_path':case['rne_path']}]
    q=json.dumps({'fn':'navi_run','args':{'dll':str(dll),'ops':ops}},ensure_ascii=False)+'\n'
@@ -77,10 +83,9 @@ class PeriodRunParityTest(unittest.TestCase):
    o=json.loads(p.stdout.strip().splitlines()[-1]);self.assertTrue(o['ok'],o)
    last=o['result'][-1]
    res['rs']={'error':last['error']} if 'error' in last else {'ok':last['ok']}
-   norm=lambda v:json.loads(json.dumps(v,ensure_ascii=False).replace(str(t),'<T>').replace(str(t).replace('\\','\\\\'),'<T>'))
-   py,rs=norm(res['py']),norm(res['rs'])
+   py,rs=res['py'],norm(res['rs'])
    self.assertEqual(rs,py,'結果')
-   tp,tr=norm(read_trace(t/'py.trace')),norm(read_trace(t/'rs.trace'))
+   tp,tr=pyv['trace'],norm(read_trace(t/'rs.trace'))
    self.assertEqual(tr,tp,'呼び出しの順序と引数')
    return py
 
@@ -143,13 +148,13 @@ class PureRulesParityTest(unittest.TestCase):
    o=json.loads(r.stdout.strip().splitlines()[-1]);assert o['ok'],o;return o['result']
 
   def test_random(self):
-   import random,app,navi_period
-   rnd=random.Random(20261211);cases=[];want=[]
+   import random
+   rnd=random.Random(20261211);cases=[]
    dates=['','2026/7/1','2026/07/01','20260701','2026-07-01','2026/9/30','abc','2020/1/1']
    for _ in range(600):
     spec={'range':rnd.choice(['between','from','to','x']),'lvalue':rnd.choice(dates),'rvalue':rnd.choice(dates)}
     got=rnd.choice([None,{'lvalue':rnd.choice(dates),'rvalue':rnd.choice(dates)}])
-    cases.append({'kind':'cond_readback','spec':spec,'got':got});want.append(navi_period.cond_readback(spec,got))
+    cases.append({'kind':'cond_readback','spec':spec,'got':got})
    digits=['','202609','20260900','2026-09','２０２６０９００','20261000','abc','202604','20250400']
    for _ in range(600):
     unit=rnd.choice(['month','day'])
@@ -158,15 +163,25 @@ class PureRulesParityTest(unittest.TestCase):
           '_before':rnd.choice([None,['202604','202606'],['20250400','20250600'],['202609','202610'],['202504','202506']])}
     stage=rnd.choice(['before','after','pre_execute','reapplied'])
     got=rnd.choice([None,{'condition':0,'from':rnd.choice(digits),'to':rnd.choice(digits)},{'condition':0,'from':'20250400','to':'20250600'}])
-    spec_py=dict(spec);spec_py['_before']=tuple(spec['_before']) if spec['_before'] else None
-    v=app._period_readback(spec_py,stage,got,{'name':'x'},'線')
-    b=spec_py.get('_before')
-    cases.append({'kind':'period_readback','spec':spec,'stage':stage,'got':got});want.append([v,list(b) if b else None])
+    cases.append({'kind':'period_readback','spec':spec,'stage':stage,'got':got})
    names=['受注日','出荷日','営業所','区分','払出日']
    for _ in range(500):
     conds=rnd.choice([None]+[[{'name':n,'value':rnd.choice(['','2026/1/1',' ']),'range':rnd.choice([0,0,2,4]),'date':rnd.random()<0.6} for n in rnd.sample(names,rnd.randint(0,4))]])
     saved=rnd.choice(['','受注日','  出荷日 ','古い名前'])
-    cases.append({'kind':'resolve','saved':saved,'conds':conds});want.append(list(navi_period.resolve_cond_item(saved,conds)))
+    cases.append({'kind':'resolve','saved':saved,'conds':conds})
+   def live():
+    import app,navi_period
+    out=[]
+    for c in cases:
+     if c['kind']=='cond_readback':out.append(navi_period.cond_readback(c['spec'],c['got']))
+     elif c['kind']=='period_readback':
+      spec_py=dict(c['spec']);spec_py['_before']=tuple(c['spec']['_before']) if c['spec']['_before'] else None
+      v=app._period_readback(spec_py,c['stage'],c['got'],{'name':'x'},'線')
+      b=spec_py.get('_before')
+      out.append([v,list(b) if b else None])
+     else:out.append(list(navi_period.resolve_cond_item(c['saved'],c['conds'])))
+    return out
+   want=golden.answer(__name__,'pure_rules',cases,None,live)   # 段 9b: 写し取った答えで比べる（Linux だけ。理由は tests/golden.py）
    got=self.rust(cases)
    bad=[(cases[i],want[i],got[i]) for i in range(len(cases)) if want[i]!=got[i]]
    self.assertEqual(bad[:3],[],f'{len(bad)}/{len(cases)} 件が食い違う')

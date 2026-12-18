@@ -18,6 +18,7 @@ ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'tests'))
 from test_rust_parity import core_exe,EXE  # noqa: E402
 from test_rust_paths import ref_python  # noqa: E402
+import golden  # noqa: E402
 
 FIXED='2026-11-01T09:05:07.123456'
 
@@ -294,9 +295,12 @@ def run_both(qs,env=None):
   e=dict(os.environ,DATARELAY_NO_BOOT='1',PYTHONIOENCODING='utf-8',NAVI_LOCAL_ROOT=str(Path(t)/'local'),NAVI_DATA_ROOT=str(Path(t)/'data'),
          NAVI_CONFIG_DIR=str(Path(t)/'data'/'Config'),NAVI_SECRET_FILE=str(Path(t)/'s.json'),**(env or {}))
   stdin=json.dumps(qs,ensure_ascii=False)
-  r=subprocess.run([ref_python(),'-c',PY_FN,str(ROOT)],input=stdin,env=e,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=600)
-  if r.returncode:raise AssertionError(r.stderr[-3000:])
-  py=json.loads(r.stdout.strip().split('\n')[-1])
+  def live():
+   r=subprocess.run([ref_python(),'-c',PY_FN,str(ROOT)],input=stdin,env=e,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=600)
+   if r.returncode:raise AssertionError(r.stderr[-3000:])
+   return json.loads(r.stdout.strip().split('\n')[-1])
+  # 段 9b: 関数ごとの Python の答えは、写し取った固定の値（tests/parity/expected/test_rust_config.json.gz）で比べる（Linux だけ。理由は tests/golden.py）
+  py=golden.answer(__name__,'functions',{'qs':qs,'env':env},Path(t).resolve(),live,salt=PY_FN)
   r=subprocess.run([str(exe),'call'],input='\n'.join(json.dumps(q,ensure_ascii=False) for q in qs)+'\n',env=e,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=600)
   if r.returncode:raise AssertionError(r.stderr[-3000:])
   rs=[json.loads(x) for x in r.stdout.split('\n') if x.strip()]   # splitlines は \x85・\u2028 でも分ける
