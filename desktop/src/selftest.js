@@ -61,13 +61,20 @@
       ok('データの基準は共有のユーザーのフォルダー（ログオン名が分からなければ写しの data）',
          wantUser ? (st.dataRootSource === 'user' && st.dataRoot === ud.mine) : (st.dataRootSource === 'pc' && st.dataRoot === st.appRoot + sep + 'data'),
          `${st.dataRootSource} ${st.dataRoot} ／ ログオン名 ${ud.name || '(なし)'}`);
+      // 置き場の既定の取り込み（起動の 15 秒後の巡回）が済むのを、状態で待つ: 対象が入り、かつ巡回が動いていない（offer の busy が無い）。
+      // 取り込みの前に確かめると、RNE がまだ手元に無く相対パスが置き場へ解決され、「答えた」印も無く 3 択が出てしまう
+      let got = null, offer = null;
+      for (let i = 0; i < 240; i++) {
+        got = await (await fetch('/api/config')).json();
+        offer = await (await fetch('/api/defaults/offer')).json();
+        if ((got.jobs || []).length && !offer.busy) break;
+        await sleep(500);
+      }
       r0 = await fetch('/api/path-convert', json({ value: '.\\rne\\SIKAODRNOW.RNE', mode: 'absolute' }));
       const conv = await r0.json();
-      let got = null;
-      for (let i = 0; i < 40; i++) { got = await (await fetch('/api/config')).json(); if ((got.jobs || []).length) break; await sleep(500); }
+      offer = await (await fetch('/api/defaults/offer')).json();
       ok('相対パスで置き場に無い物はデータの基準から', typeof conv.resolved === 'string' && conv.resolved.toLowerCase().startsWith(st.dataRoot.toLowerCase()), `${conv.resolved}`);
       ok('置き場の既定の設定から、対象が手元に入った（聞かずに）', (got.jobs || []).length === 6, `${(got.jobs || []).map((j) => j.name).join('・')}`);
-      const offer = await (await fetch('/api/defaults/offer')).json();
       ok('入れた既定は、もう聞かない', offer.show === false, JSON.stringify({ show: offer.show, kind: offer.kind }));
       await fetch('/api/release/check', { method: 'POST' });
       const st2 = await (await fetch('/api/release/status')).json();

@@ -6556,6 +6556,7 @@ async function checkDefaultsOffer(){
  let lg=$('#login-dialog');if(lg&&lg.open){lg.addEventListener('close',()=>setTimeout(checkDefaultsOffer,300),{once:true});return}
  let o;try{o=await fetch('/api/defaults/offer',{cache:'no-store'}).then(r=>r.json())}catch{return}
  if(o.auto){defWaitFirst(0);return}   // 新しく写したPC: 聞かずに既定を入れている最中。入ったら画面を読み直す
+ if(o.busy){setTimeout(checkDefaultsOffer,1500);return}   // 既定を当てている最中。済んでから聞き直す（途中の状態で3択を出さない）
  if(!o.show)return;
  defOfferAsked=true;defOffer=o;defMode='add';paintDefaultsOffer();
  let dlg=$('#def-dialog');if(dlg&&!dlg.open)dlg.showModal();
