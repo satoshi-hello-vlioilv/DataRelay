@@ -15,6 +15,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
+import golden  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 
 MOCK=r'''
@@ -57,25 +58,24 @@ class RacersParityTest(unittest.TestCase):
  def both(self,case):
   with tempfile.TemporaryDirectory() as td:
    t=Path(td).resolve();(t/'lib').mkdir();(t/'lib'/'api_worker.py').write_text(MOCK,encoding='utf-8')
-   res={}
-   for side in ('py','rs'):
-    work=t/side;work.mkdir()
+   def py_side():
+    work=t/'py';work.mkdir()
     c=dict(case,work=str(work))
-    if side=='py':
-     r=subprocess.run([sys.executable,'-c',PY,str(ROOT),str(t)],input=json.dumps(c,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=300,cwd=str(ROOT),
-                      env=dict(os.environ,DATARELAY_NO_BOOT='1',PYTHONIOENCODING='utf-8'))
-     if r.returncode:raise AssertionError(r.stderr[-2500:])
-     res[side]=json.loads(r.stdout.strip().split('\n')[-1])
-    else:
-     a=dict(c,python=sys.executable,base=str(t))
-     r=subprocess.run([str(core_exe()),'call'],input=json.dumps({'fn':'racers','args':a},ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=300)
-     if r.returncode:raise AssertionError(r.stderr[-2500:])
-     o=json.loads(r.stdout.strip().split('\n')[-1]);self.assertTrue(o['ok'],o);self.assertNotIn('unsure',o['result'],o)
-     res[side]=o['result']['v']
+    r=subprocess.run([sys.executable,'-c',PY,str(ROOT),str(t)],input=json.dumps(c,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=300,cwd=str(ROOT),
+                     env=dict(os.environ,DATARELAY_NO_BOOT='1',PYTHONIOENCODING='utf-8'))
+    if r.returncode:raise AssertionError(r.stderr[-2500:])
     # 作業フォルダーの下に、最初に起こしたパートの payload が書かれる
-    self.assertTrue((work/f'part{c["specs"][0]["index"]}'/'payload.json').is_file(),side)
-   self.assertEqual(strip(res['rs']),strip(res['py']))
-   return strip(res['py'])
+    return {'res':strip(json.loads(r.stdout.strip().split('\n')[-1])),'payload':(work/f'part{c["specs"][0]["index"]}'/'payload.json').is_file()}
+   # 段 9c: Python の側は、写し取った答えで比べる（Linux だけ。理由は tests/golden.py）
+   py=golden.answer(__name__,'racers',case,t,py_side,salt=PY+MOCK)
+   work=t/'rs';work.mkdir()
+   a=dict(case,work=str(work),python=sys.executable,base=str(t))
+   r=subprocess.run([str(core_exe()),'call'],input=json.dumps({'fn':'racers','args':a},ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=300)
+   if r.returncode:raise AssertionError(r.stderr[-2500:])
+   o=json.loads(r.stdout.strip().split('\n')[-1]);self.assertTrue(o['ok'],o);self.assertNotIn('unsure',o['result'],o)
+   self.assertTrue((work/f'part{case["specs"][0]["index"]}'/'payload.json').is_file(),'rs');self.assertTrue(py['payload'],'py')
+   self.assertEqual(strip(o['result']['v']),py['res'])
+   return py['res']
 
  def test_order_and_failure(self):
   # 遅い順に 3・1・2。2 は結果を書かずに終わる（終了コード 3）

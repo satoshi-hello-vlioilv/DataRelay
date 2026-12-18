@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
+import golden  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 
 
@@ -53,11 +54,13 @@ class RowAxisParityTest(unittest.TestCase):
 
  @classmethod
  def setUpClass(cls):
-  import app
-  import navi_split
-  cls.app=app;cls.ns=navi_split
+  cls.app=cls.ns=None   # 段 9c: Python の答えは写し取った固定の値（tests/parity/expected）で比べる。生の Python は、写しが使えないとき（Windows・取り直し）だけ読む
 
  def py(self,fn,c):
+  if self.app is None:
+   import app
+   import navi_split
+   type(self).app=app;type(self).ns=navi_split
   a=self.app;n=self.ns
   try:
    ax=c.get('axes');parts=c.get('parts')
@@ -76,9 +79,11 @@ class RowAxisParityTest(unittest.TestCase):
  def check(self,fn,cases):
   for c in cases:c['fn']=fn
   rs=run_rust([dict(c) for c in cases]);bad=[];passes=0
-  for c,r in zip(cases,rs):
-   if fn in ('usable','cost','toolong') and not c['axes']:continue
-   p=json.loads(json.dumps(self.py(fn,dict(c)),ensure_ascii=False))
+  skip=lambda c:fn in ('usable','cost','toolong') and not c['axes']
+  # 段 9c: Python の答えは、写し取った答えで比べる（Linux だけ。理由は tests/golden.py）
+  pys=golden.answer(__name__,'row_axis:'+fn,cases,None,lambda:[None if skip(c) else json.loads(json.dumps(self.py(fn,dict(c)),ensure_ascii=False)) for c in cases])
+  for c,r,p in zip(cases,rs,pys):
+   if skip(c):continue
    if r=={'pass':True}:
     passes+=1
     if p!={'pass':True}:bad.append((c,'Rust が回したが Python は答えた',p))

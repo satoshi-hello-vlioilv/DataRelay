@@ -106,6 +106,24 @@ def fs_state(t,skip=()):
   return out
 
 
+def file_sha(p):
+  """ファイルの中身の控え（SHA-256 の先頭 16 字。無ければ空）。頼みの鍵に入れる（Python の答えが、読ませるファイルの中身で変わる試験用）。
+  SQLite のファイルは、ファイルの形（SQLite の版が頭に入る）ではなく、表の定義と行の中身（型つき）の控え（Python の版・OS が変わっても鍵が変わらない）。"""
+  p=Path(p)
+  if not p.is_file():return ''
+  if p.suffix.lower() in ('.sqlite3','.sqlite','.db'):
+   import contextlib,sqlite3
+   try:
+    with contextlib.closing(sqlite3.connect(str(p))) as c:
+     parts=[]
+     for typ,name,sql in c.execute("SELECT type,name,sql FROM sqlite_master ORDER BY name").fetchall():
+      parts.append([typ,name,sql])
+      if typ=='table':parts.append([[type(v).__name__,v.hex() if isinstance(v,bytes) else v] for r in c.execute('SELECT * FROM "'+name.replace('"','""')+'" ORDER BY rowid') for v in r])
+     return hashlib.sha256(json.dumps(parts,ensure_ascii=False,default=str).encode('utf-8')).hexdigest()[:16]
+   except sqlite3.Error:pass
+  return hashlib.sha256(p.read_bytes()).hexdigest()[:16]
+
+
 def _enc(v):
  if isinstance(v,bytes):return {'__bytes__':base64.b64encode(v).decode('ascii')}
  if isinstance(v,dict):return {k:_enc(x) for k,x in v.items()}
