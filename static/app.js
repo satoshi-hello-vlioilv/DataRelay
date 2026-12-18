@@ -1716,7 +1716,33 @@ document.addEventListener('keydown',e=>{
  let mb=(e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&e.key.toLowerCase()==='f'&&!document.querySelector('dialog[open]')
   &&document.querySelector(`#${CSS.escape(document.body.dataset.pane||'')} .mbar [data-search-btn]`);
  if(mb){e.preventDefault();let pop=$('#'+mb.getAttribute('aria-controls'));if(pop.hidden)toggleJobPop(mb,pop.querySelector('input'));else pop.querySelector('input')?.focus()}
-});function resetProgressView(){let q=$('#queue-summary');if(q){q.hidden=true;q.innerHTML=''}let pr=$('#p-results');if(pr){pr.hidden=true;pr.innerHTML=''}let b=$('#p-parallel-lines');if(b){b.hidden=true;b.innerHTML=''}document.querySelector('.current-box')?.classList.remove('parallel-hidden');$('#p-steps')?.classList.remove('parallel-hidden');$('#p-count').textContent='全体 0 / 0';$('#p-percent').textContent='0%';$('#p-bar').style.width='0%';$('#p-job').textContent='準備中';$('#p-output').textContent='';}async function runJobs(ids){resetProgressView();showWaiting('処理を開始しています','APIセッションと実行対象を準備しています...','engine');let r=await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({job_ids:ids,parallel_lines:Math.max(1,Math.min(24,Number(cfg?.settings?.api_parallel_lines)||12))})}),d=await r.json();hideWaiting();if(r.ok){toast(d.joined?`実行中の処理に加えて、空いているラインですぐ実行します（${(d.job_names||[]).slice(0,3).join('・')}）`:`実行キュー ${d.position}番へ追加しました（前の実行が終わってから始まります）`);await loadCommandQueue()}else toast(d.error)}$('#run-all').onclick=()=>runJobs(null);$('#run-selected').onclick=()=>{let ids=$$('#jobs-body tr.selected').map(tr=>tr.dataset.id);if(ids.length)runJobs(ids)};/* 保存ボタンの代わりに、値が変わったところで保存する。数値欄は打っている途中に
+});function resetProgressView(){let q=$('#queue-summary');if(q){q.hidden=true;q.innerHTML=''}let pr=$('#p-results');if(pr){pr.hidden=true;pr.innerHTML=''}let b=$('#p-parallel-lines');if(b){b.hidden=true;b.innerHTML=''}document.querySelector('.current-box')?.classList.remove('parallel-hidden');$('#p-steps')?.classList.remove('parallel-hidden');$('#p-count').textContent='全体 0 / 0';$('#p-percent').textContent='0%';$('#p-bar').style.width='0%';$('#p-job').textContent='準備中';$('#p-output').textContent='';}/* 実行ボタンを押してからの応え（2.202.0。案の比べ方は tests/ui-proposals/2026-12-run-response）。
+   何も走っていないときに押したら、押した瞬間に押した行と右上を「開始中」にする（実際は約 40 ms で始まる。次の巡回の 1 秒後まで
+   「待ち」や「待機中」のままだった）。押した応答のすぐあとに状態を取り直し、実際の実行が見えるまで 100 ms 間隔で取り直す。
+   「前の実行が終わってから始まります」の知らせは、実際に待つときだけ出す。 */
+let runPend=null;const RUN_PEND_MS=4000,RUN_BURST_MS=100;
+function runPendOn(){return !!(runPend&&!runPend.seen&&Date.now()-runPend.t<RUN_PEND_MS)}
+function runPendRow(id){return runPendOn()&&runPend.ids.has(id)?{cls:'is-running',state:'開始中',detail:'実行を始めています',elapsed:0,percent:0}:null}
+/* 「全件実行」ボタン自体で受け付けを見せる。押した直後は「開始中」（押せない・淡い色）、始まったら「完了 n/N」（完了の割合だけ濃く塗る）。終わったら元に戻す。 */
+function paintRunBtn(s){let b=$('#run-all');if(!b)return;if(b.dataset.lbl==null)b.dataset.lbl=b.textContent;
+ let mode='',p=0,t=b.dataset.lbl;
+ if(runPendOn()&&!s.running){mode='busy';t='開始中'}
+ else if(runPend&&runPend.seen&&s.running){let tot=(s.batch_job_ids||[]).length||runPend.ids.size,d=(s.queue_completed_ids||[]).length+(s.queue_failed_ids||[]).length;mode='prog';p=Math.round(d/Math.max(1,tot)*100);t='完了 '+d+'/'+tot}
+ b.disabled=mode==='busy';if(b.textContent!==t)b.textContent=t;b.classList.toggle('run-busy',mode==='busy');b.classList.toggle('run-prog',mode==='prog');b.style.setProperty('--run-p',p+'%')}
+function runPendSeen(s){if(!runPend)return;if(!runPend.seen&&Date.now()-runPend.t>=RUN_PEND_MS||runPend.seen&&!s.running)runPend=null;else if(s.running&&s.run_id!==runPend.rid0)runPend.seen=true}
+async function runBurstPoll(){let t0=Date.now();while(runPendOn()&&Date.now()-t0<3000){await new Promise(r=>setTimeout(r,RUN_BURST_MS));await poll()}}
+async function runJobs(ids){
+ resetProgressView();
+ let was=latestStatus||{},idle=!was.running&&!Object.keys(rowQueue).length;
+ if(idle){runPend={t:Date.now(),ids:new Set(ids||(cfg.jobs||[]).filter(j=>j.enabled!==false).map(j=>j.id)),rid0:was.run_id,seen:false};paintRuntimeChip(was);paintRunBtn(was);paintRowProgress();loadCommandQueue()}
+ let r,d;
+ try{r=await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({job_ids:ids,parallel_lines:Math.max(1,Math.min(24,Number(cfg?.settings?.api_parallel_lines)||12))})});d=await r.json()}
+ catch(e){runPend=null;paintRuntimeChip(was);paintRunBtn(was);paintRowProgress();toast('実行を頼めませんでした');return}
+ if(!r.ok){runPend=null;paintRuntimeChip(was);paintRunBtn(was);paintRowProgress();toast(d.error);return}
+ if(d.joined||!idle||d.position>1)toast(d.joined?`実行中の処理に加えて、空いているラインですぐ実行します（${(d.job_names||[]).slice(0,3).join('・')}）`:`実行キュー ${d.position}番へ追加しました（前の実行が終わってから始まります）`);
+ await Promise.all([poll(),loadCommandQueue()]);
+ runBurstPoll()}
+$('#run-all').onclick=()=>runJobs(null);$('#run-selected').onclick=()=>{let ids=$$('#jobs-body tr.selected').map(tr=>tr.dataset.id);if(ids.length)runJobs(ids)};/* 保存ボタンの代わりに、値が変わったところで保存する。数値欄は打っている途中に
    何度も飛ばさないよう、まとめて少し待ってから送る（scheduleSave）。 */
 $('#validate').onclick=async()=>{showWaiting('実行前診断中','実際の設定値と配置を統合して確認しています...','engine');try{let r=await fetch('/api/validate',{method:'POST'}),d=await r.json();if(!r.ok)throw Error(d.error||'診断に失敗しました');renderDiagnostics(d);let dlg=$('#diagnostic-dialog');if(dlg&&!dlg.open)dlg.showModal()}catch(e){toast(e.message)}finally{hideWaiting()}};function renderDiagnostics(d){paintDiagChip(d);$('#check-scope').textContent=d.search_scope||'';let state=$('#diagnostic-state');state.textContent=d.summary||'';state.className='diag-state '+(d.ok?'is-ok':'is-ng');let c=d.counts||{};$('#diagnostic-counts').innerHTML=`<span class="dc-ok">正常 ${c.ok||0}</span><span class="dc-warn">注意 ${c.warning||0}</span><span class="dc-ng">要修正 ${c.error||0}</span>`;let groups={};(d.checks||[]).forEach((x,i)=>(groups[x.group]||(groups[x.group]=[])).push({...x,_i:i}));$('#checks').innerHTML=Object.entries(groups).map(([g,items])=>`<section class="diag-group"><h3>${E(g)}<small>${items.length}項目</small></h3>${items.map(x=>`<div class="diag-row ${E(x.level)}"><i>${x.level==='ok'?'OK':x.level==='warning'?'注意':'要修正'}</i><div><b>${E(x.label)}</b><span>${E(x.detail)}</span></div>${x.candidates?.length?`<button class="fix secondary" data-i="${x._i}">候補 ${x.candidates.length}件</button>`:''}${x.item==='login'&&x.level!=='ok'?'<button class="login-go secondary" type="button">接続情報を開く</button>':''}</div>`).join('')}</section>`).join('');$$('#checks .fix').forEach(b=>b.onclick=()=>showPathResult(d.checks[Number(b.dataset.i)]));$$('#checks .login-go').forEach(b=>b.onclick=()=>{$('#diagnostic-dialog')?.close();openLoginDialog(false)})}if($('#diagnostic-close'))$('#diagnostic-close').onclick=()=>$('#diagnostic-dialog').close();if($('#diagnostic-close-foot'))$('#diagnostic-close-foot').onclick=()=>$('#diagnostic-dialog').close();let commandQueueOpen=false;async function loadCommandQueue(){try{let d=await fetch('/api/execution-queue',{cache:'no-store'}).then(r=>r.json()),list=$('#cq-list'),summary=$('#cq-summary');applyRowQueueProgress(d);if(!list||!summary)return;
  let st=latestStatus||{},running=!!st.running;
@@ -1728,7 +1754,9 @@ $('#validate').onclick=async()=>{showWaiting('実行前診断中','実際の設�
  // 実行待ちキュー（未開始の実行指令）に含まれる対象数。
  let queuedJobs=d.items.filter(x=>x.state==='waiting').reduce((s,x)=>s+(x.count||1),0);
  /* 実行キュー全体（実行中バッチ＋待機予約すべて）の進捗。個別キューの進捗バーと同じデータバー表現で全体像を示す。 */
- let overallTotal=batchLen+queuedJobs,overallDone=batchFinished,overallRun=jobRun,anyQueue=running||d.items.length>0;
+ /* 押した直後で、実際の状態がまだ届いていない間は、実行キューの欄を「開始中 N件」にする（「待機 0件・全体 0/0」の古い表示や、欄の出入りで表が動くのを防ぐ。待機の予約がすでにあれば、その数をそのまま出す。件数は押した対象の数だけで、作り物の進み具合は出さない） */
+ let pendN=!running&&runPendOn()&&!d.items.some(x=>x.state==='waiting')?runPend.ids.size:0;
+ let overallTotal=batchLen+queuedJobs+pendN,overallDone=batchFinished,overallRun=jobRun,anyQueue=running||d.items.length>0||pendN>0;
  /* 完了件数だけで測ると、重い対象を6本並列で処理している最中はずっと0%のままになり、
     動いていることが伝わらない。実行中の各ラインの進捗を持ち分として足し、連続して動くようにする。 */
  let runFraction=(st.parallel_lines||[]).filter(l=>l.job&&l.percent>0&&l.percent<100).reduce((a,l)=>a+Math.min(1,l.percent/100),0);
@@ -1740,7 +1768,8 @@ $('#validate').onclick=async()=>{showWaiting('実行前診断中','実際の設�
  let totalWait=batchWait+queuedJobs;
  let isSched=x=>String(x.trigger||'').startsWith('schedule');
  let schedJobs=d.items.filter(isSched).reduce((s,x)=>s+(x.count||1),0),manualJobs=d.items.filter(x=>!isSched(x)).reduce((s,x)=>s+(x.count||1),0);
- if(!running&&!d.items.length){summary.innerHTML='<span class="cq-badge cq-idle">待機なし</span>';}
+ if(pendN){summary.innerHTML=`<span class="cq-badge cq-run">開始中 ${pendN}件</span>`}
+ else if(!running&&!d.items.length){summary.innerHTML='<span class="cq-badge cq-idle">待機なし</span>';}
  else{summary.innerHTML=
   `<span class="cq-badge cq-run">処理中 ${jobRun}件</span>`+
   `<span class="cq-badge cq-done">完了 ${jobDone}件</span>`+
@@ -1802,10 +1831,13 @@ function laneColumns(n){return n<=4?n:n<=12?4:6}function updateProgress(s){if(ac
  /* 数値だけでは全体のどこまで進んだか掴みにくいため、実行キュー一覧の帯へデータバーを併記する。 */
  let qPct=total?Math.round(completed/total*100):0;
  queue.innerHTML=parallel?`<div><small>予約総数</small><strong>${total}</strong></div><div class="queue-arrow">→</div><div class="q-active"><small>実行中</small><strong>${active}</strong><span>${lineCount}ライン</span></div><div class="q-wait"><small>待機</small><strong>${waiting}</strong></div><div class="q-done"><small>完了</small><strong>${completed}</strong></div><div class="q-overall" title="完了 ${completed} / 実行中 ${active} / 待機 ${waiting} / 全体 ${total}"><small>実行キュー全体 ${completed} / ${total} 完了${active?`（実行中 ${active}）`:''}</small><b>${qPct}%</b><div class="q-overall-track"><i style="width:${qPct}%"></i></div></div>`:'';}document.querySelector('.current-box')?.classList.toggle('parallel-hidden',parallel);$('#p-steps')?.classList.toggle('parallel-hidden',parallel);box.hidden=!parallel;if(parallel){let byLine=new Map(pls.map(x=>[x.line,x]));let stable=[];for(let n=1;n<=lineCount;n++)stable.push(byLine.get(`ライン ${n}`)||{line:`ライン ${n}`,job:'',state:'待機',percent:0,detail:'次の予約を待機',elapsed:0});box.innerHTML=stable.map(x=>{let state=String(x.state||'待機'),cls=state.includes('完了')?'is-done':state.includes('失敗')?'is-error':state.includes('中断')?'is-error':state.includes('待機')||state.includes('終了')?'is-wait':'is-running';return `<article class="pline ${cls}"><header><b>${E(x.line)}</b><span>${E(state)}</span></header><strong title="${E(x.job||'')}">${E(x.job||'予約待ち')}</strong>${x.variants&&x.variants.length?variantSegHtml(x.variants):`<div class="lane-progress"><i style="width:${Math.max(0,Math.min(100,Number(x.percent||0)))}%"></i></div>`}<footer><small>${E(x.detail||'')}</small><time>${hhmmss(x.elapsed||0)}</time></footer></article>`}).join('')}else box.innerHTML='';let current=stepOrder.indexOf(s.step);$$('#p-steps li').forEach(li=>{let i=stepOrder.indexOf(li.dataset.step);li.className=s.step==='error'&&i===Math.max(0,current)?'error':i<current?'done':i===current?'active':''});let failed=s.step==='error',cancelled=s.step==='cancelled',done=s.step==='complete'||cancelled;$('#p-state').textContent=failed?'失敗':cancelled?'中断済み':done?'完了':'実行中';$('#p-state').classList.toggle('running',!failed&&!done);$('#p-activity i').style.display=(failed||done)?'none':'block';$('#p-state').style.background=failed?'#fff0ee':cancelled?'#f3eee0':done?'#e5f5ef':'#e6f4f6';renderRunResults(s.job_results||[]);$('#p-error').hidden=!failed;if(failed){let errs=s.job_errors||[];$('#p-error').innerHTML=errs.length?`<div class="perr-head">失敗した対象 ${errs.length}件</div>`+errs.map(x=>`<div class="perr-item"><b>${E(x.job||'対象')}</b><span>${E(x.error||'')}</span></div>`).join('')+`<div class="perr-foot">詳しい経過は「ログ・診断」で確認できます。</div>`:E(s.error_detail||s.last_result||'処理を完了できませんでした')}else $('#p-error').textContent='';$('#p-background').hidden=failed||done;$('#p-close').hidden=!(failed||done);/* 終わっても進捗の窓は開かない（1.99.0）。成否は一覧の各行と上の状態に出ているので、毎回窓で遮らない。見たいときは上の状態を押す */}$('#p-background').onclick=()=>{$('#progress-dialog').close();toast('上部の処理インジケータから進捗を再表示できます')};$('#p-close').onclick=()=>{$('#progress-dialog').close();resetProgressView()};/* 実行中でなくても開けるようにする。終わった実行の結果を見る手段がこれしかない。 */
-async function openProgressModal(){try{let s=await fetch('/api/status',{cache:'no-store'}).then(r=>r.json());if(s.run_id){activeRunId=s.run_id;activeExecutionMode=s.execution_mode||'serial';updateProgress(s);showProgress()}}catch{toast('進捗情報を取得できませんでした')}}$('.runtime').onclick=openProgressModal;async function poll(){if(appExiting)return;try{let s=await fetch('/api/status',{cache:'no-store'}).then(r=>r.json());statusFailCount=0;hideServerLost();latestStatus=s;lastRunning=s.running;/* activeRunId を空のときにしか入れ替えていなかったため、1回目の実行が終わっても
+async function openProgressModal(){try{let s=await fetch('/api/status',{cache:'no-store'}).then(r=>r.json());if(s.run_id){activeRunId=s.run_id;activeExecutionMode=s.execution_mode||'serial';updateProgress(s);showProgress()}}catch{toast('進捗情報を取得できませんでした')}}$('.runtime').onclick=openProgressModal;/* 右上の実行状態の札。押した直後（runPend）は、実際の状態が見えるまで「開始中」と出す。最終完了の時刻は「前回 12/18 03:05」の形（2026-12-18T03:05:31 のまま出していた）。 */
+function lastDoneLabel(t){let m=String(t||'').match(/^\d{4}-(\d\d)-(\d\d)[T ](\d\d:\d\d)/);return m?`前回 ${Number(m[1])}/${Number(m[2])} ${m[3]}`:(t||'')}
+function paintRuntimeChip(s){let go=!s.running&&runPendOn();$('#st').textContent=s.running?'処理中':go?'開始中':s.step==='error'?'処理失敗':s.step==='cancelled'?'中断済み':'待機中';$('#sub').textContent=s.running?s.step_label:go?'実行を始めています':(schedPause&&schedPause.paused?'手動の実行だけ':(lastDoneLabel(s.last_finished_at)||'実行待ち'));$('#dot').style.background=s.running||go?'#f0b429':s.step==='error'?'#e45b50':s.step==='cancelled'?'#8a94a0':'#3ed1a0';$('.runtime').classList.toggle('processing',s.running)}
+async function poll(){if(appExiting)return;try{let s=await fetch('/api/status',{cache:'no-store'}).then(r=>r.json());statusFailCount=0;hideServerLost();latestStatus=s;lastRunning=s.running;runPendSeen(s);/* activeRunId を空のときにしか入れ替えていなかったため、1回目の実行が終わっても
     その run_id を握ったままになり、2回目以降は進捗が1回目の最終状態で止まっていた。
     新しい実行を見たら必ず張り替える。 */
- if(s.running&&s.run_id&&s.run_id!==activeRunId){activeRunId=s.run_id;activeExecutionMode=s.execution_mode||'serial'}if(!$('#st'))return;$('#st').textContent=s.running?'処理中':s.step==='error'?'処理失敗':s.step==='cancelled'?'中断済み':'待機中';$('#sub').textContent=s.running?s.step_label:(schedPause&&schedPause.paused?'手動の実行だけ':(s.last_finished_at||'実行待ち'));$('#dot').style.background=s.running?'#f0b429':s.step==='error'?'#e45b50':s.step==='cancelled'?'#8a94a0':'#3ed1a0';$('.runtime').classList.toggle('processing',s.running);$('#run-all').disabled=false;updateSelCount();loadCommandQueue();applyRowLiveProgress(s);if(activeRunId&&s.run_id===activeRunId&&(s.running||s.step==='complete'||s.step==='error'||s.step==='cancelled'))updateProgress(s)}catch{if(!$('#st'))return;$('#st').textContent='接続エラー';statusFailCount++;if(statusFailCount>=3)showServerLost()}}
+ if(s.running&&s.run_id&&s.run_id!==activeRunId){activeRunId=s.run_id;activeExecutionMode=s.execution_mode||'serial'}if(!$('#st'))return;paintRuntimeChip(s);paintRunBtn(s);updateSelCount();loadCommandQueue();applyRowLiveProgress(s);if(activeRunId&&s.run_id===activeRunId&&(s.running||s.step==='complete'||s.step==='error'||s.step==='cancelled'))updateProgress(s)}catch{if(!$('#st'))return;$('#st').textContent='接続エラー';statusFailCount++;if(statusFailCount>=3)showServerLost()}}
 
 /* ==== SymNaviA.dll の探索 ==================================================
    別のPCで環境を作るとき、いちばん詰まるのがこのDLL。必要な条件（bit数）、探す範囲、
@@ -2641,7 +2673,7 @@ function stepDotsHtml(phase){
 }
 function paintRowProgress(){
  $$('.rowprogress').forEach(el=>{
-  let id=el.dataset.jobid,live=rowLive[id];
+  let id=el.dataset.jobid,live=rowLive[id]||runPendRow(id);
   el.classList.remove('is-running','is-wait','is-done','is-error');
   if(live){
    el.classList.add(live.cls);
