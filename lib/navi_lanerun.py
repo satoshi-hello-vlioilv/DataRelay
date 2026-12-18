@@ -240,6 +240,7 @@ class LaneBoard:
   if skipped:self.skipped.append(entry['name'])
   record_job_run(entry['id'],entry['name'],'failed',entry['job'].get('_trigger') or self.trigger,detail=why)
   self._publish_locked();self.cond.notify_all()
+  lane_freed.set()
 
  # ---- 書き込む ------------------------------------------------------------
  def note_running(self,job_id,name):
@@ -259,6 +260,7 @@ class LaneBoard:
     self.failed.append(job_id);self.failures.append({'ok':False,'job':name,'error':str(error or '')})
    if job_result:self.job_results.append(job_result)
    self._publish_locked();self.cond.notify_all()
+   lane_freed.set()
 
  def api_closed(self,job_ids,reason=''):
   """RNE側が終わった。名乗り出なかったものは失敗として締める（待たせ続けない）。
@@ -562,6 +564,9 @@ def _local_lane(slot,board,cfg,work,backup,trigger,progress_fn):
 
 # 走っている実行の黒板。手動の実行は、ここに空きがあれば合流する（app.enqueue_command → join_live）。
 _live_lock=threading.Lock();_live=None
+# ラインが 1 本空いた（対象が 1 件済んだ・失敗した）知らせ。待機キューの合流の見張り（app.command_absorber）が、
+# 毎秒の見回りを待たず、空いた瞬間に起きて合流させるために使う（2.203.0。見回りだけだと、空いてから合流まで最大 約 1 秒かかった）。
+lane_freed=threading.Event()
 
 def join_live(jobs,cfg,trigger):
  """走っている実行に足せたら True。足せなければ、呼んだ側が実行キューへ並べる。"""
