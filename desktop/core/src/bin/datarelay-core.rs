@@ -13,9 +13,9 @@
 //!                           … 設定の手元の写しを使える形にそろえる（settings_init.rs。突き合わせの試験が Python の init_settings_db と比べる）
 //!   datarelay-core shortcut-make <.lnk> <行き先> <作業フォルダー> / shortcut-target <.lnk>
 //!                           … （Windows だけ）本物の .lnk を作る・行き先を読む。Python の WindowsShell との相互の読み書きの試験が使う
-//!   datarelay-core jikki-check [--base <アプリの場所>] [--root <結果の置き場>] [--only <名前の一部>]
+//!   datarelay-core jikki-check [--base <アプリの場所>] [--root <結果の置き場>] [--exe <ワーカーの代役>]
 //!                           … 実機チェック（jikki.rs）。窓の `DataRelay.exe --jikki-check` と同じ物を窓なしで流す（試験が使う）。
-//!                             Python のワーカーを動かす Python は DATARELAY_PYTHON、無ければ python3
+//!                             `--exe` は、ワーカーを動かす実行ファイルの差し替え（失敗する状況を作る試験の代役。無ければこの exe 自身）
 //!   datarelay-core call     … 標準入力の1行1件の問い {"fn","args"} に、{"ok","result"|"error"} で返す（関数ごとの突き合わせ。probe.rs）
 
 use datarelay_core::{Ask, Core, ROUTES};
@@ -65,9 +65,11 @@ fn jikki_check() -> ExitCode {
     let base: std::path::PathBuf =
         args.iter().position(|a| a == "--base").and_then(|i| args.get(i + 1)).map_or_else(|| ".".into(), Into::into);
     let core = Core::with_program(&base);
-    let python: std::path::PathBuf = std::env::var_os("DATARELAY_PYTHON").map(Into::into).unwrap_or_else(|| "python3".into());
-    let exe = std::env::current_exe().unwrap_or_default();
-    ExitCode::from(datarelay_core::jikki::main(&core, &base, &python, &exe, &args, false) as u8)
+    let exe: std::path::PathBuf = match args.iter().position(|a| a == "--exe").and_then(|i| args.get(i + 1)) {
+        Some(p) => p.into(),
+        None => std::env::current_exe().unwrap_or_default(),
+    };
+    ExitCode::from(datarelay_core::jikki::main(&core, &base, &exe, &args, false) as u8)
 }
 
 fn init_settings() -> ExitCode {

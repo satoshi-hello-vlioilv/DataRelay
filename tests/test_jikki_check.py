@@ -55,7 +55,7 @@ if mode=='logerr':  # 本物で作ったあと、記録へ失敗の行を足す
  log=Path(os.environ['NAVI_LOCAL_ROOT'])/'logs'/'app.log';log.parent.mkdir(parents=True,exist_ok=True)
  import datetime
  with log.open('a',encoding='utf-8') as fh:
-  fh.write(datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S,000')+' [ERROR] [pid 1] '+os.environ.get('LOGLINE','PARALLEL_JOB_ERROR line=1 job=x error=boom')+'\n')
+  fh.write(datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S,000')+' ['+os.environ.get('LEVEL','ERROR')+'] [pid 1] '+os.environ.get('LOGLINE','PARALLEL_JOB_ERROR line=1 job=x error=boom')+'\n')
 sys.exit(code)
 '''
 
@@ -72,7 +72,7 @@ class JikkiCheckTest(unittest.TestCase):
   self.env=dict(os.environ,DATARELAY_NO_BOOT='1',PYTHONIOENCODING='utf-8',NAVI_LOCAL_ROOT=str(t/'local'),NAVI_DATA_ROOT=str(t/'data'),
                 NAVI_CONFIG_DIR=str(t/'data'/'Config'),NAVI_SECRET_FILE=str(t/'vault.json'),NAVI_TEST_CODEPAGE='cp932',
                 DATARELAY_PUBLISH_GRACE='0',REAL_CORE=str(core_exe()))
-  for k in ('MODE','LOGLINE'):self.env.pop(k,None)
+  for k in ('MODE','LOGLINE','LEVEL'):self.env.pop(k,None)
   self.seed({'navigator_api_dll':str(self.dll),'default_output_folder':str(t/'prod_out')})
 
  def tearDown(self):self.tmp.cleanup()
@@ -166,9 +166,12 @@ class JikkiCheckTest(unittest.TestCase):
  @unittest.skipIf(os.name=='nt','ワーカーの代役は POSIX の実行ファイル（Windows では動かさない）')
  def test_failure_line_in_the_log_during_the_check_is_a_problem(self):
   """確認の間に、記録（app.log）へ PARALLEL_JOB_ERROR・SETTINGS_SCHEMA_FAILED・database is locked の行が出たら、確認が通っていても問題あり。"""
-  for line in ('PARALLEL_JOB_ERROR line=1 job=x error=boom','SETTINGS_SCHEMA_FAILED boom','sqlite3.OperationalError: database is locked'):
+  # 行の水準は WARNING にして、言葉そのものを見ていること（[ERROR] の印に頼っていないこと）を確かめる。[ERROR] だけの行も失敗
+  for line,level in (('PARALLEL_JOB_ERROR line=1 job=x error=boom','WARNING'),('SETTINGS_SCHEMA_FAILED boom','WARNING'),
+                     ('sqlite3.OperationalError: database is locked','WARNING'),('なにかの失敗','ERROR')):
    with self.subTest(line=line):
-    r=self.check(self.fake_worker(),MODE='logerr',LOGLINE=line)
+    (self.t/'local'/'logs'/'app.log').unlink(missing_ok=True)  # 前の行の分を残さない
+    r=self.check(self.fake_worker(),MODE='logerr',LOGLINE=line,LEVEL=level)
     self.assertEqual(r.returncode,1,r.stdout+r.stderr)
     block=r.stdout[r.stdout.index('【問題あり】'):]
     self.assertIn('・記録に失敗の行が無い',block)
