@@ -43,7 +43,6 @@ pub mod inspectrun;
 pub mod inspecttask;
 mod instance;
 pub mod jikki;
-mod jikkicmp;
 pub mod jobrun;
 pub mod jobsplit;
 pub mod joinplan;

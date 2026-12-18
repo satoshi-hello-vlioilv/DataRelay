@@ -140,7 +140,7 @@ def run(mode):
   # （Windows の CI で、空いたラインの次の対象が約 26 秒遅れて始まる落ち方を、2 回見た。手元では出ない）
   try:
    lines = (d / 'local' / 'logs' / 'app.log').read_text(encoding='utf-8', errors='replace').splitlines()
-   out['log'] = [x[:220] for x in lines if any(k in x for k in ('COMMAND_QUEUE', 'ERROR', 'locked', 'WARNING', 'FAILED'))][-60:]
+   out['log'] = [x[:220] for x in lines if any(k in x for k in ('COMMAND_QUEUE', 'ERROR', 'locked', 'WARNING', 'FAILED', 'WORKER_START', 'WORKER_END', 'LANE_JOIN'))][-60:]
   except OSError:
    out['log'] = []
   return out
@@ -212,6 +212,9 @@ class LiveJoinTest(unittest.TestCase):
   self.assertGreaterEqual(at(o, 'C', 'start'), min(at(o, 'A', 'end'), at(o, 'B', 'end')) - 0.05, 'ラインが空くまでは走らない')
   # 2.40.1: ラインが1本空いたら、走っている実行へ合流する（前の実行が全部終わるのを待たない）
   self.assertLess(at(o, 'C', 'start'), max(at(o, 'A', 'end'), at(o, 'B', 'end')) + 1.5, f'空いたラインですぐ走る（時刻の並び: {o["events"]} / 入れた時刻: {o["enq"]} / 記録: {o.get("log")}）')
+  # 空いたラインの基準は「先に終わった方の終わり」。見張りは、空いた知らせ（navi_lanerun.lane_freed）で起きる（2.203.0。それまでは毎秒の見回りで、
+  # 手元の測りで中央値 約 1.0 秒かかった。いまは約 0.5 秒 ―― 親が終わりを見つける 0.25 秒の周期と、C の起動）。2 秒は、CI の runner が詰まる揺れの余裕
+  self.assertLess(at(o, 'C', 'start'), min(at(o, 'A', 'end'), at(o, 'B', 'end')) + 2.0, f'ラインが空いたらすぐ合流する（時刻の並び: {o["events"]} / 記録: {o.get("log")}）')
   self.assertEqual(len(o['done']), 1, '合流したので実行は1回で締まる')
   self.assertEqual((o['done'][0]['ids'], o['done'][0]['joined']), (['A', 'B'], ['C']))
 
