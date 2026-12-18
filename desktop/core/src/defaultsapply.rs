@@ -267,6 +267,12 @@ fn apply_defaults(
 /// 巡回の錠（`DEFAULTS_LOCK`）。取れなければ今回は見送る（画面の当てる操作と重ならないよう、待たない）。
 static TICK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// 巡回（既定を当てる・印を付ける）が動いている最中か。当て終わる前（設定は入ったが印がまだ）に「3 択を聞く」と答えて、
+/// 聞かなくてよい既定を聞いてしまわないよう、GET /api/defaults/offer が見る。
+pub(crate) fn tick_busy() -> bool {
+    TICK_LOCK.try_lock().is_err()
+}
+
 /// 起動の少しあとと、配る版を確かめるたびに呼ぶ（`navi_web.defaults_tick`）。手元の写しで、聞かずに済むことをする:
 /// 手元が空（新しく写した）なら既定をそのまま当てる・開き直す前に選んだ当て方（印の pending）があれば当てる・
 /// 既定が新しくなっても手元との違いが 1 つも無ければ、聞かずに「答えた」と印を付ける。
@@ -327,4 +333,20 @@ fn tick_once(core: &Core) -> R<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 巡回が動いている間（TICK_LOCK を持っている間）だけ busy。持ち主が居なくなれば busy ではない。
+    #[test]
+    fn tick_busy_follows_the_lock() {
+        // 他の試験が巡回を流さない（この静的な鍵を使うのはここだけ）ので、持つ前は空いている
+        assert!(!tick_busy());
+        let guard = TICK_LOCK.lock().unwrap();
+        assert!(tick_busy());
+        drop(guard);
+        assert!(!tick_busy());
+    }
 }

@@ -257,6 +257,10 @@ fn answer_offer(core: &Core) -> R<Reply> {
     if kind.is_empty() {
         return Ok(said(json!({"show": false, "kind": ""})));
     }
+    if kind == "update" && super::defaultsapply::tick_busy() {
+        // 巡回が既定を当てている最中（設定は入ったが、「答えた」印はまだ）。いまは聞かず、画面は少しあとでもう一度聞く
+        return Ok(said(json!({"show": false, "kind": kind, "busy": true})));
+    }
     let (base, _) = where_of(core, &cfg)?;
     let (d, _) = read_checked(&base)?;
     let Some(d) = d else { return Ok(said(json!({"show": false, "kind": kind}))) };
