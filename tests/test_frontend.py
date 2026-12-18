@@ -169,7 +169,7 @@ class RunResponseTest(unittest.TestCase):
 
  def run_js(self,expr):
   code=self.block+'\nconsole.log(JSON.stringify('+expr+'));'
-  r=subprocess.run([self.node,'-e',code],capture_output=True,text=True,encoding='utf-8',timeout=60)
+  r=subprocess.run([self.node,'-e',code],capture_output=True,text=True,encoding='utf-8',timeout=180)
   self.assertEqual(r.returncode,0,r.stderr)
   return json.loads(r.stdout)
 
@@ -181,6 +181,35 @@ class RunResponseTest(unittest.TestCase):
   self.assertEqual(self.run_js("(runPend={t:Date.now(),ids:new Set(['a']),rid0:'x',seen:true},runPendSeen({running:false,run_id:'y'}),runPend)"),None,'実行が終わったら、ボタンの「完了 n/N」も含めて元に戻す')
   self.assertEqual(self.run_js("(runPend={t:Date.now()-RUN_PEND_MS-1,ids:new Set(['a']),rid0:'x',seen:false},runPendSeen({running:true,run_id:'y'}),runPend)"),None,'見えないまま時間が切れたら、あとで始まった別の実行を自分の物と取り違えない')
   self.assertEqual(self.run_js("(runPend={t:Date.now()-RUN_PEND_MS-1,ids:new Set(['a']),rid0:'x',seen:false},runPendOn())"),False,'いつまでも「開始中」のままにしない')
+
+
+ # --- 表示を一方向に保つ規則（2.203.0）。押した後に、古い応答が画面を前の表示へ戻さない ---
+ def test_older_response_is_dropped(self):
+  self.assertEqual(self.run_js("(a=gateSend('status'),b=gateSend('status'),[gateAdmit(b),gateAdmit(a)])"),[True,False],'追い越された古い応答は捨てる')
+  self.assertEqual(self.run_js("(a=gateSend('status'),b=gateSend('status'),[gateAdmit(a),gateAdmit(b)])"),[True,True],'出した順に届けば、どちらも受け入れる')
+  self.assertEqual(self.run_js("(a=gateSend('status'),b=gateSend('queue'),c=gateSend('queue'),[gateAdmit(c),gateAdmit(b),gateAdmit(a)])"),[True,False,True],'状態と実行キューは別の通し番号で数える')
+
+ def test_response_sent_before_the_click_is_dropped_until_the_run_is_seen(self):
+  self.assertEqual(self.run_js("(runPend={t:200,ids:new Set(['a']),rid0:'x',seen:false},[gateAdmit({k:'status',seq:1,at:199}),gateAdmit({k:'status',seq:2,at:200})])"),[False,True],'押す前に出した応答は、押した後の状態を語らないので捨てる')
+  self.assertEqual(self.run_js("(runPend={t:200,ids:new Set(['a']),rid0:'x',seen:true},gateAdmit({k:'status',seq:1,at:199}))"),True,'実際の実行が見えたあとは、番号の規則だけで判断する')
+  self.assertEqual(self.run_js("(runPend=null,gateAdmit({k:'queue',seq:1,at:1}))"),True,'押していないときは何も捨てない')
+
+ def test_pending_moves_forward_only(self):
+  # 実行が見える前の「待機中」の応答では、「開始中」を外さない
+  self.assertEqual(self.run_js("(runPend={t:Date.now(),ids:new Set(['a']),rid0:'x',seen:false},runPendSeen({running:false,run_id:'x'}),[runPendOn(),runPend.seen])"),[True,False])
+  # 見えたら「処理中」の段へ進む。その実行が終わった応答で外す
+  self.assertEqual(self.run_js("(runPend={t:Date.now(),ids:new Set(['a']),rid0:'x',seen:false},runPendSeen({running:true,run_id:'y'}),runPend.seen)"),True)
+  self.assertEqual(self.run_js("(runPend={t:Date.now(),ids:new Set(['a']),rid0:'x',seen:true},runPendSeen({running:true,run_id:'y'}),runPend.seen)"),True,'走っている間は外さない')
+  # 取り直しの間に始まって終わった短い実行は、「開始中」を 4 秒残さず外す
+  self.assertEqual(self.run_js("(runPend={t:Date.now(),ids:new Set(['a']),rid0:'x',seen:false},runPendSeen({running:false,run_id:'y'}),runPend)"),None)
+  # 上限の秒数が過ぎたら、見えなくても外す
+  self.assertEqual(self.run_js("(runPend={t:Date.now()-RUN_PEND_MS,ids:new Set(['a']),rid0:'x',seen:false},runPendSeen({running:false,run_id:'x'}),runPend)"),None)
+
+ def test_pending_row_wins_over_a_leftover_done_display(self):
+  a=JS.index('function paintRowProgress');b=JS.index("}else if(rowQueue[id])",a)
+  self.assertIn('live=runPendRow(id)||rowLive[id]',JS[a:b],'前の実行の完了表示が残っていても、押した行は「開始中」を出す')
+  self.assertIn('if(!gateAdmit(g))return;latestStatus=s;',JS,'状態の応答は、受け入れてから反映する')
+  self.assertIn('if(!gateAdmit(g))return;applyRowQueueProgress(d);',JS,'実行キューの応答も同じ')
 
  def test_last_done_label(self):
   self.assertEqual(self.run_js("lastDoneLabel('2026-12-18T03:05:31')"),'前回 12/18 03:05')

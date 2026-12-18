@@ -1729,7 +1729,23 @@ function paintRunBtn(s){let b=$('#run-all');if(!b)return;if(b.dataset.lbl==null)
  if(runPendOn()&&!s.running){mode='busy';t='開始中'}
  else if(runPend&&runPend.seen&&s.running){let tot=(s.batch_job_ids||[]).length||runPend.ids.size,d=(s.queue_completed_ids||[]).length+(s.queue_failed_ids||[]).length;mode='prog';p=Math.round(d/Math.max(1,tot)*100);t='完了 '+d+'/'+tot}
  b.disabled=mode==='busy';if(b.textContent!==t)b.textContent=t;b.classList.toggle('run-busy',mode==='busy');b.classList.toggle('run-prog',mode==='prog');b.style.setProperty('--run-p',p+'%')}
-function runPendSeen(s){if(!runPend)return;if(!runPend.seen&&Date.now()-runPend.t>=RUN_PEND_MS||runPend.seen&&!s.running)runPend=null;else if(s.running&&s.run_id!==runPend.rid0)runPend.seen=true}
+/* 押した後の表示は、待機 → 開始中 → 処理中 → 終わり の一方向にだけ進む（2.203.0。実機で、実行後の表示になったあと一瞬だけ前の表示へ戻って見えた）。
+   戻る原因は、押す前や途中に出した状態の応答が、押したあとに遅れて届いて画面を上書きすることだった。進める・戻すのはこの 2 つだけ:
+   (1) gateAdmit … 応答を受け入れるか。後に出した要求の応答がすでに反映済みなら捨てる（追い越された古い応答）。押す前に出した応答は、
+       実際の実行が見えるまで捨てる（押した後の状態を語らない）。状態と実行キューの取得は、それぞれ別の通し番号で数える。
+   (2) runPendSeen … 「開始中」の段を進める・外す唯一の場所。実際の実行（run_id が押す前と違う）が見えたら「処理中」の段へ進め、
+       その実行が終わった応答、または上限（RUN_PEND_MS）の秒数で外す。外す以外の途中の戻しは無い。 */
+const respGate={status:{sent:0,applied:0},queue:{sent:0,applied:0}};
+function gateSend(kind){return{k:kind,seq:++respGate[kind].sent,at:Date.now()}}
+function gateAdmit(g){let x=respGate[g.k];
+ if(g.seq<x.applied)return false;
+ if(runPend&&!runPend.seen&&g.at<runPend.t)return false;
+ x.applied=g.seq;return true}
+function runPendSeen(s){if(!runPend)return;
+ if(!runPend.seen){
+  if(Date.now()-runPend.t>=RUN_PEND_MS)runPend=null;
+  else if(s.run_id&&s.run_id!==runPend.rid0){if(s.running)runPend.seen=true;else runPend=null}
+ }else if(!s.running)runPend=null}
 async function runBurstPoll(){let t0=Date.now();while(runPendOn()&&Date.now()-t0<3000){await new Promise(r=>setTimeout(r,RUN_BURST_MS));await poll()}}
 async function runJobs(ids){
  resetProgressView();
@@ -1744,7 +1760,7 @@ async function runJobs(ids){
  runBurstPoll()}
 $('#run-all').onclick=()=>runJobs(null);$('#run-selected').onclick=()=>{let ids=$$('#jobs-body tr.selected').map(tr=>tr.dataset.id);if(ids.length)runJobs(ids)};/* 保存ボタンの代わりに、値が変わったところで保存する。数値欄は打っている途中に
    何度も飛ばさないよう、まとめて少し待ってから送る（scheduleSave）。 */
-$('#validate').onclick=async()=>{showWaiting('実行前診断中','実際の設定値と配置を統合して確認しています...','engine');try{let r=await fetch('/api/validate',{method:'POST'}),d=await r.json();if(!r.ok)throw Error(d.error||'診断に失敗しました');renderDiagnostics(d);let dlg=$('#diagnostic-dialog');if(dlg&&!dlg.open)dlg.showModal()}catch(e){toast(e.message)}finally{hideWaiting()}};function renderDiagnostics(d){paintDiagChip(d);$('#check-scope').textContent=d.search_scope||'';let state=$('#diagnostic-state');state.textContent=d.summary||'';state.className='diag-state '+(d.ok?'is-ok':'is-ng');let c=d.counts||{};$('#diagnostic-counts').innerHTML=`<span class="dc-ok">正常 ${c.ok||0}</span><span class="dc-warn">注意 ${c.warning||0}</span><span class="dc-ng">要修正 ${c.error||0}</span>`;let groups={};(d.checks||[]).forEach((x,i)=>(groups[x.group]||(groups[x.group]=[])).push({...x,_i:i}));$('#checks').innerHTML=Object.entries(groups).map(([g,items])=>`<section class="diag-group"><h3>${E(g)}<small>${items.length}項目</small></h3>${items.map(x=>`<div class="diag-row ${E(x.level)}"><i>${x.level==='ok'?'OK':x.level==='warning'?'注意':'要修正'}</i><div><b>${E(x.label)}</b><span>${E(x.detail)}</span></div>${x.candidates?.length?`<button class="fix secondary" data-i="${x._i}">候補 ${x.candidates.length}件</button>`:''}${x.item==='login'&&x.level!=='ok'?'<button class="login-go secondary" type="button">接続情報を開く</button>':''}</div>`).join('')}</section>`).join('');$$('#checks .fix').forEach(b=>b.onclick=()=>showPathResult(d.checks[Number(b.dataset.i)]));$$('#checks .login-go').forEach(b=>b.onclick=()=>{$('#diagnostic-dialog')?.close();openLoginDialog(false)})}if($('#diagnostic-close'))$('#diagnostic-close').onclick=()=>$('#diagnostic-dialog').close();if($('#diagnostic-close-foot'))$('#diagnostic-close-foot').onclick=()=>$('#diagnostic-dialog').close();let commandQueueOpen=false;async function loadCommandQueue(){try{let d=await fetch('/api/execution-queue',{cache:'no-store'}).then(r=>r.json()),list=$('#cq-list'),summary=$('#cq-summary');applyRowQueueProgress(d);if(!list||!summary)return;
+$('#validate').onclick=async()=>{showWaiting('実行前診断中','実際の設定値と配置を統合して確認しています...','engine');try{let r=await fetch('/api/validate',{method:'POST'}),d=await r.json();if(!r.ok)throw Error(d.error||'診断に失敗しました');renderDiagnostics(d);let dlg=$('#diagnostic-dialog');if(dlg&&!dlg.open)dlg.showModal()}catch(e){toast(e.message)}finally{hideWaiting()}};function renderDiagnostics(d){paintDiagChip(d);$('#check-scope').textContent=d.search_scope||'';let state=$('#diagnostic-state');state.textContent=d.summary||'';state.className='diag-state '+(d.ok?'is-ok':'is-ng');let c=d.counts||{};$('#diagnostic-counts').innerHTML=`<span class="dc-ok">正常 ${c.ok||0}</span><span class="dc-warn">注意 ${c.warning||0}</span><span class="dc-ng">要修正 ${c.error||0}</span>`;let groups={};(d.checks||[]).forEach((x,i)=>(groups[x.group]||(groups[x.group]=[])).push({...x,_i:i}));$('#checks').innerHTML=Object.entries(groups).map(([g,items])=>`<section class="diag-group"><h3>${E(g)}<small>${items.length}項目</small></h3>${items.map(x=>`<div class="diag-row ${E(x.level)}"><i>${x.level==='ok'?'OK':x.level==='warning'?'注意':'要修正'}</i><div><b>${E(x.label)}</b><span>${E(x.detail)}</span></div>${x.candidates?.length?`<button class="fix secondary" data-i="${x._i}">候補 ${x.candidates.length}件</button>`:''}${x.item==='login'&&x.level!=='ok'?'<button class="login-go secondary" type="button">接続情報を開く</button>':''}</div>`).join('')}</section>`).join('');$$('#checks .fix').forEach(b=>b.onclick=()=>showPathResult(d.checks[Number(b.dataset.i)]));$$('#checks .login-go').forEach(b=>b.onclick=()=>{$('#diagnostic-dialog')?.close();openLoginDialog(false)})}if($('#diagnostic-close'))$('#diagnostic-close').onclick=()=>$('#diagnostic-dialog').close();if($('#diagnostic-close-foot'))$('#diagnostic-close-foot').onclick=()=>$('#diagnostic-dialog').close();let commandQueueOpen=false;async function loadCommandQueue(){let g=gateSend('queue');try{let d=await fetch('/api/execution-queue',{cache:'no-store'}).then(r=>r.json()),list=$('#cq-list'),summary=$('#cq-summary');if(!gateAdmit(g))return;applyRowQueueProgress(d);if(!list||!summary)return;
  let st=latestStatus||{},running=!!st.running;
  // 実行中バッチの対象(job)単位の実状態。バッジ件数を実進捗に連動させる。
  let jobDone=running?(st.queue_completed_ids||[]).length:0,jobFail=running?(st.queue_failed_ids||[]).length:0;
@@ -1834,7 +1850,7 @@ function laneColumns(n){return n<=4?n:n<=12?4:6}function updateProgress(s){if(ac
 async function openProgressModal(){try{let s=await fetch('/api/status',{cache:'no-store'}).then(r=>r.json());if(s.run_id){activeRunId=s.run_id;activeExecutionMode=s.execution_mode||'serial';updateProgress(s);showProgress()}}catch{toast('進捗情報を取得できませんでした')}}$('.runtime').onclick=openProgressModal;/* 右上の実行状態の札。押した直後（runPend）は、実際の状態が見えるまで「開始中」と出す。最終完了の時刻は「前回 12/18 03:05」の形（2026-12-18T03:05:31 のまま出していた）。 */
 function lastDoneLabel(t){let m=String(t||'').match(/^\d{4}-(\d\d)-(\d\d)[T ](\d\d:\d\d)/);return m?`前回 ${Number(m[1])}/${Number(m[2])} ${m[3]}`:(t||'')}
 function paintRuntimeChip(s){let go=!s.running&&runPendOn();$('#st').textContent=s.running?'処理中':go?'開始中':s.step==='error'?'処理失敗':s.step==='cancelled'?'中断済み':'待機中';$('#sub').textContent=s.running?s.step_label:go?'実行を始めています':(schedPause&&schedPause.paused?'手動の実行だけ':(lastDoneLabel(s.last_finished_at)||'実行待ち'));$('#dot').style.background=s.running||go?'#f0b429':s.step==='error'?'#e45b50':s.step==='cancelled'?'#8a94a0':'#3ed1a0';$('.runtime').classList.toggle('processing',s.running)}
-async function poll(){if(appExiting)return;try{let s=await fetch('/api/status',{cache:'no-store'}).then(r=>r.json());statusFailCount=0;hideServerLost();latestStatus=s;lastRunning=s.running;runPendSeen(s);/* activeRunId を空のときにしか入れ替えていなかったため、1回目の実行が終わっても
+async function poll(){if(appExiting)return;let g=gateSend('status');try{let s=await fetch('/api/status',{cache:'no-store'}).then(r=>r.json());statusFailCount=0;hideServerLost();if(!gateAdmit(g))return;latestStatus=s;lastRunning=s.running;runPendSeen(s);/* activeRunId を空のときにしか入れ替えていなかったため、1回目の実行が終わっても
     その run_id を握ったままになり、2回目以降は進捗が1回目の最終状態で止まっていた。
     新しい実行を見たら必ず張り替える。 */
  if(s.running&&s.run_id&&s.run_id!==activeRunId){activeRunId=s.run_id;activeExecutionMode=s.execution_mode||'serial'}if(!$('#st'))return;paintRuntimeChip(s);paintRunBtn(s);updateSelCount();loadCommandQueue();applyRowLiveProgress(s);if(activeRunId&&s.run_id===activeRunId&&(s.running||s.step==='complete'||s.step==='error'||s.step==='cancelled'))updateProgress(s)}catch{if(!$('#st'))return;$('#st').textContent='接続エラー';statusFailCount++;if(statusFailCount>=3)showServerLost()}}
@@ -2673,7 +2689,7 @@ function stepDotsHtml(phase){
 }
 function paintRowProgress(){
  $$('.rowprogress').forEach(el=>{
-  let id=el.dataset.jobid,live=rowLive[id]||runPendRow(id);
+  let id=el.dataset.jobid,live=runPendRow(id)||rowLive[id];
   el.classList.remove('is-running','is-wait','is-done','is-error');
   if(live){
    el.classList.add(live.cls);
