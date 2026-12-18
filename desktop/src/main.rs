@@ -165,9 +165,11 @@ impl Shell {
     fn step(&self, app: &AppHandle, id: &str, state: &str, detail: &str) {
         self.splash(app, format!("splash.step(...{})", json!([id, state, detail])));
     }
-    fn fail(&self, app: &AppHandle, title: &str, detail: &str) {
+    /// 止まったことを起動画面へ伝える。title は何が起きたか、detail は理由（最初の段落）と詳しい内容（記録の場所・実行するコマンド）、
+    /// next は利用者が次にすること（1 文）。
+    fn fail(&self, app: &AppHandle, title: &str, detail: &str, next: &str) {
         rlog(&format!("START_FAILED {title}: {detail}"));
-        self.splash(app, format!("splash.fail(...{})", json!([title, detail])));
+        self.splash(app, format!("splash.fail(...{})", json!([title, detail, next])));
         selftest_finish(app, &json!({"ok": false, "error": format!("{title}: {detail}")}));
     }
 }
@@ -581,7 +583,12 @@ fn find_python(app: &AppHandle, shell: &Shell, program: &Path, local: &Path) -> 
     };
     let (Some(target), Some(req)) = (e.candidate.clone().filter(|_| e.lacking), locate::requirements_file(program)) else {
         shell.step(app, "python", "bad", if e.lacking { "必要な部品が入っていません" } else { "見つかりません" });
-        shell.fail(app, e.title(), &e.message);
+        let next = if e.lacking {
+            "下の「くわしい内容」のコマンドで部品を入れるか、管理者に頼んで、アプリを開き直してください。"
+        } else {
+            "Python 3（python.org の版）を入れて、アプリを開き直してください。"
+        };
+        shell.fail(app, e.title(), &e.message, next);
         return None;
     };
     shell.step(app, "python", "now", "必要な部品を入れています（初回だけ。数分かかることがあります）");
@@ -596,13 +603,18 @@ fn find_python(app: &AppHandle, shell: &Shell, program: &Path, local: &Path) -> 
         Err(why) => {
             shell.step(app, "python", "bad", "部品を入れられませんでした");
             let detail = format!(
-                "{why}\n\n社内のネットワークから PyPI に届かないと入りません。次を実行するか、管理者に頼んでください:\n  \"{}\" -m pip install --user -r \"{}\"\n\npip の記録（最後の部分）: {}\n{}",
+                "{why}\n\n社内のネットワークから PyPI に届かないと入りません。次を実行してください:\n  \"{}\" -m pip install --user -r \"{}\"\n\npip の記録（最後の部分）: {}\n{}",
                 target.exe.display(),
                 req.display(),
                 log.display(),
                 sidecar::tail(&log, 12)
             );
-            shell.fail(app, "必要な部品（Flask）を入れられませんでした", &detail);
+            shell.fail(
+                app,
+                "必要な部品（Flask）を入れられませんでした",
+                &detail,
+                "ネットワークにつないでから、アプリを開き直してください。届かない社内では、管理者に「くわしい内容」のコマンドを頼んでください。",
+            );
             None
         }
     }
@@ -616,7 +628,7 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
     shell.step(&app, "python", "now", "実行に必要な部品を探しています…");
     let (program, place) = match locate::program_dir() {
         Ok(p) => p,
-        Err(e) => return shell.fail(&app, "アプリのフォルダが見つかりません", &e),
+        Err(e) => return shell.fail(&app, "アプリのフォルダが見つかりません", &e, "アプリを入れ直すか、管理者に頼んでください。"),
     };
     let local = locate::local_root();
     // この版に Python のアプリが同梱されていなければ（2.199.0〜の配る形）、逃げ道（DATARELAY_PYTHON_MODE=python）を頼まれても、居ない形で動く
@@ -674,7 +686,8 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
             return shell.fail(
                 &app,
                 "もう1つの DataRelay が動いています",
-                &format!("{}\n\n古い版のブラウザ版（start.vbs で起動するもの）なら、その画面右上の「終了」か、通知領域のアイコンの「終了」で終わらせてください。", e.message),
+                &format!("{}\n\n古い版のブラウザ版（start.vbs で起動するもの）の画面右上の「終了」か、通知領域のアイコンの「終了」でも終わらせられます。", e.message),
+                "動いている DataRelay を終わらせてから、アプリを開き直してください。",
             );
         }
         Err(e) => {
@@ -683,6 +696,7 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
                 &app,
                 "アプリの中身（Python）が起動できません",
                 &format!("{}\n\n記録: {}", e.message, local.join("logs").join("sidecar_stderr.log").display()),
+                "アプリを開き直してください。直らないときは、「くわしい内容」を写して管理者に伝えてください。",
             );
         }
     };
@@ -829,7 +843,8 @@ fn align_release(app: &AppHandle, shell: &Arc<Shell>) -> bool {
                 shell.fail(
                     app,
                     "配布の置き場に届きません",
-                    &format!("{e}\n\nBOX Drive が動いているか・ネットワークにつながっているかを確かめて、もう一度入口を開いてください。"),
+                    &e,
+                    "BOX Drive が動いているか・ネットワークにつながっているかを確かめて、もう一度入口を開いてください。",
                 );
                 return true;
             }
@@ -843,7 +858,7 @@ fn align_release(app: &AppHandle, shell: &Arc<Shell>) -> bool {
     shell.step(app, "update", "now", "配る版を確かめています…");
     let stop_fresh = |why: &str| {
         shell.step(app, "update", "bad", "このPCへ写せませんでした");
-        shell.fail(app, "アプリをこのPCへ写せませんでした", why);
+        shell.fail(app, "アプリをこのPCへ写せませんでした", why, "ネットワークと空き容量を確かめて、もう一度入口を開いてください。");
         true
     };
     match release::peek(&root) {
