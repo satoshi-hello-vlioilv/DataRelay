@@ -7,7 +7,7 @@
   bytes とタプルを往復できる・一時フォルダーの名前を直して戻す・同じ頼みで答えが割れたら取り直しを断る
 実行: python -m unittest tests.test_golden_expected -v
 """
-import gzip,json,sys,tempfile,unittest
+import getpass,gzip,json,re,socket,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -37,6 +37,49 @@ class ExpectedRecordingsTest(unittest.TestCase):
    src=(ROOT/'tests'/f'test_rust_{n}.py').read_text(encoding='utf-8')
    self.assertIn('golden.answer(',src,n)
    self.assertIn('import golden',src,n)
+
+ def test_recordings_hold_no_environment_paths(self):
+  """写しに、この PC・この作業フォルダー・この利用者に固有の文字（絶対パス・ホーム・一時フォルダー・利用者名・PC 名）が残っていない
+  （残っていると、別の作業フォルダー・別の PC で試験を流したとき、写しとの差で必ず赤くなる）。OS に依らない: 固定の目印と、この環境の文字（JSON の書き方の違いも含む）を調べる。"""
+  patterns=[r'/home/',r'/root/',r'/Users/',r'\.claude',r'worktrees',r'agent-[0-9a-f]{6,}',r'/tmp/',r'/var/folders/']
+  literals=[]
+  for _,r in golden.env_roots():literals+=[r,r.replace('\\','\\\\'),r.replace('\\','/')]
+  for who in (getpass.getuser(),socket.gethostname()):
+   if len(who)>4 and who not in ('parity','nobody'):literals.append(who)
+  pat=re.compile('|'.join(patterns+[re.escape(x) for x in literals if x]))
+  files=sorted(EXPECTED.glob('*.json.gz'))+sorted((ROOT/'tests'/'parity'/'golden_m').glob('*.json.gz'))
+  self.assertGreater(len(files),30)
+  for f in files:
+   text=gzip.decompress(f.read_bytes()).decode('utf-8')
+   m=pat.search(text)
+   self.assertIsNone(m,f'{f.name} に環境に固有の文字が残っています: {text[max(0,m.start()-30):m.end()+30]!r}' if m else '')
+
+ def test_guard_catches_a_leaked_path(self):
+  """見張りの目印そのものの確かめ（固定の見本）: 絶対パスの混ざった文字は目印に掛かる。"""
+  for leak in ('/home/someone/x','C:\\Users\\someone','/tmp/tmpabcdef12/x','/a/.claude/worktrees/b'):
+   self.assertTrue(re.search(r'/home/|/Users/|/tmp/|\.claude|worktrees',leak.replace('\\','/')),leak)
+
+ def roundtrip(self,env,values):
+  for v in values:
+   t=golden.tok(v,env=env)
+   dumped=json.dumps(t,ensure_ascii=False)
+   for _,r in env:self.assertNotIn(r,dumped,'環境の置き場の文字が残っている')
+   self.assertEqual(golden.untok(t,None,env=env),v,'記号から元に戻る')
+   self.assertIn('<',dumped)
+
+ def test_environment_paths_roundtrip_with_fixed_samples(self):
+  """OS に依らない固定の見本: / の形の置き場も、\\ の形（Windows の D:\\a\\…）の置き場も、/ でも \\ でも書かれた答えから記号に直り、元に戻る。"""
+  for root,parent in (('/home/u/proj/DataRelay','/home/u/proj'),('D:\\a\\DataRelay\\DataRelay','D:\\a\\DataRelay')):
+   env=[('R',root),('P',parent)]
+   fwd=root.replace('\\','/');back=root.replace('/','\\')
+   self.roundtrip(env,[{'a':root},{'a':fwd+'/samples/rne','b':back+'\\samples\\rne'},{'c':[root,parent+'/outside'],'d':parent.replace('/','\\')+'\\outside'},
+                       {'body':json.dumps({'p':back})}])   # 本文の入れ子（\\ が 4 つに見える形）
+
+ def test_environment_paths_roundtrip_in_this_environment(self):
+  """この OS の作業フォルダーそのままの書き方（Linux は /、Windows は D:\\a\\… の \\）でも、記号に直り・元に戻る。"""
+  env=golden.env_roots();root,parent=str(ROOT),str(ROOT.parent)
+  sep='\\' if '\\' in root else '/'
+  self.roundtrip(env,[{'a':root},{'a':root+sep+'samples'+sep+'rne','b':parent+sep+'outside','c':[root]},{'body':json.dumps({'p':root})}])
 
  def test_recordings_are_not_huge(self):
   total=sum(p.stat().st_size for p in EXPECTED.glob('*.json.gz'))

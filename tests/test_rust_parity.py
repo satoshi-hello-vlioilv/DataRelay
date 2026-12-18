@@ -79,8 +79,12 @@ def ask_rust(exe,cases,env):
  if r.returncode:raise AssertionError(r.stderr[-3000:])
  return [json.loads(x) for x in r.stdout.splitlines() if x.strip()]
 
-def comparable(body,ignore):
+def comparable(body,ignore,resolve=False):
  v=json.loads(body)
+ if resolve and sys.platform.startswith('linux') and isinstance(v,dict) and isinstance(v.get('value'),str) and isinstance(v.get('base'),str):
+  # 相対にした書き方（..\\..\\ の数）は、基準と置き場の共通の親の深さで変わる（写した場所と流す場所が違うと変わる）。基準から辿った先の場所で比べる
+  import posixpath
+  v['value']=posixpath.normpath(v['base'].replace('\\','/')+'/'+v['value'].replace('\\','/'))
  if isinstance(v,dict):
   for k in ignore:v.pop(k,None)
  return v
@@ -106,7 +110,7 @@ class RustParityTest(unittest.TestCase):
    if r['status']==0:bad.append(f"{c['name']}: Rust が答えない（ROUTES に無い）");continue
    if p['status']!=r['status']:bad.append(f"{c['name']}: 番号 Python={p['status']} Rust={r['status']}");continue
    if c.get('compare','json')=='json':
-    a,b=comparable(p['body'],c.get('ignore',[])),comparable(r['body'],c.get('ignore',[]))
+    a,b=comparable(p['body'],c.get('ignore',[]),c.get('resolve_value',False)),comparable(r['body'],c.get('ignore',[]),c.get('resolve_value',False))
     if a!=b:
      diff={k:(a.get(k),b.get(k)) for k in set(a)|set(b) if a.get(k)!=b.get(k)} if isinstance(a,dict) and isinstance(b,dict) else (a,b)
      bad.append(f"{c['name']}: {json.dumps(diff,ensure_ascii=False)[:400]}")
