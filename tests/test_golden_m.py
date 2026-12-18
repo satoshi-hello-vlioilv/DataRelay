@@ -47,7 +47,9 @@ class GoldenMTest(unittest.TestCase):
   before=src[:hits[0]]
   self.assertIn('if not _use_gold(mod):',before.split('\n')[-3])   # 写した答えを使えないときだけ
   self.assertIn('cls.py=ref_python() if not _use_gold(',src)
-  self.assertIn("sys.platform.startswith('linux')",src)   # 写した答えは Linux だけで使う
+  # 写した答えは Linux だけで使う（仕組みは 9b で tests/golden.py に寄せた）
+  self.assertIn("sys.platform.startswith('linux')",(ROOT/'tests'/'golden.py').read_text(encoding='utf-8'))
+  self.assertIn('golden.use_gold(mod,GOLDEN_DIR)',src)
 
 
 if __name__=='__main__':unittest.main()

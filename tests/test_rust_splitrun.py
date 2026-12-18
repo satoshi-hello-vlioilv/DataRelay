@@ -15,6 +15,7 @@ ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
 from test_rust_axisnow import AxisNowParityTest,norm  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
+import golden  # noqa: E402
 
 SHIM=r"""
 import os,runpy,sys
@@ -66,33 +67,44 @@ class SplitRunParityTest(AxisNowParityTest):
  for _n in [n for n in dir(AxisNowParityTest) if n.startswith('test_')]:locals()[_n]=None
  del _n
 
+ SAVE_TIMING=['-c','import sys;sys.path[:0]=[sys.argv[1],sys.argv[1]+"/lib"];import app;app.save_rne_timing(sys.argv[2],1.0,2.0,3.0,int(sys.argv[3]),4)']
+
+ def secs(self,res):
+  st=res.get('stats')
+  if st:
+   st['axis_seconds']=st['axis_seconds'] is not None        # 秒そのものは比べず、読み直したかだけ
+   for k in SECS[:3]:st.pop(k,None)
+  return res
+
  def run_both(self,t,cfg,job,rp,chosen,timing_rows=100):
-  case=dict(job=job,cfg=cfg,chosen=chosen,line='ライン 1');res={};dest={}
+  case=dict(job=job,cfg=cfg,chosen=chosen,line='ライン 1')
   shim=t/'shim.py';shim.write_text(SHIM,encoding='utf-8')
-  for side in ('py','rs'):
+  def py_side():
+   side='py'
    (t/side/'local').mkdir(parents=True,exist_ok=True);(t/side/'data'/'Config').mkdir(parents=True,exist_ok=True);(t/side/'work').mkdir(exist_ok=True)
    e=dict(self.env(t,side),SHIM_ROOT=str(ROOT))
    if timing_rows is not None:
-    subprocess.run([sys.executable,'-c','import sys;sys.path[:0]=[sys.argv[1],sys.argv[1]+"/lib"];import app;app.save_rne_timing(sys.argv[2],1.0,2.0,3.0,int(sys.argv[3]),4)',str(ROOT),rp,str(timing_rows)],
-                   env=e,cwd=str(ROOT),check=True,capture_output=True)
+    subprocess.run([sys.executable,*self.SAVE_TIMING,str(ROOT),rp,str(timing_rows)],env=e,cwd=str(ROOT),check=True,capture_output=True)
    c=dict(case,work=str(t/side/'work'),dest=str(t/side/'out.csv'))
-   if side=='py':
-    r=subprocess.run([sys.executable,'-c',PY_RUN,str(ROOT),str(shim)],input=json.dumps(c,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=600,env=e,cwd=str(ROOT))
-    if r.returncode:raise AssertionError(r.stderr[-2500:])
-    res[side]=json.loads(r.stdout.strip().splitlines()[-1])
-   else:
-    q={'fn':'split_run','args':dict(c,base=str(ROOT),python=sys.executable,user='ok',server='')}
-    r=subprocess.run([str(core_exe()),'call'],input=json.dumps(q,ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=600,env=e,cwd=str(ROOT))
-    self.assertEqual(r.returncode,0,r.stderr[-2000:])
-    o=json.loads(r.stdout.strip().splitlines()[-1]);self.assertTrue(o['ok'],o);self.assertFalse(o['result'].get('unsure'),o)
-    res[side]=o['result']
-   p=t/side/'out.csv';dest[side]=p.read_bytes() if p.is_file() else None
-   st=res[side].get('stats')
-   if st:
-    st['axis_seconds']=st['axis_seconds'] is not None        # 秒そのものは比べず、読み直したかだけ
-    for k in SECS[:3]:st.pop(k,None)
-  py,rs=norm(res['py'],t),norm(res['rs'],t)
-  self.assertEqual(rs,py,chosen);self.assertEqual(dest['rs'],dest['py'],'結合した CSV')
+   r=subprocess.run([sys.executable,'-c',PY_RUN,str(ROOT),str(shim)],input=json.dumps(c,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=600,env=e,cwd=str(ROOT))
+   if r.returncode:raise AssertionError(r.stderr[-2500:])
+   p=t/side/'out.csv'
+   return {'res':norm(self.secs(json.loads(r.stdout.strip().splitlines()[-1])),t),'dest':p.read_bytes() if p.is_file() else None}
+  # 段 9b: Python の側（結果と、結合した CSV）は、写し取った答えで比べる（Linux だけ。理由は tests/golden.py）
+  pyv=golden.answer(__name__,'split_run',{'case':case,'timing_rows':timing_rows,'files':golden.fs_state(t,skip=('dll','py','rs'))},t,py_side,salt=PY_RUN+SHIM,restore=False)
+  side='rs'
+  (t/side/'local').mkdir(parents=True,exist_ok=True);(t/side/'data'/'Config').mkdir(parents=True,exist_ok=True);(t/side/'work').mkdir(exist_ok=True)
+  e=dict(self.env(t,side),SHIM_ROOT=str(ROOT))
+  if timing_rows is not None:
+   subprocess.run([sys.executable,*self.SAVE_TIMING,str(ROOT),rp,str(timing_rows)],env=e,cwd=str(ROOT),check=True,capture_output=True)
+  c=dict(case,work=str(t/side/'work'),dest=str(t/side/'out.csv'))
+  q={'fn':'split_run','args':dict(c,base=str(ROOT),python=sys.executable,user='ok',server='')}
+  r=subprocess.run([str(core_exe()),'call'],input=json.dumps(q,ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=600,env=e,cwd=str(ROOT))
+  self.assertEqual(r.returncode,0,r.stderr[-2000:])
+  o=json.loads(r.stdout.strip().splitlines()[-1]);self.assertTrue(o['ok'],o);self.assertFalse(o['result'].get('unsure'),o)
+  p=t/side/'out.csv';dest=p.read_bytes() if p.is_file() else None
+  py=pyv['res'];rs=norm(self.secs(o['result']),t)
+  self.assertEqual(rs,py,chosen);self.assertEqual(dest,pyv['dest'],'結合した CSV')
   return py
 
  def race(self,t,cfg,job,rp,chosen,timing_rows=100):

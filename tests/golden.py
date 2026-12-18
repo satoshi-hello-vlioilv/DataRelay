@@ -1,0 +1,132 @@
+"""段 9a・9b: 突き合わせ試験の「Python の答え」を、写し取った固定の答えで置き換える共通の道具。
+
+考え方（migration/PYTHON_REMOVAL.md の 11 節）:
+- Python が居る PC で `DATARELAY_GOLDEN=record` を付けて試験ファイルを丸ごと流すと、Python 側の答え（試験が比べる形に直したあとの値）を
+  `<置き場>/<試験ファイル名>.json.gz` へ書く。鍵は「頼み」（入力。一時フォルダーの名前は `<T>` に直す）の SHA-256。
+- 普段は、写した答えがあれば Python を起こさずにそれと比べる。写しが無い・取り直す・Linux 以外のときは、これまでどおり生の Python を流す
+  （写した答えは Linux〈glibc〉の Python 3.12 の答え。sin の最後の 1 ビットや errno の文言が OS で違うので、Windows では使わない）。
+- 写しの置き場: M 言語（9a）は tests/parity/golden_m、ルート・ワーカー（9b）は tests/parity/expected。
+
+使い方（試験の側）:
+    py=golden.answer(__name__,'タグ',{頼みの JSON},t,lambda:{Python を流して、一時フォルダーを <T> に直した値})
+    rs=golden.rt(Rust 側の値)      # 写した答えと同じ形（タプル→配列・bytes→印つきの文字）にそろえて比べる
+`live` は写した答えを使うときは呼ばれない（Python を起こさない）。
+"""
+import atexit,base64,gzip,hashlib,json,os,sys
+from pathlib import Path
+
+ROOT=Path(__file__).resolve().parent.parent
+EXPECTED=ROOT/'tests'/'parity'/'expected'
+RECORD=os.environ.get('DATARELAY_GOLDEN')=='record'
+_STORES={}   # (置き場, 試験の名前) → {鍵: 答え}
+_DIRTY=set()
+
+
+def path_of(mod,store=EXPECTED):return Path(store)/f'{mod}.json.gz'
+
+
+def use_gold(mod,store=EXPECTED):
+ """写した答えで比べるのは Linux だけ。写した答えは Linux（glibc の libm）の Python 3.12 の答えなので、Windows では、
+ sin・pow・fsum の最後の 1 ビットや、errno の文言（OS が作る文）が食い違う（#238 の Windows CI で 3 件割れた）。
+ Windows などは、これまでどおり生の Python と比べる（その OS の Python と同じ OS の Rust を比べる）。"""
+ return not RECORD and sys.platform.startswith('linux') and path_of(mod,store).exists()
+
+
+def load(mod,store=EXPECTED):
+ k=(str(store),mod);g=_STORES.get(k)
+ if g is None:
+  g={}
+  if not RECORD:
+   p=path_of(mod,store)
+   if p.exists():g=json.loads(gzip.decompress(p.read_bytes()).decode('utf-8'))
+  _STORES[k]=g
+ return g
+
+
+def flush():
+ for (store,mod),g in _STORES.items():
+  if g and (store,mod) in _DIRTY:
+   Path(store).mkdir(parents=True,exist_ok=True)
+   path_of(mod,store).write_bytes(gzip.compress(json.dumps(g,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode('utf-8'),9,mtime=0))
+
+
+if RECORD:
+ assert sys.platform.startswith('linux'),'写した答えは Linux で取る'
+ atexit.register(flush)
+
+
+def key_of(*parts):return hashlib.sha256(json.dumps(parts,ensure_ascii=False,sort_keys=True,default=str).encode('utf-8')).hexdigest()
+
+
+def tok(v,*roots):
+ """頼みの中の一時フォルダーの名前を <T> に直す（鍵が毎回変わらないように）。文字・辞書・並びを渡せる。"""
+ s=json.dumps(v,ensure_ascii=False,sort_keys=True,default=str)
+ for r in roots:
+  r=str(r)
+  for form in (r,r.replace('\\','\\\\'),r.replace('\\','/')):
+   if form:s=s.replace(form,'<T>')
+ return json.loads(s)
+
+
+def untok(v,t):
+ """<T> を、いまの一時フォルダー t に戻す（写すとき tok で直した物。答えの本文の中に出てくる一時フォルダーの名前を、いまの物に合わせる）。"""
+ if t is None:return v
+ s=json.dumps(v,ensure_ascii=False,sort_keys=True)
+ return json.loads(s.replace('<T>',json.dumps(str(t),ensure_ascii=False)[1:-1]))
+
+
+def fs_state(t,skip=()):
+  """一時フォルダー t の下のファイルの中身の控え（相対の名前と中身の SHA-256）。頼みの鍵に入れる（Python の答えが、置いたファイルの中身で変わる試験用）。
+  skip: 数えない最上位の名前（作り物の DLL や、Python 自身が書き足していく置き場）。"""
+  out=[]
+  for p in sorted(Path(t).rglob('*')):
+   rel=p.relative_to(t)
+   if p.is_file() and rel.parts[0] not in skip:out.append([rel.as_posix(),hashlib.sha256(p.read_bytes()).hexdigest()[:16]])
+  return out
+
+
+def _enc(v):
+ if isinstance(v,bytes):return {'__bytes__':base64.b64encode(v).decode('ascii')}
+ if isinstance(v,dict):return {k:_enc(x) for k,x in v.items()}
+ if isinstance(v,(list,tuple)):return [_enc(x) for x in v]
+ return v
+
+
+def _dec(v):
+ if isinstance(v,dict):
+  if set(v)=={'__bytes__'}:return base64.b64decode(v['__bytes__'])
+  return {k:_dec(x) for k,x in v.items()}
+ if isinstance(v,list):return [_dec(x) for x in v]
+ return v
+
+
+def rt(v):
+ """写した答えと同じ形にそろえる（タプルは配列に、bytes は印つきの文字を通して bytes に）。Rust 側の値を比べる前に通す。"""
+ return _dec(json.loads(json.dumps(_enc(v),ensure_ascii=False)))
+
+
+def answer(mod,tag,case,t,live,store=EXPECTED,salt='',dirs=False,restore=True):
+ """Python 側の答え。写した答えが使えるときはそれを返し、そうでなければ live() を流して返す（取り直すときは写しへ入れる）。
+ case: 頼み（Python の答えを決める入力の全部。一時フォルダー t の名前は直る）。salt: 流す Python の台本の文字（変えれば鍵が変わる）。
+ restore: 写した答えの中の <T> を、いまの一時フォルダーに戻す（既定）。試験が自分で <T> に直した値を写すときは False（そのまま返す）。
+ dirs: True なら、Python が一時フォルダーの下に作ったフォルダーの一覧も写し、写した答えを使うときは、その空のフォルダーを作り直す
+ （Rust の答えが、先に流した Python の残したフォルダーの有る無しで変わる試験用。中のファイルまでは写さない）。"""
+ mod=mod.split('.')[-1]
+ key=key_of(tag,tok(case,t) if t is not None else case,hashlib.sha256(salt.encode('utf-8')).hexdigest() if salt else '')
+ if use_gold(mod,store):
+  g=load(mod,store)
+  if key not in g:
+   raise AssertionError(f'写し取った Python の答えがありません（{mod}・{tag}）。Python 3.12 が居る PC で DATARELAY_GOLDEN=record を付けて、その試験ファイルを丸ごと流して作り直してください')
+  e=g[key]
+  if dirs:
+   for d in e['dirs']:(Path(t)/d).mkdir(parents=True,exist_ok=True)
+   e=e['v']
+  return _dec(untok(e,t) if restore else e)
+ v=rt(live())
+ if RECORD:
+  e=tok(_enc(v),t) if t is not None else _enc(v)
+  if key in load(mod,store) and load(mod,store)[key]!=e and not dirs:
+   raise AssertionError(f'同じ頼みで Python の答えが違います（{mod}・{tag}）。答えを決める入力が、頼み（case）に入っていません')
+  if dirs:e={'v':e,'dirs':sorted(p.relative_to(t).as_posix() for p in Path(t).rglob('*') if p.is_dir())}
+  load(mod,store)[key]=e;_DIRTY.add((str(store),mod))
+ return v

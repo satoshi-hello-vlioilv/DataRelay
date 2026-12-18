@@ -10,6 +10,7 @@ ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
 from test_rust_navi import fake_dll,read_trace  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
+import golden  # noqa: E402
 
 PY=r"""
 import json,sys
@@ -30,7 +31,7 @@ class VariantCondParityTest(unittest.TestCase):
  def both(self,ov):
   with tempfile.TemporaryDirectory() as tmp:
    t=Path(tmp).resolve();dll=fake_dll();res={}
-   for side in ('py','rs'):
+   def side_run(side):
     d=t/side;d.mkdir();rne=d/'cats.RNE';rne.write_text('x',encoding='utf-8')
     env=dict(os.environ,FAKENAVI_TRACE=str(d/'trace.jsonl'),PYTHONIOENCODING='utf-8',DATARELAY_NO_BOOT='1',NAVI_TEST_CODEPAGE='cp932')
     c={'rne':str(rne),'ov':ov}
@@ -44,7 +45,10 @@ class VariantCondParityTest(unittest.TestCase):
      o=json.loads(r.stdout.strip().splitlines()[-1]);self.assertTrue(o['ok'],o);o=o['result'];o.pop('log',None)
     s=json.dumps({'out':o,'trace':read_trace(d/'trace.jsonl')},ensure_ascii=False)
     for form in (str(d),str(d).replace('\\','\\\\')):s=s.replace(form,'<D>')
-    res[side]=json.loads(s)
+    return json.loads(s)
+   # 段 9b: Python の側（答えと、偽の DLL が記録した呼び出し）は、写し取った答えで比べる（Linux だけ。理由は tests/golden.py）
+   res['py']=golden.answer(__name__,'variant_conditions',{'ov':ov},t,lambda:side_run('py'),salt=PY,restore=False)
+   res['rs']=side_run('rs')
    self.assertEqual(res['rs'],res['py'],ov)
    return res['py']['out']
 

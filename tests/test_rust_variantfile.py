@@ -12,6 +12,7 @@ ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
 from test_rust_parity import core_exe  # noqa: E402
 from test_rust_export import dump  # noqa: E402
+import golden  # noqa: E402
 
 NOW='2026-12-11T09:05:07'
 
@@ -47,11 +48,20 @@ class VariantFileParityTest(unittest.TestCase):
   return dict({'id':'j1','name':'見本','rne':'cats.RNE','output_format':fmt,'output_file':'v_東京'+ext,'table':'仕掛','sheet':'S','naming_mode':'fixed','type':'詳細データ',
                '_variant_value':'東京','enabled':True},**kw)
 
+ def pre_state(self,pre):
+  """pre（先に置いておくファイル）の中身。Python の答えを写すときの鍵に入れる（pre の書き方が変われば鍵が変わる）。"""
+  if not pre:return None
+  with tempfile.TemporaryDirectory() as tmp:
+   b=Path(tmp).resolve()
+   for d in ('out','backup','export','local','data/Config'):(b/d).mkdir(parents=True)
+   pre(b)
+   return sorted((p.relative_to(b).as_posix(),p.read_bytes().hex()) for p in b.rglob('*') if p.is_file())
+
  def run_both(self,one,rows=None,pre=None,runs=1,cfg_settings=None,limit=1,header='品名,数量\n'):
   rows=['りんご,3','みかん,5','ぶどう,7'] if rows is None else rows
   with tempfile.TemporaryDirectory() as tmp:
-   t=Path(tmp).resolve();res={}
-   for side in ('py','rs'):
+   t=Path(tmp).resolve()
+   def side_run(side):
     b=t/side
     for d in ('out','backup','export','local','data/Config'):(b/d).mkdir(parents=True)
     if pre:pre(b)
@@ -72,20 +82,22 @@ class VariantFileParityTest(unittest.TestCase):
       if 'unsure' in o['result']:return 'unsure'
       o=o['result']
      outs.append(o)
-    res[side]=(b,outs)
-   def norm(side):
-    b,outs=res[side];s=json.dumps(outs,ensure_ascii=False)
+    s=json.dumps(outs,ensure_ascii=False)
     for form in (str(b),str(b).replace('\\','\\\\')):s=s.replace(form,'<B>')
-    return json.loads(s)
-   self.assertEqual(norm('rs'),norm('py'),'結果と通った段')
-   def tree(side):
-    b=res[side][0];out={}
+    tree={}
     for sub in ('out','backup','export'):
      for p in sorted((b/sub).rglob('*')):
-      if p.is_file():out[f'{sub}/{p.relative_to(b/sub)}']=dump(p,{'.sqlite3':'sqlite3','.xlsx':'xlsx'}.get(p.suffix,'x')) if sub!='export' else 'x'
-    return out
-   self.assertEqual(tree('rs'),tree('py'),'公開先・控え・作業場所のファイル')
-   return norm('py')
+      if p.is_file():tree[f'{sub}/{p.relative_to(b/sub)}']=dump(p,{'.sqlite3':'sqlite3','.xlsx':'xlsx'}.get(p.suffix,'x')) if sub!='export' else 'x'
+    return {'res':json.loads(s),'tree':tree}
+   # 段 9b: Python の側（結果・通った段・公開先と控えのファイル）は、写し取った答えで比べる（Linux だけ。理由は tests/golden.py）
+   case={'one':one,'rows':rows,'pre':self.pre_state(pre),'runs':runs,'cfg_settings':cfg_settings,'limit':limit,'header':header}
+   py=golden.answer(__name__,'variant_file',case,t,lambda:side_run('py'),salt=PY,restore=False)
+   rs=side_run('rs')
+   if rs=='unsure':return 'unsure'
+   rs=golden.rt(rs)
+   self.assertEqual(rs['res'],py['res'],'結果と通った段')
+   self.assertEqual(rs['tree'],py['tree'],'公開先・控え・作業場所のファイル')
+   return py['res']
 
  def test_formats(self):
   for fmt in ('csv','txt','sqlite3','xlsx'):

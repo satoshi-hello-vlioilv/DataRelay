@@ -12,7 +12,7 @@ Python が落ちる入力と、Rust が扱わない入力は、突き合わせ�
 `DATARELAY_GOLDEN=record python -m unittest tests.test_rust_<名前>`（その試験ファイルを丸ごと流す。使った頼みだけを書き直す）。
 Rust の答えを意図して変えたときは、作り直さず、写した値を直して理由を PR に書く。
 """
-import atexit,gzip,hashlib,json,os,random,subprocess,sys,unittest
+import json,os,random,subprocess,sys,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -20,6 +20,7 @@ sys.path.insert(0,str(ROOT/'tests'))
 from test_rust_parity import core_exe,EXE  # noqa: E402
 from test_rust_paths import ref_python  # noqa: E402
 from test_rust_mops import canon  # noqa: E402
+import golden  # noqa: E402
 
 PY=r'''
 import json,os,struct,sys
@@ -96,38 +97,17 @@ for src in json.loads(sys.stdin.read()):
 print(json.dumps(out,ensure_ascii=False))
 '''
 
-GOLDEN_DIR=ROOT/'tests'/'parity'/'golden_m'
-RECORD=os.environ.get('DATARELAY_GOLDEN')=='record'
-_GOLD={}   # 試験の名前 → {鍵: Python の答え}
+GOLDEN_DIR=ROOT/'tests'/'parity'/'golden_m'   # 写しの置き場。読み書きの仕組みは tests/golden.py（段 9b でルート・ワーカーの試験と共通にした）
+RECORD=golden.RECORD
 
-def _gold_path(mod):return GOLDEN_DIR/f'{mod}.json.gz'
+def _use_gold(mod):return golden.use_gold(mod,GOLDEN_DIR)   # 写した答えで比べるのは Linux だけ（理由は golden.use_gold）
 
-def _use_gold(mod):
- """写した答えで比べるのは Linux だけ。写した答えは Linux（glibc の libm）の Python 3.12 の答えなので、Windows では、
- sin・pow・fsum の最後の 1 ビットや、errno の文言（OS が作る文）が食い違う（#238 の Windows CI で 3 件割れた）。
- Windows などは、これまでどおり生の Python と比べる（その OS の Python と同じ OS の Rust を比べる）。"""
- return not RECORD and sys.platform.startswith('linux') and _gold_path(mod).exists()
+def _gold(mod):return golden.load(mod,GOLDEN_DIR)
 
-def _gold(mod):
- g=_GOLD.get(mod)
- if g is None:
-  g={}
-  if not RECORD:
-   p=_gold_path(mod)
-   if p.exists():g=json.loads(gzip.decompress(p.read_bytes()).decode('utf-8'))
-  _GOLD[mod]=g
- return g
+def _gold_key(sources,now,tz,row_cap):return golden.key_of(sources,now,tz,row_cap)
 
-def _gold_key(sources,now,tz,row_cap):
- return hashlib.sha256(json.dumps([sources,now,tz,row_cap],ensure_ascii=False,sort_keys=True).encode('utf-8')).hexdigest()
-
-def _gold_flush():
- GOLDEN_DIR.mkdir(parents=True,exist_ok=True)
- for mod,g in _GOLD.items():
-  if g:_gold_path(mod).write_bytes(gzip.compress(json.dumps(g,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode('utf-8'),9,mtime=0))
-if RECORD:
- assert sys.platform.startswith('linux'),'写した答えは Linux で取る'
- atexit.register(_gold_flush)
+def _gold_put(mod,key,value):
+ golden.load(mod,GOLDEN_DIR)[key]=value;golden._DIRTY.add((str(GOLDEN_DIR),mod))
 
 
 CASES=[
@@ -216,7 +196,7 @@ class MEvalTest(unittest.TestCase):
    self.assertTrue(self.py,'この試験は写し取った答えが無い。Python が要る（ref_python）')
    p=subprocess.run([self.py,'-c',PY,str(ROOT)],input=json.dumps(sources,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=900,env=env)
    self.assertEqual(p.returncode,0,p.stderr[-2000:])
-   if RECORD:g[key]=json.loads(p.stdout.strip().split('\n')[-1])
+   if RECORD:_gold_put(mod,key,json.loads(p.stdout.strip().split('\n')[-1]))
    else:return a['result'],json.loads(p.stdout.strip().split('\n')[-1])
   elif key not in g:
    self.fail(f'写し取った Python の答えがありません（{mod}。式 {len(sources)} 件・now={now}・tz={tz}）。Python が居る PC で DATARELAY_GOLDEN=record を付けて、その試験ファイルを丸ごと流して作り直してください')
