@@ -58,21 +58,34 @@ if RECORD:
 def key_of(*parts):return hashlib.sha256(json.dumps(parts,ensure_ascii=False,sort_keys=True,default=str).encode('utf-8')).hexdigest()
 
 
+def _env_pairs():
+ """環境に依る置き場（この作業フォルダーと、その親）の、JSON にしたときの書き方と記号。写しや鍵に絶対パス（別の PC・別の作業フォルダーで割れる物）を残さないため、記号に直す。
+ アプリが Windows の書き方（\\ 区切り）に直して答える物もあるので、/ の形・\\ の形（JSON の中で 2 つ・本文の入れ子で 4 つに見える）も直す。長い方（作業フォルダー）が先。"""
+ out=[]
+ for mark,r in (('R',ROOT),('P',ROOT.parent)):
+  r=str(r);w=r.replace('/','\\')
+  out+=[(f'<{mark}>',r),(f'<{mark}w>',w.replace('\\','\\\\')),(f'<{mark}w2>',w.replace('\\','\\\\\\\\'))]
+ return sorted(out,key=lambda x:-len(x[1]))
+
+
 def tok(v,*roots):
- """頼みの中の一時フォルダーの名前を <T> に直す（鍵が毎回変わらないように）。文字・辞書・並びを渡せる。"""
+ """頼み・答えの中の一時フォルダーの名前を <T>、この作業フォルダーを <R>、その親を <P> に直す（鍵や写しが、場所で変わらないように）。文字・辞書・並びを渡せる。"""
  s=json.dumps(v,ensure_ascii=False,sort_keys=True,default=str)
  for r in roots:
   r=str(r)
   for form in (r,r.replace('\\','\\\\'),r.replace('\\','/')):
    if form:s=s.replace(form,'<T>')
+ for mark,form in _env_pairs():
+  if form:s=s.replace(form,mark)
  return json.loads(s)
 
 
 def untok(v,t):
- """<T> を、いまの一時フォルダー t に戻す（写すとき tok で直した物。答えの本文の中に出てくる一時フォルダーの名前を、いまの物に合わせる）。"""
- if t is None:return v
+ """<T> を、いまの一時フォルダー t に、<R>・<P> を、いまの作業フォルダーとその親に戻す（写すとき tok で直した物）。t が None なら <T> はそのまま。"""
  s=json.dumps(v,ensure_ascii=False,sort_keys=True)
- return json.loads(s.replace('<T>',json.dumps(str(t),ensure_ascii=False)[1:-1]))
+ if t is not None:s=s.replace('<T>',json.dumps(str(t),ensure_ascii=False)[1:-1])
+ for mark,form in _env_pairs():s=s.replace(mark,form)
+ return json.loads(s)
 
 
 def fs_state(t,skip=()):
@@ -112,7 +125,7 @@ def answer(mod,tag,case,t,live,store=EXPECTED,salt='',dirs=False,restore=True):
  dirs: True なら、Python が一時フォルダーの下に作ったフォルダーの一覧も写し、写した答えを使うときは、その空のフォルダーを作り直す
  （Rust の答えが、先に流した Python の残したフォルダーの有る無しで変わる試験用。中のファイルまでは写さない）。"""
  mod=mod.split('.')[-1]
- key=key_of(tag,tok(case,t) if t is not None else case,hashlib.sha256(salt.encode('utf-8')).hexdigest() if salt else '')
+ key=key_of(tag,tok(case,*([t] if t is not None else [])),hashlib.sha256(salt.encode('utf-8')).hexdigest() if salt else '')
  if use_gold(mod,store):
   g=load(mod,store)
   if key not in g:
@@ -121,10 +134,10 @@ def answer(mod,tag,case,t,live,store=EXPECTED,salt='',dirs=False,restore=True):
   if dirs:
    for d in e['dirs']:(Path(t)/d).mkdir(parents=True,exist_ok=True)
    e=e['v']
-  return _dec(untok(e,t) if restore else e)
+  return _dec(untok(e,t if restore else None))
  v=rt(live())
  if RECORD:
-  e=tok(_enc(v),t) if t is not None else _enc(v)
+  e=tok(_enc(v),*([t] if t is not None else []))
   if key in load(mod,store) and load(mod,store)[key]!=e and not dirs:
    raise AssertionError(f'同じ頼みで Python の答えが違います（{mod}・{tag}）。答えを決める入力が、頼み（case）に入っていません')
   if dirs:e={'v':e,'dirs':sorted(p.relative_to(t).as_posix() for p in Path(t).rglob('*') if p.is_dir())}

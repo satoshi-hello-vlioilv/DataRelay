@@ -7,7 +7,7 @@
   bytes とタプルを往復できる・一時フォルダーの名前を直して戻す・同じ頼みで答えが割れたら取り直しを断る
 実行: python -m unittest tests.test_golden_expected -v
 """
-import gzip,json,sys,tempfile,unittest
+import getpass,gzip,json,re,socket,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -37,6 +37,26 @@ class ExpectedRecordingsTest(unittest.TestCase):
    src=(ROOT/'tests'/f'test_rust_{n}.py').read_text(encoding='utf-8')
    self.assertIn('golden.answer(',src,n)
    self.assertIn('import golden',src,n)
+
+ def test_recordings_hold_no_environment_paths(self):
+  """写しに、この PC・この作業フォルダー・この利用者に固有の文字（絶対パス・ホーム・一時フォルダー・利用者名・PC 名）が残っていない
+  （残っていると、別の作業フォルダー・別の PC で試験を流したとき、写しとの差で必ず赤くなる）。"""
+  bad=[r'/home/',r'/root/',r'/Users/',r'\.claude',r'worktrees',r'agent-[0-9a-f]{6,}',r'/tmp/',r'/var/folders/',str(ROOT),str(ROOT.parent)]
+  for who in (getpass.getuser(),socket.gethostname()):
+   if len(who)>4 and who not in ('parity','nobody'):bad.append(re.escape(who))
+  pat=re.compile('|'.join(x if x.startswith(('\\.','/','agent','worktrees','/')) else re.escape(x) if x in (str(ROOT),str(ROOT.parent)) else x for x in bad))
+  files=sorted(EXPECTED.glob('*.json.gz'))+sorted((ROOT/'tests'/'parity'/'golden_m').glob('*.json.gz'))
+  self.assertGreater(len(files),30)
+  for f in files:
+   text=gzip.decompress(f.read_bytes()).decode('utf-8')
+   m=pat.search(text)
+   self.assertIsNone(m,f'{f.name} に環境に固有の文字が残っています: {text[max(0,m.start()-30):m.end()+30]!r}' if m else '')
+
+ def test_environment_paths_are_replaced_and_restored(self):
+  v={'a':str(ROOT)+'/samples/rne','b':str(ROOT.parent)+'/outside','c':[str(ROOT)]}
+  tokened=golden.tok(v)
+  self.assertEqual(tokened,{'a':'<R>/samples/rne','b':'<P>/outside','c':['<R>']})
+  self.assertEqual(golden.untok(tokened,None),v)
 
  def test_recordings_are_not_huge(self):
   total=sum(p.stat().st_size for p in EXPECTED.glob('*.json.gz'))
