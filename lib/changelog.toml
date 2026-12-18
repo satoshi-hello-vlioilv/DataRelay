@@ -15,6 +15,18 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.201.0"
+date = "2026-12-18"
+title = "出力形式の既定を Parquet にし、並びを Parquet・SQLite3・TXT・CSV・EXCEL・ACCESS にそろえ、データビューワーで Parquet を読めるようにした"
+notes = [
+  "【変わること】新しく作る対象の出力形式の初期値が Parquet になった（これまでは SQLite3）。すでにある対象の設定は変わらない。出力形式を選ぶ欄は、Parquet・SQLite3・TXT・CSV・EXCEL・ACCESS の順に並ぶ。「同時に出す形式」のボタンも同じ並び。",
+  "【データビューワー】Parquet のファイルを、画面（データビューワー）で読めるようになった。これまでは「未対応」と出していた。大きなファイルは先頭から決まった行数まで（CSV・SQLite3 と同じ上限）を読み、全体の件数は付帯情報から出す。日付・日時・数値・日本語・未入力（空）はそのまま見える。画面にそのまま出せない型（桁固定の小数・入れ子など）は、値を文字で示す。",
+  "【まだ読めない所】結合の材料（ファイル）として Parquet を選ぶこと、後処理の見本取りで Parquet を読むことは、これまでどおり。ビューワーだけが読める。",
+  "【圧縮】読めるのは、このアプリが書く snappy 圧縮（と圧縮なし）の Parquet。gzip・zstd で書かれた物は、その旨を画面に出して断る。",
+  "【確かめていない】Windows の実機での表示、Power BI・DuckDB で開く確認（pyarrow での読み書きは確かめた）。",
+]
+
+[[release]]
 version = "2.200.0"
 date = "2026-12-17"
 title = "M 言語の突き合わせ試験 20 本を、Python を流さず写し取った固定の答えで比べる形にした（段 9a。動くアプリの中身は変わらない）"

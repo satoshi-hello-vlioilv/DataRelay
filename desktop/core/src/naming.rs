@@ -22,8 +22,8 @@ use serde_json::{json, Map, Value};
 #[derive(Debug, PartialEq)]
 pub struct Fail;
 
-/// 出力の形式（navi_output）。
-pub const FORMATS: [&str; 6] = ["sqlite3", "txt", "csv", "xlsx", "accdb", "parquet"];
+/// 出力の形式（navi_output）。並びは画面（static/app.js の FORMATS）と同じ（プルダウン・同時に出す形式の並び）。
+pub const FORMATS: [&str; 6] = ["parquet", "sqlite3", "txt", "csv", "xlsx", "accdb"];
 
 fn format_alias(f: &str) -> &str {
     match f {
