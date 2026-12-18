@@ -15,6 +15,18 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.207.0"
+date = "2026-12-18"
+title = "ACCESS 出力の既定の道を、Python が実機で動かしていた道（Access 本体を起こす DAO）にした。使えないときだけ、これまでの ADO へ自動で後退する"
+notes = [
+  "【変わること】ACCESS（accdb）出力の既定の道を、Python の版で実機で動いていた道（Access 本体を起こして、表を作り、DoCmd.TransferText で CSV を取り込み、件数を数えて、Access を終了する DAO の道）に戻した。2.197.0 から使っていた ADO（ACE へ INSERT INTO … SELECT を流す道）は、実機で「この操作は、このタイプのオブジェクトには実行できません」と失敗したため、既定をやめた。",
+  "【後退】DAO の道が使えない（Access 本体・ランタイムが入っていない、件数が合わない、など）ときだけ、自動でこれまでの ADO の道へ後退する。後退したときは、どの道を使ったかと DAO が失敗した理由を app.log（ACCDB_DAO_FAILED・ACCDB_FALLBACK・ACCDB_WAY）に残す。両方失敗したときは、エラー文に両方の理由と、次にすることを出す。",
+  "【逃げ道】環境変数 DATARELAY_ACCDB=ado と書いた PC は、最初から ADO の道だけを使う。DATARELAY_ACCDB=python は、これまでどおり Python が書く。",
+  "【中身】Access を起こす手順（Visible=False・AutomationSecurity=3・OpenCurrentDatabase・CurrentDb().Execute・DoCmd.TransferText・OpenRecordset で件数・Close・CloseCurrentDatabase・Quit(2)）を、Python と同じ順・同じ引数・同じ型で呼ぶ。失敗しても Access を終了し、COM の参照を手放す。表の型・DDL・schema.ini・bulk.csv は、ADO の道と共通の部品を使う。",
+  "【確かめていない】実機の Access・ACE での動作。確かめたのは、偽の DAO・偽の ADO で、呼ぶ順・引数・後始末・後退・両方失敗したときの文を、Python の呼び出しを写した記録と比べたところまで。実機で ACCESS 出力が通るか、通らなければ app.log の ACCDB_ の行を見て原因を切り分ける。",
+]
+
+[[release]]
 version = "2.206.0"
 date = "2026-12-18"
 title = "段 9b: ルート・ワーカーの突き合わせ試験 12 本を、写し取った Python の答えで比べる形にした（試験の整理。画面と動きは変えていない）"
