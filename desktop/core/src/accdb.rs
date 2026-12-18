@@ -22,6 +22,10 @@ use crate::http::{Ask, Reply};
 use crate::routes::Core;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 type R<T> = Result<T, Pass>;
 
@@ -141,6 +145,15 @@ pub fn check_template(template: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// COM に入る前の段の経過を app.log へ（Windows だけ。そのほかでは何もしない）。
+#[cfg(windows)]
+fn note(line: String) {
+    crate::applog::write(&crate::paths::local_root(), "INFO", &line);
+}
+
+#[cfg(not(windows))]
+fn note(_: String) {}
+
 /// ACCESS（.accdb）を書く。→ 書いた行数。失敗したときは出力ファイルを消す。
 /// headers・body・kinds は中間データから（export_data と同じ物）。table は対象の「表の名前」（空なら「仕掛」）。
 pub fn write(dst: &Path, template: &Path, table: &str, headers: &[String], body: &[Vec<String>], kinds: &[&str]) -> Result<usize, String> {
@@ -148,16 +161,26 @@ pub fn write(dst: &Path, template: &Path, table: &str, headers: &[String], body:
     let table = if table.is_empty() { "仕掛" } else { table };
     let bulk_dir = bulk_dir_of(dst);
     let r = (|| -> Result<usize, String> {
+        let t = Instant::now();
         std::fs::copy(template, dst).map_err(|e| e.to_string())?;
+        note(format!("ACCDB_STEP name=template_copy ms={} template={}", t.elapsed().as_millis(), template.display()));
         let (a, b) =
             (std::fs::metadata(template).map_err(|e| e.to_string())?.len(), std::fs::metadata(dst).map_err(|e| e.to_string())?.len());
         if a != b {
             return Err("ACCDBテンプレートのコピー検証に失敗しました".into());
         }
+        let t = Instant::now();
         let _ = std::fs::remove_dir_all(&bulk_dir);
         std::fs::create_dir_all(&bulk_dir).map_err(|e| e.to_string())?;
         std::fs::write(bulk_dir.join(BULK_FILE), bulk_csv(headers, body)?).map_err(|e| e.to_string())?;
         std::fs::write(bulk_dir.join("schema.ini"), schema_ini(headers, kinds)?).map_err(|e| e.to_string())?;
+        note(format!(
+            "ACCDB_STEP name=bulk_prep ms={} rows={} columns={} bytes={}",
+            t.elapsed().as_millis(),
+            body.len(),
+            headers.len(),
+            std::fs::metadata(bulk_dir.join(BULK_FILE)).map(|m| m.len()).unwrap_or(0)
+        ));
         let steps = Steps {
             dst: dst.to_string_lossy().into_owned(),
             drop: format!("DROP TABLE {}", bracket(table)),
@@ -168,6 +191,7 @@ pub fn write(dst: &Path, template: &Path, table: &str, headers: &[String], body:
             table_raw: table.to_string(),
             bulk_csv: bulk_dir.join(BULK_FILE).to_string_lossy().into_owned(),
             expected: body.len(),
+            progress: Progress::new(),
         };
         let actual = run_com(&steps)?;
         if actual != body.len() as i64 {
@@ -205,6 +229,8 @@ struct Steps {
     bulk_csv: String,
     /// 入れるはずの行数（DAO の道は、合わなければ ADO へ後退する。Python と同じ）。
     expected: usize,
+    /// いまどの段か（見張りが読む。止まったとき、どの段で止まったかを言うため）。
+    progress: Arc<Progress>,
 }
 
 /// 接続の文字列（ACE の新しい順）。
@@ -394,6 +420,10 @@ trait Dao {
     fn invoke(&mut self, on: Node, c: &Call, into: Option<Node>) -> Result<Option<i64>, AdoError>;
     /// 置いてある物の参照を手放す（Python の `x = None`）。
     fn release(&mut self, n: Node);
+    /// Quit のあとの Access.Application を、手放さずに持ち続ける（Python の defer_com_reference）。既定は手放す。
+    fn defer(&mut self, n: Node) {
+        self.release(n);
+    }
     /// 窓の持ち主のプロセス番号（診断。分からなければ 0）。
     fn process_id(&mut self, _hwnd: i64) -> i64 {
         0
@@ -401,19 +431,33 @@ trait Dao {
 }
 
 /// DAO の道の本体（Python の app.py の accdb の枝と同じ順）。失敗しても、Access を終わらせ、参照を手放す。
+/// 各段は `timed` で包む（`ACCDB_STEP` を app.log に残し、見張りに「いまの段」を知らせる）。呼び出しの順・引数は Python と同じまま。
 #[cfg_attr(not(windows), allow(dead_code))]
 fn run_dao(dao: &mut dyn Dao, s: &Steps, env: &Env, log: &mut dyn FnMut(String)) -> Result<i64, DaoFail> {
-    dao.start().map_err(|e| dao_fail("start", &e))?;
+    timed(s, log, "start", || dao.start()).map_err(|e| dao_fail("start", &e))?;
     log(format!("ACCDB_DAO_START columns={} {}", s.columns, env.summary()));
-    let r = dao_body(dao, s, log).and_then(|n| dao_finish(dao, log).map(|_| n));
-    if r.is_err() {
+    let r = dao_body(dao, s, log).and_then(|n| dao_finish(dao, s, log).map(|_| n));
+    if r.is_err() && !s.progress.aborted() {
         // Python の except の枝（dao_rs.Close → Quit）。Quit は保存の確認で止まらないよう、引数を付ける
-        let _ = dao.invoke(Node::Rs, &dao_close_call(), None);
-        let _ = dao.invoke(Node::App, &dao_quit_call(), None);
+        let _ = timed(s, log, "abort_close", || dao.invoke(Node::Rs, &dao_close_call(), None));
+        let _ = timed(s, log, "abort_quit", || dao.invoke(Node::App, &dao_quit_call(), None));
     }
-    for n in [Node::Field, Node::Rs, Node::DoCmd, Node::Db, Node::App] {
-        dao.release(n);
+    if let Ok(n) = &r {
+        s.progress.succeed(*n);
     }
+    let _ = timed(s, log, "release", || {
+        for n in [Node::Field, Node::Rs, Node::DoCmd, Node::Db] {
+            dao.release(n);
+        }
+        // 正常に終わったときの Access.Application は、Python と同じく手放さずに持ち続ける（Python の defer_com_reference。
+        // 「COM の明示解放が正常経路で数秒止まる環境がある」ため）。失敗したときは手放す
+        if r.is_ok() {
+            dao.defer(Node::App);
+        } else {
+            dao.release(Node::App);
+        }
+        Ok(())
+    });
     r
 }
 
@@ -421,26 +465,32 @@ fn run_dao(dao: &mut dyn Dao, s: &Steps, env: &Env, log: &mut dyn FnMut(String))
 #[cfg_attr(not(windows), allow(dead_code))]
 fn dao_body(dao: &mut dyn Dao, s: &Steps, log: &mut dyn FnMut(String)) -> Result<i64, DaoFail> {
     // Python は Visible の失敗を許さない（失敗すると ADO へ後退する）。AutomationSecurity は失敗しても警告だけで続ける
-    dao.invoke(Node::App, &dao_visible_call(), None).map_err(|e| dao_fail("visible", &e))?;
-    if let Err(e) = dao.invoke(Node::App, &dao_security_call(), None) {
+    timed(s, log, "visible", || dao.invoke(Node::App, &dao_visible_call(), None)).map_err(|e| dao_fail("visible", &e))?;
+    if let Err(e) = timed(s, log, "security", || dao.invoke(Node::App, &dao_security_call(), None)) {
         log(format!("ACCDB_DAO_AUTOMATION_SECURITY_UNSET {}", e.detail()));
     }
-    dao.invoke(Node::App, &dao_open_database_call(&s.dst), None).map_err(|e| dao_fail("open", &e))?;
-    dao.invoke(Node::App, &dao_current_db_call(), Some(Node::Db)).map_err(|e| dao_fail("current_db", &e))?;
-    if let Err(e) = dao.invoke(Node::Db, &execute_call(&s.drop), None) {
+    timed(s, log, "open", || dao.invoke(Node::App, &dao_open_database_call(&s.dst), None)).map_err(|e| dao_fail("open", &e))?;
+    timed(s, log, "current_db", || dao.invoke(Node::App, &dao_current_db_call(), Some(Node::Db)))
+        .map_err(|e| dao_fail("current_db", &e))?;
+    if let Err(e) = timed(s, log, "drop", || dao.invoke(Node::Db, &execute_call(&s.drop), None)) {
         // 表が無ければ失敗する。それは構わない
         log(format!("ACCDB_DAO_DROP_IGNORED {}", e.detail()));
     }
-    dao.invoke(Node::Db, &execute_call(&s.create), None).map_err(|e| dao_fail("create", &e))?;
-    dao.invoke(Node::App, &dao_docmd_call(), Some(Node::DoCmd)).map_err(|e| dao_fail("docmd", &e))?;
-    dao.invoke(Node::DoCmd, &dao_transfer_call(&s.table_raw, &s.bulk_csv), None).map_err(|e| dao_fail("transfer", &e))?;
+    timed(s, log, "create", || dao.invoke(Node::Db, &execute_call(&s.create), None)).map_err(|e| dao_fail("create", &e))?;
+    timed(s, log, "docmd", || dao.invoke(Node::App, &dao_docmd_call(), Some(Node::DoCmd))).map_err(|e| dao_fail("docmd", &e))?;
+    timed(s, log, "transfer", || dao.invoke(Node::DoCmd, &dao_transfer_call(&s.table_raw, &s.bulk_csv), None))
+        .map_err(|e| dao_fail("transfer", &e))?;
     dao.release(Node::DoCmd);
-    dao.invoke(Node::Db, &dao_recordset_call(&s.count), Some(Node::Rs)).map_err(|e| dao_fail("count", &e))?;
-    let [fields, value] = dao_count_read_chain();
-    dao.invoke(Node::Rs, &fields, Some(Node::Field)).map_err(|e| dao_fail("count", &e))?;
-    let actual = dao.invoke(Node::Field, &value, None).map_err(|e| dao_fail("count", &e))?;
+    let actual = timed(s, log, "count", || {
+        dao.invoke(Node::Db, &dao_recordset_call(&s.count), Some(Node::Rs))?;
+        let [fields, value] = dao_count_read_chain();
+        dao.invoke(Node::Rs, &fields, Some(Node::Field))?;
+        let actual = dao.invoke(Node::Field, &value, None)?;
+        dao.invoke(Node::Rs, &dao_close_call(), None)?;
+        Ok(actual)
+    })
+    .map_err(|e| dao_fail("count", &e))?;
     let actual = actual.ok_or_else(|| DaoFail { stage: "count", detail: "件数を数値に読めません".into() })?;
-    dao.invoke(Node::Rs, &dao_close_call(), None).map_err(|e| dao_fail("count", &e))?;
     dao.release(Node::Rs);
     dao.release(Node::Field);
     if actual != s.expected as i64 {
@@ -454,16 +504,17 @@ fn dao_body(dao: &mut dyn Dao, s: &Steps, log: &mut dyn FnMut(String)) -> Result
 
 /// 正常に終わるときの後始末（DAO の参照を内側から手放し → CloseCurrentDatabase → Quit(2)）。
 #[cfg_attr(not(windows), allow(dead_code))]
-fn dao_finish(dao: &mut dyn Dao, log: &mut dyn FnMut(String)) -> Result<(), DaoFail> {
-    let hwnd = dao.invoke(Node::App, &dao_hwnd_call(), None).ok().flatten().unwrap_or(0);
+fn dao_finish(dao: &mut dyn Dao, s: &Steps, log: &mut dyn FnMut(String)) -> Result<(), DaoFail> {
+    let hwnd = timed(s, log, "hwnd", || dao.invoke(Node::App, &dao_hwnd_call(), None)).ok().flatten().unwrap_or(0);
     let pid = if hwnd != 0 { dao.process_id(hwnd) } else { 0 };
     log(format!("ACCDB_ACCESS_PROCESS hwnd={hwnd} pid={pid}"));
-    if let Err(e) = dao.invoke(Node::Db, &dao_close_call(), None) {
+    if let Err(e) = timed(s, log, "db_close", || dao.invoke(Node::Db, &dao_close_call(), None)) {
         log(format!("ACCDB_DAO_DATABASE_CLOSE_SKIPPED {}", e.detail()));
     }
     dao.release(Node::Db);
-    dao.invoke(Node::App, &dao_close_database_call(), None).map_err(|e| dao_fail("close_database", &e))?;
-    dao.invoke(Node::App, &dao_quit_call(), None).map_err(|e| dao_fail("quit", &e))?;
+    timed(s, log, "close_database", || dao.invoke(Node::App, &dao_close_database_call(), None))
+        .map_err(|e| dao_fail("close_database", &e))?;
+    timed(s, log, "quit", || dao.invoke(Node::App, &dao_quit_call(), None)).map_err(|e| dao_fail("quit", &e))?;
     log(format!("ACCDB_ACCESS_QUIT_CALL pid={pid}"));
     Ok(())
 }
@@ -479,6 +530,260 @@ fn dao_failure_message(f: &DaoFail, env: &Env, columns: usize) -> String {
         env.summary(),
         columns
     )
+}
+
+// ---- 止まったときの守り（段ごとの経過・時間の上限・Access の後始末） ----
+//
+// 実機で「通常 20 秒の出力が 20 分経っても終わらない」と報告された（エラー文なし）。原因は実機でしか確かめられないので、
+// 止まったときに ① どの段で止まったかを app.log に残し ② 上限で打ち切り、自分が起こした MSACCESS.EXE を終わらせ、はっきりしたエラーを返す。
+// Python は 20 秒前後で終わっていた。上限は、その 6 倍（1 呼び出し 2 分）・30 倍（全体 10 分）にした。大きな出力でも、取り込み（transfer）は全体の上限まで待つ。
+
+/// 取り込みのように、中身の量で時間が延びる段（1 呼び出しの上限を掛けず、全体の上限だけで見る）。
+#[cfg_attr(not(windows), allow(dead_code))]
+const HEAVY_STAGES: [&str; 2] = ["transfer", "ado_insert"];
+
+/// 段の経過。流す側が `enter` で段を替え、見張りが読む。
+#[cfg_attr(not(windows), allow(dead_code))]
+struct Progress {
+    started: Instant,
+    state: Mutex<(&'static str, Instant)>,
+    aborted: AtomicBool,
+    /// 件数検査まで通り、Quit も返ったときの行数（以後の手放し・COM の片付けで止まっても、成功として返すため）。
+    done: Mutex<Option<i64>>,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Progress {
+    fn new() -> Arc<Progress> {
+        let now = Instant::now();
+        Arc::new(Progress { started: now, state: Mutex::new(("prepare", now)), aborted: AtomicBool::new(false), done: Mutex::new(None) })
+    }
+
+    fn enter(&self, stage: &'static str) {
+        if let Ok(mut g) = self.state.lock() {
+            *g = (stage, Instant::now());
+        }
+    }
+
+    /// (いまの段, その段に入ってからの時間, 始めからの時間)。
+    fn now(&self) -> (&'static str, Duration, Duration) {
+        let (stage, since) = self.state.lock().map(|g| *g).unwrap_or(("unknown", self.started));
+        (stage, since.elapsed(), self.started.elapsed())
+    }
+
+    fn succeed(&self, rows: i64) {
+        if let Ok(mut g) = self.done.lock() {
+            *g = Some(rows);
+        }
+    }
+
+    fn succeeded(&self) -> Option<i64> {
+        self.done.lock().ok().and_then(|g| *g)
+    }
+
+    fn abort(&self) {
+        self.aborted.store(true, Ordering::SeqCst);
+    }
+
+    /// 見張りが打ち切った後か（そうなら、ADO へ後退せず、すぐ終える）。
+    fn aborted(&self) -> bool {
+        self.aborted.load(Ordering::SeqCst)
+    }
+}
+
+/// 時間の上限。
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Clone, Copy)]
+struct Limits {
+    /// 1 回の COM 呼び出し（段）の上限。HEAVY_STAGES は掛けない。
+    call: Duration,
+    /// 始めから終わりまで（DAO で失敗して ADO へ後退した分も含む）。
+    total: Duration,
+    /// 打ち切ったあと、糸が戻るのを待つ時間。戻らなければ糸を置いて返す。
+    grace: Duration,
+    /// 見張りが見に来る間隔。
+    tick: Duration,
+    /// 失敗のあと、Access が自分で終わるのを待つ時間（過ぎたら終わらせる）。
+    settle: Duration,
+    /// 件数検査・Quit まで成功したあとの手放し・COM の片付けを待つ上限（過ぎたら、成功として返す）。
+    post: Duration,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Limits {
+    fn standard() -> Limits {
+        Limits {
+            call: Duration::from_secs(120),
+            total: Duration::from_secs(600),
+            grace: Duration::from_secs(20),
+            tick: Duration::from_millis(500),
+            settle: Duration::from_secs(10),
+            post: Duration::from_secs(30),
+        }
+    }
+
+    /// 上限を超えていれば、利用者向けの文（どの段で止まったか）。
+    fn breach(&self, p: &Progress) -> Option<String> {
+        let (stage, in_stage, total) = p.now();
+        if total >= self.total {
+            return Some(format!(
+                "ACCESS の出力が {} で終わりませんでした（止まった段: {stage}）。Access を終了させました。\
+                 次にすること: 同じ操作をもう一度試し、同じなら app.log の「ACCDB_」で始まる行を報告してください",
+                span_text(self.total)
+            ));
+        }
+        if in_stage >= self.call && !HEAVY_STAGES.contains(&stage) {
+            return Some(format!(
+                "ACCESS の出力が止まりました（段「{stage}」が {} を超えても終わりませんでした）。Access を終了させました。\
+                 次にすること: 同じ操作をもう一度試し、同じなら app.log の「ACCDB_」で始まる行を報告してください",
+                span_text(self.call)
+            ));
+        }
+        None
+    }
+}
+
+/// 「10 分」「90 秒」のような言い方。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn span_text(d: Duration) -> String {
+    let s = d.as_secs();
+    if s >= 60 && s.is_multiple_of(60) {
+        format!("{} 分", s / 60)
+    } else {
+        format!("{s} 秒")
+    }
+}
+
+/// MSACCESS.EXE を数え、終わらせる口（試験では偽の物。本物は com 層）。
+#[cfg_attr(not(windows), allow(dead_code))]
+trait Procs: Send + Sync {
+    /// 動いている MSACCESS.EXE の番号。数えられなければ None。
+    fn access_pids(&self) -> Option<Vec<u32>>;
+    /// 終わらせる。終わらせられたか。
+    fn terminate(&self, pid: u32) -> bool;
+}
+
+/// いま動いている MSACCESS.EXE のうち、始める前に無かった物（自分が起こした物。利用者が元から開いていた Access には触らない）。
+/// 前の様子が分からなければ、何も終わらせない。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn started_since(before: Option<&[u32]>, now: Option<Vec<u32>>) -> Vec<u32> {
+    match (before, now) {
+        (Some(b), Some(n)) => n.into_iter().filter(|p| !b.contains(p)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// 自分が起こした Access を終わらせる。→ 終わらせた番号。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn terminate_started(procs: &dyn Procs, before: Option<&[u32]>, log: &dyn Fn(String)) -> Vec<u32> {
+    if before.is_none() {
+        log("ACCDB_ACCESS_LEFTOVER skipped=始める前の MSACCESS.EXE を数えられなかったため、終わらせません".to_string());
+        return Vec::new();
+    }
+    let mut done = Vec::new();
+    for pid in started_since(before, procs.access_pids()) {
+        let ok = procs.terminate(pid);
+        log(format!("ACCDB_ACCESS_LEFTOVER pid={pid} terminated={ok}"));
+        if ok {
+            done.push(pid);
+        }
+    }
+    done
+}
+
+/// 失敗のあと、自分が起こした Access が自分で終わるのを待ち、残っていれば終わらせる（残ると次の出力・出力ファイルの操作を邪魔する）。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn settle(procs: &dyn Procs, before: Option<&[u32]>, wait: Duration, log: &dyn Fn(String)) {
+    let end = Instant::now() + wait;
+    while Instant::now() < end {
+        if started_since(before, procs.access_pids()).is_empty() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100).min(wait));
+    }
+    terminate_started(procs, before, log);
+}
+
+/// COM の仕事を別の糸で動かし、上限（段・全体）を見張る。超えたら、自分が起こした Access を終わらせ、止まった段を言うエラーを返す。
+/// Access を終わらせると、止まっていた COM の呼び出しがエラーで戻る。それでも戻らなければ、`grace` のあと糸を置いて返す（出力は失敗として扱う）。
+/// 正常に終わったときは、残った Access を記録するだけで終わらせない。失敗して戻ったときは、残った Access を終わらせる。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn supervise<F>(
+    progress: &Arc<Progress>,
+    limits: &Limits,
+    procs: &Arc<dyn Procs>,
+    before: Option<&[u32]>,
+    log: &dyn Fn(String),
+    work: F,
+) -> Result<i64, String>
+where
+    F: FnOnce(mpsc::Sender<Result<i64, String>>) + Send + 'static,
+{
+    let (tx, rx) = mpsc::channel();
+    // 仕事は、結果が出た時点で自分で送る（そのあとの COM の片付けが止まっても、結果は返せる）
+    std::thread::spawn(move || work(tx));
+    let mut verdict: Option<String> = None;
+    let mut cut_at: Option<Instant> = None;
+    loop {
+        match rx.recv_timeout(limits.tick) {
+            Ok(r) => {
+                return match (verdict, r) {
+                    (Some(m), _) => Err(m),
+                    (None, Ok(n)) => {
+                        // Quit のあとも自分が起こした Access が残っていれば、少し待って終わらせる
+                        settle(procs.as_ref(), before, limits.settle, log);
+                        Ok(n)
+                    }
+                    (None, Err(e)) => {
+                        settle(procs.as_ref(), before, limits.settle, log);
+                        Err(e)
+                    }
+                };
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                settle(procs.as_ref(), before, limits.settle, log);
+                return Err(verdict.unwrap_or_else(|| "COM の糸が落ちました".into()));
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        match (&verdict, cut_at) {
+            (Some(m), Some(t)) if t.elapsed() >= limits.grace => {
+                log(format!("ACCDB_ABANDON stage={} grace={}", progress.now().0, span_text(limits.grace)));
+                return Err(m.clone());
+            }
+            (None, _) => {
+                if let Some(n) = progress.succeeded().filter(|_| progress.now().1 >= limits.post) {
+                    // 件数検査も Quit も済んでいる。そのあとの手放し・片付けが止まっただけなので、成功として返す
+                    let (stage, in_stage, _) = progress.now();
+                    log(format!("ACCDB_POST_QUIT_TIMEOUT stage={stage} stage_ms={} rows={n}", in_stage.as_millis()));
+                    terminate_started(procs.as_ref(), before, log);
+                    return Ok(n);
+                }
+                if progress.succeeded().is_none() {
+                    if let Some(m) = limits.breach(progress) {
+                        let (stage, in_stage, total) = progress.now();
+                        progress.abort();
+                        log(format!("ACCDB_TIMEOUT stage={stage} stage_ms={} total_ms={}", in_stage.as_millis(), total.as_millis()));
+                        terminate_started(procs.as_ref(), before, log);
+                        verdict = Some(m);
+                        cut_at = Some(Instant::now());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// 1 つの段を流し、`ACCDB_STEP name=… ms=… ok=…`（終わり）を app.log に残す。始まりも `ACCDB_STEP_BEGIN` で残す（止まったとき、最後の始まりが止まった段）。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn timed<T>(s: &Steps, log: &mut dyn FnMut(String), name: &'static str, f: impl FnOnce() -> Result<T, AdoError>) -> Result<T, AdoError> {
+    s.progress.enter(name);
+    log(format!("ACCDB_STEP_BEGIN name={name}"));
+    let t = Instant::now();
+    let r = f();
+    log(format!("ACCDB_STEP name={name} ms={} ok={}", t.elapsed().as_millis(), r.is_ok()));
+    r
 }
 
 /// 道の選び方。既定は DAO（Python が実機で動かしていた道）。DAO が使えないときだけ ADO へ後退する。
@@ -516,6 +821,11 @@ fn run_ways(way: Way, s: &Steps, env: &Env, dao: &mut dyn Dao, make_ado: MakeAdo
             Ok(n) => {
                 log(format!("ACCDB_WAY way=dao rows={n}"));
                 return Ok(n);
+            }
+            Err(f) if s.progress.aborted() => {
+                // 見張りが打ち切った（Access は終わらせた）。ADO でもう一度待たせない。呼ぶ側が止まった段を言う文に差し替える
+                log(format!("ACCDB_DAO_FAILED stage={} {} columns={} {}", f.stage, f.detail, s.columns, env.summary()));
+                return Err(dao_failure_message(&f, env, s.columns));
             }
             Err(f) => {
                 log(format!("ACCDB_DAO_FAILED stage={} {} columns={} {}", f.stage, f.detail, s.columns, env.summary()));
@@ -672,7 +982,7 @@ fn run_steps(ado: &mut dyn Ado, s: &Steps, env: &Env, log: &mut dyn FnMut(String
     let mut tried: Vec<(String, AdoError)> = Vec::new();
     let mut provider = String::new();
     for p in providers() {
-        match ado.open(&connection_string(p, &s.dst)) {
+        match timed(s, log, "ado_open", || ado.open(&connection_string(p, &s.dst))) {
             Ok(()) => {
                 provider = p.to_string();
                 break;
@@ -687,7 +997,7 @@ fn run_steps(ado: &mut dyn Ado, s: &Steps, env: &Env, log: &mut dyn FnMut(String
         return Err(open_failure_message(&tried, env, s.columns));
     }
     log(format!("ACCDB_ADO_OPEN provider={provider} columns={} {}", s.columns, env.summary()));
-    if let Err(e) = ado.execute(&s.drop) {
+    if let Err(e) = timed(s, log, "ado_drop", || ado.execute(&s.drop)) {
         // 表が無ければ失敗する。それは構わない（診断のために、記録だけ残す）
         log(format!("ACCDB_ADO_DROP_IGNORED provider={provider} {}", e.detail()));
     }
@@ -702,11 +1012,14 @@ fn run_steps(ado: &mut dyn Ado, s: &Steps, env: &Env, log: &mut dyn FnMut(String
             ));
             failure_message(stage, &provider, &e, env, s.columns)
         };
-        ado.execute(&s.create).map_err(|e| fail(Stage::Create, e, log))?;
-        ado.execute(&s.insert).map_err(|e| fail(Stage::Insert, e, log))?;
-        ado.count(&s.count).map_err(|e| fail(Stage::Count, e, log))
+        timed(s, log, "ado_create", || ado.execute(&s.create)).map_err(|e| fail(Stage::Create, e, log))?;
+        timed(s, log, "ado_insert", || ado.execute(&s.insert)).map_err(|e| fail(Stage::Insert, e, log))?;
+        timed(s, log, "ado_count", || ado.count(&s.count)).map_err(|e| fail(Stage::Count, e, log))
     })();
-    ado.close();
+    let _ = timed(s, log, "ado_close", || {
+        ado.close();
+        Ok(())
+    });
     r
 }
 
@@ -728,8 +1041,12 @@ fn run_com(s: &Steps) -> Result<i64, String> {
         table_raw: s.table_raw.clone(),
         bulk_csv: s.bulk_csv.clone(),
         expected: s.expected,
+        progress: Arc::clone(&s.progress),
     };
-    std::thread::spawn(move || com::run(&steps)).join().unwrap_or_else(|_| Err("COM の糸が落ちました".into()))
+    // 糸は見張りの下で動かす（止まったら Access を終わらせ、はっきりしたエラーを返す）。起こす前の MSACCESS.EXE を覚えておき、自分が起こした分だけを後始末する
+    let procs: Arc<dyn Procs> = Arc::new(com::RealProcs);
+    let before = procs.access_pids();
+    supervise(&s.progress, &Limits::standard(), &procs, before.as_deref(), &com::supervisor_log, move |tx| com::run(&steps, &tx))
 }
 
 #[cfg(windows)]
@@ -737,15 +1054,19 @@ mod com {
     //! ADODB・Access.Application を遅延束縛（IDispatch）で呼ぶ薄い層。Python の win32com.client.Dispatch／DispatchEx と同じ呼び方。
     //! 呼び方の形（名前・flags・引数）は、Windows の外でも試験できる `Call` で組み、ここは流すだけ。
     use super::{
-        connection_string, count_read_chain, execute_call, open_call, providers, Ado, AdoError, Arg, Call, Dao, Env, Node, Stage, Steps,
-        FLAGS_PROPERTY_PUT,
+        connection_string, count_read_chain, execute_call, open_call, providers, Ado, AdoError, Arg, Call, Dao, Env, Node, Procs, Stage,
+        Steps, FLAGS_PROPERTY_PUT,
     };
     use windows::core::{BSTR, GUID, PCWSTR};
-    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Foundation::{CloseHandle, HWND};
     use windows::Win32::System::Com::{
         CLSIDFromProgID, CoCreateInstance, CoInitializeEx, CoUninitialize, IDispatch, CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER,
         COINIT_APARTMENTTHREADED, DISPATCH_FLAGS, DISPPARAMS, EXCEPINFO,
     };
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
     use windows::Win32::System::Variant::{VARIANT, VT_NULL};
     use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 
@@ -930,6 +1251,13 @@ mod com {
             self.slots[n as usize] = None;
         }
 
+        fn defer(&mut self, n: Node) {
+            // 参照を手放さずに持ち続ける（Release を呼ばない。Python の defer_com_reference と同じ。この糸は出力が終わるとプロセスごと片付く）
+            if let Some(o) = self.slots[n as usize].take() {
+                std::mem::forget(o);
+            }
+        }
+
         fn process_id(&mut self, hwnd: i64) -> i64 {
             let mut pid = 0u32;
             // SAFETY: pid は自分の置き場。窓の番号が古くても、答えが 0 になるだけ
@@ -957,6 +1285,63 @@ mod com {
         crate::applog::write(&crate::paths::local_root(), "WARNING", &line);
     }
 
+    /// 診断の行の行き先。失敗・打ち切り・後始末の行は WARNING、そのほかは INFO。
+    pub fn supervisor_log(l: String) {
+        const WARN: [&str; 8] = [
+            "ACCDB_ADO_FAILED",
+            "ACCDB_ADO_DROP_IGNORED",
+            "ACCDB_DAO_FAILED",
+            "ACCDB_DAO_AUTOMATION_SECURITY_UNSET",
+            "ACCDB_FALLBACK",
+            "ACCDB_TIMEOUT",
+            "ACCDB_ABANDON",
+            "ACCDB_ACCESS_LEFTOVER",
+        ];
+        if WARN.iter().any(|w| l.starts_with(w)) {
+            log_line(l)
+        } else {
+            crate::applog::write(&crate::paths::local_root(), "INFO", &l)
+        }
+    }
+
+    /// 本物の MSACCESS.EXE の数え方・終わらせ方。
+    pub struct RealProcs;
+
+    impl Procs for RealProcs {
+        fn access_pids(&self) -> Option<Vec<u32>> {
+            // SAFETY: スナップショットの取り扱いは、作って・読んで・閉じるだけ。entry は自分の置き場で、dwSize を入れてから渡す
+            unsafe {
+                let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+                let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+                let mut pids = Vec::new();
+                let mut more = Process32FirstW(snap, &mut entry).is_ok();
+                while more {
+                    let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+                    if String::from_utf16_lossy(&entry.szExeFile[..len]).eq_ignore_ascii_case("MSACCESS.EXE") {
+                        pids.push(entry.th32ProcessID);
+                    }
+                    more = Process32NextW(snap, &mut entry).is_ok();
+                }
+                let _ = CloseHandle(snap);
+                Some(pids)
+            }
+        }
+
+        fn terminate(&self, pid: u32) -> bool {
+            // SAFETY: 開いた持ち手は、この中で閉じる
+            unsafe {
+                match OpenProcess(PROCESS_TERMINATE, false, pid) {
+                    Ok(h) => {
+                        let ok = TerminateProcess(h, 1).is_ok();
+                        let _ = CloseHandle(h);
+                        ok
+                    }
+                    Err(_) => false,
+                }
+            }
+        }
+    }
+
     fn run_in_com(s: &Steps) -> Result<i64, String> {
         let env = environment();
         let mut dao = ComDao::default();
@@ -964,26 +1349,23 @@ mod com {
             let conn = Obj::create("ADODB.Connection", CLSCTX_INPROC_SERVER)?;
             Ok(Box::new(ComAdo { conn }))
         };
-        super::run_ways(super::way(), s, &env, &mut dao, &mut make_ado, &mut |l| {
-            const WARN: [&str; 5] =
-                ["ACCDB_ADO_FAILED", "ACCDB_ADO_DROP_IGNORED", "ACCDB_DAO_FAILED", "ACCDB_DAO_AUTOMATION_SECURITY_UNSET", "ACCDB_FALLBACK"];
-            if WARN.iter().any(|w| l.starts_with(w)) {
-                log_line(l)
-            } else {
-                crate::applog::write(&crate::paths::local_root(), "INFO", &l)
-            }
-        })
+        super::run_ways(super::way(), s, &env, &mut dao, &mut make_ado, &mut supervisor_log)
     }
 
-    pub fn run(s: &Steps) -> Result<i64, String> {
+    pub fn run(s: &Steps, report: &std::sync::mpsc::Sender<Result<i64, String>>) {
         // SAFETY: この糸で COM を初期化し、COM の物（run_in_com の中で作って手放す）をすべて手放してから片付ける
         unsafe {
             let inited = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
             let r = run_in_com(s);
+            // 結果は、COM の片付け（止まることがある）の前に渡す
+            let _ = report.send(r);
             if inited {
+                s.progress.enter("couninit");
+                let t = std::time::Instant::now();
+                supervisor_log("ACCDB_STEP_BEGIN name=couninit".to_string());
                 CoUninitialize();
+                supervisor_log(format!("ACCDB_STEP name=couninit ms={} ok=true", t.elapsed().as_millis()));
             }
-            r
         }
     }
 
@@ -1316,6 +1698,10 @@ mod tests {
     }
 
     fn steps() -> Steps {
+        steps_with(Progress::new())
+    }
+
+    fn steps_with(progress: Arc<Progress>) -> Steps {
         let (hs, _, kinds) = sample();
         Steps {
             dst: "C:\\out\\a.accdb".into(),
@@ -1327,6 +1713,7 @@ mod tests {
             table_raw: "仕掛".into(),
             bulk_csv: "C:\\out\\a_bulk\\bulk.csv".into(),
             expected: 3,
+            progress,
         }
     }
 
@@ -1449,7 +1836,7 @@ mod tests {
         let e = run_steps(&mut f, &s, &env(), &mut |l| log.push(l)).unwrap_err();
         assert!(e.starts_with("ADO 接続に失敗") && e.contains("16.0") && e.contains("12.0") && e.contains("64bit"), "{e}");
         assert_eq!(f.calls.len(), 2, "接続だけ。表は触らない");
-        assert_eq!(log.len(), 2);
+        assert_eq!(log.iter().filter(|l| l.starts_with("ACCDB_ADO_FAILED")).count(), 2, "{log:?}");
     }
 
     #[test]
@@ -1761,5 +2148,222 @@ mod tests {
         assert_eq!(way_from(Some("")), Way::Auto);
         assert_eq!(way_from(Some("rust")), Way::Auto);
         assert_eq!(way_from(Some(" ADO ")), Way::AdoOnly);
+    }
+
+    // ---- 止まったときの守り（偽の Dao・偽の MSACCESS.EXE で、Linux でも確かめる） ----
+
+    /// 指定した呼び出しで止まる偽の DAO（`unblock` に合図が来る〈= Access が終わらされる〉か、送り手が消えるまで戻らない）。
+    struct HangDao {
+        hang_on: &'static str,
+        unblock: mpsc::Receiver<()>,
+        present: [bool; 5],
+    }
+
+    impl Dao for HangDao {
+        fn start(&mut self) -> Result<(), AdoError> {
+            self.present[Node::App as usize] = true;
+            Ok(())
+        }
+
+        fn invoke(&mut self, _: Node, c: &Call, into: Option<Node>) -> Result<Option<i64>, AdoError> {
+            if c.name == self.hang_on {
+                let _ = self.unblock.recv();
+                return Err(ado_err(c.name, 0x800706BA, "RPC サーバーを利用できません"));
+            }
+            if let Some(n) = into {
+                self.present[n as usize] = true;
+                return Ok(None);
+            }
+            Ok(match c.name {
+                "Value" => Some(3),
+                "hWndAccessApp" => Some(1234),
+                _ => None,
+            })
+        }
+
+        fn release(&mut self, n: Node) {
+            if self.hang_on == "release" && n == Node::App {
+                let _ = self.unblock.recv();
+            }
+            self.present[n as usize] = false;
+        }
+    }
+
+    /// 偽の MSACCESS.EXE の一覧。`terminate` が来たら（`unblock` があれば）止まっている呼び出しを戻す。
+    struct FakeProcs {
+        listed: Option<Vec<u32>>,
+        killed: Mutex<Vec<u32>>,
+        unblock: Mutex<Option<mpsc::Sender<()>>>,
+    }
+
+    impl Procs for FakeProcs {
+        fn access_pids(&self) -> Option<Vec<u32>> {
+            self.listed.clone()
+        }
+
+        fn terminate(&self, pid: u32) -> bool {
+            self.killed.lock().unwrap().push(pid);
+            if let Some(tx) = self.unblock.lock().unwrap().as_ref() {
+                let _ = tx.send(());
+            }
+            true
+        }
+    }
+
+    fn quick() -> Limits {
+        Limits {
+            call: Duration::from_millis(40),
+            total: Duration::from_millis(400),
+            grace: Duration::from_millis(80),
+            tick: Duration::from_millis(5),
+            settle: Duration::from_millis(30),
+            post: Duration::from_millis(40),
+        }
+    }
+
+    /// 止まる DAO を見張りの下で流す。→ (結果, 終わらせた番号, ログ, 送り手〈放すまで止まったままにする〉)。
+    fn hang_run(
+        hang_on: &'static str,
+        limits: Limits,
+        listed: Option<Vec<u32>>,
+        before: Option<Vec<u32>>,
+        kill_unblocks: bool,
+    ) -> (Result<i64, String>, Vec<u32>, Vec<String>, mpsc::Sender<()>) {
+        let (tx, rx) = mpsc::channel();
+        let procs = Arc::new(FakeProcs {
+            listed,
+            killed: Mutex::new(vec![]),
+            unblock: Mutex::new(if kill_unblocks { Some(tx.clone()) } else { None }),
+        });
+        let progress = Progress::new();
+        let s = steps_with(Arc::clone(&progress));
+        let log = Mutex::new(Vec::<String>::new());
+        let as_procs: Arc<dyn Procs> = procs.clone();
+        let r = supervise(&progress, &limits, &as_procs, before.as_deref(), &|l| log.lock().unwrap().push(l), move |tx_result| {
+            let mut dao = HangDao { hang_on, unblock: rx, present: [false; 5] };
+            let mut make = || -> Result<Box<dyn Ado>, AdoError> { Err(ado_err("create", 1, "ADO に落ちた")) };
+            let r = run_ways(Way::Auto, &s, &env(), &mut dao, &mut make, &mut |_| {});
+            let _ = tx_result.send(r);
+        });
+        let killed = procs.killed.lock().unwrap().clone();
+        let log = log.lock().unwrap().clone();
+        (r, killed, log, tx)
+    }
+
+    #[test]
+    fn limits_are_a_multiple_of_the_usual_twenty_seconds() {
+        let l = Limits::standard();
+        assert_eq!((l.call.as_secs(), l.total.as_secs()), (120, 600));
+        assert_eq!(span_text(l.total), "10 分");
+        assert_eq!(span_text(Duration::from_secs(90)), "90 秒");
+    }
+
+    #[test]
+    fn a_stuck_call_is_cut_and_names_the_stage_without_falling_back_to_ado() {
+        let (r, killed, log, _tx) = hang_run("OpenCurrentDatabase", quick(), Some(vec![100, 200]), Some(vec![100]), true);
+        let e = r.unwrap_err();
+        assert!(e.contains("段「open」") && e.contains("Access を終了させました"), "{e}");
+        assert!(!e.contains("ADO に落ちた"), "打ち切ったあとは ADO で待たせない: {e}");
+        assert_eq!(killed, vec![200], "自分が起こした分（前に無かった物）だけ終わらせる");
+        assert!(log.iter().any(|l| l.starts_with("ACCDB_TIMEOUT stage=open ")), "{log:?}");
+    }
+
+    #[test]
+    fn the_transfer_stage_is_bounded_only_by_the_total_limit() {
+        let t = Instant::now();
+        let (r, killed, log, _tx) = hang_run("TransferText", quick(), Some(vec![7]), Some(vec![]), true);
+        assert!(t.elapsed() >= Duration::from_millis(400), "1 呼び出しの上限では切らない: {:?}", t.elapsed());
+        let e = r.unwrap_err();
+        assert!(e.contains("終わりませんでした（止まった段: transfer）"), "{e}");
+        assert_eq!(killed, vec![7]);
+        assert!(log.iter().any(|l| l.starts_with("ACCDB_TIMEOUT stage=transfer ")), "{log:?}");
+    }
+
+    #[test]
+    fn the_thread_is_left_behind_when_it_does_not_return_after_the_kill() {
+        let (r, killed, log, tx) = hang_run("Quit", quick(), Some(vec![9]), Some(vec![]), false);
+        assert!(r.unwrap_err().contains("段「quit」"));
+        assert_eq!(killed, vec![9]);
+        assert!(log.iter().any(|l| l.starts_with("ACCDB_ABANDON stage=quit")), "{log:?}");
+        drop(tx);
+    }
+
+    #[test]
+    fn nothing_is_killed_when_the_earlier_list_is_unknown() {
+        let (r, killed, log, _tx) = hang_run("OpenCurrentDatabase", quick(), Some(vec![1, 2]), None, true);
+        assert!(r.unwrap_err().contains("段「open」"));
+        assert!(killed.is_empty(), "前の様子が分からなければ、利用者の Access かもしれない");
+        assert!(log.iter().any(|l| l.starts_with("ACCDB_ACCESS_LEFTOVER skipped=")), "{log:?}");
+    }
+
+    fn supervise_plain(listed: Vec<u32>, before: Vec<u32>, result: Result<i64, String>) -> (Result<i64, String>, Vec<u32>, Vec<String>) {
+        let procs = Arc::new(FakeProcs { listed: Some(listed), killed: Mutex::new(vec![]), unblock: Mutex::new(None) });
+        let as_procs: Arc<dyn Procs> = procs.clone();
+        let log = Mutex::new(Vec::<String>::new());
+        let r = supervise(&Progress::new(), &quick(), &as_procs, Some(&before), &|l| log.lock().unwrap().push(l), move |tx| {
+            let _ = tx.send(result);
+        });
+        let killed = procs.killed.lock().unwrap().clone();
+        let log = log.lock().unwrap().clone();
+        (r, killed, log)
+    }
+
+    #[test]
+    fn a_failure_that_leaves_our_access_behind_ends_it_but_not_the_users() {
+        let (r, killed, log) = supervise_plain(vec![50, 300], vec![50], Err("失敗".into()));
+        assert_eq!(r, Err("失敗".to_string()));
+        assert_eq!(killed, vec![300]);
+        assert!(log.iter().any(|l| l == "ACCDB_ACCESS_LEFTOVER pid=300 terminated=true"), "{log:?}");
+    }
+
+    #[test]
+    fn a_success_also_ends_our_access_that_stayed_behind() {
+        let (r, killed, log) = supervise_plain(vec![50, 300], vec![50], Ok(3));
+        assert_eq!(r, Ok(3));
+        assert_eq!(killed, vec![300]);
+        assert!(log.iter().any(|l| l == "ACCDB_ACCESS_LEFTOVER pid=300 terminated=true"), "{log:?}");
+    }
+
+    #[test]
+    fn a_hang_after_quit_still_returns_the_success() {
+        // 件数検査・Quit まで済み、そのあとの手放しが止まる（実機で 2.207.0 が 20 分止まった場所）。成功として返し、失敗にも ADO への後退にもしない
+        let t = Instant::now();
+        let (r, killed, log, _tx) = hang_run("release", quick(), Some(vec![7]), Some(vec![]), false);
+        assert_eq!(r, Ok(3), "{log:?}");
+        assert!(t.elapsed() < Duration::from_millis(390), "全体の上限まで待たない: {:?}", t.elapsed());
+        assert_eq!(killed, vec![7]);
+        assert!(log.iter().any(|l| l.starts_with("ACCDB_POST_QUIT_TIMEOUT stage=release")), "{log:?}");
+    }
+
+    #[test]
+    fn a_result_sent_before_a_stuck_cleanup_is_returned_at_once() {
+        let procs: Arc<dyn Procs> = Arc::new(FakeProcs { listed: Some(vec![]), killed: Mutex::new(vec![]), unblock: Mutex::new(None) });
+        let (hold_tx, hold_rx) = mpsc::channel::<()>();
+        let t = Instant::now();
+        let r = supervise(&Progress::new(), &quick(), &procs, Some(&[]), &|_| {}, move |tx| {
+            let _ = tx.send(Ok(5));
+            let _ = hold_rx.recv(); // CoUninitialize が戻らない
+        });
+        assert_eq!(r, Ok(5));
+        assert!(t.elapsed() < Duration::from_millis(300));
+        drop(hold_tx);
+    }
+
+    #[test]
+    fn every_stage_is_logged_with_its_time() {
+        let mut dao = FakeDao { count: 3, ..FakeDao::default() };
+        let (r, _, _, log) = run_with(Way::Auto, &mut dao, Fake::new(3));
+        assert_eq!(r, Ok(3));
+        for name in ["start", "visible", "open", "drop", "create", "transfer", "count", "quit", "release"] {
+            let begin = log
+                .iter()
+                .position(|l| *l == format!("ACCDB_STEP_BEGIN name={name}"))
+                .unwrap_or_else(|| panic!("{name} の始まり: {log:?}"));
+            let end = log
+                .iter()
+                .position(|l| l.starts_with(&format!("ACCDB_STEP name={name} ms=")) && l.ends_with("ok=true"))
+                .unwrap_or_else(|| panic!("{name} の終わり: {log:?}"));
+            assert!(begin < end, "{name}");
+        }
     }
 }

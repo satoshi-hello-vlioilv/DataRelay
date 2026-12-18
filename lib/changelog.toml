@@ -15,6 +15,20 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.214.0"
+date = "2026-12-18"
+title = "ACCESS（accdb）出力が止まったとき、20 分も待たずに止まった段を言って終わるようにした（段ごとの経過を app.log へ・時間の上限・自分が起こした Access の後始末）"
+notes = [
+  "【直したこと】実機で、ACCESS（accdb）の出力が通常 20 秒ほどの内容でも 20 分経っても終わらず、エラーも出ない、と報告があった。原因は実機でしか確かめられないため、まず止まったときの守りを入れた。1 回の Access の呼び出しが 2 分を超える、または全体が 10 分を超えると、自分が起こした MSACCESS.EXE だけを終わらせ、「ACCESS の出力が 10 分で終わりませんでした（止まった段: transfer）」のように、止まった段を言うエラーで終わる（ADO へ後退してもう一度待たせない）。取り込み（transfer）は量で延びるので、全体の上限だけで見る。",
+  "【止まった場所】実機の app.log では、件数検査（ACCDB_DAO_PIPELINE）と Quit の呼び出し（ACCDB_ACCESS_QUIT_CALL）まで済んだあと何も出なかった。止まったのは Quit のあとの COM の手放しか CoUninitialize と読める。Python は Quit のあと Access.Application の参照を手放さず持ち続けていた（正常経路の明示解放が止まる環境があるため）ので、Rust も同じにした。さらに、結果（件数検査まで成功）は COM の片付けの前に先に返し、片付けが止まっても成功として返す（Quit のあと 30 秒を超えたとき。ACCDB_POST_QUIT_TIMEOUT）。Quit のあとに自分が起こした Access が残っていれば終わらせる。",
+  "【記録】app.log に、段ごとの始まり（ACCDB_STEP_BEGIN name=…）と終わり（ACCDB_STEP name=… ms=… ok=…）を残す。出力の準備（template_copy・bulk_prep）と、終わりの COM の片付け（couninit）も同じ形で残す。止めたときは ACCDB_TIMEOUT、終わらせた Access は ACCDB_ACCESS_LEFTOVER の行に残る。",
+  "【後始末】失敗したとき、始める前に無かった MSACCESS.EXE が残っていれば終わらせる（利用者が元から開いていた Access には触らない。始める前の様子が数えられなければ何も終わらせない）。成功したときは、残りを記録するだけで終わらせない。",
+  "【Python と揃えたこと】正常に終わったあとの Access.Application の参照は、Python と同じく手放さずに持ち続ける（Python は「COM の明示解放が正常経路で数秒止まる環境がある」ため、そうしていた）。呼び出しの順・引数は変えていない（突き合わせの試験は同じ）。",
+  "【確かめたこと】偽の Access で、Quit のあとの手放しが止まっても成功が返ること・段ごとの上限・全体の上限・打ち切り後に戻らない糸・始める前の一覧が不明なときは何も終わらせないこと・失敗後の残りの Access だけを終わらせること・各段の記録を、Linux で試験した。",
+  "【確かめていない】実機（Access）での動きと、止まる原因そのもの。Windows 向けの MSACCESS.EXE の数え方・終わらせ方は clippy で型だけ確かめ、動かしていない。止まったときは、app.log の「ACCDB_」で始まる行（特に ACCDB_STEP_BEGIN の最後の行）と、版、出力の行数・列数を報告してください。",
+]
+
+[[release]]
 version = "2.212.0"
 date = "2026-12-18"
 title = "段 9d: 純関数・台本を流す突き合わせ試験 12 本を、写し取った Python の答えで比べる形にした（試験の整理。画面と動きは変えていない）"

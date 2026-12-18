@@ -4,5 +4,5 @@
 changelog.toml（navi_changelog.py が読む）にある ―― 3000行余りの読みものなので、それを必要としない経路
 （抽出ワーカー）が読み込まずに済むように分けてある。
 """
-APP_VERSION='2.212.0'; APP_VERSION_TITLE='段 9d: 純関数・台本を流す突き合わせ試験 12 本を、写し取った Python の答えで比べる形にした（試験の整理。画面と動きは変えていない）'; APP_RELEASED_AT='2026-12-18'
+APP_VERSION='2.214.0'; APP_VERSION_TITLE='ACCESS（accdb）出力が止まったとき、20 分も待たずに止まった段を言って終わるようにした（段ごとの経過を app.log へ・時間の上限・自分が起こした Access の後始末）'; APP_RELEASED_AT='2026-12-18'
 BUILD_VERSION=f'{APP_VERSION}-web'
