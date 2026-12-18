@@ -159,5 +159,15 @@ class GoldenToolTest(unittest.TestCase):
   got=golden.answer('mod_d','tag',{'n':1},t,lambda:self.fail('流さない'),store=st,dirs=True)
   self.assertEqual(got,{'ok':True});self.assertTrue((t/'local'/'backup').is_dir())
 
+ def test_masks_for_the_recording_do_not_touch_windows_paths(self):
+  """写し用の印（/Users/ → /<Users>/）は Linux だけ。Windows の生の値（C:\\Users\\…）には掛けない（#251 の Windows CI で test_dry が割れた）。"""
+  import ntpath,test_rust_releasedir as RD
+  from pathlib import PureWindowsPath
+  win=str(PureWindowsPath('C:/Users/runneradmin/AppData/Local/Temp/tmpx/shared'))
+  for form in (json.dumps(win),json.dumps(win.replace('\\','/'))):
+   self.assertEqual(RD.mask_users(form,'win32'),form,'Windows では何も直さない')
+  self.assertIn('/<Users>/',RD.mask_users('"/t/Users/me"','linux'),'Linux の写しには /Users/ を残さない')
+  self.assertEqual(ntpath.normcase(win).count('\\users\\'),1)
+
 
 if __name__=='__main__':unittest.main()

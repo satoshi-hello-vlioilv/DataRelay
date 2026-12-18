@@ -16,6 +16,13 @@ import test_rust_releasepub as P  # noqa: E402
 post=P.post
 
 
+def mask_users(text,platform=None):
+ """写し（Linux で取る）に /Users/ を残さないための印。写しは Linux だけで使うので、Linux のときだけ当てる。
+ Windows は生の Python と比べる道で、本物の C:\\Users\\… の Users を印にすると、答えと試験の値が食い違う（#251 の Windows CI）。"""
+ if not (platform or sys.platform).startswith('linux'):return text
+ return text.replace('/Users/','/<Users>/').replace('\\\\Users\\\\','\\\\<Users>\\\\')
+
+
 class ReleaseDirParityTest(P.ReleasePubParityTest):
  test_inspect=test_odd_inputs_go_to_python=test_publish_and_progress=test_progress_when_nothing_was_placed_here=None
 
@@ -30,8 +37,7 @@ class ReleaseDirParityTest(P.ReleasePubParityTest):
 
  def mask(self,v,name,side):
   """偽のホームの下の名前（Users）は、写しに「ほかの PC の利用者の置き場」の目印（/Users/）を残さないよう、印にする（両側に同じに当てる）。"""
-  text=json.dumps(super().mask(v,name,side),ensure_ascii=False)
-  return json.loads(text.replace('/Users/','/<Users>/').replace('\\\\Users\\\\','\\\\<Users>\\\\'))
+  return json.loads(mask_users(json.dumps(super().mask(v,name,side),ensure_ascii=False)))
 
  def shared(self):
   """両方の側が同じ道で見る置き場（versions の下に版が並ぶ）。"""
