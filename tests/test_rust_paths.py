@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'tests'))
+import golden  # noqa: E402
 from test_rust_parity import core_exe,EXE  # noqa: E402
 
 def ref_python():
@@ -76,13 +77,23 @@ class RustPathsTest(unittest.TestCase):
   cls.tmp=tempfile.TemporaryDirectory();t=Path(cls.tmp.name).resolve()
   cls.calls=[];cls.build(t)
   env=dict(os.environ,DR_A=str(t/'envA'),DR_B='bee',PYTHONIOENCODING='utf-8');env.pop('NAVI_DATA_ROOT',None)
+  if sys.platform!='win32':env.update(HOME=str(t/'homedir'),USERPROFILE=str(t/'homedir'))   # 「~」の展開が、この PC のホームの道を答えに残さないように（写しに環境の道を入れない）
   def run(cmd,stdin):
    r=subprocess.run(cmd,input=stdin,env=env,cwd=str(t),capture_output=True,text=True,encoding='utf-8',timeout=120)
    if r.returncode:raise AssertionError(r.stderr[-3000:])
    return r.stdout
-  cls.py=json.loads(run([ref_python(),'-c',PY,str(ROOT)],json.dumps(cls.calls,ensure_ascii=False)).strip().splitlines()[-1])
+  # 段 9d: Python の答えは、写し取った固定の値（tests/parity/expected）で比べる（Windows・取り直しのときだけ生の Python）。
+  # 頼み＝問いの全部（フォルダーの状態は問いの中の道に出る。置いたファイルの中身も控えに入れる）。一時フォルダーの名前は直る
+  cls.py=golden.answer(__name__,'py',{'calls':cls.calls,'files':cls.fixture_files(t)},t,
+                       lambda:json.loads(run([ref_python(),'-c',PY,str(ROOT)],json.dumps(cls.calls,ensure_ascii=False)).strip().splitlines()[-1]),salt=PY)
   rs=run([str(exe),'call'],'\n'.join(json.dumps({'fn':c['fn'],'args':c['args']},ensure_ascii=False) for c in cls.calls)+'\n')
   cls.rs=[json.loads(x) for x in rs.splitlines() if x.strip()]
+
+ @staticmethod
+ def fixture_files(t):
+  """置いたファイルの中身の控え（鍵に入れる）。中身に一時フォルダーの道が入る物（local.json など）は、道を <T> に直してから控える。"""
+  import hashlib
+  return [[p.relative_to(t).as_posix(),hashlib.sha256(p.read_bytes().replace(str(t).encode('utf-8'),b'<T>').replace(json.dumps(str(t))[1:-1].encode('utf-8'),b'<T>')).hexdigest()[:16]] for p in sorted(t.rglob('*')) if p.is_file()]
 
  @classmethod
  def tearDownClass(cls):cls.tmp.cleanup()

@@ -14,6 +14,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
+import golden  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 from test_rust_navi import fake_dll  # noqa: E402
 
@@ -77,9 +78,12 @@ class DiagWorkerTest(unittest.TestCase):
     cfg={'navigator_api_dll':str(dll),'settings':{},'jobs':[]}
     if roots:cfg['navigator_api_search_roots']=roots
     e=dict(os.environ,NAVI_TEST_CODEPAGE='cp932',NAVI_LOCAL_ROOT=str(t/'local'),NAVI_DATA_ROOT=str(t/'data'),NAVI_CONFIG_DIR=str(t/'data'/'Config'),FAKE_DLL=str(dll),PYTHONIOENCODING='utf-8')
-    r=subprocess.run([sys.executable,'-c',DIAG_PY,str(ROOT)],input=json.dumps(cfg,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=180,env=e)
-    if r.returncode:raise AssertionError(r.stderr[-2500:])
-    py=json.loads(r.stdout.strip().splitlines()[-1])
+    def live(e=e,cfg=cfg):
+     r=subprocess.run([sys.executable,'-c',DIAG_PY,str(ROOT)],input=json.dumps(cfg,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=180,env=e)
+     if r.returncode:raise AssertionError(r.stderr[-2500:])
+     return json.loads(r.stdout.strip().splitlines()[-1])
+    # 段 9d: Python の答えは、写し取った固定の値（tests/parity/expected）で比べる（Windows・取り直しのときだけ生の Python。偽の DLL の中身は頼みに入れない）
+    py=golden.answer(__name__,'diag',{'cfg':cfg},t,live,salt=DIAG_PY)
     code,rs=self.run_rust(t,{'diag':True,'cfg':cfg,'program':str(ROOT)})
     self.assertEqual(code,0);self.assertIsInstance(rs.pop('elapsed'),float)
     self.assertTrue(py['ok'],py)
@@ -115,7 +119,7 @@ class QueryInputsTest(unittest.TestCase):
    e=dict(os.environ,DATARELAY_NO_BOOT='1',NAVI_LOCAL_ROOT=str(t/'local'),NAVI_DATA_ROOT=str(t/'data'),NAVI_CONFIG_DIR=str(t/'data'/'Config'),PYTHONIOENCODING='utf-8',TEMP=str(t/'tmpdir'),TMP=str(t/'tmpdir'))
    r=subprocess.run([sys.executable,'-c',QUERY_PY,str(ROOT)],input=json.dumps({'queries':queries,'jobs':jobs},ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=180,env=e,cwd=str(ROOT))
    if r.returncode:raise AssertionError(r.stderr[-2500:])
-   py=json.loads(r.stdout.strip().splitlines()[-1])
+   py=json.loads(r.stdout.strip().splitlines()[-1])   # 段 9d の対象外: Python が設定の写し（SQLite・クエリの ID）を作り、Rust がそれを読む。材料を Python が作る物（PYTHON_REMOVAL.md 11.5 の ②）は、生の Python のまま
    for case in py:
     p=t/'payload.json';p.write_text(json.dumps({'query_inputs':True,'job':case['job'],'program':str(ROOT)},ensure_ascii=False),encoding='utf-8');res=t/'result.json'
     if res.exists():res.unlink()

@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'tests'))
+import golden  # noqa: E402
 from test_rust_parity import core_exe,EXE  # noqa: E402
 from test_rust_paths import ref_python  # noqa: E402
 
@@ -98,9 +99,12 @@ class MLexTest(unittest.TestCase):
   return a['result']
 
  def python(self,code,stdin='',*args):
-  r=subprocess.run([self.py,'-c',code,str(ROOT),*args],input=stdin,capture_output=True,text=True,encoding='utf-8',timeout=600)
-  self.assertEqual(r.returncode,0,r.stderr[-2000:])
-  return json.loads(r.stdout.strip().splitlines()[-1])
+  def live():
+   r=subprocess.run([self.py,'-c',code,str(ROOT),*args],input=stdin,capture_output=True,text=True,encoding='utf-8',timeout=600)
+   self.assertEqual(r.returncode,0,r.stderr[-2000:])
+   return json.loads(r.stdout.strip().splitlines()[-1])
+  # 段 9d: Python の答えは、写し取った固定の値（tests/parity/expected）で比べる（Windows・取り直しのときだけ生の Python）。台本の文字は鍵に入る
+  return golden.answer(__name__,'python',{'stdin':stdin,'args':list(args)},None,live,salt=code)
 
  def test_char_tables_match_python(self):
   rs=self.rust('pychar_ranges',{});py=self.python(PY_RANGES)

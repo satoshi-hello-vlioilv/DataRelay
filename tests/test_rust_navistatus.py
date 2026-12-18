@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'tests')]
+import golden  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 
 DEFAULT_REQ={'required_bits':64,'reason':'既定の理由','preferred_folders':['dllVC14x64'],'search_roots':['C:\\NAVIAP'],'runtime_missing':[],'runtime':['vcruntime140.dll']}
@@ -67,11 +68,15 @@ class NaviStatusParityTest(unittest.TestCase):
  maxDiff=None
 
  def test_issues_and_readiness_match_python(self):
-  issues,readiness=load_python_functions();cases=make_cases(1500,20261207)
-  def py(c):
-   if c['kind']=='issues':return issues(c['attempts'],c['python_bits'],c['exports'],c['bound'],c['requirement'])
-   return readiness(c['info'])
-  want=[json.loads(json.dumps(py(c),ensure_ascii=False)) for c in cases];got=run_rust(cases)
+  cases=make_cases(1500,20261207)
+  def live():
+   issues,readiness=load_python_functions()
+   def py(c):
+    if c['kind']=='issues':return issues(c['attempts'],c['python_bits'],c['exports'],c['bound'],c['requirement'])
+    return readiness(c['info'])
+   return [json.loads(json.dumps(py(c),ensure_ascii=False)) for c in cases]
+  # 段 9d: Python（lib/navi_diag.py）の答えは、写し取った固定の値（tests/parity/expected）で比べる。写しが使えないとき（Windows・取り直し）だけ生の Python
+  want=golden.answer(__name__,'status',cases,None,live);got=run_rust(cases)
   bad=[(cases[i],want[i],got[i]) for i in range(len(cases)) if want[i]!=got[i]]
   self.assertEqual(bad[:2],[],f'{len(bad)} 件が食い違う')
   # 見本が、分かれ目を通っていること（同じ答えどうしを比べて合格にしない）

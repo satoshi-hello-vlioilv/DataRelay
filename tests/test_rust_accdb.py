@@ -16,6 +16,7 @@ import csv,io,json,os,random,subprocess,sys,unittest
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import golden  # noqa: E402
 import test_rust_defaults as D  # noqa: E402
 from test_rust_config import full_cfg  # noqa: E402
 
@@ -72,8 +73,9 @@ class PrepareParityTest(unittest.TestCase):
   cases=[self.case(rnd) for _ in range(300)]
   out=rust_prepare([{'headers':h,'body':b,'kinds':k,'table':t,'dir':'C:\\tmp\\x_bulk','dst':'C:\\out\\a.accdb'} for h,b,k,t in cases])
   seen_err=seen_ok=0
-  for (h,b,k,t),got in zip(cases,out):
-   want=py_prepare(h,b,dict(zip(h,k)),t)
+  # 段 9d: Python（app.py の accdb の枝と同じ式・lib/navi_output.py）の答えは、写し取った固定の値（tests/parity/expected）で比べる（Windows・取り直しのときだけ生の Python）
+  wants=golden.answer(__name__,'prepare',{'cases':cases},None,lambda:[py_prepare(h,b,dict(zip(h,k)),t) for h,b,k,t in cases])
+  for (h,b,k,t),got,want in zip(cases,out,wants):
    if want is None:
     self.assertIn('error',got,f'cp932 で書けないのに Rust が書いた: {h} {b}')
     seen_err+=1;continue
@@ -103,10 +105,18 @@ class Cp932Test(unittest.TestCase):
     o=json.loads(x);self.assertTrue(o['ok'],o);got+=o['result']
   self.assertEqual(len(got),len(texts))
   bad=[]
-  for t,g in zip(texts,got):
-   try:want=t.encode('cp932').hex()
-   except UnicodeEncodeError:want=None
+  # 段 9d: Python の cp932 の答えは、写し取った固定の値で比べる。写すのは、書ける字の 16 進だけ（書けない字は表に無い＝書けない）。Windows・取り直しのときだけ生の Python
+  def live():
+   enc={}
+   for i,t in enumerate(texts):
+    try:enc[str(i)]=t.encode('cp932').hex()
+    except UnicodeEncodeError:pass
+   return enc
+  enc=golden.answer(__name__,'cp932',{'chars':'U+0000..U+2FFFF からサロゲートを除く＋いくつかの並び','n':len(texts),'tail':texts[-5:]},None,live)
+  for i,(t,g) in enumerate(zip(texts,got)):
+   want=enc.get(str(i))
    if want!=g:bad.append((t,want,g))
+  self.assertGreater(len(enc),5000,'cp932 で書ける字の表が小さすぎる（写しが壊れている）')
   self.assertEqual(bad[:10],[],f'{len(bad)} 文字が食い違う')
 
 

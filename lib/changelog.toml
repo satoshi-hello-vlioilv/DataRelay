@@ -15,6 +15,17 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.212.0"
+date = "2026-12-18"
+title = "段 9d: 純関数・台本を流す突き合わせ試験 12 本を、写し取った Python の答えで比べる形にした（試験の整理。画面と動きは変えていない）"
+notes = [
+  "【変わること】アプリの画面・動きは変えていない。開発用の試験の整理（段 9d）。",
+  "【やったこと】Python の関数を直に呼ぶ、または Python の台本を流して Rust と比べていた試験 12 本（navistatus・mlex・mlib・casefold・paths・log・inspect・diagworker・accdb・login・mdocument・mdoceval）の Python 側を、9a〜9c と同じ仕組み（tests/golden.py）で、写し取った Python の答え（tests/parity/expected。M の関数の答えは tests/parity/golden_m）と比べる形にした。新しい道具は作っていない。diagworker・accdb・login は、設定の写しを Python が作る・実在のファイルに依る部分（材料を Python が作る物）を生の Python のまま残した。",
+  "【確かめたこと】Rust をわざと壊すと 12 本とも赤くなる・写しの全件を 2 回続けて取り直して同じバイト・別の名前と深さのフォルダーでも通る・写しに環境の道を残さない見張りが通る。",
+  "【確かめていない】Windows での結果（Windows は写しを使わず生の Python と比べる。CI 待ち）。",
+]
+
+[[release]]
 version = "2.211.0"
 date = "2026-12-18"
 title = "初回の既定の取り込みの途中で、聞かなくてよい既定を聞いてしまう隙を直した（巡回が動いている間は聞かず、あとで聞き直す）"

@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'tests'))
+import golden  # noqa: E402
 from test_rust_parity import core_exe,EXE  # noqa: E402
 from test_rust_paths import ref_python  # noqa: E402
 import test_rust_meval as me  # noqa: E402
@@ -57,9 +58,12 @@ class MDocumentTest(unittest.TestCase):
   r=subprocess.run([str(self.exe),'call'],input=json.dumps({'fn':'m_document','args':{'texts':texts}},ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=600)
   self.assertEqual(r.returncode,0,r.stderr[-2000:])
   a=json.loads(r.stdout.strip().split('\n')[-1]);self.assertTrue(a['ok'],a)
-  p=subprocess.run([self.py,'-c',PY,str(ROOT)],input=json.dumps(texts,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=600)
-  self.assertEqual(p.returncode,0,p.stderr[-2000:])
-  return a['result'],json.loads(p.stdout.strip().split('\n')[-1])
+  def live():
+   p=subprocess.run([self.py,'-c',PY,str(ROOT)],input=json.dumps(texts,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=600)
+   self.assertEqual(p.returncode,0,p.stderr[-2000:])
+   return json.loads(p.stdout.strip().split('\n')[-1])
+  # 段 9d: Python の答えは、写し取った固定の値（tests/parity/expected・Python 3.12）で比べる（Windows・取り直しのときだけ生の Python）。台本は鍵に入る
+  return a['result'],golden.answer(__name__,'document',{'texts':texts},None,live,salt=PY)
 
  def check(self,texts):
   rs,py=self.both(texts);self.assertEqual(len(rs),len(py));used=0

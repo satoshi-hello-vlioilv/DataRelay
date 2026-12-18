@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'tests'))
+import golden  # noqa: E402
 from test_rust_parity import core_exe,EXE  # noqa: E402
 
 PY=r"""
@@ -58,10 +59,13 @@ class LogReadParityTest(unittest.TestCase):
   own=self.t/name/'python-own'   # Python 自身の記録の置き場（見本とは別）
   base=dict(os.environ,DATARELAY_NO_BOOT='1',PYTHONIOENCODING='utf-8',NAVI_DATA_ROOT=str(own/'data'),NAVI_CONFIG_DIR=str(own/'data'/'Config'),
             NAVI_SECRET_FILE=str(own/'s.json'))
-  r=subprocess.run([sys.executable,'-c',PY,str(ROOT),str(local/'logs')],input=json.dumps(queries),env=dict(base,NAVI_LOCAL_ROOT=str(own/'local')),
-                   cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
-  if r.returncode:raise AssertionError(r.stderr[-3000:])
-  py=json.loads(r.stdout.strip().splitlines()[-1])
+  def live():
+   r=subprocess.run([sys.executable,'-c',PY,str(ROOT),str(local/'logs')],input=json.dumps(queries),env=dict(base,NAVI_LOCAL_ROOT=str(own/'local')),
+                    cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
+   if r.returncode:raise AssertionError(r.stderr[-3000:])
+   return json.loads(r.stdout.strip().splitlines()[-1])
+  # 段 9d: Python の答えは、写し取った固定の値（tests/parity/expected）で比べる（Windows・取り直しのときだけ生の Python）。頼み＝問いと、置いた記録の中身の控え
+  py=golden.answer(__name__,name,{'queries':queries,'files':golden.fs_state(local)},self.t,live,salt=PY)
   lines='\n'.join(json.dumps({'method':'GET','path':'/api/log','query':q,'body':''}) for q in queries)+'\n'
   r=subprocess.run([str(self.exe),'answer','--base',str(ROOT)],input=lines,env=dict(base,NAVI_LOCAL_ROOT=str(local)),cwd=str(ROOT),
                    capture_output=True,text=True,encoding='utf-8',timeout=120)
