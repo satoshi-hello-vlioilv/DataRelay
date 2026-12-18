@@ -13,6 +13,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
+import golden  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 
 DDL=("CREATE TABLE split_trials (id INTEGER PRIMARY KEY AUTOINCREMENT,rne_key TEXT NOT NULL,rne_path TEXT NOT NULL DEFAULT '',job_id TEXT NOT NULL DEFAULT '',"
@@ -50,12 +51,18 @@ class SplitDataParityTest(unittest.TestCase):
 
  @classmethod
  def setUpClass(cls):
-  import app  # noqa: F401  navi_split は本体から名前を借りる
-  import navi_split
-  cls.ns=navi_split
+  cls.ns_=None   # 段 9c: Python の答えは写し取った固定の値（tests/parity/expected）で比べる。生の Python は、写しが使えないとき（Windows・取り直し）だけ読む
+
+ @property
+ def ns(self):
+  if self.ns_ is None:
+   import app  # noqa: F401  navi_split は本体から名前を借りる
+   import navi_split
+   type(self).ns_=navi_split
+  return self.ns_
 
  def test_trials_link_and_incompatible(self):
-  ns=self.ns;rnd=random.Random(11);bad=[];passes=0;total=0
+  rnd=random.Random(11);bad=[];passes=0;total=0
   with tempfile.TemporaryDirectory() as tmp:
    for n in range(60):
     db=Path(tmp)/f'd{n}.sqlite3'
@@ -66,29 +73,35 @@ class SplitDataParityTest(unittest.TestCase):
                 (rnd.choice(['k1','k2']),rnd.randint(1,6),rnd.choice([None,0.8,1.0,1.25,2.0,0.0]),rnd.choice([0,1,1]),
                  rnd.choice(['','ok','rowset: 食い違い','race:x','row:y','grid:z']),rnd.choice(metrics_variants(rnd)),f'2026-12-0{rnd.randint(1,9)}T10:00:00'))
      c.commit()
-    ns.settings_connection=lambda p=db:Conn(p);ns._rne_key=lambda p:p
     for key in ('k1','k2',None):
-     for fn,args in (('trials',lambda:ns.load_split_trials(key)),('link',lambda:ns.split_link_profile(key))):
-      try:py=json.loads(json.dumps(args()))
-      except Exception:py={'pass':True}
+     for fn in ('trials','link'):
+      def live(fn=fn,key=key,db=db):
+       ns=self.ns;ns.settings_connection=lambda p=db:Conn(p);ns._rne_key=lambda p:p
+       try:return json.loads(json.dumps(ns.load_split_trials(key) if fn=='trials' else ns.split_link_profile(key)))
+       except Exception:return {'pass':True}
+      py=golden.answer(__name__,fn,{'db':golden.file_sha(db),'key':key},Path(tmp),live)   # 段 9c: 写し取った答えで比べる（Linux だけ。理由は tests/golden.py）
       rs=run_rust([{'fn':fn,'db':str(db),'key':key}])[0]
       total+=1
       if rs=={'pass':True}:passes+=1
       if rs!=py:bad.append((fn,key,py,rs))
      if key:
-      py=bool(ns.split_incompatible(key));rs=run_rust([{'fn':'incompatible','db':str(db),'key':key}])[0]
+      def live2(key=key,db=db):
+       ns=self.ns;ns.settings_connection=lambda p=db:Conn(p);ns._rne_key=lambda p:p
+       return bool(ns.split_incompatible(key))
+      py=golden.answer(__name__,'incompatible',{'db':golden.file_sha(db),'key':key},Path(tmp),live2);rs=run_rust([{'fn':'incompatible','db':str(db),'key':key}])[0]
       total+=1
       if rs!=py:bad.append(('incompatible',key,py,rs))
   self.assertEqual(bad[:2],[],f'{len(bad)}/{total} 件が食い違う')
   self.assertLess(passes,total//4,'Rust が Python へ回すのは、辞書でない実測などだけ')
 
  def check_weights(self,path,job,columns):
-  ns=self.ns
-  try:
-   w=ns.column_weights(path,job,columns)
-   py=None if w is None else {'rows':w['rows'],'total_bytes':w['total_bytes'],
+  def live():
+   try:
+    w=self.ns.column_weights(path,job,columns)
+    return None if w is None else {'rows':w['rows'],'total_bytes':w['total_bytes'],
         'columns':{k:{'bytes':v['bytes'],'fill_ratio':v['fill_ratio']} for k,v in w['columns'].items()},'masks':{k:list(v) for k,v in w['masks'].items()}}
-  except Exception:py={'pass':True}
+   except Exception:return {'pass':True}
+  py=golden.answer(__name__,'weights',{'path':str(path),'sha':golden.file_sha(path),'job':job,'columns':columns},Path(path).parent,live)   # 段 9c
   rs=run_rust([{'fn':'weights','path':str(path),'job':job,'columns':columns}])[0]
   return py,rs
 

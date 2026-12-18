@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
+import golden  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 from test_rust_export import dump  # noqa: E402
 
@@ -38,6 +39,21 @@ print(json.dumps(out,ensure_ascii=False,default=str))
 """
 
 
+BOOT="import json,sys;sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib'];import app;c=json.loads(sys.stdin.read());print(json.dumps(app.variant_jobs(c['job'],c['cfg']),ensure_ascii=False))"
+
+
+def lastof(us):   # 値ごとの最後の様子（済・失敗）
+ return sorted({json.dumps(v,ensure_ascii=False,sort_keys=True) for u in us for v in u['variants'] if v['state'] in('ok','ng')})
+
+
+def shape(o):
+ """比べる形に絞る。複数の値は同時に進むので、更新の途中の順・中身は流すたびに違う（写しに残すと取り直すたびに割れる）。
+ 最初と最後と、値ごとの最後の様子と、更新の数だけを残す（値が 1 つなら全部の並び）。"""
+ o=dict(o);us=o.get('updates') or []
+ if len((o.get('result') or {}).get('variant_results',[]))>1:o['updates']={'first':us[:1],'last':us[-1:],'lastof':lastof(us),'n':len(us)}
+ return o
+
+
 def clean(o):
  o=json.loads(json.dumps(o,ensure_ascii=False))
  r=o.get('result')
@@ -57,8 +73,8 @@ class FinishVariantsParityTest(unittest.TestCase):
 
  def both(self,rows,values,every=False,rne_keys=None,item='拠点',header='拠点,品名,数量\n',pattern='v_{値}',budget=2,pre=None,job_extra=None,settings=None):
   with tempfile.TemporaryDirectory() as tmp:
-   t=Path(tmp).resolve();res={}
-   for side in ('py','rs'):
+   t=Path(tmp).resolve()
+   def setup(side):
     b=t/side
     for d in ('out','backup','export','local','data/Config'):(b/d).mkdir(parents=True)
     if pre:pre(b)
@@ -68,43 +84,47 @@ class FinishVariantsParityTest(unittest.TestCase):
             'type':'詳細データ','variants':var,'_split_budget':budget},**(job_extra or {}))
     cfg={'rne_folder':str(t),'default_output_folder':str(b/'out'),'settings':dict({'backup_generations':3,'backup_enabled':True,'backup_retention_days':30,'backup_mode':'generations','reject_zero_rows':False},**(settings or {}))}
     ov={'item':item,'values':[] if every else list(values),'all':every,'rne_keys':list(rne_keys if rne_keys is not None else values),'side_index':0}
-    if True:
-     # Python で値ごとの 1 回ぶんの対象を作り、同じ物を Rust へも渡す（出てきた値すべてのときは、Rust が出てきた値から自分で作る）
-     boot=subprocess.run([sys.executable,'-c',"import json,sys;sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib'];import app;c=json.loads(sys.stdin.read());print(json.dumps(app.variant_jobs(c['job'],c['cfg']),ensure_ascii=False))",str(ROOT)],
-                         input=json.dumps({'job':j,'cfg':cfg},ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',env=self.env(t,side),cwd=str(ROOT),timeout=120)
-     parts=[] if every else json.loads(boot.stdout.strip().splitlines()[-1])
+    # Python で値ごとの 1 回ぶんの対象を作り、同じ物を Rust へも渡す（出てきた値すべてのときは、Rust が出てきた値から自分で作る）。これも写し取った Python の答え
+    def boot_live():
+     boot=subprocess.run([sys.executable,'-c',BOOT,str(ROOT)],input=json.dumps({'job':j,'cfg':cfg},ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',env=self.env(t,side),cwd=str(ROOT),timeout=120)
+     return json.loads(boot.stdout.strip().splitlines()[-1])
+    parts=[] if every else golden.answer(__name__,'variant_jobs',{'job':j,'cfg':cfg},t,boot_live,salt=BOOT)
     jj=dict(j,_cond_override=ov,_variant_parts=parts)
     c={'job':jj,'cfg':cfg,'intermediate':str(mid),'backup':str(b/'backup'),'local_export':str(b/'export'),'stamp':'20261211_090507_000000_L1','expected_cols':3,
        'line':'ライン 1','rp':'/r/cats.RNE','note':{'relax':'形','restrict':''},'metrics':{'execute_seconds':1.5}}
-    if side=='py':
-     r=subprocess.run([sys.executable,'-c',PY,str(ROOT)],input=json.dumps(c,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=300,cwd=str(ROOT),env=self.env(t,side))
-     if r.returncode:raise AssertionError(r.stderr[-2500:])
-     o=json.loads(r.stdout.strip().split('\n')[-1])
-    else:
-     r=subprocess.run([str(core_exe()),'call'],input=json.dumps({'fn':'finish_variants','args':dict(c,base=str(ROOT),fmt='csv')},ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=300,env=self.env(t,side))
-     if r.returncode:raise AssertionError(r.stderr[-2500:])
-     o=json.loads(r.stdout.strip().split('\n')[-1]);self.assertTrue(o['ok'],o);o=o['result']
-     self.assertNotIn('unsure',o,o);o.pop('log',None)
+    return b,c
+   def normal(b,o):
     s=json.dumps(clean(o),ensure_ascii=False)
     for form in (str(b),str(b).replace('\\','\\\\')):s=s.replace(form,'<B>')
-    res[side]=(b,json.loads(s))
-   py,rs=res['py'][1],res['rs'][1]
-   self.assertEqual(rs.get('result'),py.get('result'),'結果');self.assertEqual(rs.get('error'),py.get('error'),'失敗の文');self.assertEqual(rs['note'],py['note'],'note')
-   pu,ru=py['updates'],rs['updates']
-   self.assertEqual(ru[:1],pu[:1],'最初の更新');self.assertEqual(ru[-1:],pu[-1:],'最後の更新')
-   if len(py.get('result',{}).get('variant_results',[]))<=1:self.assertEqual(ru,pu,'更新の全部')
-   else:
-    def lastof(us):   # 値ごとの最後の様子（済・失敗）
-     return sorted({json.dumps(v,ensure_ascii=False) for u in us for v in u['variants'] if v['state'] in('ok','ng')})
-    self.assertEqual(lastof(ru),lastof(pu),'値ごとの最後の様子')
-    self.assertEqual(len(ru),len(pu),'更新の数')
-   def tree(side):
-    b=res[side][0];out={}
+    return json.loads(s)
+   def tree(b):
+    out={}
     for sub in ('out','backup','export'):
      for p in sorted((b/sub).rglob('*')):
       if p.is_file():out[f'{sub}/{p.relative_to(b/sub)}']=dump(p,'x') if sub!='export' else 'x'
     return out
-   self.assertEqual(tree('rs'),tree('py'),'公開先・控え・作業場所のファイル')
+   def py_side():
+    b,c=setup('py')
+    r=subprocess.run([sys.executable,'-c',PY,str(ROOT)],input=json.dumps(c,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=300,cwd=str(ROOT),env=self.env(t,'py'))
+    if r.returncode:raise AssertionError(r.stderr[-2500:])
+    return {'o':shape(normal(b,json.loads(r.stdout.strip().split('\n')[-1]))),'tree':tree(b)}
+   rb,rc=setup('rs')
+   # 段 9c: Python の側は、写し取った答えで比べる（Linux だけ。理由は tests/golden.py）。頼みに、置いた材料の控えを入れる
+   g=golden.answer(__name__,'finish_variants',{'rows':rows,'values':values,'every':every,'rne_keys':rne_keys,'item':item,'header':header,'pattern':pattern,'budget':budget,
+                                                'job_extra':job_extra,'settings':settings,'state':golden.fs_state(rb,skip=('local','data'))},t,py_side,salt=PY+BOOT,restore=False)
+   r=subprocess.run([str(core_exe()),'call'],input=json.dumps({'fn':'finish_variants','args':dict(rc,base=str(ROOT),fmt='csv')},ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=300,env=self.env(t,'rs'))
+   if r.returncode:raise AssertionError(r.stderr[-2500:])
+   o=json.loads(r.stdout.strip().split('\n')[-1]);self.assertTrue(o['ok'],o);o=o['result']
+   self.assertNotIn('unsure',o,o);o.pop('log',None)
+   py,rs=g['o'],shape(normal(rb,o))
+   self.assertEqual(rs.get('result'),py.get('result'),'結果');self.assertEqual(rs.get('error'),py.get('error'),'失敗の文');self.assertEqual(rs['note'],py['note'],'note')
+   pu,ru=py['updates'],rs['updates']
+   if isinstance(pu,dict):
+    self.assertEqual(ru['first'],pu['first'],'最初の更新');self.assertEqual(ru['last'],pu['last'],'最後の更新')
+    self.assertEqual(ru['lastof'],pu['lastof'],'値ごとの最後の様子');self.assertEqual(ru['n'],pu['n'],'更新の数')
+   else:
+    self.assertEqual(ru,pu,'更新の全部')
+   self.assertEqual(golden.rt(tree(rb)),g['tree'],'公開先・控え・作業場所のファイル')
    return py
 
  ROWS=['東京,りんご,3','大阪,みかん,5','名古屋,ぶどう,7','東京,もも,2','福岡,なし,1']

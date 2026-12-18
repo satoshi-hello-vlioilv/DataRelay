@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
+import golden  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 
 
@@ -38,24 +39,32 @@ class VariantSplitParityTest(unittest.TestCase):
 
  @classmethod
  def setUpClass(cls):
-  import navi_variants
-  cls.nv=navi_variants
+  cls.nv_=None   # 段 9c: Python の答えは写し取った固定の値（tests/parity/expected）で比べる。生の Python は、写しが使えないとき（Windows・取り直し）だけ読む
+
+ @property
+ def nv(self):
+  if self.nv_ is None:
+   import navi_variants
+   type(self).nv_=navi_variants
+  return self.nv_
 
  def one(self,raw,item,values,limit=300):
   """1 つのファイルを Python と Rust で分けて、返り値と書いたファイルを比べる"""
   with tempfile.TemporaryDirectory() as tmp:
-   t=Path(tmp);src=t/'in.csv';src.write_bytes(raw);res={}
-   for side in ('py','rs'):
-    out=t/side/'out'
-    if side=='py':
-     try:v={'v':json.loads(json.dumps(self.nv.split_csv(src,item,values,out,limit=limit),ensure_ascii=False))}
-     except Exception as e:v={'error':str(e)}
-    else:
-     v=rust([{'op':'split','path':str(src),'item':item,'values':values,'out':str(out),'limit':limit}])[0]
+   t=Path(tmp);src=t/'in.csv';src.write_bytes(raw)
+   def py_side():
+    out=t/'py'/'out'
+    try:v={'v':json.loads(json.dumps(self.nv.split_csv(src,item,values,out,limit=limit),ensure_ascii=False))}
+    except Exception as e:v={'error':str(e)}
     # 失敗したときに途中まで書いたファイルは、呼ぶ側が作業の置き場ごと消すので比べない（成功したときだけ、書いたファイルの中身まで比べる）
-    res[side]=(norm(v,out),dump(out) if out.is_dir() and 'v' in v else None)
-   self.assertEqual(res['rs'],res['py'],(raw[:200],item,values))
-   return res['py'][0]
+    return (norm(v,out),dump(out) if out.is_dir() and 'v' in v else None)
+   # 段 9c: Python の側は、写し取った答えで比べる（Linux だけ。理由は tests/golden.py）
+   py=golden.answer(__name__,'split_csv',{'raw':raw.hex(),'item':item,'values':values,'limit':limit},t,py_side,restore=False)
+   out=t/'rs'/'out'
+   v=rust([{'op':'split','path':str(src),'item':item,'values':values,'out':str(out),'limit':limit}])[0]
+   rs=golden.rt((norm(v,out),dump(out) if out.is_dir() and 'v' in v else None))
+   self.assertEqual(rs,py,(raw[:200],item,values))
+   return py[0]
 
  def make(self,rnd,enc):
   items=['東京','大阪','名古屋','札幌','福岡','a,b','引用"符"','x']
@@ -103,25 +112,31 @@ class VariantSplitParityTest(unittest.TestCase):
   self.one(('拠点,金額\r\n東京,'+'あ'*140000+'\r\n').encode('utf-8'),'拠点',None)   # 1 項目が大きすぎる
 
  def test_judgements(self):
-  nv=self.nv;rnd=random.Random(5);cases=[]
+  rnd=random.Random(5);cases=[]
   names=['a','b','c','d','東京']
   for _ in range(400):
    values=rnd.sample(names,rnd.randint(0,4));keys=rnd.sample(names,rnd.randint(0,3));found=rnd.sample(names,rnd.randint(0,5));every=rnd.random()<0.4
    cases+=[{'op':'need_relax','values':values,'keys':keys,'every':every},{'op':'relax_hint','values':values,'keys':keys},
            {'op':'relaxed','values':values,'keys':keys,'found':found,'every':every}]
   got=rust(cases)
-  for c,r in zip(cases,got):
-   if c['op']=='need_relax':p=nv.need_relax(c['values'],c['keys'],c['every'])
-   elif c['op']=='relax_hint':p=nv.relax_hint(c['values'],c['keys'])
-   else:p=nv.relaxed(c['found'],c['keys'],c['values'],c['every'])
-   self.assertEqual(r,{'v':p},c)
+  def live():
+   out=[]
+   for c in cases:
+    if c['op']=='need_relax':p=self.nv.need_relax(c['values'],c['keys'],c['every'])
+    elif c['op']=='relax_hint':p=self.nv.relax_hint(c['values'],c['keys'])
+    else:p=self.nv.relaxed(c['found'],c['keys'],c['values'],c['every'])
+    out.append({'v':p})
+   return out
+  pys=golden.answer(__name__,'judgements',cases,None,live)   # 段 9c
+  for c,r,p in zip(cases,got,pys):self.assertEqual(r,p,c)
 
  def test_summary(self):
-  nv=self.nv;rnd=random.Random(9);cases=[]
+  rnd=random.Random(9);cases=[]
   for _ in range(200):
    res=[{'value':rnd.choice(['東京','大阪','a']),'ok':rnd.random()<0.6,'rows':rnd.choice([0,5,999,1000,1234567,None]),'error':rnd.choice(['','失敗です','x'*90,'あ'*61])} for _ in range(rnd.randint(0,5))]
    cases.append({'op':'summary','results':res})
-  for c,r in zip(cases,rust(cases)):self.assertEqual(r,{'v':nv.summary(c['results'])},c)
+  pys=golden.answer(__name__,'summary',cases,None,lambda:[{'v':self.nv.summary(c['results'])} for c in cases])   # 段 9c
+  for c,r,p in zip(cases,rust(cases),pys):self.assertEqual(r,p,c)
 
 
 if __name__=='__main__':unittest.main()

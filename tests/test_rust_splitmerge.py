@@ -13,6 +13,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
+import golden  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 
 
@@ -34,43 +35,52 @@ class SplitMergeParityTest(unittest.TestCase):
 
  @classmethod
  def setUpClass(cls):
-  import app
-  cls.app=app
+  cls.app=None   # 段 9c: Python の答えは写し取った固定の値（tests/parity/expected）で比べる。生の Python は、写しが使えないとき（Windows・取り直し）だけ読む
+
+ def pyapp(self):
+  if self.app is None:
+   import app
+   type(self).app=app
+  return self.app
 
  def run_both(self,op,files_data,kind=None,chosen=None,keys=None,order=None,ap=None):
-  """files_data: [bytes]。Python と Rust に同じ中身を別の場所で流し、戻り・失敗・書き出したファイルを比べる。"""
+  """files_data: [bytes]。Python と Rust に同じ中身を別の場所で流し、戻り・失敗・書き出したファイルを比べる（Python の側は写し取った答え）。"""
+  def hide(v,d):   # 作業場所の名前を消す（Windows の \\ は JSON で \\\\ になるので、両方の形を消す）
+   x=json.dumps(v,ensure_ascii=False)
+   for form in (str(d),str(d).replace('\\','\\\\')):x=x.replace(form,'<D>')
+   return json.loads(x)
   with tempfile.TemporaryDirectory() as tmp:
-   t=Path(tmp);out={}
-   for side in ('py','rs'):
+   t=Path(tmp)
+   def place(side):
     d=t/side;d.mkdir()
     if op=='column' or kind=='column':(d/'out').mkdir()    # 列の結合は置き場のフォルダーを作らない（行の結合は作る）
     files=[]
     for i,b in enumerate(files_data):
      f=d/f'p{i+1}.csv';f.write_bytes(b);files.append(f)
-    out[side]=(d,files)
-   a=self.app;dest_py=out['py'][0]/'out'/'merged.csv';dest_rs=out['rs'][0]/'out'/'merged.csv'
-   try:
-    if op=='row':res=a.merge_row_parts(out['py'][1],dest_py)
-    elif op=='column':res=a.merge_column_parts(out['py'][1],dest_py,keys,order)
-    else:
-     specs,_n,_t=a._split_part_specs(kind,chosen,ap,out['py'][0])
-     res=a._merge_split_results(kind,specs,[{'file':f} for f in out['py'][1]],chosen,out['py'][0],dest_py)
-    py={'ok':True,'rows':res[0],'cols':res[1]}
-   except a.SplitRowsetMismatch as e:py={'ok':False,'kind':'mismatch','error':str(e)}
-   except ValueError as e:py={'ok':False,'kind':'fail','error':str(e)}
-   except Exception as e:py={'ok':False,'kind':'other','error':repr(e)}
-   case={'op':op,'files':[str(f) for f in out['rs'][1]],'dest':str(dest_rs),'keys':keys or [],'order':order or [],
-         'kind':kind,'chosen':chosen,'ap':ap or [],'work':str(out['rs'][0])}
+    return d,files
+   def py_side():
+    d,files=place('py');a=self.pyapp();dest=d/'out'/'merged.csv'
+    try:
+     if op=='row':res=a.merge_row_parts(files,dest)
+     elif op=='column':res=a.merge_column_parts(files,dest,keys,order)
+     else:
+      specs,_n,_t=a._split_part_specs(kind,chosen,ap,d)
+      res=a._merge_split_results(kind,specs,[{'file':f} for f in files],chosen,d,dest)
+     py={'ok':True,'rows':res[0],'cols':res[1]}
+    except a.SplitRowsetMismatch as e:py={'ok':False,'kind':'mismatch','error':str(e)}
+    except ValueError as e:py={'ok':False,'kind':'fail','error':str(e)}
+    except Exception as e:py={'ok':False,'kind':'other','error':repr(e)}
+    return {'py':hide(py,d),'pb':dest.read_bytes() if dest.is_file() else None}
+   d,files=place('rs');dest_rs=d/'out'/'merged.csv'
+   case={'op':op,'files':[str(f) for f in files],'dest':str(dest_rs),'keys':keys or [],'order':order or [],
+         'kind':kind,'chosen':chosen,'ap':ap or [],'work':str(d)}
    rs=rust(case)
-   if rs.get('kind')=='unsure':return py,rs,None,None
-   rs={k:v for k,v in rs.items() if k in ('ok','rows','cols','kind','error')}
-   pb=dest_py.read_bytes() if dest_py.is_file() else None;rb=dest_rs.read_bytes() if dest_rs.is_file() else None
-   def hide(v,d):   # 作業場所の名前を消す（Windows の \\ は JSON で \\\\ になるので、両方の形を消す）
-    x=json.dumps(v,ensure_ascii=False)
-    for form in (str(d),str(d).replace('\\','\\\\')):x=x.replace(form,'<D>')
-    return json.loads(x)
-   rs_norm=hide(rs,out['rs'][0]);py_norm=hide(py,out['py'][0])
-   return py_norm,rs_norm,pb,rb
+   if rs.get('kind')=='unsure':return {},rs,None,None
+   rs=hide({k:v for k,v in rs.items() if k in ('ok','rows','cols','kind','error')},d)
+   rb=dest_rs.read_bytes() if dest_rs.is_file() else None
+   # 段 9c: Python の側は、写し取った答えで比べる（Linux だけ。理由は tests/golden.py）
+   g=golden.answer(__name__,'merge',{'op':op,'files':[b.hex() for b in files_data],'kind':kind,'chosen':chosen,'keys':keys,'order':order,'ap':ap},t,py_side,restore=False)
+   return g['py'],rs,g['pb'],rb
 
  def same(self,*a,**k):
   py,rs,pb,rb=self.run_both(*a,**k)
@@ -82,15 +92,16 @@ class SplitMergeParityTest(unittest.TestCase):
  def test_specs(self):
   chosen={'plan':[{'index':1,'drop':['b','c']},{'index':2,'drop':['a']},{'index':3,'drop':[]}]}
   ap=[{'index':1,'row_axis':{'kind':'category','values':['x']}},{'index':2,'row_axis':{'kind':'period','from':'2026/1/1','to':'2026/3/31'}}]
-  a=self.app
   with tempfile.TemporaryDirectory() as tmp:
    work=Path(tmp)
    for kind in ('column','row','grid'):
-    specs,total,text=a._split_part_specs(kind,chosen,ap if kind!='column' else None,work)
+    def live():
+     specs,total,text=self.pyapp()._split_part_specs(kind,chosen,ap if kind!='column' else None,work)
+     return [[{'index':s['index'],'label':s['label'],'drop':s['drop'],'row_axis':s.get('row_axis'),'row_group':s.get('row_group'),
+               'col_group':s.get('col_group'),'out_csv':str(s['out_csv'])} for s in specs],total,text]
+    want=golden.answer(__name__,'specs',{'kind':kind,'chosen':chosen,'ap':ap if kind!='column' else None},work,live)   # 段 9c
     r=rust({'op':'specs','kind':kind,'chosen':chosen,'ap':ap if kind!='column' else [],'work':str(work)})
-    want=[{'index':s['index'],'label':s['label'],'drop':s['drop'],'row_axis':s.get('row_axis'),'row_group':s.get('row_group'),
-           'col_group':s.get('col_group'),'out_csv':str(s['out_csv'])} for s in specs]
-    self.assertEqual((r['specs'],r['total'],r['text']),(want,total,text),kind)
+    self.assertEqual(golden.rt([r['specs'],r['total'],r['text']]),want,kind)
 
  # ---- 行の片 ----
  def test_row(self):

@@ -14,6 +14,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
+import golden  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 
 
@@ -57,12 +58,13 @@ class ExportParityTest(unittest.TestCase):
 
  @classmethod
  def setUpClass(cls):
-  import app
-  cls.app=app
+  cls.app=None   # 段 9c: Python の答えは写し取った固定の値（tests/parity/expected）で比べる。生の Python は、写しが使えないとき（Windows・取り直し）だけ読む
 
  def py(self,dst,job,headers,body):
+  if self.app is None:
+   import app
+   type(self).app=app
   try:
-   cwd=os.getcwd()
    r=self.app.export_data(Path('src'),Path(dst),dict(job),False,None,None,data=(headers,body))
    return {'ok':list(r)}
   except Exception as e:return {'error':str(e)}
@@ -70,25 +72,30 @@ class ExportParityTest(unittest.TestCase):
  def run_cases(self,cases):
   """cases: [(job, headers, body)] → Python と Rust の両方へ流して比べる。"""
   with tempfile.TemporaryDirectory() as tmp:
-   t=Path(tmp);todo=[];py=[]
-   for i,(job,hs,body) in enumerate(cases):
-    fmt=str(job.get('output_format') or 'sqlite3')
-    ext={'xlsx':'.xlsx','csv':'.csv','txt':'.txt','sqlite3':'.sqlite3','accdb':'.accdb'}.get(fmt,'.out')
-    pd=t/f'py{i}{ext}';rd=t/f'rs{i}{ext}'
-    py.append((self.py(pd,job,hs,body),pd))
-    todo.append({'dst':str(rd),'job':job,'headers':hs,'body':body})
+   t=Path(tmp);todo=[]
+   ext_of=lambda job:{'xlsx':'.xlsx','csv':'.csv','txt':'.txt','sqlite3':'.sqlite3','accdb':'.accdb'}.get(str(job.get('output_format') or 'sqlite3'),'.out')
+   for i,(job,hs,body) in enumerate(cases):todo.append({'dst':str(t/f'rs{i}{ext_of(job)}'),'job':job,'headers':hs,'body':body})
+   def py_side():
+    out=[]
+    for i,(job,hs,body) in enumerate(cases):
+     pd=t/f'py{i}{ext_of(job)}'
+     out.append({'ans':self.py(pd,job,hs,body),'dump':golden.key_of(dump(pd,str(job.get('output_format') or 'sqlite3')))})   # 書いたファイルの中身は控え（SHA-256）で比べる
+    return out
+   # 段 9c: Python の側は、写し取った答えで比べる（Linux だけ。理由は tests/golden.py）
+   pys=golden.answer(__name__,'export_data',cases,t,py_side)
+   py=[(x['ans'],None) for x in pys]
    rs=rust_export(todo)
    unsure=0;bad=[]
-   for i,((pr,pd),rr) in enumerate(zip(py,rs)):
+   for i,((pr,_),rr) in enumerate(zip(py,rs)):
     job,hs,body=cases[i];fmt=str(job.get('output_format') or 'sqlite3')
     if rr.get('unsure'):
      unsure+=1
      # Python と同じに決められない値（Unicode の数字）を含むときだけ、Python へ回してよい
      if 'error' not in pr and fmt!='accdb' and not any('١' in c for row in body for c in row):bad.append((i,'Rust が回したが Python は答えた',pr,fmt))
      continue
-    rd=t/f'rs{i}{pd.suffix}'
+    rd=t/f'rs{i}{ext_of(job)}'
     if pr!=rr:bad.append((i,'答え',pr,rr));continue
-    if dump(pd,fmt)!=dump(rd,fmt):bad.append((i,'ファイルの中身',fmt,job.get('_column_types')))
+    if pys[i]['dump']!=golden.key_of(dump(rd,fmt)):bad.append((i,'ファイルの中身',fmt,job.get('_column_types')))
    self.assertEqual(bad[:2],[],f'{len(bad)}/{len(cases)} 件が食い違う')
    return py,rs,unsure
 
