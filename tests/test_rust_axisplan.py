@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
 from test_rust_parity import core_exe  # noqa: E402
+import golden  # noqa: E402
 
 
 def rust(cases):
@@ -28,21 +29,31 @@ class AxisPlanParityTest(unittest.TestCase):
 
  @classmethod
  def setUpClass(cls):
-  import app
-  cls.app=app
+  cls.app=None   # 段 9b: Python の答えは写し取った固定の値（tests/parity/expected）で比べる。生の Python（app）は、写しが使えないとき（Windows・取り直し）だけ読む
+
+ def py(self):
+  if self.app is None:
+   import app
+   type(self).app=app
+  return self.app
 
  def check(self,cases,py_fn,why=''):
   rs=rust(cases);bad=[];unsure=0
-  for c,r in zip(cases,rs):
+  def live():
+   out=[]
+   for c in cases:
+    try:out.append({'v':json.loads(json.dumps(py_fn(c),ensure_ascii=False))})
+    except Exception as e:out.append({'err':repr(e)})
+   return out
+  pys=golden.answer(__name__,'axis_plan',cases,None,live)   # 段 9b: 写し取った答えで比べる（Linux だけ。理由は tests/golden.py）
+  for c,r,p in zip(cases,rs,pys):
    if r.get('unsure'):unsure+=1;continue
-   try:p={'v':json.loads(json.dumps(py_fn(c),ensure_ascii=False))}
-   except Exception as e:p={'err':repr(e)}
    if p!=r:bad.append((c,p,r))
   self.assertFalse(bad,bad[:3])
   return unsure
 
  def test_balance(self):
-  a=self.app;rnd=random.Random(7)
+  rnd=random.Random(7)
   cases=[]
   for _ in range(300):
    n=rnd.randint(0,12);vals=[rnd.choice(['A','B','東京','大阪','x1','x10','x2','é','z'])+str(rnd.randint(0,30)) for _ in range(n)]
@@ -53,12 +64,12 @@ class AxisPlanParityTest(unittest.TestCase):
   cases+=[{'op':'balance','values':['a','b','c'],'parts':4,'weights':None},{'op':'balance','values':['a','b'],'parts':2,'weights':{'a':5,'b':5}},
           {'op':'balance','values':['a','b','c','d'],'parts':2,'weights':{'a':9,'c':1}}]
   def f(c):
-   g=a.balance_values(c['values'],c['parts'],c['weights'])
+   g=self.py().balance_values(c['values'],c['parts'],c['weights'])
    return g
   self.assertEqual(self.check(cases,f),0)
 
  def test_period(self):
-  a=self.app;rnd=random.Random(3);cases=[]
+  rnd=random.Random(3);cases=[]
   def ymd():return f'{rnd.randint(2020,2027)}{rnd.randint(1,12):02d}{rnd.randint(1,31):02d}'
   for _ in range(300):
    if rnd.random()<0.4:s=f'{rnd.randint(2020,2026)}{rnd.randint(1,12):02d}00';e=f'{rnd.randint(2020,2027)}{rnd.randint(1,12):02d}00'
@@ -70,12 +81,12 @@ class AxisPlanParityTest(unittest.TestCase):
           {'op':'period','from':'20260100','to':'20261200','parts':5},{'op':'period','from':'20261200','to':'20260100','parts':2},
           {'op':'period','from':'20260100','to':'20260100','parts':2},{'op':'period','from':'20260101','to':'20260103','parts':2},
           {'op':'period','from':'20260101','to':'20260104','parts':3},{'op':'period','from':'00000101','to':'00000301','parts':2}]
-  self.assertEqual(self.check(cases,lambda c:a.split_period_range(c['from'],c['to'],c['parts'])),0)
+  self.assertEqual(self.check(cases,lambda c:self.py().split_period_range(c['from'],c['to'],c['parts'])),0)
   fw=[{'op':'period','from':'２０２６０１０１','to':'２０２６１２３１','parts':2}]
-  self.assertEqual(self.check(fw,lambda c:a.split_period_range(c['from'],c['to'],c['parts'])),1)   # 全角の数字は Python へ
+  self.assertEqual(self.check(fw,lambda c:self.py().split_period_range(c['from'],c['to'],c['parts'])),1)   # 全角の数字は Python へ
 
  def test_usable_and_plan(self):
-  a=self.app;rnd=random.Random(11);cases=[];plans=[]
+  rnd=random.Random(11);cases=[];plans=[]
   for _ in range(150):
    if rnd.random()<0.4:
     s=f'{rnd.randint(2024,2026)}{rnd.randint(1,12):02d}{rnd.randint(1,28):02d}';e=f'{rnd.randint(2026,2027)}{rnd.randint(1,12):02d}{rnd.randint(1,28):02d}'
@@ -88,8 +99,8 @@ class AxisPlanParityTest(unittest.TestCase):
    w=None
    if not ax['is_time'] and cats and rnd.random()<0.7:w={str(c):rnd.choice([1,5,20,100]) for c in rnd.sample(cats,rnd.randint(0,len(cats)))}
    plans.append({'op':'plan','axis':ax,'parts':parts,'weights':w,'total_rows':rnd.choice([0,0,100,1234,99999])})
-  self.assertEqual(self.check(cases,lambda c:a.axis_usable_parts(c['axis'],c['parts'])),0)
-  def pf(c):return a.plan_axis_split(c['axis'],c['parts'],c['weights'],c['total_rows'])
+  self.assertEqual(self.check(cases,lambda c:self.py().axis_usable_parts(c['axis'],c['parts'])),0)
+  def pf(c):return self.py().plan_axis_split(c['axis'],c['parts'],c['weights'],c['total_rows'])
   self.assertEqual(self.check(plans,pf),0)
 
 

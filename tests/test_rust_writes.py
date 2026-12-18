@@ -18,6 +18,7 @@ sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_save  # noqa: E402
 from test_rust_parity import ROOT  # noqa: E402
 from test_rust_config import MAKE,full_cfg,layout_sql  # noqa: E402
+import golden  # noqa: E402
 
 NOW='2026-11-02T09:05:07.123456'
 
@@ -277,7 +278,7 @@ class WritesParityTest(unittest.TestCase):
         'abc','20','2026','2026-11-20T08','2026-11-20T08:30Z','2026-11-20X08:30','2026-11-20T08:30:59.1234567','202611','2026-W47-1']
   code=("import json,sys\nfrom datetime import datetime\nout=[]\nfor v in json.loads(sys.stdin.read()):\n"
         " try:out.append(datetime.fromisoformat(v).isoformat())\n except ValueError:out.append(None)\nprint(json.dumps(out))")
-  py=self.py(code,'iso',json.dumps(vals))
+  py=golden.answer(__name__,'from_iso',vals,None,lambda:self.py(code,'iso',json.dumps(vals)),salt=code)   # 段 9b: 写し取った答えで比べる（Linux だけ。理由は tests/golden.py）
   r=subprocess.run([str(self.exe),'call'],input=''.join(json.dumps({'fn':'from_iso','args':{'value':v}})+'\n' for v in vals),
                    capture_output=True,text=True,encoding='utf-8',timeout=60)
   self.assertEqual(r.returncode,0,r.stderr)

@@ -13,6 +13,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
+import golden  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 from test_rust_navi import fake_dll,read_trace  # noqa: E402
 from test_rust_periodrun import cond_rne  # noqa: E402
@@ -59,25 +60,29 @@ class SplitPartParityTest(unittest.TestCase):
    if period:job['period']=period
    cfg={'navigator_api_dll':str(t/'dll'/'SymNaviA.dll'),'rne_folder':str(t/'rne'),'settings':{},'jobs':[]}
    out={}
-   for side in ('py','rs'):
-    csv=t/f'{side}.csv';status=t/f'{side}.status.json'
-    case={'job':job,'cfg':cfg,'out_csv':str(csv),'drop':list(drop),'label':label,'row':row,'row_axis':row_axis}
-    e=self.env(t,t/f'{side}.trace');e['NAVI_WORKER_STATUS']=str(status)
-    if side=='py':
-     r=subprocess.run([sys.executable,'-c',PY_RUNNER,str(ROOT)],input=json.dumps(case,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=180,env=e)
-     if r.returncode:raise AssertionError(r.stderr[-2500:])
-     res=json.loads(r.stdout.strip().splitlines()[-1])
-    else:
-     payload=t/'payload.json'
-     payload.write_text(json.dumps({'job':job,'cfg':cfg,'split_part':{'out_csv':str(csv),'drop':list(drop),'label':label,'row':row,'row_axis':row_axis},'program':str(ROOT)},ensure_ascii=False),encoding='utf-8')
-     rf=t/'result.json';e['NAVI_WORKER_RESULT']=str(rf)
-     p=subprocess.run([str(core_exe()),'--navi-worker',str(payload)],capture_output=True,text=True,encoding='utf-8',timeout=180,env=e)
-     res=json.loads(rf.read_text(encoding='utf-8'))
-     self.assertEqual(p.returncode,0 if res.get('ok') else 2)
+   def collect(side,csv,status,res):
     norm=lambda v:json.loads(json.dumps(v,ensure_ascii=False).replace(str(t),'<T>').replace(str(t).replace('\\','\\\\'),'<T>').replace(side+'.csv','X.csv'))
-    out[side]=dict(res=norm({k:v for k,v in res.items() if k not in SECONDS}),csv=csv.read_bytes() if csv.is_file() else None,
-                   trace=norm(read_trace(t/f'{side}.trace')),
-                   status=norm({k:v for k,v in json.loads(status.read_text(encoding='utf-8')).items() if k not in ('elapsed','at')}) if status.is_file() else None)
+    return dict(res=norm({k:v for k,v in res.items() if k not in SECONDS}),csv=csv.read_bytes() if csv.is_file() else None,
+                trace=norm(read_trace(t/f'{side}.trace')),
+                status=norm({k:v for k,v in json.loads(status.read_text(encoding='utf-8')).items() if k not in ('elapsed','at')}) if status.is_file() else None)
+   def py_side():
+    csv=t/'py.csv';status=t/'py.status.json'
+    case={'job':job,'cfg':cfg,'out_csv':str(csv),'drop':list(drop),'label':label,'row':row,'row_axis':row_axis}
+    e=self.env(t,t/'py.trace');e['NAVI_WORKER_STATUS']=str(status)
+    r=subprocess.run([sys.executable,'-c',PY_RUNNER,str(ROOT)],input=json.dumps(case,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=180,env=e)
+    if r.returncode:raise AssertionError(r.stderr[-2500:])
+    return collect('py',csv,status,json.loads(r.stdout.strip().splitlines()[-1]))
+   # 段 9b: Python の側（答え・保存した CSV・偽の DLL の呼び出し・工程の様子）は、写し取った答えで比べる（Linux だけ。理由は tests/golden.py）
+   out['py']=golden.answer(__name__,'split_part',{'job':job,'cfg':cfg,'drop':list(drop),'label':label,'row':row,'row_axis':row_axis,'cond_items':cond_items},t,py_side,salt=PY_RUNNER,restore=False)
+   csv=t/'rs.csv';status=t/'rs.status.json'
+   e=self.env(t,t/'rs.trace');e['NAVI_WORKER_STATUS']=str(status)
+   payload=t/'payload.json'
+   payload.write_text(json.dumps({'job':job,'cfg':cfg,'split_part':{'out_csv':str(csv),'drop':list(drop),'label':label,'row':row,'row_axis':row_axis},'program':str(ROOT)},ensure_ascii=False),encoding='utf-8')
+   rf=t/'result.json';e['NAVI_WORKER_RESULT']=str(rf)
+   p=subprocess.run([str(core_exe()),'--navi-worker',str(payload)],capture_output=True,text=True,encoding='utf-8',timeout=180,env=e)
+   res=json.loads(rf.read_text(encoding='utf-8'))
+   self.assertEqual(p.returncode,0 if res.get('ok') else 2)
+   out['rs']=golden.rt(collect('rs',csv,status,res))
    py,rs=out['py'],out['rs']
    self.assertEqual(rs['res'],py['res'],'答え')
    self.assertEqual(rs['csv'],py['csv'],'保存した CSV')

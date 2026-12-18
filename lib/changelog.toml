@@ -15,6 +15,18 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.203.0"
+date = "2026-12-18"
+title = "段 9b: ルート・ワーカーの突き合わせ試験 12 本を、写し取った Python の答えで比べる形にした（試験の整理。画面と動きは変えていない）"
+notes = [
+  "【変わること】アプリの画面・動きは変えていない。開発用の試験の整理で、Python を取り除く準備の続き（段 9）。",
+  "【やったこと】Rust のルート・ワーカー（設定・実行・分割・値ごと・期間の系）を Python と突き合わせる試験のうち 12 本を、Python を流さずに、あらかじめ写し取った Python の答え（tests/parity/expected）で比べる形にした。仕組みは M 言語の 9a と共通にした（tests/golden.py）。消した試験は 0 本で、比べる基準だけを置き換えた。",
+  "【守り】Rust をわざと壊して、置き換えた試験が赤くなることを確かめた。減る守りは、Python 側を直しても食い違いが自動では出ないこと、頼みを変えると写しの取り直しが要ること、写しは Python 3.12・Linux の答えで Windows では生の Python と比べること。",
+  "【残り】設定の写しを Python が作る試験など約 30 本は、まだ Python と突き合わせている。Python の逃げ道の撤去と CI の setup-python・pip の除去は、全部が固定の期待値になってから。",
+  "【確かめていない】Windows での写し取った答えの一致（Windows では写しを使わず、生の Python と比べる）。",
+]
+
+[[release]]
 version = "2.202.0"
 date = "2026-12-18"
 title = "実行ボタンを押してからの画面の応えを速くした（押した瞬間に、押した行・右上の札・「全件実行」ボタン・実行キューの欄をそろって「開始中」にし、状態の取り直しを 100 ミリ秒間隔にした）"

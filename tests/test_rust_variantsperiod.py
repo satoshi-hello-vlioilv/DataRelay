@@ -17,6 +17,7 @@ sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
 import test_rust_rnelayout as L  # noqa: E402
 from test_rust_navi import fake_dll,read_trace  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
+import golden  # noqa: E402
 
 PY_RUNNER=r"""
 import json,os,sys
@@ -72,25 +73,27 @@ class VariantsPeriodParityTest(unittest.TestCase):
    if period is not None:job['period']=period
    cfg={'navigator_api_dll':str(t/'dll'/'SymNaviA.dll'),'rne_folder':str(t/'rne'),'settings':{},'jobs':[]}
    out={}
-   for side in ('py','rs'):
-    e=self.env(t,t/f'{side}.trace')
-    if side=='py':
-     r=subprocess.run([sys.executable,'-c',PY_RUNNER,str(ROOT)],input=json.dumps({'job':job,'cfg':cfg},ensure_ascii=False),capture_output=True,text=True,
-                      encoding='utf-8',timeout=180,env=e)
-     if r.returncode:raise AssertionError(r.stderr[-2500:])
-     res=json.loads(r.stdout.strip().splitlines()[-1])
-    else:
-     payload=t/'payload.json'
-     payload.write_text(json.dumps({'job':job,'cfg':cfg,'inspect':{'want':['variant_count']},'program':str(ROOT)},ensure_ascii=False),encoding='utf-8')
-     rf=t/'result.json';e['NAVI_WORKER_RESULT']=str(rf)
-     p=subprocess.run([str(core_exe()),'--navi-worker',str(payload)],capture_output=True,text=True,encoding='utf-8',timeout=180,env=e)
-     res=json.loads(rf.read_text(encoding='utf-8'))
-     self.assertEqual(p.returncode,0 if res.get('ok') else 2)
-    def norm(v):
-     text=json.dumps(v,ensure_ascii=False).replace(str(t),'<T>').replace(str(t).replace('\\','\\\\'),'<T>')
-     return json.loads(re.sub(r'variant_count_[0-9a-f]+\.csv','variant_count_X.csv',text))
-    out[side]=dict(res=norm({k:v for k,v in res.items() if k not in SECONDS}),trace=norm(read_trace(t/f'{side}.trace')))
-    if side=='rs':out[side]['log']='\n'.join(f.read_text(encoding='utf-8',errors='replace') for f in (t/'local').rglob('app.log'))
+   def norm(v):
+    text=json.dumps(v,ensure_ascii=False).replace(str(t),'<T>').replace(str(t).replace('\\','\\\\'),'<T>')
+    return json.loads(re.sub(r'variant_count_[0-9a-f]+\.csv','variant_count_X.csv',text))
+   def py_side():
+    e=self.env(t,t/'py.trace')
+    r=subprocess.run([sys.executable,'-c',PY_RUNNER,str(ROOT)],input=json.dumps({'job':job,'cfg':cfg},ensure_ascii=False),capture_output=True,text=True,
+                     encoding='utf-8',timeout=180,env=e)
+    if r.returncode:raise AssertionError(r.stderr[-2500:])
+    res=json.loads(r.stdout.strip().splitlines()[-1])
+    return dict(res=norm({k:v for k,v in res.items() if k not in SECONDS}),trace=norm(read_trace(t/'py.trace')))
+   # 段 9b: Python の側（答えと、偽の DLL が記録した呼び出し）は、写し取った答えで比べる（Linux だけ。理由は tests/golden.py）
+   out['py']=golden.answer(__name__,'variants_period',{'job':job,'cfg':cfg,'saved':saved,'cond_date':cond_date},t,py_side,salt=PY_RUNNER,restore=False)
+   e=self.env(t,t/'rs.trace')
+   payload=t/'payload.json'
+   payload.write_text(json.dumps({'job':job,'cfg':cfg,'inspect':{'want':['variant_count']},'program':str(ROOT)},ensure_ascii=False),encoding='utf-8')
+   rf=t/'result.json';e['NAVI_WORKER_RESULT']=str(rf)
+   p=subprocess.run([str(core_exe()),'--navi-worker',str(payload)],capture_output=True,text=True,encoding='utf-8',timeout=180,env=e)
+   res=json.loads(rf.read_text(encoding='utf-8'))
+   self.assertEqual(p.returncode,0 if res.get('ok') else 2)
+   out['rs']=dict(res=norm({k:v for k,v in res.items() if k not in SECONDS}),trace=norm(read_trace(t/'rs.trace')))
+   out['rs']['log']='\n'.join(f.read_text(encoding='utf-8',errors='replace') for f in (t/'local').rglob('app.log'))
    py,rs=out['py'],out['rs']
    self.assertEqual(rs['res'],py['res'],'答え')
    self.assertEqual(rs['trace'],py['trace'],'呼び出しの順序と引数')

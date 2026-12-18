@@ -16,6 +16,7 @@ sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
 import test_rust_rnelayout as L  # noqa: E402
 from test_rust_navi import fake_dll  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
+import golden  # noqa: E402
 
 PY_RUNNER=r"""
 import json,os,sys
@@ -71,22 +72,20 @@ class AxisNowParityTest(unittest.TestCase):
 
  def both(self,t,cfg,job,rp,**kw):
   case=dict(job=job,cfg=cfg,rne=rp,**kw)
-  res={}
-  for side in ('py','rs'):
-   (t/side/'local').mkdir(parents=True,exist_ok=True);(t/side/'data'/'Config').mkdir(parents=True,exist_ok=True)
-   e=self.env(t,side)
-   if side=='py':
-    r=subprocess.run([sys.executable,'-c',PY_RUNNER,str(ROOT)],input=json.dumps(case,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=300,env=e,cwd=str(ROOT))
-    if r.returncode:raise AssertionError(r.stderr[-2500:])
-    res[side]=json.loads(r.stdout.strip().splitlines()[-1])
-   else:
-    q={'fn':'axis_now','args':dict(base=str(ROOT),rne=rp,**{k:v for k,v in case.items() if k!='rne'})}
-    r=subprocess.run([str(core_exe()),'call'],input=json.dumps(q,ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=300,env=e,cwd=str(ROOT))
-    self.assertEqual(r.returncode,0,r.stderr[-2000:])
-    o=json.loads(r.stdout.strip().splitlines()[-1]);self.assertTrue(o['ok'],o)
-    self.assertFalse(o['result'].get('unsure'),o)
-    res[side]=o['result']['out']
-  return norm(res['py'],t),norm(res['rs'],t)
+  def py_side():
+   (t/'py'/'local').mkdir(parents=True,exist_ok=True);(t/'py'/'data'/'Config').mkdir(parents=True,exist_ok=True)
+   r=subprocess.run([sys.executable,'-c',PY_RUNNER,str(ROOT)],input=json.dumps(case,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=300,env=self.env(t,'py'),cwd=str(ROOT))
+   if r.returncode:raise AssertionError(r.stderr[-2500:])
+   return norm(json.loads(r.stdout.strip().splitlines()[-1]),t)
+  # 段 9b: Python の側は、写し取った答えで比べる（Linux だけ。理由は tests/golden.py）。頼みに、置いたファイルの中身（出力の CSV・接続情報）を入れる
+  py=golden.answer(__name__,'axis_now',{'case':case,'files':golden.fs_state(t,skip=('dll','py','rs'))},t,py_side,salt=PY_RUNNER,restore=False)
+  (t/'rs'/'local').mkdir(parents=True,exist_ok=True);(t/'rs'/'data'/'Config').mkdir(parents=True,exist_ok=True)
+  q={'fn':'axis_now','args':dict(base=str(ROOT),rne=rp,**{k:v for k,v in case.items() if k!='rne'})}
+  r=subprocess.run([str(core_exe()),'call'],input=json.dumps(q,ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=300,env=self.env(t,'rs'),cwd=str(ROOT))
+  self.assertEqual(r.returncode,0,r.stderr[-2000:])
+  o=json.loads(r.stdout.strip().splitlines()[-1]);self.assertTrue(o['ok'],o)
+  self.assertFalse(o['result'].get('unsure'),o)
+  return py,norm(o['result']['out'],t)
 
  def same(self,t,cfg,job,rp,**kw):
   py,rs=self.both(t,cfg,job,rp,**kw);self.assertEqual(rs,py,kw);return py
@@ -144,24 +143,27 @@ class AxisNowParityTest(unittest.TestCase):
    self.same(t,cfg,job,rp,parts=2)
 
  def prep(self,t,cfg,job,rp,chosen,line='',timing_rows=None):
-  case=dict(job=job,cfg=cfg,rne=rp,chosen=chosen,line=line);res={}
-  for side in ('py','rs'):
-   (t/side/'local').mkdir(parents=True,exist_ok=True);(t/side/'data'/'Config').mkdir(parents=True,exist_ok=True)
-   e=self.env(t,side)
-   if timing_rows is not None:    # この RNE の速さの控え（行数）を、両方の置き場へ入れる
-    subprocess.run([sys.executable,'-c','import sys;sys.path[:0]=[sys.argv[1],sys.argv[1]+"/lib"];import app;app.save_rne_timing(sys.argv[2],1.0,2.0,3.0,int(sys.argv[3]),4)',str(ROOT),rp,str(timing_rows)],
-                   env=e,cwd=str(ROOT),check=True,capture_output=True)
-   if side=='py':
-    r=subprocess.run([sys.executable,'-c',PY_PREP,str(ROOT)],input=json.dumps(case,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=300,env=e,cwd=str(ROOT))
-    if r.returncode:raise AssertionError(r.stderr[-2500:])
-    res[side]=json.loads(r.stdout.strip().splitlines()[-1])
-   else:
-    q={'fn':'prepare_row','args':dict(base=str(ROOT),**case)}
-    r=subprocess.run([str(core_exe()),'call'],input=json.dumps(q,ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=300,env=e,cwd=str(ROOT))
-    self.assertEqual(r.returncode,0,r.stderr[-2000:])
-    o=json.loads(r.stdout.strip().splitlines()[-1]);self.assertTrue(o['ok'],o);self.assertFalse(o['result'].get('unsure'),o)
-    res[side]=o['result']
-  py,rs=norm(res['py'],t),norm(res['rs'],t);self.assertEqual(rs,py,chosen);return py
+  case=dict(job=job,cfg=cfg,rne=rp,chosen=chosen,line=line)
+  save_timing=['-c','import sys;sys.path[:0]=[sys.argv[1],sys.argv[1]+"/lib"];import app;app.save_rne_timing(sys.argv[2],1.0,2.0,3.0,int(sys.argv[3]),4)']
+  def py_side():
+   (t/'py'/'local').mkdir(parents=True,exist_ok=True);(t/'py'/'data'/'Config').mkdir(parents=True,exist_ok=True)
+   e=self.env(t,'py')
+   if timing_rows is not None:    # この RNE の速さの控え（行数）を、置き場へ入れる
+    subprocess.run([sys.executable,*save_timing,str(ROOT),rp,str(timing_rows)],env=e,cwd=str(ROOT),check=True,capture_output=True)
+   r=subprocess.run([sys.executable,'-c',PY_PREP,str(ROOT)],input=json.dumps(case,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=300,env=e,cwd=str(ROOT))
+   if r.returncode:raise AssertionError(r.stderr[-2500:])
+   return norm(json.loads(r.stdout.strip().splitlines()[-1]),t)
+  # 段 9b: Python の側は、写し取った答えで比べる（Linux だけ。理由は tests/golden.py）
+  py=golden.answer(__name__,'prepare_row',{'case':case,'timing_rows':timing_rows,'files':golden.fs_state(t,skip=('dll','py','rs'))},t,py_side,salt=PY_PREP,restore=False)
+  (t/'rs'/'local').mkdir(parents=True,exist_ok=True);(t/'rs'/'data'/'Config').mkdir(parents=True,exist_ok=True)
+  e=self.env(t,'rs')
+  if timing_rows is not None:
+   subprocess.run([sys.executable,*save_timing,str(ROOT),rp,str(timing_rows)],env=e,cwd=str(ROOT),check=True,capture_output=True)
+  q={'fn':'prepare_row','args':dict(base=str(ROOT),**case)}
+  r=subprocess.run([str(core_exe()),'call'],input=json.dumps(q,ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=300,env=e,cwd=str(ROOT))
+  self.assertEqual(r.returncode,0,r.stderr[-2000:])
+  o=json.loads(r.stdout.strip().splitlines()[-1]);self.assertTrue(o['ok'],o);self.assertFalse(o['result'].get('unsure'),o)
+  rs=norm(o['result'],t);self.assertEqual(rs,py,chosen);return py
 
  def test_prepare_row_parts(self):
   """保存済みの割り当てから、実行の直前に軸を読み直して片へ配る"""
