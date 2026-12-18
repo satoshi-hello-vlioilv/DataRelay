@@ -6,8 +6,13 @@ try／otherwise／catch・error・?? ・and／or の三値・not・単項・is�
 標準の関数は、Rust へ移した物だけを比べる（tests/test_rust_mlib.py）。移していない名前は Rust が Unsupported と答える。
 Python が落ちる入力と、Rust が扱わない入力は、突き合わせから除く（Python が落ちるのに Rust が答えたら失敗にする）。
 実行: python -m unittest tests.test_rust_meval -v
+
+段 9a: Python の答えは、`tests/parity/golden_m/<試験の名前>.json.gz` に写し取った固定の値を読んで比べる（Python は流さない）。
+鍵は、頼み（式の並び・now・TZ・row_cap）の SHA-256。作り直す（Python の答えを取り直す）のは、Python が居る PC で
+`DATARELAY_GOLDEN=record python -m unittest tests.test_rust_<名前>`（その試験ファイルを丸ごと流す。使った頼みだけを書き直す）。
+Rust の答えを意図して変えたときは、作り直さず、写した値を直して理由を PR に書く。
 """
-import json,random,subprocess,sys,unittest
+import atexit,gzip,hashlib,json,os,random,subprocess,sys,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -91,6 +96,40 @@ for src in json.loads(sys.stdin.read()):
 print(json.dumps(out,ensure_ascii=False))
 '''
 
+GOLDEN_DIR=ROOT/'tests'/'parity'/'golden_m'
+RECORD=os.environ.get('DATARELAY_GOLDEN')=='record'
+_GOLD={}   # 試験の名前 → {鍵: Python の答え}
+
+def _gold_path(mod):return GOLDEN_DIR/f'{mod}.json.gz'
+
+def _use_gold(mod):
+ """写した答えで比べるのは Linux だけ。写した答えは Linux（glibc の libm）の Python 3.12 の答えなので、Windows では、
+ sin・pow・fsum の最後の 1 ビットや、errno の文言（OS が作る文）が食い違う（#238 の Windows CI で 3 件割れた）。
+ Windows などは、これまでどおり生の Python と比べる（その OS の Python と同じ OS の Rust を比べる）。"""
+ return not RECORD and sys.platform.startswith('linux') and _gold_path(mod).exists()
+
+def _gold(mod):
+ g=_GOLD.get(mod)
+ if g is None:
+  g={}
+  if not RECORD:
+   p=_gold_path(mod)
+   if p.exists():g=json.loads(gzip.decompress(p.read_bytes()).decode('utf-8'))
+  _GOLD[mod]=g
+ return g
+
+def _gold_key(sources,now,tz,row_cap):
+ return hashlib.sha256(json.dumps([sources,now,tz,row_cap],ensure_ascii=False,sort_keys=True).encode('utf-8')).hexdigest()
+
+def _gold_flush():
+ GOLDEN_DIR.mkdir(parents=True,exist_ok=True)
+ for mod,g in _GOLD.items():
+  if g:_gold_path(mod).write_bytes(gzip.compress(json.dumps(g,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode('utf-8'),9,mtime=0))
+if RECORD:
+ assert sys.platform.startswith('linux'),'写した答えは Linux で取る'
+ atexit.register(_gold_flush)
+
+
 CASES=[
  '1', '1 + 2 * 3', '7 / 2', '6 / 3', '1 / 0', '-1 / 0', '0 / 0', '"a" & "b"', '"a" + "b"', '1 + null', 'null & "a"', '{1,2} & {3}', '[a=1] & [b=2]', '[a=1] & [a=2]',
  '1 = 1.0', '"a" < "b"', '1 < "a"', 'null < 1', 'true < false', '{1} = {1}', '[a=1,b=2] = [b=2,a=1]',
@@ -157,7 +196,7 @@ class MEvalTest(unittest.TestCase):
  def setUpClass(cls):
   cls.exe=core_exe()
   if not cls.exe:raise AssertionError(f'Rust の答え口（desktop/target/debug/{EXE}）がありません。先に `cd desktop && cargo build --locked` を流してください')
-  cls.py=ref_python()
+  cls.py=ref_python() if not _use_gold(cls.__module__.split('.')[-1]) else None   # 段 9a: 写した答えを使えない（取り直す・Linux 以外・写しが無い）ときだけ Python が要る
 
  def both(self,sources,now=None,tz=None,row_cap=None):
   """now: 「いま」を固定する時刻（'2026-03-15T10:20:30'。Python は Host(now=…)、Rust は m_eval の now）。tz: TZ の名前（現地時刻の時差の試験）。"""
@@ -172,9 +211,16 @@ class MEvalTest(unittest.TestCase):
   r=subprocess.run([str(self.exe),'call'],input=json.dumps({'fn':'m_eval','args':args},ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=900,env=env)
   self.assertEqual(r.returncode,0,r.stderr[-2000:])
   a=json.loads(r.stdout.strip().split('\n')[-1]);self.assertTrue(a['ok'],a)
-  p=subprocess.run([self.py,'-c',PY,str(ROOT)],input=json.dumps(sources,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=900,env=env)
-  self.assertEqual(p.returncode,0,p.stderr[-2000:])
-  return a['result'],json.loads(p.stdout.strip().split('\n')[-1])
+  mod=type(self).__module__.split('.')[-1];g=_gold(mod);key=_gold_key(sources,now,tz,row_cap)
+  if not _use_gold(mod):   # 取り直すとき・Linux 以外・写し取った答えが無い試験（実ファイル・EXCEL に依る物）は、Python を流す
+   self.assertTrue(self.py,'この試験は写し取った答えが無い。Python が要る（ref_python）')
+   p=subprocess.run([self.py,'-c',PY,str(ROOT)],input=json.dumps(sources,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=900,env=env)
+   self.assertEqual(p.returncode,0,p.stderr[-2000:])
+   if RECORD:g[key]=json.loads(p.stdout.strip().split('\n')[-1])
+   else:return a['result'],json.loads(p.stdout.strip().split('\n')[-1])
+  elif key not in g:
+   self.fail(f'写し取った Python の答えがありません（{mod}。式 {len(sources)} 件・now={now}・tz={tz}）。Python が居る PC で DATARELAY_GOLDEN=record を付けて、その試験ファイルを丸ごと流して作り直してください')
+  return a['result'],g[key]
 
  def check(self,sources,now=None,tz=None,row_cap=None):
   rs,py=self.both(sources,now,tz,row_cap);self.assertEqual(len(rs),len(py));used=0
