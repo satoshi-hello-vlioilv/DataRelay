@@ -52,9 +52,12 @@ class GoldenToolTest(unittest.TestCase):
   self.assertEqual(golden.rt(v),{'a':[1,2],'b':b'\x00\xff','c':[[b'x']]})
 
  def test_temp_folder_is_replaced_and_restored(self):
-  t=Path('/tmp/abc123')
-  self.assertEqual(golden.tok({'p':'/tmp/abc123/x','q':['/tmp/abc123']},t),{'p':'<T>/x','q':['<T>']})
-  self.assertEqual(golden.untok({'p':'<T>/x'},Path('/tmp/zzz')),{'p':'/tmp/zzz/x'})
+  # OS に依らない書き方: 実在する一時フォルダーから作り、区切りは OS のまま（\\ でも / でも）、中の名前は / でつなぐ答えも直る
+  t=self.store();other=self.store()
+  native=str(t/'x');posix=t.as_posix()+'/x'
+  self.assertEqual(golden.tok({'p':native,'q':[str(t)],'r':posix},t),{'p':'<T>'+native[len(str(t)):],'q':['<T>'],'r':'<T>/x'})
+  back=golden.untok({'p':'<T>/x','q':['<T>']},other)
+  self.assertEqual(back,{'p':str(other)+'/x','q':[str(other)]},'<T> は、いまの一時フォルダーの書き方（OS のまま）に戻る')
 
  def test_recording_is_used_without_running_python(self):
   st=self.store();p=golden.path_of('mod_x',st)
