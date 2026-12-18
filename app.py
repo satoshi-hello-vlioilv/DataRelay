@@ -4805,6 +4805,8 @@ def absorb_waiting():
  いったん並ぶと、あとから入れた実行も追い越さない決まりで全部並ぶ。並んだ指令をここで拾わないと、
  並列ライン数に余裕があっても前の実行の終わりを待ち、1件ずつ順に流れる（2.40.0 まで実際にそうなっていた）。
  先頭から順に見て、合流できない指令が来たらそこで止める（追い越さない）。自動実行は合流させない（join_running と同じ）。
+ 設定の読み込み（設定 DB に触れる）は、待機キューの錠を持たずに行う（2.203.0。錠を持ったまま DB を待つと、
+ その間は実行を入れる・止める・画面の状態を返す側も錠を待たされる）。読む間に先頭が変わっていたら、見直す。
  """
  n=0;cfg=None
  while True:
@@ -4812,8 +4814,10 @@ def absorb_waiting():
    if active_command is None or not command_queue:return n
    head=command_queue[0]
    if not str(head.get('trigger') or '').startswith('manual'):return n
-   cfg=cfg or load()
-   selected=[j for j in cfg['jobs'] if j.get('enabled') and j['id'] in (head.get('job_ids') or [])]
+  cfg=cfg or load()
+  selected=[j for j in cfg['jobs'] if j.get('enabled') and j['id'] in (head.get('job_ids') or [])]
+  with command_queue_lock:
+   if active_command is None or not command_queue or command_queue[0] is not head:continue
    if not selected or not navi_lanerun.join_live(selected,cfg,head['trigger']):return n
    command_queue.pop(0)
    active_command.setdefault('joined_ids',[]).extend(head['job_ids'])
@@ -4822,9 +4826,13 @@ def absorb_waiting():
   log.info('COMMAND_QUEUE_JOIN_WAITING id=%s into=%s jobs=%s trigger=%s',head['id'],active_command.get('id'),head['job_names'],head['trigger'])
 
 def command_absorber():
- """走っている間、待機キューに並んだ手動の指令を、空きができしだい合流させる見張り（毎秒）。
+ """走っている間、待機キューに並んだ手動の指令を、空きができしだい合流させる見張り。
+ ラインが空いた知らせ（navi_lanerun.lane_freed）で、空いた瞬間に起きる。知らせを取りこぼしても、毎秒は見回る。
  実行そのもの（process）は command_dispatcher のスレッドで走り、その間あちらの輪は回らないので、別に持つ。"""
- while not stop_event.wait(1.0):
+ while not stop_event.is_set():
+  navi_lanerun.lane_freed.wait(1.0)
+  navi_lanerun.lane_freed.clear()   # 待ったあとで消す。以後に立った知らせは、次の見回りで拾う
+  if stop_event.is_set():break
   try:absorb_waiting()
   except Exception:log.exception('COMMAND_QUEUE_JOIN_WAITING_FAILED')
 

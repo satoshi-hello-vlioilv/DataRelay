@@ -312,7 +312,7 @@ fn own_exe() -> PathBuf {
 /// 通知領域のアイコン。左クリックで開く。右のメニューに「画面を開く」「実機チェック」「終了」。
 fn build_tray(app: &AppHandle, shell: Arc<Shell>) -> tauri::Result<TrayIcon> {
     let open = MenuItem::with_id(app, "open", "画面を開く", true, None::<&str>)?;
-    let check = MenuItem::with_id(app, "jikki", "実機チェック（Python と Rust を比べる）", true, None::<&str>)?;
+    let check = MenuItem::with_id(app, "jikki", "実機チェック（問題が無いか確かめる）", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "終了", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &check, &quit])?;
     let (s1, s2) = (shell.clone(), shell);
@@ -993,7 +993,7 @@ fn self_update() -> Option<i32> {
     }
 }
 
-/// 実機チェックを、別のプロセス（この exe の `--jikki-check`）で始める。窓は止めない。終わると結果のページが開く。
+/// 実機チェックを、別のプロセス（この exe の `--jikki-check`）で始める。窓は止めない。終わると、合格か問題ありかを知らせ、結果のページが開く。
 fn start_jikki_check(app: &AppHandle) {
     let started = locate::exe().and_then(|exe| {
         let mut cmd = std::process::Command::new(exe);
@@ -1003,16 +1003,23 @@ fn start_jikki_check(app: &AppHandle) {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
-        cmd.spawn().map(drop).map_err(|e| e.to_string())
+        cmd.spawn().map_err(|e| e.to_string())
     });
     match started {
-        Ok(()) => {
+        Ok(mut child) => {
             rlog("JIKKI_CHECK_START");
             notify(
                 app,
                 "実機チェックを始めました",
-                "登録した対象を Python と Rust で流して比べます。数分かかります。終わると結果のページが開きます。",
+                "確認用のジョブと DLL の読み込みを流します。終わると、合格か問題ありかを知らせ、結果のページが開きます。",
             );
+            // 終わりを待って、終了コードで知らせる（0 合格・1 問題あり・2 流せなかった）。結果の詳しい文は、開く結果のページに出る
+            let app = app.clone();
+            std::thread::spawn(move || {
+                let (title, body) = jikki_outcome(child.wait().ok().and_then(|s| s.code()));
+                rlog(&format!("JIKKI_CHECK_END {title}"));
+                notify(&app, title, body);
+            });
         }
         Err(e) => {
             rlog(&format!("JIKKI_CHECK_START_FAILED error={e}"));
@@ -1021,7 +1028,16 @@ fn start_jikki_check(app: &AppHandle) {
     }
 }
 
-/// 実機チェック（`--jikki-check`）。窓は作らず、登録した対象を Python と Rust のワーカーで流して比べ、結果のページを開く（jikki.rs）。
+/// 実機チェックの終了コードから、知らせの題と本文。問題ありや流せなかったことを、合格と取り違えない文にする。
+fn jikki_outcome(code: Option<i32>) -> (&'static str, &'static str) {
+    match code {
+        Some(0) => ("実機チェック: 合格", "確認は全部通りました。詳しい結果のページが開きます。"),
+        Some(1) => ("実機チェック: 問題あり", "通らなかった確認があります。結果のページの「なぜ」と「次に」を読んでください。"),
+        _ => ("実機チェック: 流せませんでした", "結果を出せませんでした。結果のページ（または last.txt）に理由を書きました。"),
+    }
+}
+
+/// 実機チェック（`--jikki-check`）。窓は作らず、同梱の確認用のジョブと DLL の読み込みを Rust のワーカーで流して、合格か問題ありかの結果のページを開く（jikki.rs）。
 /// 流せなかったときは、理由を結果のファイル（last.txt）へ書いて開く（この exe は窓の無い作りで、画面に出す所が無いため）。
 fn jikki_check(args: &[String]) -> i32 {
     let fail = |msg: String| {
@@ -1040,19 +1056,12 @@ fn jikki_check(args: &[String]) -> i32 {
         Ok((p, _)) => p,
         Err(e) => return fail(format!("アプリの場所が分かりません: {e}")),
     };
-    if !locate::python_shipped(&program) {
-        return fail("この版は Python を同梱していないため、Python の答えと突き合わせる実機チェックは使えません。突き合わせが要るときは、配る版を前の版へ選び直してください。".into());
-    }
-    let python = match locate::python() {
-        Ok(p) => p.exe,
-        Err(e) => return fail(e.message),
-    };
     let exe = match locate::exe() {
         Ok(e) => e,
         Err(e) => return fail(e),
     };
     let core = datarelay_core::Core::with_program(&program);
-    datarelay_core::jikki::main(&core, &program, &python, &exe, args, true)
+    datarelay_core::jikki::main(&core, &program, &exe, args, true)
 }
 
 fn main() {
