@@ -14,6 +14,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'tests'))
 import golden  # noqa: E402
+import golden_cmp  # noqa: E402
 CASES=ROOT/'tests'/'parity'/'cases.json'
 EXE='datarelay-core'+('.exe' if os.name=='nt' else '')
 
@@ -90,6 +91,11 @@ def comparable(body,ignore,resolve=False):
  return v
 
 
+# 写し（Linux）の答えが、Windows の置き場の並び（作業フォルダーが D:、一時フォルダーが C:）では成り立たない場合。
+# 実測（PR #255 の Windows CI 4 回目）: 別のドライブへは相対の道を作れず、Rust は 400（写しは 200）。生の Python との並走（DATARELAY_GOLDEN_USE=live）で、この場合も確かめている
+OS_CASES={'パス（絶対→相対）'}
+
+
 class RustParityTest(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
@@ -105,13 +111,16 @@ class RustParityTest(unittest.TestCase):
 
  def test_same_answers(self):
   self.assertEqual(len(self.py),len(self.cases));self.assertEqual(len(self.rs),len(self.cases))
+  golden.use_gold('test_rust_parity')   # 写しを使うなら、以後の比べ方は許し付き（setUpClass で使った印は、試験が始まるときに消える）
   bad=[]
+  gold_os=golden.use_gold('test_rust_parity') and not sys.platform.startswith('linux')
   for c,p,r in zip(self.cases,self.py,self.rs):
+   if gold_os and c['name'] in OS_CASES:continue
    if r['status']==0:bad.append(f"{c['name']}: Rust が答えない（ROUTES に無い）");continue
    if p['status']!=r['status']:bad.append(f"{c['name']}: 番号 Python={p['status']} Rust={r['status']}");continue
    if c.get('compare','json')=='json':
     a,b=comparable(p['body'],c.get('ignore',[]),c.get('resolve_value',False)),comparable(r['body'],c.get('ignore',[]),c.get('resolve_value',False))
-    if a!=b:
+    if not golden_cmp.loose_equal(a,b):
      diff={k:(a.get(k),b.get(k)) for k in set(a)|set(b) if a.get(k)!=b.get(k)} if isinstance(a,dict) and isinstance(b,dict) else (a,b)
      bad.append(f"{c['name']}: {json.dumps(diff,ensure_ascii=False)[:400]}")
   self.assertEqual(bad,[],f'{len(bad)}件で Python と Rust の答えが違う')

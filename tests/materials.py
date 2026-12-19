@@ -104,15 +104,15 @@ def pair_of(tc,name):
 def _others(top,t):
  """置き場の、設定の写し・記録以外のファイルの控え（相対の名前と中身の SHA-256。中身の一時フォルダーの名前は <T> に直す）。"""
  top=Path(top);out=[]
- for p in sorted(top.rglob('*')):
+ for p in sorted(top.rglob('*'),key=lambda q:q.relative_to(top).parts):   # 大小文字を区別して部品で並べる（Windows の Path の並びは区別しない）
   if not p.is_file() or p.name.endswith(_SKIP_SUFFIX):continue
-  b=p.read_bytes()
+  b=p.read_bytes();sha=None
   if zipfile.is_zipfile(p):   # zip（xlsx など）は、中の名前と中身で控える（zip の中の時刻は流すたびに変わる）
    with zipfile.ZipFile(p) as z:b=json.dumps([[i.filename,hashlib.sha256(z.read(i)).hexdigest()] for i in z.infolist()]).encode('utf-8')
   else:
-   try:b=golden.tok(b.decode('utf-8'),t).encode('utf-8')
+   try:sha=golden.text_sha(golden.tok(b.decode('utf-8'),t))
    except UnicodeDecodeError:pass
-  out.append([re.sub(r'_[0-9a-f]{16}(?=/|$)','_<h16>',p.relative_to(top).as_posix()),hashlib.sha256(b).hexdigest()[:16]])   # 名前に入る、道の指紋（SHA-1 の先頭 16 字）は印にする
+  out.append([re.sub(r'_[0-9a-f]{16}(?=/|$)','_<h16>',p.relative_to(top).as_posix()),sha if sha is not None else (golden.bytes_sha(b) if not zipfile.is_zipfile(p) else hashlib.sha256(b).hexdigest()[:16])])   # 名前に入る、道の指紋（SHA-1 の先頭 16 字）は印にする
  return out
 
 

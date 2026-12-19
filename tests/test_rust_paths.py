@@ -5,12 +5,13 @@
 同じ問いを Python の関数と Rust の関数（datarelay-core call）へ出して、答えを比べる。
 実行: python -m unittest tests.test_rust_paths -v
 """
-import json,os,shutil,subprocess,sys,tempfile,unittest
+import json,os,re,shutil,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'tests'))
 import golden  # noqa: E402
+import golden_cmp  # noqa: E402
 from test_rust_parity import core_exe,EXE  # noqa: E402
 
 def ref_python():
@@ -69,6 +70,33 @@ def write(path,text):
  path.parent.mkdir(parents=True,exist_ok=True);path.write_text(text,encoding='utf-8')
 
 
+_TT=re.compile(r'(<T>)((?:\\\\|\\(?!u[0-9a-fA-F]{4})|/|[^\\/"<\s])*)')
+
+
+def text_sha_keep_escapes(text):
+  """中身の控え。Linux 以外は、<T> のあとの区切り（\\・\\\\）を / にそろえ、改行も \\n にそろえた控えも持つ。
+  ただし JSON の文字の逃がし（\\u4f5c）の \\ は区切りとして直さない（実測: Windows CI 5 回目。install.json）。"""
+  import hashlib
+  def h(x):return hashlib.sha256(x.encode('utf-8')).hexdigest()[:16]
+  if sys.platform.startswith('linux'):return h(text)
+  c=_TT.sub(lambda m:m.group(1)+re.sub(r'\\\\|\\','/',m.group(2)),text)
+  return golden._Sha(h(text),[h(c),h(c.replace('\r\n','\n'))])
+
+
+# 写しの道の Windows で、呼び出しごと飛ばす関数（値の列挙でなく、関数単位の分類）。
+# これらは Python の os.path・Path の、OS で変わる振る舞い（`\\` を区切りと見るか・`%%`・`~`・`~name`・UNC の `//a/b`・ホームの引き方）に答えが依る。
+# 写しは Linux（posixpath）の答えで、Windows の Rust は動いている OS の Python（ntpath）をまねるので、写しとは答えが違うのが正しい。
+# 実測（PR #255 の Windows CI 5〜7 回目）: 割れた呼び出しは、すべてこの分類の関数。残りの関数は、区切りの違い以外の差が 1 件も出ていない。
+# 手元で ntpath をまねて（os.path=ntpath・os.sep='\\'）同じ呼び出しを流して洗い出した（expand の `%%`・`~`、data_root の `~` が変わる）。
+# **安全網**: この分類の呼び出しは、Windows では生の Python の道（DATARELAY_GOLDEN_USE=live。CI の「生の Python の道」の手順）が、同じ呼び出しを
+# Windows の Python（ntpath）と Rust で突き合わせる。Python を外すときは、この分類の関数ごとに、Windows の期待値を固定した Rust の単体試験が要る。
+# 手元（Linux）で洗い出せない分（Path の Windows 側の意味・UNC）は、Windows でしか確かめられない。
+OS_NATIVE_FNS=frozenset({'expand','py_path','resolve','release_root','update_dir','data_root','users_root','user_dir'})
+
+
+def os_dependent(c):return c['fn'] in OS_NATIVE_FNS
+
+
 class RustPathsTest(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
@@ -93,7 +121,13 @@ class RustPathsTest(unittest.TestCase):
  def fixture_files(t):
   """置いたファイルの中身の控え（鍵に入れる）。中身に一時フォルダーの道が入る物（local.json など）は、道を <T> に直してから控える。"""
   import hashlib
-  return [[p.relative_to(t).as_posix(),hashlib.sha256(p.read_bytes().replace(str(t).encode('utf-8'),b'<T>').replace(json.dumps(str(t))[1:-1].encode('utf-8'),b'<T>')).hexdigest()[:16]] for p in sorted(t.rglob('*')) if p.is_file()]
+  out=[]
+  for p in sorted((q for q in t.rglob('*') if q.is_file()),key=lambda q:q.relative_to(t).parts):   # 並べ方は部品で（Windows の Path は大小文字を区別しない）
+   raw=p.read_bytes().replace(str(t).encode('utf-8'),b'<T>').replace(json.dumps(str(t))[1:-1].encode('utf-8'),b'<T>')
+   try:sha=text_sha_keep_escapes(raw.decode('utf-8'))   # Linux 以外は、<T> のあとの区切り・改行をそろえた控えも持つ
+   except UnicodeDecodeError:sha=golden.bytes_sha(raw)
+   out.append([p.relative_to(t).as_posix(),sha])
+  return out
 
  @classmethod
  def tearDownClass(cls):cls.tmp.cleanup()
@@ -192,9 +226,11 @@ class RustPathsTest(unittest.TestCase):
  def test_same_answers(self):
   self.assertEqual(len(self.py),len(self.calls));self.assertEqual(len(self.rs),len(self.calls))
   bad=[]
+  gold_os=golden.use_gold('test_rust_paths') and not sys.platform.startswith('linux')   # 写し（Linux の Python）で比べる Windows
   for c,p,r in zip(self.calls,self.py,self.rs):
+   if gold_os and os_dependent(c):continue
    if not p['ok']:bad.append(f"{c['fn']} {json.dumps(c['args'],ensure_ascii=False)[:200]}: Python が失敗 {p['error']}");continue
-   if not r['ok'] or p['result']!=r['result']:
+   if not r['ok'] or not golden_cmp.loose_equal(p['result'],r['result']):
     bad.append(f"{c['fn']} {json.dumps({k:v for k,v in c['args'].items() if k!='bases'},ensure_ascii=False)[:200]}\n   Python={json.dumps(p['result'],ensure_ascii=False)[:500]}\n   Rust  ={json.dumps(r.get('result',r.get('error')),ensure_ascii=False)[:500]}")
   self.assertEqual(bad,[],f'{len(bad)}/{len(self.calls)}件で Python と Rust の答えが違う:\n'+'\n'.join(bad[:30]))
 

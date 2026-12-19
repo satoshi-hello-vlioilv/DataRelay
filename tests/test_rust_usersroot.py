@@ -46,7 +46,7 @@ class UsersRootParityTest(unittest.TestCase):
   except ValueError:return {'_status':p['status']}
 
  def gold_env(self,name):
-  e=self.env(name+'py');keep={k:e[k] for k in self.GOLD_ENV if k in e}
+  e=self.env(name+'py');keep={k:e[k] for k in self.GOLD_ENV if k in e and not golden.inherited_env(k,e[k])}
   for k in ('HOME','USERPROFILE'):
    if str(e.get(k,'')).startswith(str(self.t)):keep[k]=e[k]
   return keep
@@ -55,7 +55,7 @@ class UsersRootParityTest(unittest.TestCase):
   """ファイルの中身の控え。一時フォルダーの道は <T> に直し、いまに近い数（名乗りの時刻など）は、いまからの時間数に直す（流すたびに鍵が変わらないように）。"""
   b=p.read_bytes()
   try:text=b.decode('utf-8')
-  except UnicodeDecodeError:return hashlib.sha256(b).hexdigest()[:16]
+  except UnicodeDecodeError:return golden.bytes_sha(b)
   text=golden.tok(text,top,self.t)
   if p.suffix=='.json':
    now=time.time()
@@ -68,12 +68,12 @@ class UsersRootParityTest(unittest.TestCase):
     return x
    try:text=json.dumps(near(json.loads(text)),ensure_ascii=False,sort_keys=True)
    except ValueError:pass
-  return hashlib.sha256(text.encode('utf-8')).hexdigest()[:16]
+  return golden.text_sha(text)
 
  def gold_fs(self,top):
   """Python が動く前の置き場の中身の控え（相対の名前と中身。設定の写し・コード・Python が自分で書く置き場は数えない）。"""
   top=Path(top);out=[]
-  for p in sorted(top.rglob('*')):
+  for p in sorted(top.rglob('*'),key=lambda q:q.relative_to(top).parts):   # 大小文字を区別して部品で並べる（Windows の Path の並びは区別しない）
    rel=p.relative_to(top);parts=rel.parts
    if parts[0] in ('local','data','s.json'):continue
    if parts[0]=='app' and len(parts)>1 and (parts[1] in self.GOLD_CODE or (parts[1]=='config' and parts[-1] not in ('local.json','install.json'))):continue

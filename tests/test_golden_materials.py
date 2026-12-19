@@ -19,7 +19,7 @@ from test_rust_config import MAKE,full_cfg  # noqa: E402
 from test_rust_paths import ref_python  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 
-LINUX=sys.platform.startswith('linux')
+LINUX=golden.USE!='live'   # 段 9h: 写しを使う道（OS を問わない）。生の Python の道（DATARELAY_GOLDEN_USE=live）では写しを使わないので飛ばす
 
 
 class FakeCase:
@@ -81,7 +81,7 @@ class MaterialsToolTest(unittest.TestCase):
   return tc,live
 
  def test_gold_is_used_without_python_and_live_runs_without_gold(self):
-  if not LINUX:self.skipTest('写した材料を使うのは Linux だけ')
+  if not LINUX:self.skipTest('生の Python の道では写した材料を使わない')
   mats=self.store();exp=self.store();calls=[]
   tc,live=self.case(mats,calls)
   tc.__class__.__module__='test_rust_fake_x'
@@ -104,7 +104,7 @@ class MaterialsToolTest(unittest.TestCase):
   self.assertIn('写し取った Python の答えがありません',str(cm.exception))
 
  def test_python_answers_and_post_state_come_from_the_recording(self):
-  if not LINUX:self.skipTest('写した答えを使うのは Linux だけ')
+  if not LINUX:self.skipTest('生の Python の道では写した答えを使わない')
   mats=self.store();exp=self.store();calls=[]
   tc,live=self.case(mats,calls)
   tc.__class__.__module__='test_rust_fake_y'
@@ -140,7 +140,7 @@ class MaterialsToolTest(unittest.TestCase):
   self.assertEqual(inputs[0][1],inputs[1][1],'zip の中の時刻は流すたびに変わるので数えない')
 
 
-@unittest.skipUnless(LINUX,'写し取った材料は Linux の Python 3.12 の中身')
+@unittest.skipUnless(LINUX,'生の Python の道では写した材料を使わない')
 class RecordedMaterialsTest(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
@@ -160,7 +160,7 @@ class RecordedMaterialsTest(unittest.TestCase):
  def test_recorded_material_is_what_python_makes_today(self):
   """写し取った材料（基本の設定）が、いまの Python が同じ手順で作る物と同じ中身。app.py・既定の雛形を直したのに取り直していなければ、ここで赤くなる。"""
   spec={'cfg':full_cfg(''),'sql':[]}
-  rec=golden.answer('test_rust_navidiag','mat',spec,None,lambda:self.fail('写しがあるはず'),store=materials.MATERIALS)
+  rec=golden.answer('test_rust_navidiag','mat',spec,None,lambda:self.fail('写しがあるはず'),store=materials.MATERIALS,force=True)
   self.assertEqual(rec,self.live_dump(spec))
 
  def test_recorded_schema_has_the_tables_rust_makes(self):
@@ -171,7 +171,7 @@ class RecordedMaterialsTest(unittest.TestCase):
   env=dict(os.environ,NAVI_LOCAL_ROOT=str(d/'local'),NAVI_DATA_ROOT=str(d/'data'),NAVI_CONFIG_DIR=str(d/'data'/'Config'),NAVI_SECRET_FILE=str(d/'s.json'))
   r=subprocess.run([str(exe),'init-settings','--base',str(ROOT)],env=env,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=120)
   self.assertEqual(r.returncode,0,r.stderr[-500:])
-  rec=golden.answer('test_rust_navidiag','mat',{'cfg':full_cfg(''),'sql':[]},None,lambda:self.fail('写しがあるはず'),store=materials.MATERIALS)
+  rec=golden.answer('test_rust_navidiag','mat',{'cfg':full_cfg(''),'sql':[]},None,lambda:self.fail('写しがあるはず'),store=materials.MATERIALS,force=True)
   materials.restore_db(rec['local'],self.t/'rec.sqlite3')
   def shape(p):
    with contextlib.closing(sqlite3.connect(str(p))) as c:
