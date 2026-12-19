@@ -270,21 +270,6 @@ def _canon_tails(v):
   return v
 
 
-def _keydebug(mod,tag,case_t,hit,key):
-  """DATARELAY_GOLDEN_KEYDEBUG=1（見つからなかった鍵だけ）/ all（全部）: 頼みの部品ごとの控え（Linux の写しの取り方と見比べて、どの部品が違うかを探す）をログに出す。"""
-  m=os.environ.get('DATARELAY_GOLDEN_KEYDEBUG')
-  if not m or (hit and m!='all'):return
-  def h8(x):return hashlib.sha256(json.dumps(x,ensure_ascii=False,sort_keys=True,default=str).encode('utf-8')).hexdigest()[:8]
-  parts={}
-  if isinstance(case_t,dict):
-   for k,x in case_t.items():
-    parts[k]=h8(x)+(('['+','.join(h8(e) for e in x[:40])+']') if isinstance(x,list) else '')
-  sys.stderr.write(f'KEYDBG {"hit" if hit else "MISS"} {mod}|{tag}|{key[:8]}|{parts}\n')
-  if True:
-   pv=json.dumps(case_t,ensure_ascii=False,sort_keys=True,default=str)
-   sys.stderr.write('KEYDBG-CASE '+(pv if len(pv)<=3000 else pv[:3000]+f'…（{len(pv)} 字）')+'\n')
-
-
 def _enc(v):
  if isinstance(v,bytes):return {'__bytes__':base64.b64encode(v).decode('ascii')}
  if isinstance(v,dict):return {k:_enc(x) for k,x in v.items()}
@@ -328,7 +313,6 @@ def answer(mod,tag,case,t,live,store=EXPECTED,salt='',dirs=False,restore=True,fo
    for alt in alts:
     k2=key_of(tag,alt,sh)
     if k2 in g:key=k2;break
-  _keydebug(mod,tag,case_t,key in g,key)
   if key not in g:
    raise AssertionError(f'写し取った Python の答えがありません（{mod}・{tag}）。Python 3.12 が居る PC で DATARELAY_GOLDEN=record を付けて、その試験ファイルを丸ごと流して作り直してください')
   e=g[key]

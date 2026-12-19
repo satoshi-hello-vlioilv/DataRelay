@@ -55,47 +55,14 @@ jobs:
 
       # Rust を作ったあとに流す: Rust へ移したルートを Python と突き合わせる試験（tests/test_rust_parity.py）が、
       # いま作った desktop/target/release/datarelay-core.exe を使う
-      # 段 9h: 写し取った答え（Linux の Python 3.12 の答え）を Windows でも使う。移行の間だけ、写しの道と生の Python の道を並走させて、
-      # 2 つが Windows で一致することを CI で示す（写しのある試験ファイルだけ。migration/PYTHON_REMOVAL.md の 11.11）。
-      # ① 差の収集: 写しの道で、割れた差を 1 つで止めずに全部書き出す（許しで救えた差も根拠として残る）。差は golden-diff-windows に入る
-      - name: 写しの道（Windows）・差の収集（割れても止めず、差を全部書き出す）
-        id: golden_collect
-        continue-on-error: true
-        env:
-          DATARELAY_GOLDEN_USE: force
-          DATARELAY_GOLDEN_COLLECT: "1"
-          DATARELAY_GOLDEN_ECHO: "1"           # 救えない差・許しで救えた浮動小数と文言の全文を、ログ（GOLDEN-DIFF）にも残す
-          DATARELAY_GOLDEN_KEYDEBUG: "1"       # 写しの鍵が見つからない頼みの部品ごとの控えを、ログ（KEYDBG）に出す
-          DATARELAY_GOLDEN_REPORT: ${{ runner.temp }}/golden-diff.jsonl
-        run: |
-          $mods = @(python .github/scripts/golden_files.py)
-          python -m unittest -v @mods
-          exit $LASTEXITCODE
-
-      - name: 差の要約
-        if: ${{ !cancelled() }}
-        env:
-          DATARELAY_GOLDEN_REPORT: ${{ runner.temp }}/golden-diff.jsonl
-        run: |
-          python tests/golden_cmp.py summarize "$env:DATARELAY_GOLDEN_REPORT" | Tee-Object -Append -FilePath $env:GITHUB_STEP_SUMMARY
-          exit 0
-
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: golden-diff-windows
-          path: ${{ runner.temp }}/golden-diff.jsonl
-          if-no-files-found: ignore
-
-      # ② 本番: 写しがあれば Windows でも写しで比べる（既定。1 件でも割れたら赤）
+      # 段 9h: 写し取った答え（Linux の Python 3.12 の答え）を Windows でも使う。既定（写しの道）と生の Python の道の 2 本を並走させて、
+      # 2 つが Windows で一致することを CI で示す（生の道は写しのある試験ファイルだけ。migration/PYTHON_REMOVAL.md の 11.11）。
+      # ① 既定（本番）: 写しがあれば Windows でも写しで比べる（1 件でも割れたら赤）
       - name: Python の試験（Windows・ポートなしの窓口と全ルートの突き合わせ・Rust と写し／Python の答えの突き合わせを含む）
-        env:
-          DATARELAY_GOLDEN_ECHO: "1"
-          DATARELAY_GOLDEN_KEYDEBUG: "1"
         run: python -m unittest discover -s tests -t . -v
 
-      # ③ 生の Python の道（移行の間だけ）: 写しのある試験ファイルを、写しを使わず生の Python と比べる（これまで Windows で通っていた道）。
-      #   ①②が通り、③も通れば、写しと生の Python は Windows で一致している
+      # ② 生の Python の道（Python を外すまでの安全網）: 写しのある試験ファイルを、写しを使わず生の Python と比べる（これまで Windows で通っていた道）。
+      #   ①②が通れば、写しと生の Python は Windows で一致している
       - name: 生の Python の道（Windows・写しのある試験ファイルだけ）
         if: ${{ !cancelled() }}
         env:

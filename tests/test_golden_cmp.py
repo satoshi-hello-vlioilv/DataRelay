@@ -185,18 +185,6 @@ class WindowsLikeKeysTest(unittest.TestCase):
    (d/n).parent.mkdir(parents=True,exist_ok=True);(d/n).write_text('x',encoding='utf-8')
   self.assertEqual([r[0] for r in golden.fs_state(d)],['DataRelay.exe','Zed.txt','b.txt','config/a.json'],'大小文字を区別して並べる（Windows の Path の並びに任せない）')
 
- def test_keydebug_prints_parts_for_a_miss(self):
-  import io,contextlib
-  st=self.store();self.put(st,'m3',{'a':1})
-  old=os.environ.get('DATARELAY_GOLDEN_KEYDEBUG');os.environ['DATARELAY_GOLDEN_KEYDEBUG']='1'
-  try:
-   buf=io.StringIO()
-   with contextlib.redirect_stderr(buf),self.assertRaises(AssertionError):golden.answer('m3','tag',{'a':2,'b':[1,2]},None,lambda:{},store=st)
-  finally:
-   if old is None:os.environ.pop('DATARELAY_GOLDEN_KEYDEBUG',None)
-   else:os.environ['DATARELAY_GOLDEN_KEYDEBUG']=old
-  out=buf.getvalue();self.assertIn('KEYDBG MISS m3|tag|',out);self.assertIn('KEYDBG-CASE',out)
-
 
 class Wrapped:
  """取り付けの見本。mark は写しを使ったふりをする。"""

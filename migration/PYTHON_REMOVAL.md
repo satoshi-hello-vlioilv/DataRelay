@@ -370,3 +370,8 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
 | `test_rust_releaseset.test_set` | 1 | `[WinError 2] The system cannot find…` と `[Errno 2] No such file or directory` | OS の文言（実測） | `OS_TEXT_RULES` に `winerror2` を足す（単体試験つき） |
 | `test_rust_parity.test_same_answers` | 1 | 「パス（絶対→相対）」が Rust は 400（写しは 200）。作業フォルダーが D:、一時フォルダーが C: で、別ドライブへは相対の道を作れない | **CI の置き場の並びによる OS の差** | 写しの道ではこの 1 件を飛ばす（生の Python との並走が確かめる） |
   - **収束の判断**: 残りは OS 依存の 3 試験と鍵の探し方の不足だけに絞れたが、直しは Windows でしか確かめられないため、診断はもう 1 回残す。
+
+- **並走 5 回目の結果（PR #255 の baf2abb。Windows）と、診断の取り外し**
+  - 既定: 1209 件中、エラー 1（`test_rust_paths` の setUpClass の鍵なし）だけ。生の Python の道は 453 件すべて通過。4 回目は失敗 9・エラー 1。
+  - 原因: `install.json` の `\u4f5c`（JSON の文字の逃がし）の `\` を、`<T>` のあとの区切りと見て `/` に直していた（Linux の控えと合わない）。→ `paths` の控えは、逃がしの `\` を直さない専用の形に。
+  - 失敗は残りこの 1 件の鍵の探し方だけで、本物の食い違いと OS 差の吸収漏れは無くなったので、**診断（`DATARELAY_GOLDEN_ECHO`・`KEYDEBUG`・差の収集・要約・アーティファクト）を外し**、並走は「既定（写し）」と「生の Python（写しのある試験だけ。Python を外すまでの安全網）」の 2 本にした。
