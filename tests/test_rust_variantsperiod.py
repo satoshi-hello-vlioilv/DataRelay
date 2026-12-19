@@ -77,7 +77,7 @@ class VariantsPeriodParityTest(unittest.TestCase):
     text=json.dumps(v,ensure_ascii=False).replace(str(t),'<T>').replace(str(t).replace('\\','\\\\'),'<T>')
     return json.loads(re.sub(r'variant_count_[0-9a-f]+\.csv','variant_count_X.csv',text))
    def py_side():
-    e=self.env(t,t/'py.trace')
+    e=self.env(t,t/'py.trace');e.update(golden.py_env(__name__))   # 段 9g: 写し取るときは Python の「いま」を決めた日時にする
     r=subprocess.run([sys.executable,'-c',PY_RUNNER,str(ROOT)],input=json.dumps({'job':job,'cfg':cfg},ensure_ascii=False),capture_output=True,text=True,
                      encoding='utf-8',timeout=180,env=e)
     if r.returncode:raise AssertionError(r.stderr[-2500:])
@@ -85,7 +85,7 @@ class VariantsPeriodParityTest(unittest.TestCase):
     return dict(res=norm({k:v for k,v in res.items() if k not in SECONDS}),trace=norm(read_trace(t/'py.trace')))
    # 段 9b: Python の側（答えと、偽の DLL が記録した呼び出し）は、写し取った答えで比べる（Linux だけ。理由は tests/golden.py）
    out['py']=golden.answer(__name__,'variants_period',{'job':job,'cfg':cfg,'saved':saved,'cond_date':cond_date},t,py_side,salt=PY_RUNNER,restore=False)
-   e=self.env(t,t/'rs.trace')
+   e=self.env(t,t/'rs.trace');e.update(golden.now_env(__name__))   # 段 9g: 写しと比べる道は Rust の「いま」も同じ日時に
    payload=t/'payload.json'
    payload.write_text(json.dumps({'job':job,'cfg':cfg,'inspect':{'want':['variant_count']},'program':str(ROOT)},ensure_ascii=False),encoding='utf-8')
    rf=t/'result.json';e['NAVI_WORKER_RESULT']=str(rf)

@@ -66,7 +66,7 @@ def test_env(d):
  return env
 
 def ask_python(cases,env):
- r=subprocess.run([sys.executable,'-c',PY,str(ROOT)],input=json.dumps(cases,ensure_ascii=False),env=env,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
+ r=subprocess.run([sys.executable,'-c',PY,str(ROOT)],input=json.dumps(cases,ensure_ascii=False),env=dict(env,**golden.py_env(__name__)),cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
  if r.returncode:raise AssertionError(r.stderr[-3000:])
  return json.loads(r.stdout.strip().splitlines()[-1])
 
@@ -75,7 +75,7 @@ def ask_rust(exe,cases,env):
  for c in cases:
   body=c['raw'] if 'raw' in c else (json.dumps(c['body'],ensure_ascii=False) if 'body' in c else '')
   lines.append(json.dumps({'method':c['method'],'path':c['path'],'query':'','body':body},ensure_ascii=False))
- r=subprocess.run([str(exe),'answer','--base',str(ROOT)],input='\n'.join(lines)+'\n',env=env,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=120)
+ r=subprocess.run([str(exe),'answer','--base',str(ROOT)],input='\n'.join(lines)+'\n',env=dict(env,**golden.now_env(__name__)),cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=120)   # 段 9g: 写しと比べる道は Rust の「いま」を写した日に決める
  if r.returncode:raise AssertionError(r.stderr[-3000:])
  return [json.loads(x) for x in r.stdout.splitlines() if x.strip()]
 

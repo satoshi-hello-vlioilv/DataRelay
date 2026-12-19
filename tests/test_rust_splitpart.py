@@ -68,14 +68,14 @@ class SplitPartParityTest(unittest.TestCase):
    def py_side():
     csv=t/'py.csv';status=t/'py.status.json'
     case={'job':job,'cfg':cfg,'out_csv':str(csv),'drop':list(drop),'label':label,'row':row,'row_axis':row_axis}
-    e=self.env(t,t/'py.trace');e['NAVI_WORKER_STATUS']=str(status)
+    e=self.env(t,t/'py.trace');e['NAVI_WORKER_STATUS']=str(status);e.update(golden.py_env(__name__))   # 段 9g: 写し取るときは Python の「いま」を決めた日時にする
     r=subprocess.run([sys.executable,'-c',PY_RUNNER,str(ROOT)],input=json.dumps(case,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=180,env=e)
     if r.returncode:raise AssertionError(r.stderr[-2500:])
     return collect('py',csv,status,json.loads(r.stdout.strip().splitlines()[-1]))
    # 段 9b: Python の側（答え・保存した CSV・偽の DLL の呼び出し・工程の様子）は、写し取った答えで比べる（Linux だけ。理由は tests/golden.py）
    out['py']=golden.answer(__name__,'split_part',{'job':job,'cfg':cfg,'drop':list(drop),'label':label,'row':row,'row_axis':row_axis,'cond_items':cond_items},t,py_side,salt=PY_RUNNER,restore=False)
    csv=t/'rs.csv';status=t/'rs.status.json'
-   e=self.env(t,t/'rs.trace');e['NAVI_WORKER_STATUS']=str(status)
+   e=self.env(t,t/'rs.trace');e['NAVI_WORKER_STATUS']=str(status);e.update(golden.now_env(__name__))   # 段 9g: 写しと比べる道は Rust の「いま」も同じ日時に
    payload=t/'payload.json'
    payload.write_text(json.dumps({'job':job,'cfg':cfg,'split_part':{'out_csv':str(csv),'drop':list(drop),'label':label,'row':row,'row_axis':row_axis},'program':str(ROOT)},ensure_ascii=False),encoding='utf-8')
    rf=t/'result.json';e['NAVI_WORKER_RESULT']=str(rf)

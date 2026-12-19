@@ -58,6 +58,34 @@ if RECORD:
 def key_of(*parts):return hashlib.sha256(json.dumps(parts,ensure_ascii=False,sort_keys=True,default=str).encode('utf-8')).hexdigest()
 
 
+# 段 9g: 写しを使う道（Linux）と、写し取る道では、「いま」を決めた日時にする（答えに今日が入る試験が、写した日と違う日に赤くならないように）。
+# Windows と、写しの無い試験（生の Python）は、本物の今日のまま。写した日の答えと同じ日にするので、写しの中身は変わらない。
+FIXED_NOW='2026-12-18T12:00:00'
+FIXED_DAY='2026-12-18'
+FIXEDNOW_DIR=ROOT/'tests'/'fixednow'
+
+
+def now_on(mod,store=EXPECTED):
+ """この試験の「いま」を決めた日時にするか（写しを使う Linux の道か、写し取る道）。"""
+ return RECORD or use_gold(mod.split('.')[-1],store)
+
+
+def now_env(mod,store=EXPECTED):
+ """Rust 側（datarelay-core の answer・--navi-worker など）へ渡す環境の足し分。決める道でなければ空。"""
+ return {'DATARELAY_FIXED_NOW':FIXED_NOW} if now_on(mod,store) else {}
+
+
+def py_env(mod,store=EXPECTED,patch_clock=True):
+ """Python 側（写し取るとき流す Python）へ渡す環境の足し分。時計の固定と、文字列の hash の種（集合の並びが流すたびに変わらないように）は、写し取るときだけ（写しを使うときは Python を起こさない）。
+ patch_clock: False なら、datetime の差し替え（tests/fixednow）は渡さず、日時の値 DATARELAY_FIXED_NOW だけ渡す（Python の例外の文に型の名前〈datetime.date〉が入る試験が、差し替えで名前が変わらないように。M 言語の試験は自分で時計を決める）。"""
+ if not (RECORD and now_on(mod,store)):return {}
+ out={'DATARELAY_FIXED_NOW':FIXED_NOW,'PYTHONHASHSEED':'0'}
+ if patch_clock:
+  old=os.environ.get('PYTHONPATH')
+  out['PYTHONPATH']=str(FIXEDNOW_DIR)+(os.pathsep+old if old else '')
+ return out
+
+
 def app_version():
   """このアプリの版（lib/navi_version.py の APP_VERSION）。答えに版が入る試験（置き場・既定・知らせ）の写しが、版を上げるたびに古くならないよう、<V> に直す（段 9f）。"""
   import re
