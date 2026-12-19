@@ -18,6 +18,7 @@ URL='/api/variants/preview'
 
 
 class VariantsPreviewParityTest(unittest.TestCase):
+ gold_py=True   # 段 9f: 材料の設定の写し・Python の答え・Python が動いたあとの写しを、写し取った物から置く（tests/materials.py）
  maxDiff=None
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)

@@ -13,6 +13,7 @@ sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_rnemaster as M  # noqa: E402
 import test_rust_rnelayout as L  # noqa: E402
 from test_rust_config import MAKE  # noqa: E402
+import materials  # noqa: E402
 from test_rust_writes import post  # noqa: E402
 
 COLS=['受注日','品番','数量','得意先']
@@ -27,7 +28,7 @@ class RunSplitParityTest(M.RneMasterParityTest):
   kinds=['good','nocache','stale','dupes','diffcols','staleplans','noplans','crosstab','incomplete','nothingfits','ties','partial','manydupes','threedupes']
   files={}
   for k in kinds:
-   p=sh/f'rs_{k}.RNE';p.write_bytes(L.to_bytes(L.build(crosstab=True)) if k=='crosstab' else ('x'*(10+len(k))).encode());files[k]=p
+   p=sh/f'rs_{k}.RNE';p.write_bytes(L.to_bytes(L.build(crosstab=True)) if k=='crosstab' else ('x'*(10+len(k))).encode());materials.settime(p);files[k]=p
   sig=lambda p:(str(Path(p).stat().st_mtime_ns),Path(p).stat().st_size)
   sql=[];jobs=[]
   for k,p in files.items():

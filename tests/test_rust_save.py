@@ -17,6 +17,7 @@ sys.path.insert(0,str(ROOT/'tests'))
 from test_rust_parity import core_exe,EXE  # noqa: E402
 from test_rust_paths import ref_python  # noqa: E402
 from test_rust_config import MAKE,full_cfg,layout_sql  # noqa: E402
+import materials  # noqa: E402
 
 NOW='2026-11-02T09:05:07.123456'
 
@@ -64,6 +65,16 @@ def mask_ids(d,known):
  return d
 
 
+def py_live(self):
+ """生の Python を流す関数（self の置き場・環境を使う）。"""
+ def live(code,name,stdin,*args):
+  r=subprocess.run([ref_python(),'-c',code,str(ROOT),*args],input=stdin,env=self.env(name),cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
+  self.py_stderr=r.stderr  # 成功した実行でも、Python 側の 500 の原因を試験の失敗時に出せるよう残す
+  if r.returncode:raise AssertionError(r.stderr[-3000:])
+  return json.loads(r.stdout.strip().split('\n')[-1])
+ return live
+
+
 class SaveParityTest(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
@@ -84,10 +95,9 @@ class SaveParityTest(unittest.TestCase):
   return d/'local'/'cache'/'app_settings.sqlite3',d/'data'/'Config'/'app_settings.sqlite3'
 
  def py(self,code,name,stdin,*args):
-  r=subprocess.run([ref_python(),'-c',code,str(ROOT),*args],input=stdin,env=self.env(name),cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
-  self.py_stderr=r.stderr  # 成功した実行でも、Python 側の 500 の原因を試験の失敗時に出せるよう残す
-  if r.returncode:raise AssertionError(r.stderr[-3000:])
-  return json.loads(r.stdout.strip().split('\n')[-1])
+  """Python の台本を流す。クラスに gold_py=True があれば、写し（tests/parity/expected・materials）が使える Linux では Python を起こさない（段 9f。tests/materials.py）。"""
+  if getattr(self,'gold_py',False):return materials.gold_py(self,code,name,stdin,args,code is MAKE,py_live(self))
+  return py_live(self)(code,name,stdin,*args)
 
  def rust(self,name,reqs):
   lines=''.join(json.dumps({'method':q['method'],'path':q['path'].partition('?')[0],'query':q['path'].partition('?')[2],'body':q.get('body',''),

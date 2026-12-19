@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_diag as D  # noqa: E402
 from test_rust_config import MAKE  # noqa: E402
+import materials  # noqa: E402
 from test_rust_writes import post  # noqa: E402
 
 get=D.get
@@ -39,6 +40,14 @@ def opts(job,**q):
 
 
 class SplitTrialParityTest(D.DiagParityTest):
+ gold_py=True   # 段 9f: 材料の設定の写し・Python の答え・Python が動いたあとの写しを、写し取った物から置く（tests/materials.py）
+ gold_dirs=('shared',)   # Python の答えを決める入力のフォルダー（置き場の外）
+ def gold_calm(self,out):
+  """写すとき、軸の控えの古さ（age_minutes。いまの時計からの経過分）を 0 にする（試験の比べは age_minutes・stale を見ない）。"""
+  def fn(b):
+   if isinstance(b,dict) and isinstance(b.get('baseline'),dict) and 'age_minutes' in b['baseline']:b['baseline']['age_minutes']=0.0
+  return materials.calm_bodies(out,fn)
+
  # 親の試験は走らせない（この試験の用意だけを借りる）
  for _n in [n for n in dir(D.DiagParityTest) if n.startswith('test_')]:locals()[_n]=None
  del _n
@@ -49,11 +58,11 @@ class SplitTrialParityTest(D.DiagParityTest):
   rows=['工場,区分,偏り,空あり,数量']
   for i in range(100):
    rows.append(f'{"ABC"[i%3]},{"xy"[i%2]},{"big" if i%10 else "small"},{"" if i%7==0 else "v"+str(i%3)},{i}')
-  (out/'a.csv').write_bytes(('\r\n'.join(rows)+'\r\n').encode('cp932'))
+  (out/'a.csv').write_bytes(('\r\n'.join(rows)+'\r\n').encode('cp932'));materials.settime(out/'a.csv')
   kinds=('ok','dup','norem','incompat','incompat_out','nocache','stale','nosurvey','nothing','notime','skew','blank','missing','crosstab_no','blocked','oldbase')
   files={}
   for k in kinds:
-   p=sh/f'p_{k}.RNE';p.write_bytes(('x'*(10+len(k))).encode());files[k]=p
+   p=sh/f'p_{k}.RNE';p.write_bytes(('x'*(10+len(k))).encode());materials.settime(p);files[k]=p
   files['missing']=sh/'無い.RNE'
   def sig(p):
    st=Path(p).stat();return str(st.st_mtime_ns),st.st_size

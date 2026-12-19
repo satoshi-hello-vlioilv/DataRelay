@@ -11,6 +11,7 @@ import json,os,random,sys,unittest
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_save,test_rust_writes  # noqa: E402
+import materials  # noqa: E402
 from test_rust_writes import ASK,NOW,post  # noqa: E402
 from test_rust_poststeps import POOL,STEPS,BAD_STEPS,step_of  # noqa: E402
 
@@ -40,6 +41,15 @@ def mask(b):
 
 
 class MPostPreviewParityTest(unittest.TestCase):
+ gold_py=True   # 段 9f: 材料の設定の写し・Python の答え・Python が動いたあとの写しを、写し取った物から置く（tests/materials.py）
+ def gold_calm(self,out):
+  """写すとき、Python が測った時間（elapsed・timing）を 0 にする（試験の比べ〈mask〉でも 0 にしてから比べる）。"""
+  def fn(b):
+   if isinstance(b,dict):
+    if 'elapsed' in b:b['elapsed']=0
+    if isinstance(b.get('timing'),dict):b['timing']={k:0 for k in b['timing']}
+  return materials.calm_bodies(out,fn)
+
  maxDiff=None
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)

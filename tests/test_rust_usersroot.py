@@ -14,6 +14,7 @@ import test_rust_writes as W  # noqa: E402
 from test_rust_config import MAKE,full_cfg  # noqa: E402
 from test_rust_paths import ref_python  # noqa: E402
 import golden  # noqa: E402
+import materials  # noqa: E402
 
 post,NOW,ASK,ROOT=W.post,W.NOW,W.ASK,test_rust_save.ROOT
 
@@ -192,9 +193,13 @@ class UsersRootParityTest(unittest.TestCase):
   py=self.py(name+'py',reqs,apps['py'][0]);rs=self.rust(name+'rs',reqs,apps['rs'][0])
   return py,rs,apps
 
- def py_make(self,name):
-  r=subprocess.run([ref_python(),'-c',MAKE,str(ROOT)],input=json.dumps({'cfg':full_cfg(''),'sql':[]},ensure_ascii=False),env=self.env(name),cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
-  if r.returncode:raise AssertionError(r.stderr[-3000:])
+ def py_make(self,name,cfg=None,sql=()):
+  """材料の設定の写し（基本の設定）。段 9f: 写し取った材料が使える Linux では、Python を起こさず標準の sqlite3 で置く（tests/materials.py）。"""
+  def live(code,n,stdin,*args):
+   r=subprocess.run([ref_python(),'-c',code,str(ROOT)],input=stdin,env=self.env(n),cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
+   if r.returncode:raise AssertionError(r.stderr[-3000:])
+   return json.loads(r.stdout.strip().splitlines()[-1]) if r.stdout.strip() else None
+  materials.gold_py(self,MAKE,name,json.dumps({'cfg':cfg or full_cfg(''),'sql':list(sql)},ensure_ascii=False),(),True,live)
 
  def test_users_root(self):
   new=lambda s:str(self.t/('urS'.replace('S','')+s)/'newusers')

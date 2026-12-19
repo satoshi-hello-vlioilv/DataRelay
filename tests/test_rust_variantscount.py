@@ -92,6 +92,7 @@ def build_rne(path,**kw):
 
 
 class VariantsCountRouteTest(M.RneMasterParityTest):
+ gold_py=False   # 段 9f の道具（tests/materials.py）は、まだこの試験には使わない（基底の gold_py を打ち消す）
  """ルート。控えの置き場は両側で別（手元の置き場は名前ごと）。"""
  for _n in [n for n in dir(M.RneMasterParityTest) if n.startswith('test_')]:locals()[_n]=None
  del _n

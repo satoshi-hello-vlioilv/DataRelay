@@ -103,11 +103,6 @@ class DefaultsParityTest(U.UsersRootParityTest):
   except OSError as e:why=[f'記録を読めません: {e}']
   return f' / 置き場の defaults: {files} / Python の答え: {str(py_answer.get("body"))[:300]} / rust stderr: {getattr(self,"rust_stderr","")[-500:]} / 回った理由: {why} / 呼び出し: {getattr(self,"rust_trace","")}'
 
- def py_make(self,name,cfg=None,sql=()):
-  import subprocess
-  r=subprocess.run([U.ref_python(),'-c',U.MAKE,str(U.ROOT)],input=json.dumps({'cfg':cfg or full_cfg(''),'sql':list(sql)},ensure_ascii=False),env=self.env(name),cwd=str(U.ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
-  if r.returncode:raise AssertionError(r.stderr[-3000:])
-
  def test_full_defaults(self):
   r=self.both('df',[get('/api/defaults'),get('/api/defaults/offer')],setup=lambda a,p,n:write_defaults(p))
   d=r[0]

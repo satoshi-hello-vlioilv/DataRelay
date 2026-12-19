@@ -1,8 +1,8 @@
 """段 9b・9c・9d・9e: ルート・ワーカー・純関数の突き合わせ試験（tests/test_rust_*.py の 9b の 12 本・9c の 13 本・9d の 12 本・9e の 14 本）が、写し取った固定の Python の答えで比べる形を保っているか。
 
 見張るもの:
-- 51 本それぞれに、`tests/parity/expected/<名前>.json.gz`（写し取った Python の答え）があり、空でない・鍵と形が正しい
-- 51 本は、Python の答えを `golden.answer(...)` の道だけで取っている（直に流す Python は、写しが使えないときの `live` の中だけ）
+- 各試験に、`tests/parity/expected/<名前>.json.gz`（写し取った Python の答え）があり、空でない・鍵と形が正しい
+- 置き換えた試験は、Python の答えを `golden.answer(...)` の道だけで取っている（直に流す Python は、写しが使えないときの `live` の中だけ）
 - 共通の道具（tests/golden.py）の動き: 写しがあれば Python（live）を流さない・写しが無ければ流す・写しの有る試験で鍵が無ければ落ちる・
   bytes とタプルを往復できる・一時フォルダーの名前を直して戻す・同じ頼みで答えが割れたら取り直しを断る
 実行: python -m unittest tests.test_golden_expected -v
@@ -24,6 +24,12 @@ NAMES+='navistatus mlex mlib casefold paths log inspect diagworker accdb login m
 # 段 9e: 置き場・配布・既定・起動アイコンの試験（HIER は tests/test_rust_usersroot.py の UsersRootParityTest を継ぐ群。Python の答えは gold_answers・gold_side を通して取る）と publish
 HIER='releasepub releaseset releasedir releasestatus releasewatch shortcut favicon residency defaults defaultswrite defaultsapply defaultstick exit'.split()
 NAMES+=HIER+['publish']
+# 段 9f: 材料の設定の写し・Python の答え・Python が動いたあとの写しを、写し取った物から置く試験（GOLDPY は tests/test_rust_save.py の py を借りる群。クラスに gold_py=True がある）。
+# HIER の 13 本は、Rust 側の材料づくり（py_make）も写しから置く（tests/materials.py）
+GOLDPY='axisblock post poststeps mpostpreview mqueries navidiag scheduler validate commands rnelayout variantspreview rnemaster runsplit splittrial'.split()
+NAMES+=GOLDPY
+MATERIALS=ROOT/'tests'/'parity'/'materials'
+MATS=HIER+GOLDPY
 
 
 class ExpectedRecordingsTest(unittest.TestCase):
@@ -41,7 +47,7 @@ class ExpectedRecordingsTest(unittest.TestCase):
 
  def test_replaced_tests_get_python_answers_only_through_golden(self):
   for n in NAMES:
-   if n in HIER:continue
+   if n in HIER or n in GOLDPY:continue
    src=(ROOT/'tests'/f'test_rust_{n}.py').read_text(encoding='utf-8')
    self.assertIn('golden.answer(',src,n)
    self.assertIn('import golden',src,n)
@@ -60,6 +66,29 @@ class ExpectedRecordingsTest(unittest.TestCase):
   for n in ('defaults','releasepub','shortcut'):
    self.assertIn('gold_answers(',(ROOT/'tests'/f'test_rust_{n}.py').read_text(encoding='utf-8'),n)
 
+ def test_goldpy_tests_get_python_only_through_the_save_helper(self):
+  """段 9f の 14 本は、Python の答え・材料を、tests/test_rust_save.py の py（gold_py=True のとき tests/materials.py の gold_py を通る）だけで取る。"""
+  self.assertIn('materials.gold_py(',(ROOT/'tests'/'test_rust_save.py').read_text(encoding='utf-8'))
+  import importlib
+  for n in GOLDPY:
+   m=importlib.import_module(f'test_rust_{n}')
+   classes=[c for c in vars(m).values() if isinstance(c,type) and issubclass(c,unittest.TestCase) and c.__module__==m.__name__ and any(k.startswith('test_') and callable(getattr(c,k,None)) for k in dir(c))]
+   self.assertTrue(classes,n)
+   for c in classes:self.assertIs(getattr(c,'gold_py',False),True,f'{n}.{c.__name__}: gold_py=True がありません（親から継いでもよい）')
+   self.assertNotIn('subprocess.run([ref_python()',(ROOT/'tests'/f'test_rust_{n}.py').read_text(encoding='utf-8'),f'{n}: Python は self.py だけで流す')
+
+ def test_materials_have_a_recording_for_each_test(self):
+  have={p.name[:-len('.json.gz')] for p in MATERIALS.glob('*.json.gz')}
+  self.assertEqual(have,{f'test_rust_{n}' for n in MATS})
+  for n in MATS:
+   g=json.loads(gzip.decompress((MATERIALS/f'test_rust_{n}.json.gz').read_bytes()).decode('utf-8'))
+   self.assertGreater(len(g),0,n)
+   for k,v in g.items():
+    self.assertRegex(k,r'^[0-9a-f]{64}$',n);self.assertEqual(set(v),{'local','master'},n)
+    for side in ('local','master'):
+     self.assertEqual(set(v[side]),{'objs','rows','seq','uv'},n)
+     self.assertIn('app_settings',v[side]['rows'],n)
+
  def test_recordings_hold_no_environment_paths(self):
   """写しに、この PC・この作業フォルダー・この利用者に固有の文字（絶対パス・ホーム・一時フォルダー・利用者名・PC 名）が残っていない
   （残っていると、別の作業フォルダー・別の PC で試験を流したとき、写しとの差で必ず赤くなる）。OS に依らない: 固定の目印と、この環境の文字（JSON の書き方の違いも含む）を調べる。"""
@@ -69,7 +98,7 @@ class ExpectedRecordingsTest(unittest.TestCase):
   for who in (getpass.getuser(),socket.gethostname()):
    if len(who)>4 and who not in ('parity','nobody'):literals.append(who)
   pat=re.compile('|'.join(patterns+[re.escape(x) for x in literals if x]))
-  files=sorted(EXPECTED.glob('*.json.gz'))+sorted((ROOT/'tests'/'parity'/'golden_m').glob('*.json.gz'))
+  files=sorted(EXPECTED.glob('*.json.gz'))+sorted((ROOT/'tests'/'parity'/'golden_m').glob('*.json.gz'))+sorted(MATERIALS.glob('*.json.gz'))   # 段 9f: 材料の写しも
   self.assertGreater(len(files),30)
   for f in files:
    text=gzip.decompress(f.read_bytes()).decode('utf-8')
@@ -106,6 +135,7 @@ class ExpectedRecordingsTest(unittest.TestCase):
  def test_recordings_are_not_huge(self):
   total=sum(p.stat().st_size for p in EXPECTED.glob('*.json.gz'))
   self.assertLess(total,2*1024*1024,'写した答えが大きすぎます（gzip で 2 MB まで）')
+  self.assertLess(sum(p.stat().st_size for p in MATERIALS.glob('*.json.gz')),1024*1024,'写した材料が大きすぎます（gzip で 1 MB まで）')
 
 
 class GoldenToolTest(unittest.TestCase):
@@ -158,6 +188,14 @@ class GoldenToolTest(unittest.TestCase):
   golden.path_of('mod_d',st).write_bytes(gzip.compress(json.dumps({key:{'v':{'ok':True},'dirs':['local/backup']}}).encode('utf-8')))
   got=golden.answer('mod_d','tag',{'n':1},t,lambda:self.fail('流さない'),store=st,dirs=True)
   self.assertEqual(got,{'ok':True});self.assertTrue((t/'local'/'backup').is_dir())
+
+ def test_app_version_is_a_mark_so_a_version_bump_keeps_the_recordings(self):
+  """段 9f: 答えに入るアプリの版は <V> に直して写す（版を上げるたびに写しが古くならない）。明示した置き場（env）で直すときは、版には触れない。"""
+  v=golden.app_version();self.assertRegex(v,r'^\d+\.\d+\.\d+$')
+  t=golden.tok({'a':v,'b':f'{v}-web','c':[f'x {v} y']})
+  self.assertEqual(t,{'a':'<V>','b':'<V>-web','c':['x <V> y']})
+  self.assertEqual(golden.untok(t,None),{'a':v,'b':f'{v}-web','c':[f'x {v} y']})
+  self.assertEqual(golden.tok({'a':v},env=[('R','/x')]),{'a':v})
 
  def test_masks_for_the_recording_do_not_touch_windows_paths(self):
   """写し用の印（/Users/ → /<Users>/）は Linux だけ。Windows の生の値（C:\\Users\\…）には掛けない（#251 の Windows CI で test_dry が割れた）。"""
