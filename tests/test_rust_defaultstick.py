@@ -32,6 +32,8 @@ class DefaultsTickParityTest(A.DefaultsApplyParityTest):
  # 継いだ試験は、この群では流さない
  test_overwrite=test_add_only=test_keep=test_refused_and_passed=test_not_installed_and_no_defaults=None
 
+ def gold_salt(self):return ASK_TICK
+
  def py(self,name,reqs,app):
   r=subprocess.run([ref_python(),'-c',ASK_TICK,str(app),NOW],input=json.dumps(reqs,ensure_ascii=False),env=self.env(name),cwd=str(app),capture_output=True,text=True,encoding='utf-8',timeout=300)
   if r.returncode:raise AssertionError(r.stderr[-3000:])
@@ -62,8 +64,12 @@ class DefaultsTickParityTest(A.DefaultsApplyParityTest):
   self.assertEqual(a[1],b[1],'置き場に残った物（控え・RNE・印）が違う')
   for t in a[0]:
    if t in ('app_settings','jobs','schedules','text_layouts','join_recipes','m_queries'):
-    self.assertEqual(self.strip_stamps(self.by_name(a[0],t)),self.strip_stamps(self.by_name(b[0],t)),t)
+    self.assertEqual(a[0][t],b[0][t],t)
   return r[-1],a,b
+
+ def calm(self,dump):
+  """新しく振られた id と並びが乱数で決まる予定は、対象の名前に直して並べ直す。そのうえで更新時刻を印にする。"""
+  return super().calm({t:(self.by_name(dump,t) if t in ('app_settings','jobs','schedules','text_layouts','join_recipes','m_queries') else rows) for t,rows in dump.items()})
 
  @staticmethod
  def by_name(dump,table):

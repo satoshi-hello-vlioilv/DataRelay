@@ -29,6 +29,18 @@ notes = [
 ]
 
 [[release]]
+version = "2.213.0"
+date = "2026-12-18"
+title = "段 9e: 置き場・配布・既定・起動アイコンの突き合わせ試験 14 本の Python 側を、写し取った答えで比べる形にした（試験の整理。画面と動きは変えていない）"
+notes = [
+  "【変わること】アプリの画面・動きは変えていない。開発用の試験の整理（段 9e）。",
+  "【やったこと】配布・置き場・既定の設定・起動アイコンの突き合わせ試験 14 本（releasepub・releaseset・releasedir・releasestatus・releasewatch・shortcut・favicon・residency・defaults・defaultswrite・defaultsapply・defaultstick・exit・publish。accdb の出力の可否の部分も）の Python 側を、9a〜9d と同じ仕組み（tests/golden.py。新しい道具は無し）で、写し取った Python の答え（tests/parity/expected）と比べる形にした。うち 12 本は tests/test_rust_usersroot.py の基底に共通の口（gold_answers・gold_side）を足して借りる。publish は更新時刻を、流した時刻からの秒数（いま付けた物は印 1 つ）で比べる。",
+  "【Python のまま残した所】Python が設定の写しや持ち出しの JSON を作る材料づくり（py_make・local_export）。次の 9f の設計案を migration/PYTHON_REMOVAL.md の 11.7 に書いた。",
+  "【確かめたこと】Rust をわざと壊すと赤くなる・写しの全件を 2 回続けて取り直して同じバイト・別の名前と深さのフォルダーでも通る・写しに環境の道を残さない見張りが通る。",
+  "【確かめていない】Windows での結果（Windows は写しを使わず生の Python と比べる。CI 待ち）。",
+]
+
+[[release]]
 version = "2.212.0"
 date = "2026-12-18"
 title = "段 9d: 純関数・台本を流す突き合わせ試験 12 本を、写し取った Python の答えで比べる形にした（試験の整理。画面と動きは変えていない）"

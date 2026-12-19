@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_defaults as D  # noqa: E402
 import test_rust_writes as W  # noqa: E402
+import golden  # noqa: E402
 
 post,get=D.U.post,D.get
 ASK_SLEEP=W.ASK.replace("for q in json.loads(sys.stdin.read()):\n r=t.open(","for q in json.loads(sys.stdin.read()):\n if 'sleep' in q:\n  time.sleep(q['sleep']);out.append({'status':0,'body':'{}'});continue\n r=t.open(")
@@ -33,6 +34,8 @@ class ReleasePubParityTest(D.DefaultsParityTest):
  test_full_defaults=test_missing_and_broken_defaults=test_odd_shapes_go_to_python=test_unreachable_and_dev_tree=test_offer_in_installed_app=None
  test_offer_diff_buckets=test_restart_check_when_idle=None
 
+ def gold_salt(self):return ASK_SLEEP
+
  def py(self,name,reqs,app):
   r=subprocess.run([D.U.ref_python(),'-c',ASK_SLEEP,str(app),D.U.NOW],input=json.dumps(reqs,ensure_ascii=False),env=self.env(name),cwd=str(app),capture_output=True,text=True,encoding='utf-8',timeout=300)
   if r.returncode:raise AssertionError(r.stderr[-3000:])
@@ -53,32 +56,37 @@ class ReleasePubParityTest(D.DefaultsParityTest):
   out={}
   root=Path(place)/'versions'
   for f in sorted(root.rglob('*')) if root.exists() else []:
-   rel=f.relative_to(place).as_posix()
+   rel=f.relative_to(place).as_posix().replace(f'.{os.getpid()}.','.<pid>.')
    if f.is_dir():out[rel+'/']=None
    elif f.name=='manifest.json' and rel.count('/')==2:
     m=json.loads(f.read_text(encoding='utf-8'));m['placedAt']='<時刻>';m['placedBy']='<人>';m['source']=Path(m['source']).name;out[rel]=m
    else:out[rel]=f.read_bytes().hex()[:60]
-  out['<hidden>']=sorted(x.name for x in root.iterdir() if x.name.startswith('.')) if root.exists() else []
+  out['<hidden>']=sorted(x.name.replace(f'.{os.getpid()}.','.<pid>.') for x in root.iterdir() if x.name.startswith('.')) if root.exists() else []   # 書きかけの名前の、この試験のプロセス番号は印にする
   return out
 
  def go(self,name,reqs,expect_pass=(),zips=None,pre=None):
   for s in ('py','rs'):(self.t/(name+s)).mkdir()
   apps={}
   for s in ('py','rs'):
-   apps[s]=self.app_tree(name+s);self.py_make(name+s)
+   apps[s]=self.app_tree(name+s)
    if pre:pre(apps[s][1])
   self.me='tester'
   try:
-   py=self.py(name+'py',reqs,apps['py'][0]);rs=self.rust(name+'rs',reqs,apps['rs'][0])
+   self.gold_case(name,reqs)
+   if self.gold_on():self.py_make(name+'rs')   # Python 側の答えを写しで読むときは、Python 側の材料づくりは要らない
+   else:
+    for s in ('py','rs'):self.py_make(name+s)
+   pm=self.gold_answers(name,reqs,lambda:self.py(name+'py',reqs,apps['py'][0]));rs=self.rust(name+'rs',reqs,apps['rs'][0])
   finally:del self.me
-  for i,(q,p,x) in enumerate(zip(reqs,py,rs)):
+  for i,(q,m,x) in enumerate(zip(reqs,pm,rs)):
    what=f'{i}: {q.get("method","sleep")} {q.get("path","")} {q.get("body","")[:100]}'
    if 'sleep' in q:continue
    if i in expect_pass:self.assertEqual(x['status'],0,what);continue
    self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {what}')
-   self.assertEqual(self.mask((x['status'],json.loads(x['body'])),name,'rs'),self.mask((p['status'],json.loads(p['body'])),name,'py'),what)
-  if not expect_pass:self.assertEqual(self.mask(self.tree(apps['rs'][1]),name,'rs'),self.mask(self.tree(apps['py'][1]),name,'py'),'置き場に残った物が違う')
-  return [json.loads(x['body']) if 'sleep' not in q else {} for q,x in zip(reqs,py)],self.tree(apps['py'][1])
+   self.assertEqual(golden.rt(self.mask((x['status'],json.loads(x['body'])),name,'rs')),m['m'],what)
+  ptree=self.gold_side(name,'tree',lambda:self.mask(self.tree(apps['py'][1]),name,'py'))
+  if not expect_pass:self.assertEqual(self.mask(self.tree(apps['rs'][1]),name,'rs'),ptree,'置き場に残った物が違う')
+  return [m['b'] if 'sleep' not in q else {} for q,m in zip(reqs,pm)],ptree
 
  def test_inspect(self):
   d=self.t/'zips';d.mkdir(exist_ok=True)
@@ -125,7 +133,7 @@ class ReleasePubParityTest(D.DefaultsParityTest):
    for name,age in ((f'.0.0.1.{os.getpid()}.tmp',7200),(f'.0.0.2.{os.getpid()}.tmp',10)):
     q=place/'versions'/name;q.mkdir(parents=True);(q/'x').write_text('x',encoding='utf-8');os.utime(q,(time.time()-age,time.time()-age))
   r,tree=self.go('rp',reqs,pre=pre)
-  self.assertEqual(tree['<hidden>'],['.0.0.2.%d.tmp'%os.getpid()],'1 時間より古い書きかけだけ片付ける')
+  self.assertEqual(tree['<hidden>'],['.0.0.2.<pid>.tmp'],'1 時間より古い書きかけだけ片付ける')
   self.assertTrue(r[0]['ok']);p=r[2]
   self.assertEqual((p['state'],p['stage'],p['ok'],p['result']['ok'],p['result']['files']),('done','finish',True,True,8))
   self.assertEqual((p['done'],p['total']),(8,8))

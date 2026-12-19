@@ -8,14 +8,20 @@
 使用中は、Windows の共有では起きるが Linux では起こせないので、差し替えを最初の何回か PermissionError にして真似る（Python は os.replace を差し替え、Rust は設定で）。
 実行: python -m unittest tests.test_rust_publish -v
 """
-import contextlib,json,os,shutil,subprocess,sys,tempfile,time,unittest
+import contextlib,json,os,re,shutil,subprocess,sys,tempfile,time,unittest
 from datetime import datetime
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
 from test_rust_parity import core_exe  # noqa: E402
-import navi_publish as P  # noqa: E402
+import golden  # noqa: E402
+
+
+def lib():
+ """Python の navi_publish。Python 側の答えを写しで読むときは、読み込まない。"""
+ import navi_publish
+ return navi_publish
 
 NOW=datetime(2026,12,11,9,5,7)
 
@@ -32,14 +38,20 @@ def rust(args):
  o=json.loads(r.stdout.strip().splitlines()[-1]);assert o['ok'],o;return o['result']
 
 
-def snapshot(base,mtime=True):
- """作業場所の中のファイルの並び（相対の名前・大きさ・中身・更新時刻の秒）。
- mtime=False は更新時刻を含めない（Python と Rust が別々の時刻に書く試験では、秒の境目をまたぐと 1 秒ずれるため）。"""
+def snapshot(base,mtime=True,t0=None):
+ """作業場所の中のファイルの並び（相対の名前・大きさ・中身・更新時刻）。
+ mtime=False は更新時刻を含めない（Python と Rust が別々の時刻に書く試験では、秒の境目をまたぐと 1 秒ずれるため）。
+ 更新時刻の比べ方（段 9e）: 流した時刻 t0 からの秒数で持つ（絶対の時刻は流すたびに変わるので、写しに残せない）。置いた時刻（t0 から日数をさかのぼった値）を
+ そのまま残した物は、秒数まで比べる（控えの整理の「何日前」の判定がこれで決まる）。公開が「いま」付けた物は、t0 の前後 1 時間以内なら `now` という 1 つの印にする
+ （流した秒が境目をまたぐと 1 秒ずれるので、秒までは比べない。「いま付けたか、残したか」は区別できる）。"""
  out={}
  for p in sorted(Path(base).rglob('*')):
   if p.is_file():
-   v=(p.stat().st_size,p.read_bytes().decode('utf-8',errors='replace'))
-   out[str(p.relative_to(base))]=v+(int(p.stat().st_mtime),) if mtime else v
+   v=[p.stat().st_size,p.read_bytes().decode('utf-8',errors='replace')]
+   if mtime:
+    d=int(p.stat().st_mtime)-t0
+    v.append('now' if abs(d)<3600 else d)
+   out[str(p.relative_to(base))]=v
  return out
 
 
@@ -57,19 +69,27 @@ class PublishParityTest(unittest.TestCase):
               dst='pub/出力.sqlite3',src='work/new.sqlite3',backup_dir='bak',check_error=True):
   with tempfile.TemporaryDirectory() as tmp:
    t=Path(tmp).resolve();res={};self.t0=int(time.time())
-   for side in ('py','rs'):
-    b=t/side;b.mkdir();self.layout(b,files)
-    kw=dict(src=str(b/src),dst=str(b/dst),backup_root=str(b/backup_dir),local_root=str(b/'local'),local_backup=str(b/'local'/'backup'),
-            generations=generations,from_pending=from_pending,backup_enabled=backup_enabled,retention_days=retention_days,backup_mode=backup_mode,
-            busy_first=busy_first,grace=0.0,deadline=0.4,backoff=[0.05],fn=fn)
-    if side=='py':res[side]=self.py(kw,b)
-    else:res[side]=rust(kw);res[side]=self.norm_rs(res[side])
-    res[side+'_tree']=snapshot(b)
+   # Python 側の答えを決める頼みの全部。ファイルの置き方（中身と、いまからさかのぼる日数）・呼び方・使用中にする回数。
+   case=dict(files={k:list(v) for k,v in files.items()},fn=fn,generations=generations,from_pending=from_pending,backup_enabled=backup_enabled,retention_days=retention_days,
+             backup_mode=backup_mode,busy_first=busy_first,dst=dst,src=src,backup_dir=backup_dir)
    def norm(v,side):
     s=json.dumps(v,ensure_ascii=False,default=str)
     # Windows の道は、JSON の文字列の中で \\ が二重になる。両方の形を置き換える
     return json.loads(s.replace(str(t/side),'<B>').replace(str(t/side).replace('\\','\\\\'),'<B>'))
-   py,rs=norm(res['py'],'py'),norm(res['rs'],'rs')
+   def kw_of(b):
+    return dict(src=str(b/src),dst=str(b/dst),backup_root=str(b/backup_dir),local_root=str(b/'local'),local_backup=str(b/'local'/'backup'),
+                generations=generations,from_pending=from_pending,backup_enabled=backup_enabled,retention_days=retention_days,backup_mode=backup_mode,
+                busy_first=busy_first,grace=0.0,deadline=0.4,backoff=[0.05],fn=fn)
+   def live_py():
+    b=t/'py';b.mkdir();self.layout(b,files)
+    r=norm(self.py(kw_of(b),b),'py')
+    return {'r':r,'tree':norm(snapshot(b,t0=self.t0),'py')}
+   # 写しを使うときは Python 側の作業場所を作らない（Python を流さない）。更新時刻は t0（流した時刻）からの秒数で比べる（snapshot の説明）
+   pyans=golden.answer(__name__,'pair',case,t,live_py,restore=False)
+   py=pyans['r']
+   b=t/'rs';b.mkdir();self.layout(b,files)
+   res['rs']=self.norm_rs(rust(kw_of(b)))
+   rs=norm(res['rs'],'rs')
    for r in (py,rs):
     for k in ('waited','attempts'):
      if isinstance(r.get('ok'),dict) and k in r['ok']:r['ok'][k]=bool(r['ok'][k])
@@ -77,7 +97,7 @@ class PublishParityTest(unittest.TestCase):
     if 'error' in py or 'error' in rs:self.assertEqual((py.get('kind'),'error' in py),(rs.get('kind'),'error' in rs),'失敗の種類')
     else:self.assertEqual(rs,py,'返り値')
    else:self.assertEqual(rs,py)
-   self.assertEqual(norm(res['rs_tree'],'rs'),norm(res['py_tree'],'py'),'ファイルの並び')
+   self.assertEqual(norm(snapshot(b,t0=self.t0),'rs'),pyans['tree'],'ファイルの並び')
    return py
 
  def norm_rs(self,r):
@@ -85,6 +105,7 @@ class PublishParityTest(unittest.TestCase):
   return r
 
  def py(self,kw,base):
+  P=lib()
   # モジュールの定数は、終わったら必ず元へ戻す（同じプロセスで後から走る、別の試験へ影響しないように）
   saved=dict(datetime=P.datetime,grace=P.MARK_GRACE_SECONDS,deadline=P.REPLACE_DEADLINE_SECONDS,backoff=P.REPLACE_BACKOFF,roots=(P.LOCAL_ROOT,P.LOCAL_BACKUP))
   self.addCleanup(lambda:(setattr(P,'datetime',saved['datetime']),setattr(P,'MARK_GRACE_SECONDS',saved['grace']),
@@ -169,25 +190,39 @@ class PublishParityTest(unittest.TestCase):
 
  def test_fingerprints(self):
   with tempfile.TemporaryDirectory() as tmp:
-   t=Path(tmp);(t/'a.bin').write_bytes(b'abc'*1000);(t/'out').mkdir()
+   t=Path(tmp).resolve()
+   (t/'a.bin').write_bytes(b'abc'*1000);(t/'out').mkdir()
    target=t/'out'/'T.sqlite3';target.write_bytes(b'z'*10)
-   saved=(P.datetime,P.LOCAL_ROOT,P.LOCAL_BACKUP)
-   self.addCleanup(lambda:(setattr(P,'datetime',saved[0]),P.setup(saved[1],saved[2]) if saved[1] else None))
-   P.setup(t/'py',t/'py'/'b');P.datetime=Fixed
-   d=P.intermediate_fingerprint(t/'a.bin')
-   self.assertEqual(rust({'fn':'fingerprint','op':'digest','path':str(t/'a.bin'),'local_root':str(t/'rs')}),d)
-   self.assertEqual(rust({'fn':'fingerprint','op':'digest','path':str(t/'無い'),'local_root':str(t/'rs')}),P.intermediate_fingerprint(t/'無い'))
-   for tgt in (target,t/'out'/'ほか.sqlite3'):
-    self.assertEqual(rust({'fn':'fingerprint','op':'unchanged','target':str(tgt),'digest':d,'local_root':str(t/'rs')}),P.unchanged_since_last(tgt,d))
-   P.remember_published(target,d,5,2)
-   rust({'fn':'fingerprint','op':'remember','target':str(target),'digest':d,'rows':5,'cols':2,'local_root':str(t/'rs')})
-   self.assertEqual(snapshot(t/'rs',mtime=False),snapshot(t/'py',mtime=False),'指紋のファイル')   # 指紋の更新時刻は書いた瞬間で、比べる意味がない
-   for dig in (d,d+'x','',P.intermediate_fingerprint(target)):
-    self.assertEqual(rust({'fn':'fingerprint','op':'unchanged','target':str(target),'digest':dig,'local_root':str(t/'rs')}),P.unchanged_since_last(target,dig),dig)
+   ready=[]
+   def ready_py():
+    """Python 側の準備（写しを使うときは要らない）。モジュールの定数は、終わったら元へ戻す。"""
+    if ready:return
+    P=lib();ready.append(1)
+    saved=(P.datetime,P.LOCAL_ROOT,P.LOCAL_BACKUP)
+    self.addCleanup(lambda:(setattr(P,'datetime',saved[0]),P.setup(saved[1],saved[2]) if saved[1] else None))
+    P.setup(t/'py',t/'py'/'b');P.datetime=Fixed
+   def py(step,fn,**case):
+    """Python の答え。写しが使えるときは、Python を流さずに写しを返す（手順の名前と、そのときの入力で引く）。"""
+    def live():ready_py();return fn(lib())
+    return golden.answer(__name__,'fp',dict(case,step=step),t,live)
+   fp=lambda op,**k:rust(dict({'fn':'fingerprint','op':op,'local_root':str(t/'rs')},**k))
+   d=py('digest',lambda P:P.intermediate_fingerprint(t/'a.bin'))
+   self.assertEqual(fp('digest',path=str(t/'a.bin')),d)
+   self.assertEqual(fp('digest',path=str(t/'無い')),py('digest-none',lambda P:P.intermediate_fingerprint(t/'無い')))
+   for i,tgt in enumerate((target,t/'out'/'ほか.sqlite3')):
+    self.assertEqual(fp('unchanged',target=str(tgt),digest=d),py(f'unchanged-{i}',lambda P:P.unchanged_since_last(tgt,d),digest=d))
+   py('remember',lambda P:P.remember_published(target,d,5,2),digest=d,rows=5,cols=2)
+   fp('remember',target=str(target),digest=d,rows=5,cols=2)
+   # 指紋のファイルの名前は公開先の道の指紋（一時フォルダーの名前で変わる）。印にして、中身を比べる（名前の付け方は、このあとの unchanged が読み戻して確かめる）
+   calm=lambda snap:{re.sub(r'[0-9a-f]{16}\.json$','<道の指紋>.json',k):v for k,v in snap.items()}
+   self.assertEqual(calm(snapshot(t/'rs',mtime=False)),py('snapshot',lambda P:calm(snapshot(t/'py',mtime=False))),'指紋のファイル')   # 指紋の更新時刻は書いた瞬間で、比べる意味がない
+   for i,dig in enumerate((d,d+'x','',py('digest-target',lambda P:P.intermediate_fingerprint(target)))):
+    self.assertEqual(fp('unchanged',target=str(target),digest=dig),py(f'unchanged2-{i}',lambda P:P.unchanged_since_last(target,dig),digest=dig),dig)
    target.write_bytes(b'longer than before')                  # 大きさが変わった
-   self.assertEqual(rust({'fn':'fingerprint','op':'unchanged','target':str(target),'digest':d,'local_root':str(t/'rs')}),P.unchanged_since_last(target,d))
-   self.assertFalse(P.unchanged_since_last(target,d));target.unlink()
-   self.assertEqual(rust({'fn':'fingerprint','op':'unchanged','target':str(target),'digest':d,'local_root':str(t/'rs')}),P.unchanged_since_last(target,d))
+   changed=py('unchanged-size',lambda P:P.unchanged_since_last(target,d),digest=d)
+   self.assertEqual(fp('unchanged',target=str(target),digest=d),changed)
+   self.assertFalse(changed);target.unlink()
+   self.assertEqual(fp('unchanged',target=str(target),digest=d),py('unchanged-gone',lambda P:P.unchanged_since_last(target,d),digest=d))
 
 
 if __name__=='__main__':

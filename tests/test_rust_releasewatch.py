@@ -47,9 +47,9 @@ class ReleaseWatchParityTest(RS.ReleaseStatusParityTest):
   for f in sorted(fl.glob('*-tester*.json')) if fl.exists() else []:
    d=json.loads(f.read_text(encoding='utf-8'))
    d['at']=d['epoch']='<時刻>'
-   out['announce/'+f.name]=json.loads(json.dumps(d,ensure_ascii=False).replace(str(top),'<T>').replace(str(top).replace('\\','\\\\'),'<T>'))
+   out['announce/'+f.name]=json.loads(json.dumps(d,ensure_ascii=False).replace(str(top),'<top>').replace(str(top).replace('\\','\\\\'),'<top>'))
   mirror=top/'app'/'config'/'update.json'
-  out['update.json']=mirror.read_text(encoding='utf-8').replace(str(top),'<T>').replace(str(top).replace('\\','\\\\'),'<T>') if mirror.is_file() else None
+  out['update.json']=mirror.read_text(encoding='utf-8').replace(str(top),'<top>').replace(str(top).replace('\\','\\\\'),'<top>') if mirror.is_file() else None
   return out
 
  def watch(self,name,reqs,fill=None,**kw):
@@ -93,7 +93,7 @@ class ReleaseWatchParityTest(RS.ReleaseStatusParityTest):
   try:r=self.duel('wg',[post('/api/release/check',{}),post('/api/release/check',{})],pre=pre)
   finally:self.shared_setting=False
   self.assertTrue(r[0]['reachable'])
-  mirror=json.loads((self.t/'wgpy'/'app'/'config'/'update.json').read_text(encoding='utf-8'))
+  mirror=json.loads(self.tree_of('wg','rs')['update.json'])   # 控えの字の Python との一致は、上の duel が比べている（残った物の突き合わせ）
   self.assertTrue(mirror['update_dir'].endswith('place'))
 
  def test_without_the_rust_runner_goes_to_python(self):

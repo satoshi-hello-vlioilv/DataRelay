@@ -1,8 +1,8 @@
-"""段 9b・9c・9d: ルート・ワーカー・純関数の突き合わせ試験（tests/test_rust_*.py の 9b の 12 本・9c の 13 本・9d の 12 本）が、写し取った固定の Python の答えで比べる形を保っているか。
+"""段 9b・9c・9d・9e: ルート・ワーカー・純関数の突き合わせ試験（tests/test_rust_*.py の 9b の 12 本・9c の 13 本・9d の 12 本・9e の 14 本）が、写し取った固定の Python の答えで比べる形を保っているか。
 
 見張るもの:
-- 37 本それぞれに、`tests/parity/expected/<名前>.json.gz`（写し取った Python の答え）があり、空でない・鍵と形が正しい
-- 37 本は、Python の答えを `golden.answer(...)` の道だけで取っている（直に流す Python は、写しが使えないときの `live` の中だけ）
+- 51 本それぞれに、`tests/parity/expected/<名前>.json.gz`（写し取った Python の答え）があり、空でない・鍵と形が正しい
+- 51 本は、Python の答えを `golden.answer(...)` の道だけで取っている（直に流す Python は、写しが使えないときの `live` の中だけ）
 - 共通の道具（tests/golden.py）の動き: 写しがあれば Python（live）を流さない・写しが無ければ流す・写しの有る試験で鍵が無ければ落ちる・
   bytes とタプルを往復できる・一時フォルダーの名前を直して戻す・同じ頼みで答えが割れたら取り直しを断る
 実行: python -m unittest tests.test_golden_expected -v
@@ -21,6 +21,9 @@ NAMES='parity variantfile variantsperiod inspectrun periodrun splitpart axisnow 
 NAMES+='variantsplit rowaxis rowplan splitmerge splitdata splitmodel racers variantsrun finishvariants export extract mparse mops'.split()
 # 段 9d: 純関数・台本の答えを写しに置き換えた物（login・diagworker・accdb・inspect・log・paths は、材料を Python が作る部分を除く）
 NAMES+='navistatus mlex mlib casefold paths log inspect diagworker accdb login mdocument mdoceval'.split()
+# 段 9e: 置き場・配布・既定・起動アイコンの試験（HIER は tests/test_rust_usersroot.py の UsersRootParityTest を継ぐ群。Python の答えは gold_answers・gold_side を通して取る）と publish
+HIER='releasepub releaseset releasedir releasestatus releasewatch shortcut favicon residency defaults defaultswrite defaultsapply defaultstick exit'.split()
+NAMES+=HIER+['publish']
 
 
 class ExpectedRecordingsTest(unittest.TestCase):
@@ -38,9 +41,24 @@ class ExpectedRecordingsTest(unittest.TestCase):
 
  def test_replaced_tests_get_python_answers_only_through_golden(self):
   for n in NAMES:
+   if n in HIER:continue
    src=(ROOT/'tests'/f'test_rust_{n}.py').read_text(encoding='utf-8')
    self.assertIn('golden.answer(',src,n)
    self.assertIn('import golden',src,n)
+
+ def test_hierarchy_tests_get_python_answers_only_through_the_gold_helpers(self):
+  """段 9e の継ぎ先の 13 本は、どれも UsersRootParityTest を継ぎ、Python 側の答え・置き場の残りを、基底の gold_answers・gold_side（golden.answer を呼ぶ）で取る。"""
+  import importlib
+  base_src=(ROOT/'tests'/'test_rust_usersroot.py').read_text(encoding='utf-8')
+  self.assertIn('golden.answer(',base_src);self.assertIn('def gold_answers',base_src)
+  usersroot=importlib.import_module('test_rust_usersroot')
+  for n in HIER:
+   m=importlib.import_module(f'test_rust_{n}')
+   classes=[c for c in vars(m).values() if isinstance(c,type) and issubclass(c,unittest.TestCase) and c.__module__==m.__name__ and c.__name__.endswith('ParityTest')]
+   self.assertTrue([c for c in classes if issubclass(c,usersroot.UsersRootParityTest)],n)
+  # 比べる口（両方に流して比べる 3 つ）は、どれも Python 側を gold_answers で取る
+  for n in ('defaults','releasepub','shortcut'):
+   self.assertIn('gold_answers(',(ROOT/'tests'/f'test_rust_{n}.py').read_text(encoding='utf-8'),n)
 
  def test_recordings_hold_no_environment_paths(self):
   """写しに、この PC・この作業フォルダー・この利用者に固有の文字（絶対パス・ホーム・一時フォルダー・利用者名・PC 名）が残っていない
@@ -140,6 +158,16 @@ class GoldenToolTest(unittest.TestCase):
   golden.path_of('mod_d',st).write_bytes(gzip.compress(json.dumps({key:{'v':{'ok':True},'dirs':['local/backup']}}).encode('utf-8')))
   got=golden.answer('mod_d','tag',{'n':1},t,lambda:self.fail('流さない'),store=st,dirs=True)
   self.assertEqual(got,{'ok':True});self.assertTrue((t/'local'/'backup').is_dir())
+
+ def test_masks_for_the_recording_do_not_touch_windows_paths(self):
+  """写し用の印（/Users/ → /<Users>/）は Linux だけ。Windows の生の値（C:\\Users\\…）には掛けない（#251 の Windows CI で test_dry が割れた）。"""
+  import ntpath,test_rust_releasedir as RD
+  from pathlib import PureWindowsPath
+  win=str(PureWindowsPath('C:/Users/runneradmin/AppData/Local/Temp/tmpx/shared'))
+  for form in (json.dumps(win),json.dumps(win.replace('\\','/'))):
+   self.assertEqual(RD.mask_users(form,'win32'),form,'Windows では何も直さない')
+  self.assertIn('/<Users>/',RD.mask_users('"/t/Users/me"','linux'),'Linux の写しには /Users/ を残さない')
+  self.assertEqual(ntpath.normcase(win).count('\\users\\'),1)
 
 
 if __name__=='__main__':unittest.main()

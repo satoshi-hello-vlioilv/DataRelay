@@ -71,9 +71,11 @@ class ExitParityTest(P.ReleasePubParityTest):
   self.assertTrue(r[7]['changed'] and r[7]['value']=='','空にすると既定へ戻る')
   self.assertFalse(r[8]['changed'])
   # 窓の読む控え（config\update.json）が、書いた値と同じ形で残る
-  mirrors=[(self.t/('sv'+side)/'app'/'config'/'update.json') for side in ('py','rs')]
-  texts=[m.read_text(encoding='utf-8') if m.exists() else None for m in mirrors]
-  norm=[re.sub(r'sv(py|rs)','<S>',t.replace('\\\\','\\')) if t else t for t in texts]
+  def mirror(side):
+   m=self.t/('sv'+side)/'app'/'config'/'update.json'
+   t=m.read_text(encoding='utf-8') if m.exists() else None
+   return re.sub(r'sv(py|rs)','<S>',t.replace('\\\\','\\')) if t else t
+  texts=norm=[self.gold_side('sv','mirror',lambda:mirror('py')),mirror('rs')]   # Python 側の控えは、写しが使えるときは写しを読む
   self.assertEqual(norm[0],norm[1],f'控えの中身が違う: py={texts[0]!r} rs={texts[1]!r}')
 
  def test_dir_save_odd_goes_to_python(self):
