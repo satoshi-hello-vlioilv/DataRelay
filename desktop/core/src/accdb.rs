@@ -193,6 +193,18 @@ pub fn write(dst: &Path, template: &Path, table: &str, headers: &[String], body:
             expected: body.len(),
             progress: Progress::new(),
         };
+        // 実機でしか確かめられない型の食い違いを後から読めるよう、列の型・値の種類・合わない値の数を残す（値そのものは残さない）
+        note(ddl_line(kinds));
+        for l in sample_lines(body) {
+            note(l);
+        }
+        for l in misfit_lines(kinds, body) {
+            note(l);
+        }
+        let dates = date_only_cells(kinds, body);
+        if dates > 0 {
+            note(format!("ACCDB_TYPE_RISK date_only_cells={dates} schema_datetime_format=yyyy-mm-dd_hh:nn:ss"));
+        }
         let actual = run_com(&steps)?;
         if actual != body.len() as i64 {
             return Err(format!("ACCDB件数検査に失敗 expected={} actual={actual}", body.len()));
@@ -404,11 +416,13 @@ fn dao_quit_call() -> Call {
 struct DaoFail {
     stage: &'static str,
     detail: String,
+    /// 真なら、ADO へ後退せずに、`detail`（利用者向けの文）をそのまま失敗として返す（取り込みで型の変換エラーが出たとき。ADO で取り込み直しても、変換できない値が黙って空になるおそれがあるため）。
+    terminal: bool,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
 fn dao_fail(stage: &'static str, e: &AdoError) -> DaoFail {
-    DaoFail { stage, detail: e.detail() }
+    DaoFail { stage, detail: e.detail(), terminal: false }
 }
 
 /// DAO の薄い口（試験では偽の物を差し込む。本物は com 層）。
@@ -481,6 +495,8 @@ fn dao_body(dao: &mut dyn Dao, s: &Steps, log: &mut dyn FnMut(String)) -> Result
     timed(s, log, "transfer", || dao.invoke(Node::DoCmd, &dao_transfer_call(&s.table_raw, &s.bulk_csv), None))
         .map_err(|e| dao_fail("transfer", &e))?;
     dao.release(Node::DoCmd);
+    // 取り込みで変換できなかった行は、Access が「<CSV の名前>_インポートエラー」の表へ回す（TransferText 自体は成功を返す）。あれば成功にしない
+    dao_import_errors(dao, s, log)?;
     let actual = timed(s, log, "count", || {
         dao.invoke(Node::Db, &dao_recordset_call(&s.count), Some(Node::Rs))?;
         let [fields, value] = dao_count_read_chain();
@@ -490,16 +506,238 @@ fn dao_body(dao: &mut dyn Dao, s: &Steps, log: &mut dyn FnMut(String)) -> Result
         Ok(actual)
     })
     .map_err(|e| dao_fail("count", &e))?;
-    let actual = actual.ok_or_else(|| DaoFail { stage: "count", detail: "件数を数値に読めません".into() })?;
+    let actual = actual.ok_or_else(|| DaoFail { stage: "count", detail: "件数を数値に読めません".into(), terminal: false })?;
     dao.release(Node::Rs);
     dao.release(Node::Field);
     if actual != s.expected as i64 {
         return Err(DaoFail {
-            stage: "count_mismatch", detail: format!("ACCDB件数検査に失敗 expected={} actual={actual}", s.expected)
+            stage: "count_mismatch",
+            detail: format!("ACCDB件数検査に失敗 expected={} actual={actual}", s.expected),
+            terminal: false,
         });
     }
     log(format!("ACCDB_DAO_PIPELINE rows={actual} columns={}", s.columns));
     Ok(actual)
+}
+
+/// 取り込みの型の変換エラーを入れる表の名前（TransferText が作る。`<取り込み元ファイル名の本体>_インポートエラー`。英語の Access は `_ImportErrors`）。
+pub(crate) fn import_error_tables(csv: &str) -> [String; 2] {
+    let file = csv.rsplit(['\\', '/']).next().unwrap_or(csv);
+    let stem = file.rsplit_once('.').map(|(a, _)| a).unwrap_or(file);
+    [format!("{stem}_インポートエラー"), format!("{stem}_ImportErrors")]
+}
+
+/// 利用者へ出す、取り込みで型の変換エラーがあった旨の文。
+fn import_error_message(rows: i64, table: &str) -> String {
+    format!(
+        "ACCESS の取り込みで {rows} 行の型変換エラーがありました（列の型と値の食い違い。出力した accdb に「{table}」の表ができています）。\
+         この出力は成功として扱いません。次にすること: 数値・日付の列に文字が入っていないか（読取マスタ・クエリで決めた列の型と、実際の値）を確かめて、\
+         直すか列の型を「文字」にしてもう一度出力してください。直らないときは app.log の「ACCDB_」で始まる行（ACCDB_DDL・ACCDB_TYPE_MISFIT・ACCDB_IMPORT_ERRORS）を報告してください"
+    )
+}
+
+/// 取り込み後に、変換エラーの表があるかを調べる。あれば、件数と先頭数行の行番号を app.log に残して、成功にせず失敗（後退しない）で返す。
+/// 表が無いときの OpenRecordset の失敗は、あたりまえの答え（無い）として読む。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn dao_import_errors(dao: &mut dyn Dao, s: &Steps, log: &mut dyn FnMut(String)) -> Result<(), DaoFail> {
+    for name in import_error_tables(&s.bulk_csv) {
+        let sql = count_sql(&name);
+        let rows = timed(s, log, "import_check", || {
+            dao.invoke(Node::Db, &dao_recordset_call(&sql), Some(Node::Rs))?;
+            let [fields, value] = dao_count_read_chain();
+            let got = (|| {
+                dao.invoke(Node::Rs, &fields, Some(Node::Field))?;
+                let n = dao.invoke(Node::Field, &value, None)?;
+                dao.invoke(Node::Rs, &dao_close_call(), None)?;
+                Ok(n)
+            })();
+            dao.release(Node::Field);
+            dao.release(Node::Rs);
+            got
+        });
+        let Ok(rows) = rows else {
+            // 表が無い（または開けない）。Rs が残っていれば手放す
+            dao.release(Node::Field);
+            dao.release(Node::Rs);
+            continue;
+        };
+        let rows = rows.unwrap_or(0);
+        if rows <= 0 {
+            continue;
+        }
+        log(format!("ACCDB_IMPORT_ERRORS table={name} rows={rows} expected={}", s.expected));
+        // 先頭の数行の「行」（3 番目の列。数）。エラーの文・フィールドの名は文字なので読まない（個人情報・業務の名を出さない）
+        let mut detail: Vec<String> = Vec::new();
+        let _ = timed(s, log, "import_rows", || {
+            dao.invoke(Node::Db, &dao_recordset_call(&format!("SELECT * FROM {}", bracket(&name))), Some(Node::Rs))?;
+            for n in 1..=rows.min(IMPORT_ERROR_ROWS_LOGGED) {
+                let mut seen: Vec<String> = Vec::new();
+                for col in [1, 2] {
+                    let got = (|| {
+                        dao.invoke(Node::Rs, &call("Fields", vec![Arg::Int(col)]), Some(Node::Field))?;
+                        dao.invoke(Node::Field, &call("Value", vec![]), None)
+                    })();
+                    dao.release(Node::Field);
+                    seen.push(match got {
+                        Ok(Some(v)) => format!("{v}"),
+                        Ok(None) => "text".to_string(),
+                        Err(_) => "unreadable".to_string(),
+                    });
+                }
+                detail.push(format!("ACCDB_IMPORT_ERROR_ROW n={n} field_col={} row={}", seen[0], seen[1]));
+                if dao.invoke(Node::Rs, &call("MoveNext", vec![]), None).is_err() {
+                    break;
+                }
+            }
+            let _ = dao.invoke(Node::Rs, &dao_close_call(), None);
+            Ok(())
+        });
+        for l in detail {
+            log(l);
+        }
+        dao.release(Node::Field);
+        dao.release(Node::Rs);
+        return Err(DaoFail { stage: "import_errors", detail: import_error_message(rows, &name), terminal: true });
+    }
+    Ok(())
+}
+
+/// 変換エラーの表の先頭から、app.log に残す行の数。
+#[cfg_attr(not(windows), allow(dead_code))]
+const IMPORT_ERROR_ROWS_LOGGED: i64 = 5;
+
+// ---- 列の型と値の診断（値そのものは出さない。列の番号・型・値の種類と長さだけ） ----
+
+/// 1 つの値の種類（個人情報を出さないため、値は書かず、種類と長さと文字の種類だけ）。
+pub(crate) fn value_class(v: &str) -> String {
+    if v.is_empty() {
+        return "empty".into();
+    }
+    let digits = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+    let body = v.strip_prefix('-').unwrap_or(v);
+    if digits(body) {
+        return if body.len() > 1 && body.starts_with('0') {
+            format!("digits0:len{}", v.chars().count())
+        } else {
+            format!("int:len{}", v.chars().count())
+        };
+    }
+    if let Some((a, b)) = body.split_once('.') {
+        if digits(a) && digits(b) {
+            return format!("dec:len{}", v.chars().count());
+        }
+    }
+    if is_stamp(v, false) {
+        return "date".into();
+    }
+    if is_stamp(v, true) {
+        return "datetime".into();
+    }
+    let mut flags = String::new();
+    if v.is_ascii() {
+        flags.push('a');
+    }
+    if v.chars().any(|c| !c.is_ascii() && (c as u32) <= 0xFFFF) {
+        flags.push('w');
+    }
+    if v.chars().any(|c| (c as u32) > 0xFFFF) {
+        flags.push('x');
+    }
+    if v.chars().any(|c| matches!(c, ',' | '"' | '\r' | '\n')) {
+        flags.push('s');
+    }
+    if v.chars().any(|c| c.is_ascii_digit()) && !v.chars().any(|c| c.is_alphabetic()) {
+        flags.push('n');
+    }
+    format!("text:len{}:{flags}", v.chars().count())
+}
+
+/// `yyyy-mm-dd`（time なし）または `yyyy-mm-dd hh:nn:ss`（time あり）の形か。
+fn is_stamp(v: &str, with_time: bool) -> bool {
+    let b = v.as_bytes();
+    let want = if with_time { 19 } else { 10 };
+    if b.len() != want {
+        return false;
+    }
+    let pat = |i: usize, c: u8| b[i] == c;
+    let dg = |r: std::ops::Range<usize>| b[r].iter().all(u8::is_ascii_digit);
+    dg(0..4)
+        && pat(4, b'-')
+        && dg(5..7)
+        && pat(7, b'-')
+        && dg(8..10)
+        && (!with_time || (pat(10, b' ') && dg(11..13) && pat(13, b':') && dg(14..16) && pat(16, b':') && dg(17..19)))
+}
+
+/// 値が、その列の型で Access に取り込めるか（取り込めない見込みの物だけ false。空は取り込める）。
+/// Long は −2147483648〜2147483647 の整数だけ。Double は数の書き方。DateTime は schema.ini の書式（yyyy-mm-dd hh:nn:ss）に合う物。
+pub(crate) fn fits(kind: &str, v: &str) -> bool {
+    if v.is_empty() {
+        return true;
+    }
+    match ddl_type(kind) {
+        "LONG" => v.parse::<i64>().is_ok_and(|n| (-2_147_483_648..=2_147_483_647).contains(&n)) && !v.starts_with('+'),
+        "DOUBLE" => {
+            !v.is_empty()
+                && v.parse::<f64>().is_ok_and(f64::is_finite)
+                && v.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'-' | b'+' | b'.' | b'e' | b'E'))
+        }
+        "DATETIME" => is_stamp(v, true),
+        _ => true,
+    }
+}
+
+/// 列の型の一覧（`ACCDB_DDL` の行。業務の列名は出さず、列の番号と型だけ）。
+pub(crate) fn ddl_line(kinds: &[&str]) -> String {
+    let cols: Vec<String> = kinds.iter().enumerate().map(|(i, k)| format!("{}:{}", i + 1, ddl_type(k))).collect();
+    format!("ACCDB_DDL columns={} types=[{}]", kinds.len(), cols.join(","))
+}
+
+/// 先頭の数行の値の種類の行（`ACCDB_SAMPLE`）。値は出さない。列は先頭 60 本まで。
+pub(crate) fn sample_lines(body: &[Vec<String>]) -> Vec<String> {
+    body.iter()
+        .take(3)
+        .enumerate()
+        .map(|(r, row)| {
+            let cells: Vec<String> = row.iter().take(60).enumerate().map(|(i, v)| format!("{}:{}", i + 1, value_class(v))).collect();
+            format!("ACCDB_SAMPLE row={} cells=[{}]", r + 1, cells.join(","))
+        })
+        .collect()
+}
+
+/// 列の型に合わない値（取り込みで型の変換エラーになる見込みの値）の診断。列ごとに、数・最初の行・その値の種類。先頭 10 列まで。
+pub(crate) fn misfit_lines(kinds: &[&str], body: &[Vec<String>]) -> Vec<String> {
+    let mut out = Vec::new();
+    for (i, k) in kinds.iter().enumerate() {
+        let mut n = 0usize;
+        let mut first: Option<(usize, String)> = None;
+        for (r, row) in body.iter().enumerate() {
+            if let Some(v) = row.get(i) {
+                if !fits(k, v) {
+                    n += 1;
+                    if first.is_none() {
+                        first = Some((r + 1, value_class(v)));
+                    }
+                }
+            }
+        }
+        if let Some((r, class)) = first {
+            if out.len() < 10 {
+                out.push(format!("ACCDB_TYPE_MISFIT col={} type={} cells={n} first_row={r} first_class={class}", i + 1, ddl_type(k)));
+            }
+        }
+    }
+    out
+}
+
+/// 日付だけの値（時刻なし）が DateTime の列にあるか。schema.ini の DateTimeFormat は時刻まで含むので、日付だけの値は食い違う見込み（実機でしか確かめられない）。
+pub(crate) fn date_only_cells(kinds: &[&str], body: &[Vec<String>]) -> usize {
+    kinds
+        .iter()
+        .enumerate()
+        .filter(|(_, k)| ddl_type(k) == "DATETIME")
+        .map(|(i, _)| body.iter().filter(|r| r.get(i).is_some_and(|v| is_stamp(v, false))).count())
+        .sum()
 }
 
 /// 正常に終わるときの後始末（DAO の参照を内側から手放し → CloseCurrentDatabase → Quit(2)）。
@@ -826,6 +1064,11 @@ fn run_ways(way: Way, s: &Steps, env: &Env, dao: &mut dyn Dao, make_ado: MakeAdo
                 // 見張りが打ち切った（Access は終わらせた）。ADO でもう一度待たせない。呼ぶ側が止まった段を言う文に差し替える
                 log(format!("ACCDB_DAO_FAILED stage={} {} columns={} {}", f.stage, f.detail, s.columns, env.summary()));
                 return Err(dao_failure_message(&f, env, s.columns));
+            }
+            Err(f) if f.terminal => {
+                // 取り込みの型の変換エラー。ADO（ACE）で取り込み直すと、変換できない値が黙って空になりうるので、後退しない
+                log(format!("ACCDB_DAO_FAILED stage={} columns={} {}", f.stage, s.columns, env.summary()));
+                return Err(f.detail);
             }
             Err(f) => {
                 log(format!("ACCDB_DAO_FAILED stage={} {} columns={} {}", f.stage, f.detail, s.columns, env.summary()));
@@ -1287,7 +1530,9 @@ mod com {
 
     /// 診断の行の行き先。失敗・打ち切り・後始末の行は WARNING、そのほかは INFO。
     pub fn supervisor_log(l: String) {
-        const WARN: [&str; 8] = [
+        const WARN: [&str; 10] = [
+            "ACCDB_IMPORT_ERRORS",
+            "ACCDB_TYPE_MISFIT",
             "ACCDB_ADO_FAILED",
             "ACCDB_ADO_DROP_IGNORED",
             "ACCDB_DAO_FAILED",
@@ -1886,6 +2131,10 @@ mod tests {
         fail_on: Vec<(&'static str, AdoError)>,
         start_error: Option<AdoError>,
         count: i64,
+        /// 変換エラーの表の行数（None なら、その表は無い）。
+        error_rows: Option<i64>,
+        /// いま開いている Recordset が変換エラーの表か。
+        on_errors: bool,
     }
 
     impl Dao for FakeDao {
@@ -1906,11 +2155,21 @@ mod tests {
             if let Some((_, e)) = self.fail_on.iter().find(|(n, _)| *n == c.name) {
                 return Err(e.clone());
             }
+            if c.name == "OpenRecordset" {
+                let about_errors =
+                    matches!(c.args.first(), Some(Arg::Text(t)) if t.contains("_インポートエラー") || t.contains("_ImportErrors"));
+                let english = matches!(c.args.first(), Some(Arg::Text(t)) if t.contains("_ImportErrors"));
+                self.on_errors = about_errors;
+                if about_errors && (self.error_rows.is_none() || english) {
+                    return Err(ado_err("OpenRecordset", 0x80040E37, "表がありません"));
+                }
+            }
             if let Some(n) = into {
                 self.present[n as usize] = true;
                 return Ok(None);
             }
             Ok(match c.name {
+                "Value" if self.on_errors => self.error_rows,
                 "Value" => Some(self.count),
                 "hWndAccessApp" => Some(1234),
                 _ => None,
@@ -1986,6 +2245,91 @@ mod tests {
         assert!(log.iter().any(|l| l == "ACCDB_WAY way=dao rows=3"), "{log:?}");
         assert!(log.iter().any(|l| l == "ACCDB_ACCESS_PROCESS hwnd=1234 pid=0"), "{log:?}");
         assert!(log.iter().all(|l| !l.contains("[件数]") && !l.contains("bulk#csv")), "SQL 全文は記録しない: {log:?}");
+    }
+
+    #[test]
+    fn import_error_table_makes_the_output_fail_without_falling_back() {
+        let mut dao = FakeDao { count: 3, error_rows: Some(4), ..FakeDao::default() };
+        let (r, calls, ado, log) = run_with(Way::Auto, &mut dao, Fake::new(3));
+        let e = r.expect_err("変換エラーの表があれば成功にしない");
+        assert!(e.contains("4 行の型変換エラー") && e.contains("bulk_インポートエラー") && e.contains("次にすること"), "{e}");
+        assert!(ado.borrow().calls.is_empty(), "ADO へ後退しない（黙って空になりうる）");
+        assert!(calls.iter().any(|c| c == "App.Quit[3](Int(2))"), "Access を終わらせる: {calls:?}");
+        assert!(!calls.iter().any(|c| c.contains("CloseCurrentDatabase")), "{calls:?}");
+        assert_eq!(calls.last().map(String::as_str), Some("release App"));
+        assert!(log.iter().any(|l| l == "ACCDB_IMPORT_ERRORS table=bulk_インポートエラー rows=4 expected=3"), "{log:?}");
+        assert_eq!(log.iter().filter(|l| l.starts_with("ACCDB_IMPORT_ERROR_ROW")).count(), 4, "{log:?}");
+        assert!(log.iter().all(|l| !l.contains("ACCDB_FALLBACK")), "{log:?}");
+        assert!(!calls.iter().any(|c| c.contains("SELECT COUNT(*) AS C FROM [仕掛]")), "件数検査まで進まない: {calls:?}");
+    }
+
+    #[test]
+    fn an_empty_import_error_table_is_not_an_error() {
+        let mut dao = FakeDao { count: 3, error_rows: Some(0), ..FakeDao::default() };
+        let (r, _, _, _) = run_with(Way::Auto, &mut dao, Fake::new(3));
+        assert_eq!(r, Ok(3));
+    }
+
+    #[test]
+    fn import_error_table_names() {
+        assert_eq!(import_error_tables("C:\\out\\a_bulk\\bulk.csv"), ["bulk_インポートエラー", "bulk_ImportErrors"]);
+        assert_eq!(import_error_tables("/x/y/bulk.csv"), ["bulk_インポートエラー", "bulk_ImportErrors"]);
+    }
+
+    #[test]
+    fn value_classes_never_show_the_value() {
+        for (v, want) in [
+            ("", "empty"),
+            ("12", "int:len2"),
+            ("-3", "int:len2"),
+            ("007", "digits0:len3"),
+            ("1.5", "dec:len3"),
+            ("2026-12-10", "date"),
+            ("2026-12-10 09:05:07", "datetime"),
+            ("abc", "text:len3:a"),
+            ("東京", "text:len2:w"),
+            ("😀", "text:len1:x"),
+            ("a,b", "text:len3:as"),
+            ("1,234", "text:len5:asn"),
+        ] {
+            assert_eq!(value_class(v), want, "{v}");
+        }
+        assert!(!value_class("secret-name").contains("secret"));
+    }
+
+    #[test]
+    fn fits_follows_the_access_types() {
+        assert!(fits("integer", "2147483647") && fits("integer", "-2147483648") && fits("integer", ""));
+        assert!(!fits("integer", "2147483648") && !fits("integer", "1.0") && !fits("integer", "1,234") && !fits("integer", "abc"));
+        assert!(fits("numeric", "1.5") && fits("real", "-3") && fits("numeric", "1e5"));
+        assert!(!fits("numeric", "1,5") && !fits("numeric", "inf") && !fits("numeric", "abc") && !fits("numeric", "NaN"));
+        assert!(fits("datetime", "2026-12-10 09:05:07") && !fits("datetime", "2026-12-10") && !fits("date", "2026/12/10"));
+        assert!(fits("text", "anything,\"x\""));
+    }
+
+    #[test]
+    fn diagnostic_lines_have_no_business_names_or_values() {
+        let kinds = ["text", "integer", "date"];
+        assert_eq!(ddl_line(&kinds), "ACCDB_DDL columns=3 types=[1:LONGTEXT,2:LONG,3:DATETIME]");
+        let body = vec![
+            vec!["顧客A".to_string(), "12".into(), "2026-12-10".into()],
+            vec!["x".into(), "abc".into(), "2026-12-10 01:02:03".into()],
+            vec!["y".into(), "99999999999".into(), "".into()],
+        ];
+        let sample = sample_lines(&body);
+        assert_eq!(sample[0], "ACCDB_SAMPLE row=1 cells=[1:text:len3:w,2:int:len2,3:date]");
+        let mis = misfit_lines(&kinds, &body);
+        assert_eq!(
+            mis,
+            [
+                "ACCDB_TYPE_MISFIT col=2 type=LONG cells=2 first_row=2 first_class=text:len3:a",
+                "ACCDB_TYPE_MISFIT col=3 type=DATETIME cells=1 first_row=1 first_class=date"
+            ]
+        );
+        assert_eq!(date_only_cells(&kinds, &body), 1);
+        for l in sample.iter().chain(mis.iter()) {
+            assert!(!l.contains("顧客") && !l.contains("99999999999"), "{l}");
+        }
     }
 
     #[test]
@@ -2169,6 +2513,11 @@ mod tests {
             if c.name == self.hang_on {
                 let _ = self.unblock.recv();
                 return Err(ado_err(c.name, 0x800706BA, "RPC サーバーを利用できません"));
+            }
+            if c.name == "OpenRecordset"
+                && matches!(c.args.first(), Some(Arg::Text(t)) if t.contains("インポートエラー") || t.contains("ImportErrors"))
+            {
+                return Err(ado_err("OpenRecordset", 0x80040E37, "表がありません"));
             }
             if let Some(n) = into {
                 self.present[n as usize] = true;

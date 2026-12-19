@@ -188,6 +188,8 @@ class DaoCallsTest(unittest.TestCase):
   ('Db.Execute[3](Text("<DROP>"))',"current_db.Execute(f'DROP TABLE [{table}]')"),
   ('Db.Execute[3](Text("<CREATE>"))',"current_db.Execute(f'CREATE TABLE [{table}] ({cols})')"),
   ('DoCmd.TransferText[3](Int(0), Null, Text("仕掛"), Text(',"access_app.DoCmd.TransferText(0,None,table_raw,str(bulk_csv),True)"),
+  ('Db.OpenRecordset[3](Text("SELECT COUNT(*) AS C FROM [bulk_インポートエラー]"))',"f'{bulk_csv.stem}_インポートエラー'"),
+  ('Db.OpenRecordset[3](Text("SELECT COUNT(*) AS C FROM [bulk_ImportErrors]"))',"f'{bulk_csv.stem}_ImportErrors'"),
   ('Db.OpenRecordset[3](Text("SELECT COUNT(*) AS C FROM [仕掛]"))',"current_db.OpenRecordset(f'SELECT COUNT(*) AS C FROM [{table}]')"),
   ('Rs.Fields[3](Int(0))',"dao_rs.Fields(0).Value"),
   ('Rs.Close[3]()',"dao_rs.Close()"),
