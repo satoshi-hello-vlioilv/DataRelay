@@ -62,7 +62,7 @@ SERVED=['POST /api/run','POST /api/run/cancel','POST /api/run/<job_id>','GET /ap
         'POST /api/execution-queue/<queue_id>/move','GET /api/status','GET /api/alerts','POST /api/alerts/ack','POST /api/retries/cancel']
 
 # 流したあとで値が毎回変わる物（時刻・経過・id・一時の置き場）
-VOLATILE={'started_at','last_finished_at','heartbeat_at','elapsed_seconds','run_id','elapsed','updated_at','at','queue_id','id','enqueued_at','pid'}
+VOLATILE={'started_at','last_finished_at','heartbeat_at','elapsed_seconds','run_id','elapsed','updated_at','at','queue_id','id','enqueued_at','pid','run_pending','run_pending_ids'}   # run_pending 系は 2.219.0 で Rust だけが足した（受け付けたが実行中になる前の印。Python の状態には無い）
 
 
 SECONDS=re.compile(r'\d+(\.\d+)?秒')
@@ -115,7 +115,10 @@ class ServeTest(unittest.TestCase):
   for i,(q,p,x) in enumerate(zip(qs,py,rs)):
    what=f'{i}: {q["method"]} {q["path"]}'
    self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {what}')
-   self.assertEqual((x['status'],x['body']),(p['status'],p['body']),what)
+   body=x['body']
+   if q['path']=='/api/status':   # 2.219.0: Rust だけが足した「受け付けたが実行中になる前」の印（Python の状態には無い）
+    self.assertEqual((body.pop('run_pending'),body.pop('run_pending_ids')),(False,[]),'何も受けていなければ、受付済みの印は無い')
+   self.assertEqual((x['status'],body),(p['status'],p['body']),what)
   # 状態・待機キューの読み出しは、キャッシュさせない
   self.assertIn('no-store',rs[0]['hd']['cache-control']);self.assertIn('no-store',rs[1]['hd']['cache-control'])
 

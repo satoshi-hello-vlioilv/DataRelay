@@ -117,7 +117,12 @@ pub(crate) fn post_queue_move(core: &Core, ask: &Ask, params: &[String]) -> Repl
 /// GET /api/status。
 pub(crate) fn get_status(core: &Core, _: &Ask, _: &[String]) -> Reply {
     let Some(r) = core.runner() else { return Reply::pass() };
-    let mut reply = Reply::json(200, &Value::Object(r.status()));
+    // 受け付けたが実行中になる前の指令（待機キュー〜流し始めの準備）。画面はこの間「開始中」を出し続ける（上限で戻さない）
+    let mut st = r.status();
+    let pending = r.pending_ids();
+    st.insert("run_pending".into(), json!(!pending.is_empty()));
+    st.insert("run_pending_ids".into(), json!(pending));
+    let mut reply = Reply::json(200, &Value::Object(st));
     reply.headers.push(("Cache-Control".into(), "no-store, no-cache, must-revalidate, max-age=0".into()));
     reply
 }
