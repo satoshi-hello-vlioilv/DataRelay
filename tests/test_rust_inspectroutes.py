@@ -145,6 +145,7 @@ class HeaderParityTest(unittest.TestCase):
 
 
 class RouteParityTest(M.RneMasterParityTest):
+ gold_py=False   # 段 9f の道具は、まだこの試験には使わない（基底の gold_py を打ち消す）
  for _n in [n for n in dir(M.RneMasterParityTest) if n.startswith('test_')]:locals()[_n]=None
  del _n
 
@@ -240,6 +241,7 @@ class RouteParityTest(M.RneMasterParityTest):
 
 
 class ColumnPlanParityTest(M.RneMasterParityTest):
+ gold_py=False
  """POST /api/column-plan。控えに分類が在る場面（RNE を開かずに答えられる）は Python と丸ごと比べる。
  RNE を開く場面（控えが無い・分類が無い・取り直し・更新された）は、Python と同じ理由で止まること（接続情報が無い）を比べ、
  偽の DLL を通る場面は Rust だけで流す（Python と比べるのは Windows だけ）。"""

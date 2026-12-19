@@ -15,6 +15,7 @@ sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_save  # noqa: E402
 import test_rust_writes as W  # noqa: E402
 from test_rust_config import MAKE,full_cfg  # noqa: E402
+import materials  # noqa: E402
 
 post,NOW,ASK=W.post,W.NOW,W.ASK
 
@@ -62,6 +63,7 @@ def far_item(oid,mark_at,tail):
 
 
 class RneLayoutParityTest(unittest.TestCase):
+ gold_py=True   # 段 9f: 材料の設定の写し・Python の答え・Python が動いたあとの写しを、写し取った物から置く（tests/materials.py）
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py,rust,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py','rust','twin'))
@@ -92,7 +94,7 @@ class RneLayoutParityTest(unittest.TestCase):
  def files(self,variants):
   d=self.t/'rne';d.mkdir(exist_ok=True);out=[]
   for i,(label,data) in enumerate(variants):
-   f=d/f'{i:03d}.RNE';f.write_bytes(data);out.append(str(f))
+   f=d/f'{i:03d}.RNE';f.write_bytes(data);materials.settime(f);out.append(str(f))   # 更新時刻を決めた値にする（RNE の指紋が、流すたびに変わらないように）
   return out
 
  def test_named_shapes(self):

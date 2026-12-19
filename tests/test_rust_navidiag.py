@@ -14,6 +14,7 @@ sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_save  # noqa: E402
 import test_rust_writes as W  # noqa: E402
 from test_rust_config import MAKE,full_cfg  # noqa: E402
+import materials  # noqa: E402
 import test_rust_naviscan as NS  # noqa: E402
 
 post,NOW,ASK,dump,Masker=W.post,W.NOW,W.ASK,W.dump,W.Masker
@@ -23,6 +24,13 @@ def get(path):return {'method':'GET','path':path,'body':''}
 
 
 class NaviDiagParityTest(unittest.TestCase):
+ gold_py=True   # 段 9f: 材料の設定の写し・Python の答え・Python が動いたあとの写しを、写し取った物から置く（tests/materials.py）
+ def gold_calm(self,out):
+  """写すとき、Python が測った時間（elapsed）を 0 にする（試験の比べでも elapsed は見ない）。"""
+  def fn(b):
+   if isinstance(b,dict) and 'elapsed' in b:b['elapsed']=0
+  return materials.calm_bodies(out,fn)
+
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py,rust,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py','rust','twin'))

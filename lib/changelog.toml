@@ -15,6 +15,20 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.215.0"
+date = "2026-12-19"
+title = "段 9f: 試験の材料（設定の写し）を Python 無しで置く道具を作り、突き合わせ試験 14 本の Python 側を写し取った答えで比べる形にした（試験の整理。画面と動きは変えていない）"
+notes = [
+  "【変わること】アプリの画面・動きは変えていない。開発用の試験の整理（段 9f）。",
+  "【やったこと】突き合わせ試験が Python に頼んでいた「材料」（設定の写し〈SQLite〉。これまでは小さな Python を 1 回起こして作っていた）を、Python 無しで置く道具（tests/materials.py）を作った。材料は SQLite のファイルでなく中身の控え（表・索引の定義、型つきの行、sqlite_sequence、user_version の JSON。tests/parity/materials/<試験>.json.gz。利用者名・業務名・絶対パスは入れない）で、置くときは標準の sqlite3 だけで組み立てる。鍵は頼み（設定・SQL）の SHA-256（一時フォルダーは <T>）。取り直しは Python 3.12・Linux で、時刻（app.datetime）を固定し、id（uuid4）を番号つきの固定値にして作るので、2 回続けて同じバイトになる。",
+  "【置き換えた試験（14 本）】設定の写しを 1 回の呼び出しで作り、答えを 1 回の呼び出しで取る、易しい物から: axisblock・post・poststeps・mpostpreview・mqueries・navidiag・scheduler・validate・commands・rnelayout・variantspreview・rnemaster・runsplit・splittrial。tests/test_rust_save.py の py が、クラスの gold_py=True を見て、写しが使える Linux では材料・Python の答え・Python が動いたあとの設定の写しを写しから置く（試験の本文は、これまでの dump(...) をそのまま使える）。写しが無い・Windows・記録のときは生の Python のまま。あわせて、9e の継ぎ先 13 本の Rust 側の材料（py_make）も写しから置くようにした（Python を起こす部分が減った）。",
+  "【ほかに直したこと】答えに入るアプリの版を <V> に直して写す（tests/golden.py。版を上げるたびに 9e の 4 本の写しが古くなって赤くなっていた〈main の 2.214.0 で既に古い〉）。試験が置く RNE の更新時刻を決めた値にした（rnelayout・rnemaster・runsplit・splittrial。流すたびに鍵が変わらないように）。",
+  "【写せなかった物】mpreview（フォルダーの一覧の作った時刻が流すたびに変わる）・variantscount（ワーカーと保管庫）・text・diag・masters ほかは、次の回へ（migration/PYTHON_REMOVAL.md の 11.9）。defaults・defaultsapply・defaultstick の持ち出しの JSON（local_export）は、まだ Python を起こす。",
+  "【確かめたこと】Rust をわざと壊す 13 か所（13 本とその共有部分）で、置き換えた 14 本がすべて赤くなる・写しや材料を 1 件壊しても赤・写しの全件を 2 回続けて取り直して同じバイト・別の名前と深さのフォルダーでも通る・Python（flask 無し）が居なくても 130 試験が通る（生の Python で約 255 秒だった物が約 68 秒）。",
+  "【確かめていない】Windows での結果（Windows は写しを使わず生の Python と比べる。CI 待ち）。試験の全件（30〜50 分）は流していない。",
+]
+
+[[release]]
 version = "2.214.0"
 date = "2026-12-18"
 title = "ACCESS（accdb）出力が止まったとき、20 分も待たずに止まった段を言って終わるようにした（段ごとの経過を app.log へ・時間の上限・自分が起こした Access の後始末）"

@@ -58,6 +58,13 @@ if RECORD:
 def key_of(*parts):return hashlib.sha256(json.dumps(parts,ensure_ascii=False,sort_keys=True,default=str).encode('utf-8')).hexdigest()
 
 
+def app_version():
+  """このアプリの版（lib/navi_version.py の APP_VERSION）。答えに版が入る試験（置き場・既定・知らせ）の写しが、版を上げるたびに古くならないよう、<V> に直す（段 9f）。"""
+  import re
+  m=re.search(r"APP_VERSION='([^']+)'",(ROOT/'lib'/'navi_version.py').read_text(encoding='utf-8'))
+  return m.group(1) if m else ''
+
+
 def env_roots():
  """環境に依る置き場（この作業フォルダーと、その親）。この OS の書き方のまま（Linux は / 区切り、Windows は \\ 区切りの D:\\a\\… のような形）。"""
  return [('R',str(ROOT)),('P',str(ROOT.parent))]
@@ -73,6 +80,7 @@ def _env_pairs(roots=None):
   w=r.replace('/','\\')
   for m,form in ((f'<{mark}>',r),(f'<{mark}w>',w.replace('\\','\\\\')),(f'<{mark}w2>',w.replace('\\','\\\\\\\\')),(f'<{mark}f>',r.replace('\\','/'))):
    if form and form not in seen:seen.add(form);out.append((m,form))
+ if roots is None and app_version():out.append(('<V>',app_version()))   # 版（既定の見張りの対象のときだけ）
  return sorted(out,key=lambda x:-len(x[1]))
 
 

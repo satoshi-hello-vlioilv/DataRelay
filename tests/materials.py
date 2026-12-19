@@ -1,0 +1,168 @@
+"""段 9f: 突き合わせ試験の「材料」（設定の写し〈SQLite〉）を、Python を起こさずに用意する共通の道具。
+
+考え方（migration/PYTHON_REMOVAL.md の 11.7・11.9）:
+- これまで ② の試験は、小さな Python（`MAKE`: app.init_settings_db → app._save_local → 追加の INSERT → app.flush_local_to_master）を 1 回起こして、
+  Rust が読む設定の写し（手元 `<local>/cache/app_settings.sqlite3` と共有のマスター `<data>/Config/app_settings.sqlite3`）を作っていた。
+- 材料は **ファイルでなく中身の控え**（表の定義＋型つきの行＋ sqlite_sequence ＋ user_version。JSON）として `tests/parity/materials/<試験ファイル名>.json.gz` に残す。
+  置くときは標準の sqlite3 だけで組み立てる（SQLite のファイルのバイトは Python・SQLite の版で変わるので、ファイルは置かない）。
+  鍵は `golden.answer` と同じ（頼み〈cfg・sql〉の SHA-256。一時フォルダーの名前は <T>・この作業フォルダーは <R>・その親は <P>）。
+- 取り直し（`DATARELAY_GOLDEN=record`・Python 3.12・Linux）は、時刻（app.datetime）を固定し、id（uuid.uuid4）を番号つきの固定値にして作る。
+  2 回続けて同じバイトになる。
+- 試験の側は、`self.py(MAKE,…)`・`self.py(ASK,…)` を呼ぶだけでよい。クラスに `gold_py=True` を付けると、
+  `tests/test_rust_save.py` の `py` が `gold_py` を通り、Linux で写しがあれば Python を起こさずに材料を置き、Python の答えと、Python が動いたあとの設定の写しも
+  写しから置く（試験は、動いたあとの写しを読む `dump(...)` をそのまま使える）。写しが無い・Windows・記録のときは、これまでどおり生の Python を流す。
+- Python が置き場に設定の写し・記録（app.log）以外のファイルを足す呼び出しは、この道では写せない（記録のとき、足されたら止める）。
+"""
+import contextlib,hashlib,json,os,re,sqlite3,sys,zipfile
+from pathlib import Path
+
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import golden  # noqa: E402
+
+ROOT=golden.ROOT
+MATERIALS=ROOT/'tests'/'parity'/'materials'
+FIXED_NOW='2026-11-01T00:00:00'
+
+# 取り直しのとき、Python に先に流す前置き: id（uuid4）を番号つきの固定値にする（流すたびに変わらない）
+UUID_PRELUDE="""
+import uuid as _u,itertools as _it
+_n=_it.count(%d)
+_u.uuid4=lambda:_u.UUID(int=next(_n)|(4<<76)|(2<<62))
+"""
+# MAKE の時刻の固定（app.datetime を差し替える。app の取り込みの直後）
+NOW_PRELUDE=f"""
+from datetime import datetime as _dt0
+class _Fixed(_dt0):
+ @classmethod
+ def now(cls,tz=None):return _dt0.fromisoformat('{FIXED_NOW}')
+app.datetime=_Fixed
+"""
+
+_SKIP_SUFFIX=('.sqlite3','-wal','-shm','-journal','app_settings.master.txt','app.log')
+
+
+FIXED_NS=1767225600*10**9+250000000   # 2026-01-01 の決まった時刻（試験が置くファイルの更新時刻。控え・鍵が流すたびに変わらないように）
+
+
+def settime(p):
+ """試験が置いたファイルの更新・参照時刻を決めた値にする（RNE の指紋〈更新時刻〉が、設定の写しの材料や鍵に入るため）。"""
+ os.utime(p,ns=(FIXED_NS,FIXED_NS))
+
+
+def frozen(code,is_make,seed=''):
+ """取り直しのときに流す台本（流すたびに変わる id・時刻を固定する前置きつき）。
+ id の番号の始まりは、呼び出しごとに違う値（台本・入力から決める）にする。先に作った写しの id と、あとの呼び出しが新しく振る id がぶつからないように。"""
+ start=(int(hashlib.sha256(seed.encode('utf-8')).hexdigest()[:10],16)<<8)+1
+ pre=UUID_PRELUDE%start
+ if is_make:return pre+code.replace('import app\n','import app\n'+NOW_PRELUDE,1)
+ return pre+code
+
+
+def dump_db(p):
+ """設定の写し 1 つの中身の控え（表・索引などの定義、行〈型つき〉、sqlite_sequence、user_version）。無ければ None。"""
+ p=Path(p)
+ if not p.is_file():return None
+ with contextlib.closing(sqlite3.connect(str(p))) as c:
+  objs=[list(r) for r in c.execute("SELECT type,name,sql FROM sqlite_master WHERE sql IS NOT NULL AND name!='sqlite_sequence' ORDER BY rowid")]
+  rows={n:[list(r) for r in c.execute('SELECT * FROM "'+n.replace('"','""')+'" ORDER BY rowid')] for t,n,_ in objs if t=='table'}
+  has_seq=c.execute("SELECT 1 FROM sqlite_master WHERE name='sqlite_sequence'").fetchone()
+  seq=[list(r) for r in c.execute('SELECT name,seq FROM sqlite_sequence ORDER BY name')] if has_seq else []
+  return {'objs':objs,'rows':rows,'seq':seq,'uv':c.execute('PRAGMA user_version').fetchone()[0]}
+
+
+def restore_db(d,p):
+ """控えから、設定の写しを標準の sqlite3 だけで組み立てる。"""
+ p=Path(p);p.parent.mkdir(parents=True,exist_ok=True)
+ for x in (p,Path(str(p)+'-journal'),Path(str(p)+'-wal'),Path(str(p)+'-shm')):
+  if x.exists():x.unlink()
+ with contextlib.closing(sqlite3.connect(str(p))) as c:
+  for _,_,sql in d['objs']:c.execute(sql)
+  for n,rs in d['rows'].items():
+   if rs:c.executemany('INSERT INTO "'+n.replace('"','""')+'" VALUES('+','.join('?'*len(rs[0]))+')',rs)
+  if d['seq']:
+   c.execute('DELETE FROM sqlite_sequence');c.executemany('INSERT INTO sqlite_sequence VALUES(?,?)',d['seq'])
+  c.execute(f'PRAGMA user_version={int(d["uv"])}')
+  c.commit()
+
+
+def restore_pair(tc,name,pair):
+ """手元の写しとマスターを置き、手元の写しの持ち主の記録（<名>.master.txt）を書く。更新時刻は同じにする（Python の書き戻しと同じ）。"""
+ local,master=tc.paths(name)
+ for dst,d in ((master,pair['master']),(local,pair['local'])):
+  if d is not None:restore_db(d,dst)
+  elif dst.exists():dst.unlink()
+ if pair['local'] is not None and pair['master'] is not None:
+  local.with_name('app_settings.master.txt').write_text(os.path.normcase(os.path.abspath(str(master))),encoding='utf-8')
+  st=local.stat();os.utime(master,ns=(st.st_atime_ns,st.st_mtime_ns))
+
+
+def pair_of(tc,name):
+ local,master=tc.paths(name)
+ return {'local':dump_db(local),'master':dump_db(master)}
+
+
+def _others(top,t):
+ """置き場の、設定の写し・記録以外のファイルの控え（相対の名前と中身の SHA-256。中身の一時フォルダーの名前は <T> に直す）。"""
+ top=Path(top);out=[]
+ for p in sorted(top.rglob('*')):
+  if not p.is_file() or p.name.endswith(_SKIP_SUFFIX):continue
+  b=p.read_bytes()
+  if zipfile.is_zipfile(p):   # zip（xlsx など）は、中の名前と中身で控える（zip の中の時刻は流すたびに変わる）
+   with zipfile.ZipFile(p) as z:b=json.dumps([[i.filename,hashlib.sha256(z.read(i)).hexdigest()] for i in z.infolist()]).encode('utf-8')
+  else:
+   try:b=golden.tok(b.decode('utf-8'),t).encode('utf-8')
+   except UnicodeDecodeError:pass
+  out.append([re.sub(r'_[0-9a-f]{16}(?=/|$)','_<h16>',p.relative_to(top).as_posix()),hashlib.sha256(b).hexdigest()[:16]])   # 名前に入る、道の指紋（SHA-1 の先頭 16 字）は印にする
+ return out
+
+
+def state_of(tc,name):
+ """Python が動く前の、置き場の中身の控え（頼みの鍵に入れる）。設定の写し 2 つの中身と、ほかのファイルの名前と中身。
+ 試験が、置き場の外（一時フォルダーの直下）に作った入力のフォルダーも Python の答えを決めるときは、クラスの gold_dirs（名前の頭）で指す。"""
+ extra=[[d.name+'/'+n,h] for pref in getattr(tc,'gold_dirs',()) for d in sorted(tc.t.glob(pref+'*')) if d.is_dir() for n,h in _others(d,tc.t)]
+ return {'db':pair_of(tc,name),'files':_others(tc.t/name,tc.t),'inputs':extra}
+
+
+def calm_bodies(out,fn):
+ """Python の答えの並び（{'status','body'}。body は JSON の字）のうち、流すたびに変わる値（実測の秒・いまからの経過分）を直す。
+ fn(本文の値) が、その場で直す。写すとき（記録）だけ使う。試験の側は、その値を比べない（印を当てる）形になっている物に限る。"""
+ for p in out:
+  if isinstance(p,dict) and isinstance(p.get('body'),str):
+   try:b=json.loads(p['body'])
+   except ValueError:continue
+   fn(b);p['body']=json.dumps(b,ensure_ascii=False,separators=(',',':'))
+ return out
+
+
+def gold_py(tc,code,name,stdin,args,is_make,live,mats=None,exp=None):
+ """`SaveParityTest.py` の道: 写しがあれば Python を起こさず、無ければ（Windows・記録時を含む）これまでどおり生の Python を流す。
+ is_make: 流す台本が MAKE（設定の写しを作る）か。live(code,name,stdin,*args) は生の Python を流して、最後の行の JSON を返す。
+ mats・exp: 写しの置き場（材料・Python の答え）。省くと tests/parity の materials・expected（道具の試験だけが差し替える）。"""
+ mats=mats or MATERIALS;exp=exp or golden.EXPECTED
+ mod=type(tc).__module__.split('.')[-1];t=tc.t
+ if not golden.RECORD and not golden.use_gold(mod,mats if is_make else exp):   # 写しが使えない（Windows・写し無し）: これまでどおり生の Python を、道具を通さずに流す
+  out=live(code,name,stdin,*args)
+  if is_make:local,master=tc.paths(name);return {'local':str(local),'master':str(master)}
+  return out
+ if is_make:
+  spec=json.loads(stdin)
+  def run():
+   out=live(frozen(code,True,'make') if golden.RECORD else code,name,stdin,*args)
+   return pair_of(tc,name) if golden.RECORD else {'out':out}
+  v=golden.answer(mod,'mat',spec,t,run,store=mats)
+  if golden.use_gold(mod,mats):
+   restore_pair(tc,name,v)
+  local,master=tc.paths(name);return {'local':str(local),'master':str(master)}
+ case={'code':hashlib.sha256(code.encode('utf-8')).hexdigest()[:16],'stdin':stdin,'args':list(args),'state':state_of(tc,name)}
+ def run():
+  before=_others(t/name,t)
+  out=live(frozen(code,False,code+stdin+json.dumps(list(args))) if golden.RECORD else code,name,stdin,*args)
+  if golden.RECORD:
+   if hasattr(tc,'gold_calm'):out=tc.gold_calm(out)   # 流すたびに変わる値を直してから写す
+   after=_others(t/name,t)
+   if before!=after:raise AssertionError(f'Python が置き場にファイルを足しました（{name}）。この呼び出しは写せません（gold_py を使わず生の Python のまま）: {after}')
+   return {'v':out,'post':pair_of(tc,name)}
+  return {'v':out,'post':None}
+ e=golden.answer(mod,'py',case,t,run,store=exp)
+ if golden.use_gold(mod,exp) and e.get('post') is not None:restore_pair(tc,name,e['post'])
+ return e['v']

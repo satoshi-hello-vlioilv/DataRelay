@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_diag as D  # noqa: E402
 from test_rust_config import MAKE  # noqa: E402
+import materials  # noqa: E402
 from test_rust_writes import post  # noqa: E402
 
 get=D.get
@@ -22,6 +23,8 @@ def rne_key(p):
 
 
 class RneMasterParityTest(D.DiagParityTest):
+ gold_py=True   # 段 9f: 材料の設定の写し・Python の答え・Python が動いたあとの写しを、写し取った物から置く（tests/materials.py）
+ gold_dirs=('shared',)   # Python の答えを決める入力のフォルダー（置き場の外）
  # 親の試験は走らせない（この試験の用意だけを借りる）
  for _n in [n for n in dir(D.DiagParityTest) if n.startswith('test_')]:locals()[_n]=None
  del _n
@@ -30,7 +33,7 @@ class RneMasterParityTest(D.DiagParityTest):
   sh=self.t/'shared';sh.mkdir(exist_ok=True)
   files={}
   for n in ('fresh','stale','nocache','nosurvey','sizeonly'):
-   p=sh/f'{n}.RNE';p.write_bytes(('x'*(10+len(n))).encode());files[n]=p
+   p=sh/f'{n}.RNE';p.write_bytes(('x'*(10+len(n))).encode());materials.settime(p);files[n]=p
   files['missing']=sh/'無い.RNE'
   def sig(p):
    st=Path(p).stat();return str(st.st_mtime_ns),st.st_size
