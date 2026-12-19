@@ -64,6 +64,8 @@ jobs:
         env:
           DATARELAY_GOLDEN_USE: force
           DATARELAY_GOLDEN_COLLECT: "1"
+          DATARELAY_GOLDEN_ECHO: "1"           # 救えない差・許しで救えた浮動小数と文言の全文を、ログ（GOLDEN-DIFF）にも残す
+          DATARELAY_GOLDEN_KEYDEBUG: "1"       # 写しの鍵が見つからない頼みの部品ごとの控えを、ログ（KEYDBG）に出す
           DATARELAY_GOLDEN_REPORT: ${{ runner.temp }}/golden-diff.jsonl
         run: |
           $mods = @(python .github/scripts/golden_files.py)
@@ -87,6 +89,9 @@ jobs:
 
       # ② 本番: 写しがあれば Windows でも写しで比べる（既定。1 件でも割れたら赤）
       - name: Python の試験（Windows・ポートなしの窓口と全ルートの突き合わせ・Rust と写し／Python の答えの突き合わせを含む）
+        env:
+          DATARELAY_GOLDEN_ECHO: "1"
+          DATARELAY_GOLDEN_KEYDEBUG: "1"
         run: python -m unittest discover -s tests -t . -v
 
       # ③ 生の Python の道（移行の間だけ）: 写しのある試験ファイルを、写しを使わず生の Python と比べる（これまで Windows で通っていた道）。

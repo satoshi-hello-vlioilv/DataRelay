@@ -13,7 +13,7 @@
     rs=golden.rt(Rust 側の値)      # 写した答えと同じ形（タプル→配列・bytes→印つきの文字）にそろえて比べる
 `live` は写した答えを使うときは呼ばれない（Python を起こさない）。
 """
-import atexit,base64,gzip,hashlib,json,os,sys
+import atexit,base64,gzip,hashlib,json,os,re,sys
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
@@ -126,13 +126,24 @@ def _env_pairs(roots=None):
  return sorted(out,key=lambda x:-len(x[1]))
 
 
+def _jesc(x):return json.dumps(str(x),ensure_ascii=False)[1:-1]
+
+
+def _root_forms(r):
+ """一時フォルダー r の書き方。r・実体の名前（Windows の短い名前 RUNNER~1 と長い名前）・それぞれ \\ の二重・/ の形。"""
+ out=[]
+ for base in (str(r),os.path.realpath(str(r))):
+  for form in (base,base.replace('\\','\\\\'),base.replace('\\','/')):
+   if form and form not in out:out.append(form)
+ return sorted(out,key=lambda x:-len(x))
+
+
 def tok(v,*roots,env=None):
  """頼み・答えの中の一時フォルダーの名前を <T>、この作業フォルダーを <R>、その親を <P> に直す（鍵や写しが、場所で変わらないように）。文字・辞書・並びを渡せる。"""
  s=json.dumps(v,ensure_ascii=False,sort_keys=True,default=str)
  for r in roots:
-  r=str(r)
-  for form in (r,r.replace('\\','\\\\'),r.replace('\\','/')):
-   if form:s=s.replace(form,'<T>')
+  for form in _root_forms(r):
+   s=re.sub(re.escape(form),'<T>',s,flags=re.I) if os.name=='nt' else s.replace(form,'<T>')   # Windows は大小文字を区別しない
  for mark,form in _env_pairs(env):
   s=s.replace(form,mark)
  return json.loads(s)
@@ -142,7 +153,7 @@ def untok(v,t,env=None):
  """<T> を、いまの一時フォルダー t に、<R>・<P> を、いまの作業フォルダーとその親に戻す（写すとき tok で直した物）。t が None なら <T> はそのまま。"""
  s=json.dumps(v,ensure_ascii=False,sort_keys=True)
  if t is not None:s=s.replace('<T>',json.dumps(str(t),ensure_ascii=False)[1:-1])
- for mark,form in _env_pairs(env):s=s.replace(mark,form)
+ for mark,form in _env_pairs(env):s=s.replace(mark,form if mark.endswith(('w>','w2>')) else _jesc(form))   # w の形は JSON の書き方のまま。ほかは、\ を含む Windows の書き方でも JSON を壊さないよう直す（実測: Windows で Invalid \escape）
  return json.loads(s)
 
 
@@ -171,7 +182,48 @@ def file_sha(p):
       if typ=='table':parts.append([[type(v).__name__,v.hex() if isinstance(v,bytes) else v] for r in c.execute('SELECT * FROM "'+name.replace('"','""')+'" ORDER BY rowid') for v in r])
      return hashlib.sha256(json.dumps(parts,ensure_ascii=False,default=str).encode('utf-8')).hexdigest()[:16]
    except sqlite3.Error:pass
-  return hashlib.sha256(p.read_bytes()).hexdigest()[:16]
+  raw=p.read_bytes();h=hashlib.sha256(raw).hexdigest()[:16]
+  return h if sys.platform.startswith('linux') else _Sha(h,hashlib.sha256(raw.replace(b'\r\n',b'\n')).hexdigest()[:16])
+
+
+class _Sha(str):
+  """Linux 以外で取る中身の控え。str としては、そのままの中身の控え。alt は、改行の \\r\\n を \\n にそろえた中身の控え
+  （Windows で write_text が改行を \\r\\n にして書く試験の材料が、Linux の写しの鍵と合うように。写しの鍵が見つからないときだけ answer が使う）。"""
+  def __new__(cls,v,alt):
+   o=super().__new__(cls,v);o.alt=alt;return o
+
+
+def _alt_sha(v):
+  if isinstance(v,_Sha):return str(v.alt)
+  if isinstance(v,dict):return {k:_alt_sha(x) for k,x in v.items()}
+  if isinstance(v,(list,tuple)):return [_alt_sha(x) for x in v]
+  return v
+
+
+_TAIL=re.compile(r'(<[A-Za-z][A-Za-z0-9]*>)([^<\n]*)')
+
+
+def _canon_tails(v):
+  """<T>・<R> などの記号に続くパスの区切り（\\・\\\\）を / にそろえる（Windows の頼みが、Linux で取った写しの鍵と合うように。鍵が見つからないときだけ使う）。"""
+  if isinstance(v,str):return _TAIL.sub(lambda m:m.group(1)+re.sub(r'\\+','/',m.group(2)),v)
+  if isinstance(v,dict):return {_canon_tails(k):_canon_tails(x) for k,x in v.items()}
+  if isinstance(v,(list,tuple)):return [_canon_tails(x) for x in v]
+  return v
+
+
+def _keydebug(mod,tag,case_t,hit,key):
+  """DATARELAY_GOLDEN_KEYDEBUG=1（見つからなかった鍵だけ）/ all（全部）: 頼みの部品ごとの控え（Linux の写しの取り方と見比べて、どの部品が違うかを探す）をログに出す。"""
+  m=os.environ.get('DATARELAY_GOLDEN_KEYDEBUG')
+  if not m or (hit and m!='all'):return
+  def h8(x):return hashlib.sha256(json.dumps(x,ensure_ascii=False,sort_keys=True,default=str).encode('utf-8')).hexdigest()[:8]
+  parts={}
+  if isinstance(case_t,dict):
+   for k,x in case_t.items():
+    parts[k]=h8(x)+(('['+','.join(h8(e) for e in x[:40])+']') if isinstance(x,list) else '')
+  sys.stderr.write(f'KEYDBG {"hit" if hit else "MISS"} {mod}|{tag}|{key[:8]}|{parts}\n')
+  if True:
+   pv=json.dumps(case_t,ensure_ascii=False,sort_keys=True,default=str)
+   sys.stderr.write('KEYDBG-CASE '+(pv if len(pv)<=3000 else pv[:3000]+f'…（{len(pv)} 字）')+'\n')
 
 
 def _enc(v):
@@ -201,9 +253,17 @@ def answer(mod,tag,case,t,live,store=EXPECTED,salt='',dirs=False,restore=True):
  dirs: True なら、Python が一時フォルダーの下に作ったフォルダーの一覧も写し、写した答えを使うときは、その空のフォルダーを作り直す
  （Rust の答えが、先に流した Python の残したフォルダーの有る無しで変わる試験用。中のファイルまでは写さない）。"""
  mod=mod.split('.')[-1]
- key=key_of(tag,tok(case,*([t] if t is not None else [])),hashlib.sha256(salt.encode('utf-8')).hexdigest() if salt else '')
+ troots=[t] if t is not None else []
+ sh=hashlib.sha256(salt.encode('utf-8')).hexdigest() if salt else ''
+ case_t=tok(case,*troots);key=key_of(tag,case_t,sh)
  if use_gold(mod,store):
   g=load(mod,store)
+  if key not in g:
+   # 写しは Linux の頼みで引いた鍵。Windows の頼みは、改行（\\r\\n）の中身の控えと、パスの区切りが違いうるので、そろえた形でも引く（どれも見つからなければ下で落ちる）
+   for alt in (tok(_alt_sha(case),*troots),_canon_tails(case_t),_canon_tails(tok(_alt_sha(case),*troots))):
+    k2=key_of(tag,alt,sh)
+    if k2 in g:key=k2;break
+  _keydebug(mod,tag,case_t,key in g,key)
   if key not in g:
    raise AssertionError(f'写し取った Python の答えがありません（{mod}・{tag}）。Python 3.12 が居る PC で DATARELAY_GOLDEN=record を付けて、その試験ファイルを丸ごと流して作り直してください')
   e=g[key]

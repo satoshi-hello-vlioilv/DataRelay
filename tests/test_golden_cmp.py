@@ -75,13 +75,85 @@ class DiffTest(unittest.TestCase):
  def test_os_text_rules_apply_to_both_sides_the_same_way(self):
   old=list(C.OS_TEXT_RULES)
   try:
+   C.OS_TEXT_RULES[:]=[]
    self.assertFalse(C.same('エラー (os error 2)','エラー (os error 13)'),'規則が空なら、文言は厳密')
    C.OS_TEXT_RULES.append(('errno','\\(os error \\d+\\)','(os error <N>)'))
    self.assertTrue(C.same('エラー (os error 2)','エラー (os error 13)'),'載せた文言だけ記号に直して比べる')
    self.assertFalse(C.same('エラー (os error 2)','別の失敗 (os error 2)'),'文言の他の部分は厳密')
    self.assertEqual([d['kind'] for d in C.diff('x (os error 2)','x (os error 3)')],['os-text'])
   finally:C.OS_TEXT_RULES[:]=old
-  self.assertEqual(C.OS_TEXT_RULES,[],'いまは空（Windows の CI の実測で出た差だけを、根拠つきで足す）')
+  self.assertEqual([r[0] for r in C.OS_TEXT_RULES],['errno34'],'Windows の CI の実測で出た差だけ（推測では足さない）')
+
+ def test_errno34_rule_is_narrow(self):
+  lin="List.StandardDeviation: (34, 'Numerical result out of range')";win="List.StandardDeviation: (34, 'Result too large')"
+  self.assertTrue(C.same(lin,win))
+  self.assertFalse(C.same(lin,"List.StandardDeviation: (35, 'Result too large')"),'errno の番号は残す')
+  self.assertFalse(C.same(lin,"List.Average: (34, 'Result too large')"),'ほかの文は厳密')
+
+ def test_hex_floats_of_the_m_language_answers(self):
+  self.assertTrue(C.same({'ok':{'f':'3fe326af0dcfcab0'}},{'ok':{'f':'3fe326af0dcfcab1'}}),'最後の 1 ビット（実測: Number.Sin(2.5)）')
+  self.assertTrue(C.same({'f':'4163785b1e99e3db'},{'f':'4163785b1e99e3dc'}))
+  self.assertFalse(C.same({'f':'3fe326af0dcfcab0'},{'f':'3fe336af0dcfcab0'}),'桁が違えば別物')
+  self.assertFalse(C.same({'f':'3fe326af0dcfcab0'},{'f':'xx'}))
+  self.assertFalse(C.same({'f':'3fe326af0dcfcab0'},{'f':'3fe326af0dcfcab0','g':1}))
+
+ def test_path_keys_of_dicts(self):
+  win={'bak\\出力\\a.sqlite3':[6,'現在'],'pub\\出力.sqlite3':[15,'新']}
+  lin={'bak/出力/a.sqlite3':[6,'現在'],'pub/出力.sqlite3':[15,'新']}
+  self.assertTrue(C.same(win,lin));self.assertFalse(C.same(win,{'bak/出力/a.sqlite3':[6,'現在'],'pub/出力.sqlite3':[15,'旧']}),'中身は厳密')
+  self.assertFalse(C.same(win,{'bak/出力/a.sqlite3':[6,'現在']}),'鍵が足りない')
+  self.assertEqual({d['kind'] for d in C.diff(win,lin)},{'path'})
+  self.assertTrue(C.same('{"t": "C:\\\\Users\\\\x\\\\out"}','{"t": "C:\\Users\\x/out"}'),'入れ子の JSON の中の \\\\')
+
+
+class WindowsLikeKeysTest(unittest.TestCase):
+ """Windows の頼みが、Linux で取った写しの鍵と合うようにする工夫（実測: PR #255 の Windows CI で鍵が見つからない試験が多かった）を、Linux で再現して確かめる。"""
+ def store(self):
+  d=tempfile.TemporaryDirectory();self.addCleanup(d.cleanup);return Path(d.name)
+
+ def put(self,st,mod,case,tag='tag'):
+  golden.path_of(mod,st).write_bytes(gzip.compress(json.dumps({golden.key_of(tag,golden.tok(case),''):{'ans':1}}).encode('utf-8')))
+
+ def test_untok_survives_windows_roots(self):
+  env=[('R','D:\\a\\DataRelay\\DataRelay'),('P','D:\\a\\DataRelay')]
+  got=golden.untok({'p':'<R>/lib/x.py','q':['<P>'],'r':'<Rf>/y'},None,env=env)
+  self.assertEqual(got['p'],'D:\\a\\DataRelay\\DataRelay/lib/x.py','\\ を含む書き方でも JSON が壊れない（実測: Windows で Invalid \\escape）')
+  self.assertEqual(got['q'],['D:\\a\\DataRelay'])
+  self.assertEqual(golden.untok(golden.tok({'p':'D:\\a\\DataRelay\\DataRelay\\x'},env=env),None,env=env),{'p':'D:\\a\\DataRelay\\DataRelay\\x'},'記号を通って元に戻る')
+
+ def test_key_found_when_path_tails_use_backslashes(self):
+  st=self.store();t=self.store()
+  self.put(st,'m1',{'a':'<T>/x/y','n':1})   # Linux の頼み（記号のあとは /）
+  win={'a':str(t)+'\\x\\y','n':1}          # Windows の頼み（記号のあとが \\）
+  self.assertEqual(golden.tok(win,t)['a'],'<T>\\x\\y')
+  got=golden.answer('m1','tag',win,t,lambda:self.fail('live は流さない'),store=st)
+  self.assertEqual(got,{'ans':1})
+
+ def test_key_found_when_files_were_written_with_crlf(self):
+  st=self.store();d=self.store();(d/'a.txt').write_bytes(b'x\ny\n')
+  lin_sha=golden.file_sha(d/'a.txt')
+  (d/'a.txt').write_bytes(b'x\r\ny\r\n')       # Windows の write_text が作る形
+  sha=golden.file_sha(d/'a.txt')
+  if sys.platform.startswith('linux'):
+   self.assertNotEqual(sha,lin_sha)
+   sha=golden._Sha(sha,lin_sha)   # Linux 以外では file_sha がこの形で返す（ここでは同じ形を作って確かめる）
+  self.put(st,'m2',{'files':[['a.txt',str(lin_sha)]]})
+  got=golden.answer('m2','tag',{'files':[['a.txt',sha]]},None,lambda:self.fail('live は流さない'),store=st)
+  self.assertEqual(got,{'ans':1},'改行の違いだけなら、そろえた控えで鍵が見つかる')
+  with self.assertRaises(AssertionError):
+   golden.answer('m2','tag',{'files':[['a.txt','ffff']]},None,lambda:{},store=st)
+
+ def test_keydebug_prints_parts_for_a_miss(self):
+  import io,contextlib
+  st=self.store();self.put(st,'m3',{'a':1})
+  old=os.environ.get('DATARELAY_GOLDEN_KEYDEBUG');os.environ['DATARELAY_GOLDEN_KEYDEBUG']='1'
+  try:
+   buf=io.StringIO()
+   with contextlib.redirect_stderr(buf),self.assertRaises(AssertionError):golden.answer('m3','tag',{'a':2,'b':[1,2]},None,lambda:{},store=st)
+  finally:
+   if old is None:os.environ.pop('DATARELAY_GOLDEN_KEYDEBUG',None)
+   else:os.environ['DATARELAY_GOLDEN_KEYDEBUG']=old
+  out=buf.getvalue();self.assertIn('KEYDBG MISS m3|tag|',out);self.assertIn('KEYDBG-CASE',out)
 
 
 class Wrapped:
@@ -166,9 +238,11 @@ unittest.main()
    golden.path_of('fake_mod',store).write_bytes(gzip.compress(json.dumps({key:gold}).encode('utf-8')))
    (d/'t.py').write_text(self.TEST.format(tests=str(Path(__file__).parent),store=str(store)),encoding='utf-8')
    env=dict(os.environ,**env_extra)
-   env.pop('DATARELAY_GOLDEN',None)
+   for k in ('DATARELAY_GOLDEN','DATARELAY_GOLDEN_COLLECT','DATARELAY_GOLDEN_REPORT','DATARELAY_GOLDEN_ECHO','DATARELAY_GOLDEN_KEYDEBUG'):env.pop(k,None)
+   env['DATARELAY_GOLDEN_USE']='force'
    return subprocess.run([sys.executable,str(d/'t.py')],capture_output=True,text=True,encoding='utf-8',env=env,cwd=str(d),timeout=120).returncode
  def test_one_broken_entry_is_red_even_with_windows_comparison(self):
+  if golden.USE=='live':self.skipTest('生の Python の道では写しを使わない')
   good={'v':[0.30000000000000004*(1+2*2.2e-16),'x',{'k':1.0}],'p':'D:/a/x'}   # 最後の桁と区切りだけ違う（Windows で起きうる差）
   win={'DATARELAY_GOLDEN_COMPARE':'tolerant'}
   self.assertEqual(self.run_with(good,win),0,'壊す前: Windows 風の比べ方で緑')

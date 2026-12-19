@@ -311,3 +311,15 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
   6. **見張り**: `tests/test_golden_cmp.py`（許容の境界・NaN・inf・入れ子・並び・鍵・型・パス・OS 文言の規則・取り付けの範囲・集める道）と、**変異**: 偽の写しと別の Python で、(1) 最後の桁と区切りだけ違う写しは tolerant で緑・exact で赤（許しを掛けた所が本当に差を拾っている）、(2) 写しを 1 件壊す（数値・文字・パスの中身・鍵の欠け）と tolerant でも赤、を確かめる。
 - **並走（CI の Windows ジョブ。移行の間だけ）**: `desktop.yml` で、写しのある試験ファイル（`.github/scripts/golden_files.py` が数える 53 本）を、① 写しの道で、割れた差を 1 つで止めず全部書き出す（`DATARELAY_GOLDEN_USE=force`・`DATARELAY_GOLDEN_COLLECT=1`・`DATARELAY_GOLDEN_REPORT`。許しで救えた差も根拠として残る。差は artifact `golden-diff-windows` と実行の要約に出る）、② 全試験を既定（写しの道）で流す（本番。1 件でも割れたら赤）、③ 写しのある試験ファイルを `DATARELAY_GOLDEN_USE=live`（生の Python の道。これまで Windows で通っていた道）で流す、の 3 つを流す。①②③ がすべて通れば、写しと生の Python は Windows で一致している。③ は Python を外す段で、`setup-python`・pip と一緒に外す。
 - **手元で確かめられないこと**: Windows の実測そのもの（浮動小数・errno・パス）。手元では、比べ方の単体・取り付け・変異と、Linux で Windows 風の比べ方（`tolerant`）にした全写しの試験までを確かめる。
+
+- **並走 1 回目の結果（PR #255 の 2bd890f。Windows。ログ全文で確かめた）と、その分類**
+  - ③ **生の Python の道**（写しのある 53 本・294 件）: **通った**（失敗 1 件は、変異の確認の試験が `DATARELAY_GOLDEN_USE=live` を引き継いで写しを使えなかった試験側の誤り。環境を掃除して直した）。つまり Windows の生の Python と Rust は、これまでどおり一致している。
+  - ① **写しの道・差の収集**: 差 323 件（許しで救えた 267・救えない 56）。救えない 56 件は、辞書の鍵がパスで区切りだけ違う物（`PublishParityTest` 50・`VariantFileParityTest` 5 ほか）と、変異の確認の試験の自己記録 1。救えた 267 件は、すべて値の葉の区切りだけの違い（`path`。`VariantSplitParityTest` 157・`PublishParityTest` 46・`VariantFileParityTest` 28・`VariantCondParityTest` 12・`SplitMergeParityTest` 12・`FinishVariantsParityTest` 7）。
+  - ② **既定（写しの道）**: 1194 件中、失敗 161・エラー 2。内訳は次のとおり。
+| 種類 | 件数 | 例（実測） | 分類 | 直し |
+|---|---|---|---|---|
+| (1) 写しの鍵が見つからない（Windows の頼みが Linux の頼みと別の鍵になる） | 約 150 | `axisnow`・`defaults`・`shortcut`・`validate`・`publish` ほか | **吸収してよい差かは未確定**（頼みの中の何が違うかをまだ見ていない） | 鍵を探す形を足した（記号のあとの区切りをそろえる・改行の違いだけなら中身の控えをそろえる・一時フォルダーの実体の名前と大小文字）うえで、**それでも見つからない頼みは、部品ごとの控えと全文をログに出す**（`KEYDBG`）。次の回で、Linux の控えと見比べて、残った違いを 1 つずつ分類する |
+| (2) `untok` が `Invalid \escape` で落ちる | 1（`test_rust_parity` の `setUpClass`） | 写しの `<R>`（Linux の / 区切りの置き場）を、Windows の `D:\a\…` にそのまま差し込み、JSON が壊れた | **写しの欠陥ではなく、道具（`untok`）の誤り** | `\` を含む書き方は JSON の書き方に直して差し込む |
+| (3) 浮動小数の最後の 1 ビット | 2 試験（`Number.Sin(2.5)` の `3fe326af0dcfcab0` と `…b1`、`List.StandardDeviation` ほかの `4163785b1e99e3db` と `…dc`） | M 言語の答えは浮動小数を IEEE754 の 16 進で持つので、数の許しが届かなかった | **吸収してよい**（libm の最後の 1 ビット。1 ulp。相対誤差は約 1e-16） | 16 進の `{f: …}` を数に戻して、同じ許しで比べる |
+| (4) errno 34 の文言 | 1（`List.StandardDeviation({1e-300,1e-300,1e300})`） | `(34, '…')` の括弧の中の strerror が写し（glibc）と Windows（CRT）で違う | **吸収してよい**（OS が作る文。番号 34 は同じ） | `OS_TEXT_RULES` に errno 34 の括弧の中の文だけを記号にする規則を足した。**文言そのものは、次の回のログ（`GOLDEN-DIFF`）で確かめる** |
+| (5) 辞書の鍵がパスで、区切りだけ違う | 10 試験（`PublishParityTest` 8〈指紋を含む〉・`VariantFileParityTest` 2） | `'pub\\出力.sqlite3'` と `'pub/出力.sqlite3'` | **吸収してよい**（区切りだけ。値は別に厳密に比べる） | 鍵をパスの規則でそろえてから、値を比べる（鍵の違いも `path` の差として記録する） |
