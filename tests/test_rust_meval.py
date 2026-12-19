@@ -27,6 +27,17 @@ import json,os,struct,sys
 from datetime import date,datetime,time,timedelta
 sys.path[:0]=[sys.argv[1]+'/lib']
 import navi_m,navi_mlib
+if os.environ.get('DATARELAY_FIXED_NOW'):   # 段 9g: 写し取るときの「いま」。年のない日付の文字〈navi_mconv の date.today()〉と、Host の時計を決めた日時にする
+ import navi_mconv as _mc
+ _fd=date.fromisoformat(os.environ['DATARELAY_FIXED_NOW'][:10])
+ class _M(type):   # 元の date の値も仲間と見る・作る値は元の date（例外の文に出る型の名前を変えない）
+  def __instancecheck__(cls,x):return isinstance(x,date)
+  def __subclasscheck__(cls,c):return issubclass(c,date)
+ class _D(date,metaclass=_M):
+  def __new__(cls,*a):return date(*a)
+  @classmethod
+  def today(cls):return _fd
+ _mc.date=_D
 from navi_m import Env,MError,MFunction,MRecord,MTable,MType,MSyntaxError,compile_node,force,parse
 LIB=navi_mlib.library()
 navi_m._namespaces()
@@ -76,7 +87,7 @@ def surrogate(x):
  if isinstance(x,dict):return any(surrogate(i) for i in x.values())
  return False
 out=[]
-_NOW=datetime.fromisoformat(os.environ['M_NOW']) if os.environ.get('M_NOW') else None
+_NOW=datetime.fromisoformat(os.environ.get('M_NOW') or os.environ.get('DATARELAY_FIXED_NOW') or '') if (os.environ.get('M_NOW') or os.environ.get('DATARELAY_FIXED_NOW')) else None
 _CAP=int(os.environ['M_ROW_CAP']) if os.environ.get('M_ROW_CAP') else None
 for src in json.loads(sys.stdin.read()):
  host=navi_m.Host(now=_NOW,row_cap=_CAP);navi_m._HOST.set(host)
@@ -194,7 +205,7 @@ class MEvalTest(unittest.TestCase):
   mod=type(self).__module__.split('.')[-1];g=_gold(mod);key=_gold_key(sources,now,tz,row_cap)
   if not _use_gold(mod):   # 取り直すとき・Linux 以外・写し取った答えが無い試験（実ファイル・EXCEL に依る物）は、Python を流す
    self.assertTrue(self.py,'この試験は写し取った答えが無い。Python が要る（ref_python）')
-   p=subprocess.run([self.py,'-c',PY,str(ROOT)],input=json.dumps(sources,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=900,env=env)
+   p=subprocess.run([self.py,'-c',PY,str(ROOT)],input=json.dumps(sources,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=900,env=dict(env,**golden.py_env(mod,GOLDEN_DIR,patch_clock=False)))   # 段 9g: 写し取るときは Python の「いま」・hash の種を決める（時計は下の PY が決める）
    self.assertEqual(p.returncode,0,p.stderr[-2000:])
    if RECORD:_gold_put(mod,key,json.loads(p.stdout.strip().split('\n')[-1]))
    else:return a['result'],json.loads(p.stdout.strip().split('\n')[-1])

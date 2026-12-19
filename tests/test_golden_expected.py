@@ -133,9 +133,63 @@ class ExpectedRecordingsTest(unittest.TestCase):
   self.roundtrip(env,[{'a':root},{'a':root+sep+'samples'+sep+'rne','b':parent+sep+'outside','c':[root]},{'body':json.dumps({'p':root})}])
 
  def test_recordings_are_not_huge(self):
-  total=sum(p.stat().st_size for p in EXPECTED.glob('*.json.gz'))
-  self.assertLess(total,2*1024*1024,'写した答えが大きすぎます（gzip で 2 MB まで）')
-  self.assertLess(sum(p.stat().st_size for p in MATERIALS.glob('*.json.gz')),1024*1024,'写した材料が大きすぎます（gzip で 1 MB まで）')
+  """段 9g: 写しの大きさの上限は、1 本ごと・置き場ごと・全部の合計の 3 つ（以前は答えの置き場の合計 2 MB だけで、1.85 MB まで来ていた）。
+  1 本の上限は、飛び抜けて大きい 1 本〈rowaxis。約 0.74 MB。同じ形の答えを 4000 件並べた掃引で、gzip 前は約 14 MB〉が、ほかの本の余地を食わないための物。
+  置き場ごとの上限は、答えの置き場が 3 MB（いま 1.85 MB。段 9 の残り 25 本ほどで 1 本 30〜100 KB 足す見込み）、M 言語と材料は 1 MB（いま 0.63 MB と 0.11 MB）。
+  合計の上限 5 MB は、リポジトリが写しで肥えすぎないための最後の歯止め（tests/ は配る zip に入らない: test_zip_leaves_out_recordings）。"""
+  caps={'expected':3*1024*1024,'golden_m':1024*1024,'materials':1024*1024}
+  every=0
+  for d,cap in caps.items():
+   files=list((ROOT/'tests'/'parity'/d).glob('*.json.gz'))
+   for f in files:self.assertLess(f.stat().st_size,1024*1024,f'{f.name} が大きすぎます（1 本は gzip で 1 MB まで）')
+   total=sum(f.stat().st_size for f in files);every+=total
+   self.assertLess(total,cap,f'{d} の写しの合計が大きすぎます（gzip で {cap//1024//1024} MB まで）')
+  self.assertLess(every,5*1024*1024,'写しの合計が大きすぎます（gzip で 5 MB まで）')
+
+ def test_zip_leaves_out_recordings(self):
+  """写しは配る zip（git archive）に入らない: tests/ 全体と tests/parity が export-ignore の下にある。"""
+  attrs=(ROOT/'.gitattributes').read_text(encoding='utf-8').splitlines()
+  self.assertIn('/tests export-ignore',[x.strip() for x in attrs])
+
+ def test_recordings_hold_no_new_dates_or_times(self):
+  """段 9g: 写しに、日付らしい文字列・UNIX 秒らしい数が、控え（tests/parity/dates.json）に無い形で残っていない。
+  写した日の今日が写しに混ざる（答えが実行した日で変わる）と、控えと数が合わなくなって赤くなる。取り直して変わるのが正しいときは `python tests/golden_dates.py --write`。"""
+  import golden_dates as GD
+  want=json.loads(GD.MANIFEST.read_text(encoding='utf-8'));got=GD.scan_all()
+  bad=[]
+  for f in sorted(set(want)|set(got)):
+   a,b=want.get(f,{}),got.get(f,{})
+   if a!=b:bad.append(f'{f}: '+', '.join(f'{k} 控え{a.get(k,0)}→写し{b.get(k,0)}' for k in sorted(set(a)|set(b)) if a.get(k,0)!=b.get(k,0))[:300])
+  self.assertEqual(bad,[],'写しの日付・時刻の数が控えと違います（今日が混ざっていないか確かめ、正しければ控えを書き直す）')
+
+ def test_date_guard_catches_today_mixed_into_a_recording(self):
+  """変異（見張りそのものの確かめ）: 写しの本文に今日の日付〈どの書き方でも〉や今の UNIX 秒を混ぜると、数が増えて控えと合わなくなる。"""
+  import datetime,time
+  import golden_dates as GD
+  d=datetime.date.today()
+  forms=[d.strftime('%Y-%m-%d'),d.strftime('%Y/%m/%d'),d.strftime('%Y.%m.%d'),d.strftime('%Y%m%d'),d.strftime('%Y-%m-%dT09:05:07'),'"'+d.strftime('%Y-%m-%d')+' 15:56:18"']
+  want=json.loads(GD.MANIFEST.read_text(encoding='utf-8'))
+  name='expected/test_rust_parity'
+  text=gzip.decompress((EXPECTED/'test_rust_parity.json.gz').read_bytes()).decode('utf-8')
+  self.assertEqual(GD.scan(text),want[name],'混ぜる前は控えと同じ')
+  for form in forms:
+   self.assertNotEqual(GD.scan(text+' '+form),want[name],form)
+  self.assertNotEqual(GD.scan(text+' %d'%int(time.time())),want[name],'今の UNIX 秒')
+  self.assertNotEqual(GD.scan(text+' %.3f'%time.time()),want[name],'小数つきの UNIX 秒')
+  # SHA-256 の鍵や id の一部の 8 桁は、日付に数えない（偽の赤を出さない）
+  self.assertEqual(GD.scan('a'+d.strftime('%Y%m%d')+'b0'),{})
+  self.assertEqual(GD.scan('0f'+d.strftime('%Y%m%d')),{})
+
+ def test_recordings_hold_no_app_version_or_runtime_marks(self):
+  """段 9f・9g: アプリの版（<V> に直す物）・Python の版・ライブラリの名前など、環境や版で変わる値が、写しに直書きされていない。"""
+  import golden_dates  # noqa: F401
+  v=golden.app_version()
+  pat=re.compile(re.escape(v)+r'|(?<![0-9.])2\.[12]\d\d\.\d{1,2}(?![0-9.])|[Cc][Pp]ython[ /-]?3\.\d+|Python 3\.\d+\.\d+|python3\.\d+|glibc|GLIBC|manylinux|x86_64-linux|"win32"|"linux"|Windows-\d')
+  files=sorted(EXPECTED.glob('*.json.gz'))+sorted((ROOT/'tests'/'parity'/'golden_m').glob('*.json.gz'))+sorted(MATERIALS.glob('*.json.gz'))
+  for f in files:
+   text=gzip.decompress(f.read_bytes()).decode('utf-8')
+   m=pat.search(text)
+   self.assertIsNone(m,f'{f.name} に版・環境の文字が直書きされています: {text[max(0,m.start()-30):m.end()+30]!r}' if m else '')
 
 
 class GoldenToolTest(unittest.TestCase):
@@ -196,6 +250,34 @@ class GoldenToolTest(unittest.TestCase):
   self.assertEqual(t,{'a':'<V>','b':'<V>-web','c':['x <V> y']})
   self.assertEqual(golden.untok(t,None),{'a':v,'b':f'{v}-web','c':[f'x {v} y']})
   self.assertEqual(golden.tok({'a':v},env=[('R','/x')]),{'a':v})
+
+ def test_fixed_now_is_for_the_recorded_road_only(self):
+  """段 9g: 「いま」を決めた日時は、写しを使う Linux の道と写し取る道だけ。写しの無い試験・Windows は本物の今日のまま。"""
+  st=self.store();golden.path_of('mod_n',st).write_bytes(gzip.compress(b'{}'))
+  if sys.platform.startswith('linux'):
+   self.assertEqual(golden.now_env('mod_n',st),{'DATARELAY_FIXED_NOW':golden.FIXED_NOW})
+   self.assertEqual(golden.now_env('tests.mod_n',st),{'DATARELAY_FIXED_NOW':golden.FIXED_NOW},'名前に tests. が付いていても同じ')
+  else:self.assertEqual(golden.now_env('mod_n',st),{},'Windows は写しを使わない')
+  self.assertEqual(golden.now_env('mod_none',st),{},'写しの無い試験は本物の今日')
+  if not golden.RECORD:self.assertEqual(golden.py_env('mod_n',st),{},'写しを使うとき Python は起こさないので足さない')
+  self.assertRegex(golden.FIXED_NOW,r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$')
+
+ def test_python_clock_is_fixed_by_the_recording_prelude(self):
+  """写し取るとき Python に渡す置き場（tests/fixednow）: DATARELAY_FIXED_NOW があれば、datetime.now()・today()・utcnow()・date.today() がその日時になる。無ければ本物の今日。"""
+  import subprocess
+  code="import datetime as d;print(d.datetime.now().isoformat(),d.datetime.today().isoformat(),d.datetime.utcnow().isoformat(),d.date.today().isoformat(),d.datetime.now(d.timezone.utc).isoformat(),d.datetime.now().date())"
+  env=dict(__import__('os').environ,PYTHONPATH=str(golden.FIXEDNOW_DIR),DATARELAY_FIXED_NOW='2028-02-29T23:59:58')
+  r=subprocess.run([sys.executable,'-W','ignore','-c',code],env=env,capture_output=True,text=True,timeout=60);self.assertEqual(r.returncode,0,r.stderr)
+  self.assertEqual(r.stdout.split(),['2028-02-29T23:59:58']*3+['2028-02-29','2028-02-29T23:59:58+00:00','2028-02-29'])
+  env.pop('DATARELAY_FIXED_NOW')
+  r=subprocess.run([sys.executable,'-c',code],env=env,capture_output=True,text=True,timeout=60);self.assertEqual(r.returncode,0,r.stderr)
+  self.assertNotIn('2028-02-29T23:59:58',r.stdout,'環境の変数が無ければ、時計は本物')
+
+ def test_today_dependent_tests_use_the_fixed_now(self):
+  """答えに今日が効く 3 本〈相対期間を当てる〉は、Rust にも Python にも「いま」を決めて渡している（写しを使う道・写し取る道だけ）。"""
+  for n in ('parity','splitpart','variantsperiod'):
+   src=(ROOT/'tests'/f'test_rust_{n}.py').read_text(encoding='utf-8')
+   self.assertIn('golden.now_env(',src,n);self.assertIn('golden.py_env(',src,n)
 
  def test_masks_for_the_recording_do_not_touch_windows_paths(self):
   """写し用の印（/Users/ → /<Users>/）は Linux だけ。Windows の生の値（C:\\Users\\…）には掛けない（#251 の Windows CI で test_dry が割れた）。"""
