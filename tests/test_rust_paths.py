@@ -93,7 +93,13 @@ class RustPathsTest(unittest.TestCase):
  def fixture_files(t):
   """置いたファイルの中身の控え（鍵に入れる）。中身に一時フォルダーの道が入る物（local.json など）は、道を <T> に直してから控える。"""
   import hashlib
-  return [[p.relative_to(t).as_posix(),hashlib.sha256(p.read_bytes().replace(str(t).encode('utf-8'),b'<T>').replace(json.dumps(str(t))[1:-1].encode('utf-8'),b'<T>')).hexdigest()[:16]] for p in sorted(t.rglob('*')) if p.is_file()]
+  out=[]
+  for p in sorted((q for q in t.rglob('*') if q.is_file()),key=lambda q:q.relative_to(t).parts):   # 並べ方は部品で（Windows の Path は大小文字を区別しない）
+   raw=p.read_bytes().replace(str(t).encode('utf-8'),b'<T>').replace(json.dumps(str(t))[1:-1].encode('utf-8'),b'<T>')
+   try:sha=golden.text_sha(raw.decode('utf-8'))   # Linux 以外は、<T> のあとの区切り・改行をそろえた控えも持つ
+   except UnicodeDecodeError:sha=golden.bytes_sha(raw)
+   out.append([p.relative_to(t).as_posix(),sha])
+  return out
 
  @classmethod
  def tearDownClass(cls):cls.tmp.cleanup()

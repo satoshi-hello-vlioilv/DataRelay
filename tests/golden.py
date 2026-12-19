@@ -42,10 +42,12 @@ OS_BOUND={'test_rust_diagworker':None,
  'test_rust_validate':frozenset({'test_rne_jobs','test_accdb_template_missing_and_no_login','test_login_states','test_join_jobs','test_text_jobs','test_dll_and_empty','test_column_limit_edge_and_other_base'}),
  'test_rust_releasestatus':frozenset({'test_status_full','test_variants','test_rel_root_follows_the_place_when_data_root_is_not_forced'}),
  'test_rust_config':frozenset({'test_functions'}),
+ 'test_rust_exit':frozenset({'test_dir_save'}),   # 配る入口のショートカットを作れるか（shortcut.available が Windows では True）
+ 'test_rust_releasedir':frozenset({'test_dry'}),   # `a\\..` のように無いフォルダーを経由する道を、Windows は解けない（reachable が False）
  **{m:None for m in ('test_rust_rnemaster','test_rust_splittrial','test_rust_runsplit','test_rust_axisblock','test_rust_rnelayout','test_rust_navidiag','test_rust_variantspreview')}}
 
 
-def use_gold(mod,store=EXPECTED):
+def use_gold(mod,store=EXPECTED,force=False):
  """写した答えで比べるか（段 9h から OS を問わない）。
  - 既定・`DATARELAY_GOLDEN_USE=force`: 写しがあれば、Linux でも Windows でも写しを使う（`force` は CI が「写しの道」を名指しで流すための印で、既定と同じ）。
  - `DATARELAY_GOLDEN_USE=live`: 写しがあっても使わず、生の Python と比べる（移行の間、Windows で写しと生の Python が一致することを CI で確かめる並走用）。
@@ -53,7 +55,7 @@ def use_gold(mod,store=EXPECTED):
  Linux 以外では、浮動小数の最後の桁・errno の文言・パス区切りが写し（Linux）と違いうるので、写しを使った試験の assertEqual は
  tests/golden_cmp.py の「許し付きの比べ方」になる（Linux は厳密）。"""
  if RECORD or USE=='live' or not path_of(mod,store).exists():return False
- if mod in OS_BOUND and not sys.platform.startswith('linux'):
+ if mod in OS_BOUND and not force and not sys.platform.startswith('linux'):
   only=OS_BOUND[mod]
   if only is None or golden_cmp.current_test() in only:return False
  golden_cmp.mark_gold()   # この試験は写しを使う（Linux 以外では、以後の assertEqual が許し付きになる）
@@ -231,14 +233,33 @@ class _Sha(str):
    o=super().__new__(cls,v);o.alts=alts;return o
 
 
-def _alt_sha(v,i):
-  if isinstance(v,_Sha):return str(v.alts[min(i,len(v.alts)-1)])
-  if isinstance(v,dict):return {k:_alt_sha(x,i) for k,x in v.items()}
-  if isinstance(v,(list,tuple)):return [_alt_sha(x,i) for x in v]
-  return v
-_TAIL=re.compile(r'(<(?:T|R|P|V|Rw|Rw2|Rf)>)([^<\n"]*)')
+def _alt_leaves(v):
+  """_Sha の葉の通し番号のうち、控えが別の物を持つ（改行などで変わりうる）葉の番号。"""
+  out=[];c=[0]
+  def go(x):
+   if isinstance(x,_Sha):
+    if len({str(a) for a in x.alts}|{str(x)})>1:out.append(c[0])
+    c[0]+=1
+   elif isinstance(x,dict):
+    for y in x.values():go(y)
+   elif isinstance(x,(list,tuple)):
+    for y in x:go(y)
+  go(v);return out
 
-_TAIL=re.compile(r'(<[A-Za-z][A-Za-z0-9]*>)([^<\n"]*)')
+
+def _alt_sha(v,pick):
+  """_Sha の葉を、pick（葉の通し番号 → 使う控えの番号）に従って別の控えに替える（番号は葉の並びの順）。"""
+  it=iter(range(10**6))
+  def go(x):
+   if isinstance(x,_Sha):
+    n=next(it);return str(x.alts[min(pick(n),len(x.alts)-1)])
+   if isinstance(x,dict):return {k:go(y) for k,y in x.items()}
+   if isinstance(x,(list,tuple)):return [go(y) for y in x]
+   return x
+  return go(v)
+
+
+_TAIL=re.compile(r'(<(?:T|R|P|V|Rw|Rw2|Rf)>)([^<\n"]*)')
 
 
 def _canon_tails(v):
@@ -284,7 +305,7 @@ def rt(v):
  return _dec(json.loads(json.dumps(_enc(v),ensure_ascii=False)))
 
 
-def answer(mod,tag,case,t,live,store=EXPECTED,salt='',dirs=False,restore=True):
+def answer(mod,tag,case,t,live,store=EXPECTED,salt='',dirs=False,restore=True,force=False):
  """Python 側の答え。写した答えが使えるときはそれを返し、そうでなければ live() を流して返す（取り直すときは写しへ入れる）。
  case: 頼み（Python の答えを決める入力の全部。一時フォルダー t の名前は直る）。salt: 流す Python の台本の文字（変えれば鍵が変わる）。
  restore: 写した答えの中の <T> を、いまの一時フォルダーに戻す（既定）。試験が自分で <T> に直した値を写すときは False（そのまま返す）。
@@ -294,13 +315,16 @@ def answer(mod,tag,case,t,live,store=EXPECTED,salt='',dirs=False,restore=True):
  troots=[t] if t is not None else []
  sh=hashlib.sha256(salt.encode('utf-8')).hexdigest() if salt else ''
  case_t=tok(case,*troots);key=key_of(tag,case_t,sh)
- if use_gold(mod,store):
+ if use_gold(mod,store,force):
   g=load(mod,store)
   if key not in g:
    # 写しは Linux の頼みで引いた鍵。Windows の頼みは、改行（\\r\\n）の中身の控えと、パスの区切りが違いうるので、そろえた形でも引く（どれも見つからなければ下で落ちる）
    alts=[_canon_tails(case_t)]
-   for i in (0,1):
-    a=tok(_alt_sha(case,i),*troots);alts+=[a,_canon_tails(a)]
+   # 控え（改行の違いなど）を葉ごとに選び直す。Python が書く CSV は Linux でも \r\n で、write_text の物だけが Windows で \r\n になる（葉ごとに別）
+   dl=_alt_leaves(case);nl=len(dl)
+   masks=[(1<<nl)-1,0]+[m for m in range(1<<nl) if m not in ((1<<nl)-1,0)] if nl<=8 else [(1<<nl)-1,0]
+   for m in masks:
+    a=tok(_alt_sha(case,lambda n,m=m:(m>>dl.index(n))&1 if n in dl else 0),*troots);alts+=[a,_canon_tails(a)]
    for alt in alts:
     k2=key_of(tag,alt,sh)
     if k2 in g:key=k2;break

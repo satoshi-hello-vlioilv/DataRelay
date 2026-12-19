@@ -24,6 +24,8 @@ ABS_TOL=1e-15   # 0 の近く（打ち消しで残る雑音。sin(π) ≈ 1.2e-1
 OS_TEXT_RULES=[
  # 実測（PR #255 の Windows CI。tests.test_rust_mlist の List.StandardDeviation({1e-300,1e-300,1e300})）: Python の OverflowError の文 `(34, '…')` が、
  # 写し（Linux の glibc）と Windows（CRT）で strerror の文だけ違う。errno 34（ERANGE）の括弧の中の文だけを記号にする（番号は残す）
+ # 実測（PR #255 の Windows CI 4 回目。test_rust_releaseset.test_set）: 置き換えの失敗の文が `[WinError 2] The system cannot find the file specified` と `[Errno 2] No such file or directory`
+ ('winerror2','\\[WinError 2\\] The system cannot find the file specified','[Errno 2] No such file or directory'),
  ('errno34','\\(34, \'[^\']*\'\\)',"(34, <strerror>)"),
 ]
 

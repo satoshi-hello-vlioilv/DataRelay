@@ -98,7 +98,7 @@ class DiffTest(unittest.TestCase):
    self.assertFalse(C.same('エラー (os error 2)','別の失敗 (os error 2)'),'文言の他の部分は厳密')
    self.assertEqual([d['kind'] for d in C.diff('x (os error 2)','x (os error 3)')],['os-text'])
   finally:C.OS_TEXT_RULES[:]=old
-  self.assertEqual([r[0] for r in C.OS_TEXT_RULES],['errno34'],'Windows の CI の実測で出た差だけ（推測では足さない）')
+  self.assertEqual([r[0] for r in C.OS_TEXT_RULES],['winerror2','errno34'],'Windows の CI の実測で出た差だけ（推測では足さない）')
 
  def test_errno34_rule_is_narrow(self):
   lin="List.StandardDeviation: (34, 'Numerical result out of range')";win="List.StandardDeviation: (34, 'Result too large')"

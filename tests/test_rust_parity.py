@@ -91,6 +91,11 @@ def comparable(body,ignore,resolve=False):
  return v
 
 
+# 写し（Linux）の答えが、Windows の置き場の並び（作業フォルダーが D:、一時フォルダーが C:）では成り立たない場合。
+# 実測（PR #255 の Windows CI 4 回目）: 別のドライブへは相対の道を作れず、Rust は 400（写しは 200）。生の Python との並走（DATARELAY_GOLDEN_USE=live）で、この場合も確かめている
+OS_CASES={'パス（絶対→相対）'}
+
+
 class RustParityTest(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
@@ -108,7 +113,9 @@ class RustParityTest(unittest.TestCase):
   self.assertEqual(len(self.py),len(self.cases));self.assertEqual(len(self.rs),len(self.cases))
   golden.use_gold('test_rust_parity')   # 写しを使うなら、以後の比べ方は許し付き（setUpClass で使った印は、試験が始まるときに消える）
   bad=[]
+  gold_os=golden.use_gold('test_rust_parity') and not sys.platform.startswith('linux')
   for c,p,r in zip(self.cases,self.py,self.rs):
+   if gold_os and c['name'] in OS_CASES:continue
    if r['status']==0:bad.append(f"{c['name']}: Rust が答えない（ROUTES に無い）");continue
    if p['status']!=r['status']:bad.append(f"{c['name']}: 番号 Python={p['status']} Rust={r['status']}");continue
    if c.get('compare','json')=='json':

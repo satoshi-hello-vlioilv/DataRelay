@@ -357,3 +357,16 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
 | (e) `test_rust_releasewatch` の `<top>` の隠し | 1 | 隠しが `\` の形だけで、`/` の形が残る | 試験の隠し方の不足 | `as_posix()` の形も隠す |
 | (f) `test_rust_parity.test_same_answers` | 1（16 件） | 辞書の比べが `==` で、assertEqual を通らず許しが掛からない。パスは `/` と `\` の 2 通り | 比べ方の取りこぼし | `golden_cmp.loose_equal`（写しを使うときだけ許し付き） |
   - **収束の判断**: 鍵が見つからない件数は 91 → 28 → 7 ファイル（3 回目の直しで 0 の見込み）まで減ったが、直しを CI で確かめるまでは収束と言えない。**診断（`ECHO`・`KEYDEBUG`・差の収集）は 4 回目の確認まで残す**。
+
+- **並走 4 回目の結果（PR #255 の 2b17b95。Windows）と、その分類**
+  - 既定: 1209 件中、失敗 9・エラー 1（3 回目は 44・1）。生の Python の道: 453 件すべて通過。差の収集: 451 件中、失敗 5・エラー 1。
+| 種類 | 件数 | 実測 | 分類 | 直し |
+|---|---|---|---|---|
+| 鍵なし `test_rust_splitrun`（3） | 3 | 頼みは Linux の物と完全に同じ（鍵の部品の突き合わせで確認）になるのに、控えの選び方が悪かった。Python が書く CSV は Linux でも `\r\n`、`write_text` の shim だけが Windows で `\r\n` になる。全部を LF にそろえる控えだと、CSV の控えが Linux と合わなくなる | **写しの不備ではなく、鍵の探し方の不足** | 改行の控えを葉（ファイル）ごとに選び直す（`_alt_leaves`）。手元で Windows の書き方（`write_text` が `\r\n`）をまねて、鍵が合うことを確認 |
+| 鍵なし `test_rust_paths` | 1 | 置いたファイルの控えが、Windows の `\r\n`・`<T>` のあとの `\\` 区切りで変わる。並びも `Path` の大小文字無視 | 同上 | `fixture_files` を `golden.text_sha`（区切り・改行をそろえた控え）と部品順の並びに |
+| `test_golden_materials` の 2 | 2 | `navidiag` を `OS_BOUND` にしたため、写しそのものを読む点検が生の Python へ回った | 点検の作りの不備 | `answer(..., force=True)` で `OS_BOUND` を無視 |
+| `test_rust_exit.test_dir_save` | 1 | `shortcut.available` が Windows の Rust は True、写しは False | **OS で答えが変わる** | その試験だけ生の Python（`OS_BOUND`） |
+| `test_rust_releasedir.test_dry` | 1 | 無いフォルダー `a` を `a\..` で経由する道を Windows は解けず `reachable` が False | **OS の道の解き方** | その試験だけ生の Python |
+| `test_rust_releaseset.test_set` | 1 | `[WinError 2] The system cannot find…` と `[Errno 2] No such file or directory` | OS の文言（実測） | `OS_TEXT_RULES` に `winerror2` を足す（単体試験つき） |
+| `test_rust_parity.test_same_answers` | 1 | 「パス（絶対→相対）」が Rust は 400（写しは 200）。作業フォルダーが D:、一時フォルダーが C: で、別ドライブへは相対の道を作れない | **CI の置き場の並びによる OS の差** | 写しの道ではこの 1 件を飛ばす（生の Python との並走が確かめる） |
+  - **収束の判断**: 残りは OS 依存の 3 試験と鍵の探し方の不足だけに絞れたが、直しは Windows でしか確かめられないため、診断はもう 1 回残す。
