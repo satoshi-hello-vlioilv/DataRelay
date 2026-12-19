@@ -2962,6 +2962,14 @@ def export_data(source,dst,job,reject,expected_rows=None,expected_cols=None,data
     current_db.Execute(f'CREATE TABLE [{table}] ({cols})');ddl_elapsed=time.perf_counter()-ddl_started
     set_status(activity_detail='ACCDB高速一括取込中',activity_value=f'{len(body):,}行 x {len(hs)}列をTransferTextで登録',heartbeat_at=datetime.now().isoformat(timespec='seconds'))
     transfer_started=time.perf_counter();access_app.DoCmd.TransferText(0,None,table_raw,str(bulk_csv),True);transfer_elapsed=time.perf_counter()-transfer_started
+    # 取り込みで型を変換できなかった行は、Access が「<CSVの名前>_インポートエラー」の表へ回す（TransferText は成功を返す）。あれば成功にしない（Rust と同じ）
+    for err_table in (f'{bulk_csv.stem}_インポートエラー',f'{bulk_csv.stem}_ImportErrors'):
+     try:
+      err_rs=current_db.OpenRecordset(f'SELECT COUNT(*) AS C FROM [{err_table}]');err_rows=int(err_rs.Fields(0).Value);err_rs.Close()
+     except Exception:continue
+     if err_rows>0:
+      log.warning('ACCDB_IMPORT_ERRORS table=%s rows=%s expected=%s',err_table,err_rows,len(body))
+      raise RuntimeError(f'ACCESSの取り込みで {err_rows} 行の型変換エラーがありました（列の型と値の食い違い。出力したaccdbに「{err_table}」の表ができています）。数値・日付の列に文字が入っていないかを確かめてください')
     verify_started=time.perf_counter();dao_rs=current_db.OpenRecordset(f'SELECT COUNT(*) AS C FROM [{table}]');actual=int(dao_rs.Fields(0).Value);dao_rs.Close();dao_rs=None;verify_elapsed=time.perf_counter()-verify_started
     if actual!=len(body):raise RuntimeError(f'ACCDB件数検査に失敗 expected={len(body)} actual={actual}')
     log.info('ACCDB_ACCESS_PIPELINE dispatch_elapsed=%.2fs open_elapsed=%.2fs currentdb_elapsed=%.2fs ddl_elapsed=%.2fs transfer_elapsed=%.2fs verify_elapsed=%.2fs rows=%s columns=%s',dispatch_elapsed,open_elapsed,db_elapsed,ddl_elapsed,transfer_elapsed,verify_elapsed,actual,len(hs))
