@@ -3,9 +3,12 @@
 // 通信を遅らせる条件（delay）で、古い応答が遅れて届く順序を作る。結果は 試行のうち「戻り」が出た回数。直した後は全条件で 0。
 // 評価関数: 押した後の表示が「前の表示へ戻る」回数を数える
 // 使い方: node flicker.js <port> <jobs数> <small|big> <試行回数> <delay: none|fixed:350|jitter:700> <repeat 0|1> <run-all|run-selected> [outjson]
+// 2.219.0: 「遅い開始」（橋の START_DELAY_MS。ワーカーの起動・設定読みが遅く、受け付けてから実行中になるまでが数秒かかる状況）で、
+//   (a) 押す → 「開始中」→ 戻り → 処理中 の各区間（ms）と、(b) 受け付けた（POST /api/run が返った）後にサーバーが「何も無い」状態
+//   （running=false かつ受付済み印 run_pending なし）を返した /api/status の数（serverBlank）を出す。env: SCRATCH（作業の置き場）
 const { chromium } = require('playwright');
 const [port, nJobs, inp, trials, delay, repeat, btn, outFile] = [process.argv[2] || '18765', +(process.argv[3] || 1), process.argv[4] || 'small', +(process.argv[5] || 10), process.argv[6] || 'none', process.argv[7] === '1', process.argv[8] || 'run-all', process.argv[9]];
-const S = '/tmp/claude-0/s/317216924312/scratchpad';
+const S = process.env.SCRATCH || '/tmp/claude-0/s/317216924312/scratchpad';
 const base = `http://127.0.0.1:${port}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const delayMs = () => { if (delay === 'none') return 0; const [k, v] = delay.split(':'); return k === 'fixed' ? +v : Math.random() * +v; };
@@ -45,8 +48,9 @@ const rowRank = (v) => (v.startsWith('is-done') ? 2 : v.startsWith('|') || !v ? 
     window.fetch = async (u, o) => {
       const url = String(u); const e = { url: url.replace(/\?.*/, ''), t0: window.__T() };
       const r = await of(u, o);
+      if (/api\/run$/.test(e.url) && o && o.method === 'POST') window.__postDone = window.__T();
       if (/api\/(status|execution-queue)$/.test(e.url) && !(o && o.method && o.method !== 'GET')) {
-        r.clone().json().then((j) => { e.tR = window.__T(); if (e.url.endsWith('status')) { e.run = j.running; e.rid = j.run_id; e.step = j.step; e.nb = (j.batch_job_ids || []).length; e.done = (j.queue_completed_ids || []).length; } else { e.items = (j.items || []).map((x) => x.state); } window.__L.push(e); }).catch(() => {});
+        r.clone().json().then((j) => { e.tR = window.__T(); if (e.url.endsWith('status')) { e.run = j.running; e.rid = j.run_id; e.pend = j.run_pending; e.step = j.step; e.nb = (j.batch_job_ids || []).length; e.done = (j.queue_completed_ids || []).length; } else { e.items = (j.items || []).map((x) => x.state); } window.__L.push(e); }).catch(() => {});
       }
       return r;
     };
@@ -129,11 +133,19 @@ const rowRank = (v) => (v.startsWith('is-done') ? 2 : v.startsWith('|') || !v ? 
       }
     }
     if (process.env.DEBUG && flips.length) { const fk = flips[0].key; console.error('--- timeline', fk); snaps.forEach((x) => console.error(Math.round(x.t - clickT), JSON.stringify(x.s[fk]), x.s.st)); Ls.sort((a,b)=>a.tR-b.tR).forEach((e) => console.error('resp', e.url.slice(-6), 'sent', Math.round(e.t0 - clickT), 'got', Math.round(e.tR - clickT), JSON.stringify({run:e.run,rid:e.rid&&e.rid.slice(-4),step:e.step,nb:e.nb,done:e.done,items:e.items}))); }
-    results.push({ n, flips: flips.length, flipDetail: flips.slice(0, 6), finishMs: finishAt ? finishAt - clickAt : null, nSnaps: snaps.length });
-    process.stderr.write(`trial ${n} flips=${flips.length} fin=${finishAt ? finishAt - clickAt : null} ${flips.slice(0, 3).map((f) => f.key + '@' + f.at + '→' + f.to).join(' ')}\n`);
+    // 区間: 押す → 「開始中」→ 戻り（待機中）→ 処理中
+    const stT = (pred, from = 0) => { const x = snaps.find((y) => y.t - clickT >= from && pred(y.s.st)); return x ? Math.round(x.t - clickT) : null; };
+    const tPend = stT((v) => v === '開始中'); const tRun = stT((v) => v === '処理中');
+    const tBack = tPend === null ? null : stT((v) => v === '待機中', tPend);
+    const postDone = await page.evaluate(() => window.__postDone || 0);
+    const firstRunR = Ls.filter((e) => e.url.endsWith('status') && e.run).map((e) => e.tR).sort((a, b) => a - b)[0] || Infinity;
+    const blank = Ls.filter((e) => e.url.endsWith('status') && !e.run && !e.pend && e.t0 > postDone && e.tR < firstRunR && e.tR > clickT).length;
+    const srvRunAt = Math.round(firstRunR - clickT);
+    results.push({ n, tPend, tBack, tRun, backMs: tBack !== null && tRun !== null && tBack < tRun ? tRun - tBack : 0, serverBlank: blank, srvRunAt, flips: flips.length, flipDetail: flips.slice(0, 6), finishMs: finishAt ? finishAt - clickAt : null, nSnaps: snaps.length });
+    process.stderr.write(`trial ${n} pend=${tPend} back=${tBack} run=${tRun} srvRun=${srvRunAt} blank=${blank} flips=${flips.length} fin=${finishAt ? finishAt - clickAt : null} ${flips.slice(0, 3).map((f) => f.key + '@' + f.at + '→' + f.to).join(' ')}\n`);
   }
   const rs = results.slice(1);
-  const sum = { cond: { nJobs, inp, delay, repeat, btn }, trials: rs.length, trialsWithFlip: rs.filter((r) => r.flips > 0).length, totalFlips: rs.reduce((a, r) => a + r.flips, 0), medFinishMs: (() => { const v = rs.map((r) => r.finishMs).filter(Boolean).sort((a, b) => a - b); return v[Math.floor(v.length / 2)]; })() };
+  const sum = { cond: { nJobs, inp, delay, repeat, btn }, trials: rs.length, trialsWithFlip: rs.filter((r) => r.flips > 0).length, totalFlips: rs.reduce((a, r) => a + r.flips, 0), maxBackMs: Math.max(0, ...rs.map((r) => r.backMs)), totalServerBlank: rs.reduce((a, r) => a + r.serverBlank, 0), medFinishMs: (() => { const v = rs.map((r) => r.finishMs).filter(Boolean).sort((a, b) => a - b); return v[Math.floor(v.length / 2)]; })() };
   console.log(JSON.stringify(sum));
   if (outFile) require('fs').writeFileSync(outFile, JSON.stringify({ sum, rs }, null, 1));
   await browser.close();

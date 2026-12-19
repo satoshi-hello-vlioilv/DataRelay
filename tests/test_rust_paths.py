@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'tests'))
 import golden  # noqa: E402
+import golden_cmp  # noqa: E402
 from test_rust_parity import core_exe,EXE  # noqa: E402
 
 def ref_python():
@@ -80,6 +81,19 @@ def text_sha_keep_escapes(text):
   if sys.platform.startswith('linux'):return h(text)
   c=_TT.sub(lambda m:m.group(1)+re.sub(r'\\\\|\\','/',m.group(2)),text)
   return golden._Sha(h(text),[h(c),h(c.replace('\r\n','\n'))])
+
+
+def os_dependent(c):
+  """Python の os.path が OS で振る舞いを変える呼び出し（Rust は、動いている OS の Python をまねる）。写し（Linux の posixpath）の答えは Windows に当てはまらない。
+  実測（PR #255 の Windows CI 6 回目。生の Python の道は同じ呼び出しで Rust と一致して通っている）: `\\` を区切りと見るか（release_root・update_dir の `\\versions`）、
+  `%%` を `%` にするか・`~` を何に開くか（expand）、`~` のホームが環境の変数か実際のプロファイルか（data_root）。
+  これらは Windows では生の Python との並走が確かめる。"""
+  fn,a=c['fn'],c['args']
+  if fn=='release_root' and a.get('path')=='C:\\s\\versions\\2.0.0':return True
+  if fn=='expand' and a.get('value') in ('%%x','~'):return True
+  if fn=='update_dir' and a.get('shared')=='%DR_A%\\versions':return True
+  if fn=='data_root' and str(a.get('base','')).replace('\\','/').endswith('/localbom/app'):return True
+  return False
 
 
 class RustPathsTest(unittest.TestCase):
@@ -211,9 +225,11 @@ class RustPathsTest(unittest.TestCase):
  def test_same_answers(self):
   self.assertEqual(len(self.py),len(self.calls));self.assertEqual(len(self.rs),len(self.calls))
   bad=[]
+  gold_os=golden.use_gold('test_rust_paths') and not sys.platform.startswith('linux')   # 写し（Linux の Python）で比べる Windows
   for c,p,r in zip(self.calls,self.py,self.rs):
+   if gold_os and os_dependent(c):continue
    if not p['ok']:bad.append(f"{c['fn']} {json.dumps(c['args'],ensure_ascii=False)[:200]}: Python が失敗 {p['error']}");continue
-   if not r['ok'] or p['result']!=r['result']:
+   if not r['ok'] or not golden_cmp.loose_equal(p['result'],r['result']):
     bad.append(f"{c['fn']} {json.dumps({k:v for k,v in c['args'].items() if k!='bases'},ensure_ascii=False)[:200]}\n   Python={json.dumps(p['result'],ensure_ascii=False)[:500]}\n   Rust  ={json.dumps(r.get('result',r.get('error')),ensure_ascii=False)[:500]}")
   self.assertEqual(bad,[],f'{len(bad)}/{len(self.calls)}件で Python と Rust の答えが違う:\n'+'\n'.join(bad[:30]))
 

@@ -293,7 +293,7 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
 - **確かめていないこと**: Windows の結果（CI 待ち。Windows の目で見直した所: 時計の差し替えと日付の固定は Linux の写しの道と写し取る道だけ〈`golden.now_on`〉・生の値には掛けない）。ほかの 113 ファイル以外の試験〈写しの無い Python を流す物〉の、今日への依存は洗い出していない。
 
 
-### 11.11 9h: Windows でも写しを使う（2.219.0）。差の吸収の設計
+### 11.11 9h: Windows でも写しを使う（2.221.0）。差の吸収の設計
 
 **決定（利用者）**: Windows の固定の答えは **A**＝Windows でも Linux と同じ写し（`tests/parity/expected/`・`golden_m/`・`materials/`）を使い、OS 固有の差は**比べ方**（正規化と許容幅）で吸収する。OS ごとの写し（B）は採らない。
 
@@ -375,3 +375,16 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
   - 既定: 1209 件中、エラー 1（`test_rust_paths` の setUpClass の鍵なし）だけ。生の Python の道は 453 件すべて通過。4 回目は失敗 9・エラー 1。
   - 原因: `install.json` の `\u4f5c`（JSON の文字の逃がし）の `\` を、`<T>` のあとの区切りと見て `/` に直していた（Linux の控えと合わない）。→ `paths` の控えは、逃がしの `\` を直さない専用の形に。
   - 失敗は残りこの 1 件の鍵の探し方だけで、本物の食い違いと OS 差の吸収漏れは無くなったので、**診断（`DATARELAY_GOLDEN_ECHO`・`KEYDEBUG`・差の収集・要約・アーティファクト）を外し**、並走は「既定（写し）」と「生の Python（写しのある試験だけ。Python を外すまでの安全網）」の 2 本にした。
+
+- **並走 6 回目の結果（PR #255 の 2e38931。Windows）**
+  - 生の Python の道は 452 件すべて通過。既定は 1214 件中、失敗 1（`test_rust_paths.test_same_answers`。638 件中 473 件が割れて見えた）。
+  - 473 件のうち 468 件は、**区切り（`/` と `\`）と頼みの `==` 比べだけの差**（この試験の比べは assertEqual を通らず、許しが掛かっていなかった）。→ `golden_cmp.loose_equal`。
+  - 残り 5 件は、Python の `os.path` が OS で振る舞いを変える呼び出し（Rust は動いている OS の Python をまねる）。写しは Linux の posixpath の答え。**本物の食い違いではない根拠**: 同じ呼び出しを、生の Python（Windows の ntpath）と Rust で突き合わせた並走の道が 452 件すべて通っている。
+    | 呼び出し | 写し（Linux） | Rust（Windows） | 原因 |
+    |---|---|---|---|
+    | `release_root('C:\s\versions\2.0.0')` | 変わらず | `C:\s` | `\` を区切りと見るか（posixpath は見ない） |
+    | `update_dir`（`%DR_A%\versions`） | `…\versions` を残す | `…\envA` | 同上 |
+    | `expand('%%x')` | `%%x` | `%x` | ntpath は `%%` を `%` にする |
+    | `expand('~')` | 試験が決めた homedir | 実際のプロファイル | Windows の試験の環境では HOME を差し替えない作り |
+    | `data_root`（`~` を含む `localbom`） | 同上 | 同上 | 同上 |
+  - 直し: 比べを `loose_equal` にし、この 5 件だけ、写しの道の Windows では飛ばす（`os_dependent`）。Python を外したあとの安全網は、(1) 写しの道の残り 633 件、(2) この 5 件は Rust 自身の単体試験（`cargo test`）と Windows の自己診断。生の Python の道は、Python を外すと同時になくなる。外す前に、この 5 件に当たる Rust の単体試験が Windows で走っていることを確かめる（要確認）。
