@@ -1720,8 +1720,11 @@ document.addEventListener('keydown',e=>{
    何も走っていないときに押したら、押した瞬間に押した行と右上を「開始中」にする（実際は約 40 ms で始まる。次の巡回の 1 秒後まで
    「待ち」や「待機中」のままだった）。押した応答のすぐあとに状態を取り直し、実際の実行が見えるまで 100 ms 間隔で取り直す。
    「前の実行が終わってから始まります」の知らせは、実際に待つときだけ出す。 */
-let runPend=null;const RUN_PEND_MS=4000,RUN_BURST_MS=100;
-function runPendOn(){return !!(runPend&&!runPend.seen&&Date.now()-runPend.t<RUN_PEND_MS)}
+let runPend=null;const RUN_PEND_MS=4000,RUN_BURST_MS=100,RUN_BURST_SLOW_MS=500,RUN_BURST_FAST_FOR_MS=3000,RUN_BURST_MAX_MS=60000;
+/* 2.219.0: 「開始中」を外す上限（RUN_PEND_MS）は、サーバーがまだ受け付けた知らせを返していない間（押してから /api/run の応答が戻るまで）にだけ掛ける。
+   受け付けた応答（acc）が戻ったあとは、サーバーの状態（run_pending＝受け付けたが実行中になる前）が続く間は上限なしで「開始中」を出し続ける。
+   ワーカーの起動や設定読みが数秒以上かかっても、4 秒で「待機中」へ戻って、しばらくして処理中へ変わる、ということが起きない。 */
+function runPendOn(){return !!(runPend&&!runPend.seen&&(runPend.acc||Date.now()-runPend.t<RUN_PEND_MS))}
 function runPendRow(id){return runPendOn()&&runPend.ids.has(id)?{cls:'is-running',state:'開始中',detail:'実行を始めています',elapsed:0,percent:0}:null}
 /* 「全件実行」ボタン自体で受け付けを見せる。押した直後は「開始中」（押せない・淡い色）、始まったら「完了 n/N」（完了の割合だけ濃く塗る）。終わったら元に戻す。 */
 function paintRunBtn(s){let b=$('#run-all');if(!b)return;if(b.dataset.lbl==null)b.dataset.lbl=b.textContent;
@@ -1739,14 +1742,18 @@ const respGate={status:{sent:0,applied:0},queue:{sent:0,applied:0}};
 function gateSend(kind){return{k:kind,seq:++respGate[kind].sent,at:Date.now()}}
 function gateAdmit(g){let x=respGate[g.k];
  if(g.seq<x.applied)return false;
- if(runPend&&!runPend.seen&&g.at<runPend.t)return false;
+ if(runPend&&!runPend.seen&&g.at<(runPend.acc||runPend.t))return false;
  x.applied=g.seq;return true}
-function runPendSeen(s){if(!runPend)return;
+function runPendSeen(s){
+ /* 画面を開き直した・予定で始まったなど、押していなくても、サーバーが受け付けた指令を持っているあいだは同じ「開始中」を出す */
+ if(!runPend&&s.run_pending&&!s.running){runPend={t:Date.now(),acc:Date.now(),ids:new Set(s.run_pending_ids||[]),rid0:s.run_id,seen:false}}
+ if(!runPend)return;
  if(!runPend.seen){
-  if(Date.now()-runPend.t>=RUN_PEND_MS)runPend=null;
+  if(Date.now()-runPend.t>=RUN_PEND_MS&&!(runPend.acc&&s.run_pending!==undefined))runPend=null;/* 上限は、サーバーが受付済みを返している間は掛けない */
   else if(s.run_id&&s.run_id!==runPend.rid0){if(s.running)runPend.seen=true;else runPend=null}
+  else if(runPend.acc&&s.run_pending===false)runPend=null
  }else if(!s.running)runPend=null}
-async function runBurstPoll(){let t0=Date.now();while(runPendOn()&&Date.now()-t0<3000){await new Promise(r=>setTimeout(r,RUN_BURST_MS));await poll()}}
+async function runBurstPoll(){let t0=Date.now();while(runPendOn()&&Date.now()-t0<RUN_BURST_MAX_MS){await new Promise(r=>setTimeout(r,Date.now()-t0<RUN_BURST_FAST_FOR_MS?RUN_BURST_MS:RUN_BURST_SLOW_MS));await poll()}}
 async function runJobs(ids){
  resetProgressView();
  let was=latestStatus||{},idle=!was.running&&!Object.keys(rowQueue).length;
@@ -1755,6 +1762,7 @@ async function runJobs(ids){
  try{r=await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({job_ids:ids,parallel_lines:Math.max(1,Math.min(24,Number(cfg?.settings?.api_parallel_lines)||12))})});d=await r.json()}
  catch(e){runPend=null;paintRuntimeChip(was);paintRunBtn(was);paintRowProgress();toast('実行を頼めませんでした');return}
  if(!r.ok){runPend=null;paintRuntimeChip(was);paintRunBtn(was);paintRowProgress();toast(d.error);return}
+ if(runPend&&idle&&!d.joined)runPend.acc=Date.now();/* 受け付けた。ここから先は、サーバーの run_pending が「開始中」の根拠 */
  if(d.joined||!idle||d.position>1)toast(d.joined?`実行中の処理に加えて、空いているラインですぐ実行します（${(d.job_names||[]).slice(0,3).join('・')}）`:`実行キュー ${d.position}番へ追加しました（前の実行が終わってから始まります）`);
  await Promise.all([poll(),loadCommandQueue()]);
  runBurstPoll()}
