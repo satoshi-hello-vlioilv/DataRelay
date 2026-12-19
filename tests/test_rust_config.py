@@ -285,7 +285,7 @@ def cases(seed=20261102):
   add('variants_plan',job=job,base=r.choice(['受注','a{name}','']),folder=r.choice(['','D:\\out']),values=r.choice([None,r.sample(vals,r.randint(0,4))]) or v['values'],dt=r.choice(dts))
  for v in ['','.','..','a','a.b','.a','a.','a.b.c','dir/','/','//x','a/b/c.d','C:','C:\\','C:x.y','c:/a/b.c','\\\\srv\\sh','\\\\srv\\sh\\f.g','a\\b.c','  ','x/./y','...']:
   for fn in ('py_name','py_name_nt','py_stem','py_suffix'):add(fn,value=v)
- home=str(Path.home())
+ home=str(Path.home()) if NT_LIVE or sys.platform.startswith('linux') else '/root'   # 写しの鍵に入る（写しは /root の PC で取った）。写しの道で Linux 以外なら同じ字にする
  for v in ['','<PC>\\backup','C:\\Users\\other\\x','C:/Users/Other/AppData','D:\\data\\backup','\\\\srv\\Users\\bob\\y','relative\\Users\\bob',home+'/x','~/x','$HOME/x','C:\\ユーザー\\太郎\\a','C:\\Documents and Settings\\a\\b','C:\\users']:
   add('foreign_profile_path',value=v)
  return out

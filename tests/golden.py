@@ -32,6 +32,10 @@ def path_of(mod,store=EXPECTED):return Path(store)/f'{mod}.json.gz'
 USE=os.environ.get('DATARELAY_GOLDEN_USE','')   # ''（既定）・'force'・'live'（段 9h）。下の use_gold
 
 
+# 写し（Linux の答え）が、その OS でしか決まらない事情に依る試験。Linux 以外では写しを使わず、生の Python と比べる（Python を外すときは、別の守りが要る）
+OS_BOUND={'test_rust_diagworker':'診断が本物の DLL を読み込めるか（Linux では読めず、Windows では読める）で答えが変わる（PR #255 の Windows CI の実測: dll_bits が 64 と None）'}
+
+
 def use_gold(mod,store=EXPECTED):
  """写した答えで比べるか（段 9h から OS を問わない）。
  - 既定・`DATARELAY_GOLDEN_USE=force`: 写しがあれば、Linux でも Windows でも写しを使う（`force` は CI が「写しの道」を名指しで流すための印で、既定と同じ）。
@@ -40,6 +44,7 @@ def use_gold(mod,store=EXPECTED):
  Linux 以外では、浮動小数の最後の桁・errno の文言・パス区切りが写し（Linux）と違いうるので、写しを使った試験の assertEqual は
  tests/golden_cmp.py の「許し付きの比べ方」になる（Linux は厳密）。"""
  if RECORD or USE=='live' or not path_of(mod,store).exists():return False
+ if mod in OS_BOUND and not sys.platform.startswith('linux'):return False
  golden_cmp.mark_gold()   # この試験は写しを使う（Linux 以外では、以後の assertEqual が許し付きになる）
  return True
 
@@ -130,10 +135,10 @@ def _jesc(x):return json.dumps(str(x),ensure_ascii=False)[1:-1]
 
 
 def _root_forms(r):
- """一時フォルダー r の書き方。r・実体の名前（Windows の短い名前 RUNNER~1 と長い名前）・それぞれ \\ の二重・/ の形。"""
+ """一時フォルダー r の書き方。r・実体の名前（Windows の短い名前 RUNNER~1 と長い名前）・それぞれ \\ の二重・四重・/ の形。"""
  out=[]
  for base in (str(r),os.path.realpath(str(r))):
-  for form in (base,base.replace('\\','\\\\'),base.replace('\\','/')):
+  for form in (base,base.replace('\\','\\\\'),base.replace('\\','\\\\\\\\'),base.replace('\\','/')):   # 入れ子の JSON（本文・ファイルの中身）の中では \\ が 2 重・4 重になる（実測: Windows の CI で、ファイルの中身や本文の中の置き場が <T> に直らなかった）
    if form and form not in out:out.append(form)
  return sorted(out,key=lambda x:-len(x))
 
@@ -152,8 +157,10 @@ def tok(v,*roots,env=None):
 def untok(v,t,env=None):
  """<T> を、いまの一時フォルダー t に、<R>・<P> を、いまの作業フォルダーとその親に戻す（写すとき tok で直した物）。t が None なら <T> はそのまま。"""
  s=json.dumps(v,ensure_ascii=False,sort_keys=True)
- if t is not None:s=s.replace('<T>',json.dumps(str(t),ensure_ascii=False)[1:-1])
- for mark,form in _env_pairs(env):s=s.replace(mark,form if mark.endswith(('w>','w2>')) else _jesc(form))   # w の形は JSON の書き方のまま。ほかは、\ を含む Windows の書き方でも JSON を壊さないよう直す（実測: Windows で Invalid \escape）
+ # Windows の書き方（\\ 区切り）を差し込むと、写しの中の入れ子の JSON（本文など）で \\ の数が合わず壊れる（実測: Invalid \\escape）。/ 区切りの形で戻す
+ # （Windows もこの形を受け付ける。Rust の答えの \\ 区切りとの違いは、比べ方〈golden_cmp〉が区切りの違いとして吸収する）
+ if t is not None:s=s.replace('<T>',_jesc(str(t).replace('\\','/')))
+ for mark,form in _env_pairs(env):s=s.replace(mark,form if mark.endswith(('w>','w2>')) else _jesc(form.replace('\\','/')))   # w の形は JSON の書き方のまま。ほかは、\ を含む Windows の書き方でも JSON を壊さないよう直す（実測: Windows で Invalid \escape）
  return json.loads(s)
 
 
@@ -161,9 +168,9 @@ def fs_state(t,skip=()):
   """一時フォルダー t の下のファイルの中身の控え（相対の名前と中身の SHA-256）。頼みの鍵に入れる（Python の答えが、置いたファイルの中身で変わる試験用）。
   skip: 数えない最上位の名前（作り物の DLL や、Python 自身が書き足していく置き場）。"""
   out=[]
-  for p in sorted(Path(t).rglob('*')):
+  for p in sorted(Path(t).rglob('*'),key=lambda q:q.relative_to(t).parts):   # 並べ方は大小文字を区別する（Windows の Path は区別しないので、Linux の写しと同じ順に、部品で並べる）
    rel=p.relative_to(t)
-   if p.is_file() and rel.parts[0] not in skip:out.append([rel.as_posix(),hashlib.sha256(p.read_bytes()).hexdigest()[:16]])
+   if p.is_file() and rel.parts[0] not in skip:out.append([rel.as_posix(),bytes_sha(p.read_bytes())])
   return out
 
 
@@ -182,25 +189,45 @@ def file_sha(p):
       if typ=='table':parts.append([[type(v).__name__,v.hex() if isinstance(v,bytes) else v] for r in c.execute('SELECT * FROM "'+name.replace('"','""')+'" ORDER BY rowid') for v in r])
      return hashlib.sha256(json.dumps(parts,ensure_ascii=False,default=str).encode('utf-8')).hexdigest()[:16]
    except sqlite3.Error:pass
-  raw=p.read_bytes();h=hashlib.sha256(raw).hexdigest()[:16]
-  return h if sys.platform.startswith('linux') else _Sha(h,hashlib.sha256(raw.replace(b'\r\n',b'\n')).hexdigest()[:16])
+  return bytes_sha(p.read_bytes())
+
+
+def bytes_sha(raw):
+  """中身の控え（SHA-256 の先頭 16 字）。Linux 以外では、改行を \\n にそろえた控えも持つ（_Sha）。"""
+  h=hashlib.sha256(raw).hexdigest()[:16]
+  return h if sys.platform.startswith('linux') else _Sha(h,[hashlib.sha256(raw).hexdigest()[:16],hashlib.sha256(raw.replace(b'\r\n',b'\n')).hexdigest()[:16]])
+
+
+def text_sha(text):
+  """文字の中身の控え。Linux 以外では、記号のあとのパス区切りをそろえた控えと、そのうえで改行も \\n にそろえた控えも持つ（_Sha。Linux の写しの鍵と合わせるため）。"""
+  def h(s):return hashlib.sha256(s.encode('utf-8')).hexdigest()[:16]
+  if sys.platform.startswith('linux'):return h(text)
+  return _Sha(h(text),[h(_canon_tails(text)),h(_canon_tails(text.replace('\r\n','\n')))])
+
+
+def inherited_env(k,v):
+  """この環境変数は、試験が決めた物でなく、この PC がもともと持っている物か（Linux 以外だけ。Windows は COMPUTERNAME・USERNAME などを持っていて、Linux の写しの鍵に無い）。"""
+  return not sys.platform.startswith('linux') and BASE_ENV.get(k)==v
+
+
+BASE_ENV=dict(os.environ)
 
 
 class _Sha(str):
   """Linux 以外で取る中身の控え。str としては、そのままの中身の控え。alt は、改行の \\r\\n を \\n にそろえた中身の控え
   （Windows で write_text が改行を \\r\\n にして書く試験の材料が、Linux の写しの鍵と合うように。写しの鍵が見つからないときだけ answer が使う）。"""
-  def __new__(cls,v,alt):
-   o=super().__new__(cls,v);o.alt=alt;return o
+  def __new__(cls,v,alts):
+   o=super().__new__(cls,v);o.alts=alts;return o
 
 
-def _alt_sha(v):
-  if isinstance(v,_Sha):return str(v.alt)
-  if isinstance(v,dict):return {k:_alt_sha(x) for k,x in v.items()}
-  if isinstance(v,(list,tuple)):return [_alt_sha(x) for x in v]
+def _alt_sha(v,i):
+  if isinstance(v,_Sha):return str(v.alts[min(i,len(v.alts)-1)])
+  if isinstance(v,dict):return {k:_alt_sha(x,i) for k,x in v.items()}
+  if isinstance(v,(list,tuple)):return [_alt_sha(x,i) for x in v]
   return v
 
 
-_TAIL=re.compile(r'(<[A-Za-z][A-Za-z0-9]*>)([^<\n]*)')
+_TAIL=re.compile(r'(<[A-Za-z][A-Za-z0-9]*>)([^<\n"]*)')
 
 
 def _canon_tails(v):
@@ -260,7 +287,10 @@ def answer(mod,tag,case,t,live,store=EXPECTED,salt='',dirs=False,restore=True):
   g=load(mod,store)
   if key not in g:
    # 写しは Linux の頼みで引いた鍵。Windows の頼みは、改行（\\r\\n）の中身の控えと、パスの区切りが違いうるので、そろえた形でも引く（どれも見つからなければ下で落ちる）
-   for alt in (tok(_alt_sha(case),*troots),_canon_tails(case_t),_canon_tails(tok(_alt_sha(case),*troots))):
+   alts=[_canon_tails(case_t)]
+   for i in (0,1):
+    a=tok(_alt_sha(case,i),*troots);alts+=[a,_canon_tails(a)]
+   for alt in alts:
     k2=key_of(tag,alt,sh)
     if k2 in g:key=k2;break
   _keydebug(mod,tag,case_t,key in g,key)

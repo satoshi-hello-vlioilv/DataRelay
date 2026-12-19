@@ -9,9 +9,12 @@ PAT = re.compile(r"^\s*(import golden\b|from golden import|import materials\b)",
 
 
 def main():
+    # 写し（tests/parity の expected・golden_m・materials の <試験ファイル名>.json.gz）がある試験ファイル。
+    # 試験の基底クラスの側で写しを使う物（test_rust_usersroot を継ぐ 13 本ほか）も、import の有無でなくこれで数える
+    stems = {q.name[: -len(".json.gz")] for d in ("expected", "golden_m", "materials") for q in (ROOT / "tests" / "parity" / d).glob("*.json.gz")}
     names = []
     for p in sorted((ROOT / "tests").glob("test_*.py")):
-        if PAT.search(p.read_text(encoding="utf-8")):
+        if p.stem in stems or PAT.search(p.read_text(encoding="utf-8")):
             names.append("tests." + p.stem)
     sys.stdout.write("\n".join(names) + "\n")
 

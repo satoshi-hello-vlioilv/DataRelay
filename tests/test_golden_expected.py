@@ -218,7 +218,8 @@ class GoldenToolTest(unittest.TestCase):
   native=str(t/'x');posix=t.as_posix()+'/x'
   self.assertEqual(golden.tok({'p':native,'q':[str(t)],'r':posix},t),{'p':'<T>'+native[len(str(t)):],'q':['<T>'],'r':'<T>/x'})
   back=golden.untok({'p':'<T>/x','q':['<T>']},other)
-  self.assertEqual(back,{'p':str(other)+'/x','q':[str(other)]},'<T> は、いまの一時フォルダーの書き方（OS のまま）に戻る')
+  fwd=str(other).replace('\\','/')
+  self.assertEqual(back,{'p':fwd+'/x','q':[fwd]},'<T> は、いまの一時フォルダーの / 区切りの形に戻る（\\ だと入れ子の JSON で壊れるため）')
 
  def test_recording_is_used_without_running_python(self):
   st=self.store();p=golden.path_of('mod_x',st)

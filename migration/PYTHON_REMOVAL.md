@@ -323,3 +323,23 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
 | (3) 浮動小数の最後の 1 ビット | 2 試験（`Number.Sin(2.5)` の `3fe326af0dcfcab0` と `…b1`、`List.StandardDeviation` ほかの `4163785b1e99e3db` と `…dc`） | M 言語の答えは浮動小数を IEEE754 の 16 進で持つので、数の許しが届かなかった | **吸収してよい**（libm の最後の 1 ビット。1 ulp。相対誤差は約 1e-16） | 16 進の `{f: …}` を数に戻して、同じ許しで比べる |
 | (4) errno 34 の文言 | 1（`List.StandardDeviation({1e-300,1e-300,1e300})`） | `(34, '…')` の括弧の中の strerror が写し（glibc）と Windows（CRT）で違う | **吸収してよい**（OS が作る文。番号 34 は同じ） | `OS_TEXT_RULES` に errno 34 の括弧の中の文だけを記号にする規則を足した。**文言そのものは、次の回のログ（`GOLDEN-DIFF`）で確かめる** |
 | (5) 辞書の鍵がパスで、区切りだけ違う | 10 試験（`PublishParityTest` 8〈指紋を含む〉・`VariantFileParityTest` 2） | `'pub\\出力.sqlite3'` と `'pub/出力.sqlite3'` | **吸収してよい**（区切りだけ。値は別に厳密に比べる） | 鍵をパスの規則でそろえてから、値を比べる（鍵の違いも `path` の差として記録する） |
+
+- **並走 2 回目の結果（PR #255 の def2954。Windows）と、その分類**
+  - ③ 生の Python の道: 301 件で失敗 3 件。すべて、1 回目の直しで足した「鍵の探し方」の単体試験（`WindowsLikeKeysTest`）が、`live` では写しを使わないため落ちた試験側の誤り（`live` では飛ばす形にした）。Windows の生の Python と Rust は、引き続き一致している。
+  - ① 差の収集: 差 815 件（許しで救えた 800・救えない 15）。救えた 800 件はすべて**パス区切りだけの違い**（`<T>\\rne\\cats.RNE` と `<T>/rne/cats.RNE` など）。救えない 15 件は 2 つだけ: `DiagWorkerTest`（14）と `test_fingerprints` の大きさ（1）。1 回目で出た浮動小数・errno 34・辞書の鍵のパスは、もう割れていない。
+  - ② 既定: 1205 件中、失敗 92・エラー 9（1 回目は 161・2）。
+| 種類 | 件数 | 実測 | 分類 | 直し |
+|---|---|---|---|---|
+| (a) 写しの鍵が見つからない | 91（1 回目は約 150） | `KEYDBG` を Linux の控え（同じ試験を Linux で流した部品ごとの控え）と見比べて、頼みの違いを特定した（下の 4 つ） | **頼みの入力の OS 差**。写しの欠陥でも Rust の欠陥でもない | 鍵の作り方を直した（下） |
+| (b) `Invalid \escape`（`test_rust_parity` の `test_same_answers`・`test_rust_validate` の 7） | 9 | 写しの `<T>`・`<R>` を Windows の `\` 区切りで JSON に戻すと、写しの中の入れ子の JSON（本文）で `\` の数が合わず壊れた | **道具（`untok`）の欠陥** | `/` 区切りで戻す（Windows も受け付ける。Rust の `\` 区切りとの違いは、比べ方が区切りの違いとして吸収する）。`test_rust_validate` の印（`ENV`）は両方の形を直す |
+| (c) `DiagWorkerTest` | 1 試験（救えない 14 件） | `dll_bits` が写しは `None`、Windows の Rust は `64`。`attempts` の数・`exports`・`bit_diagnosis` も違う | **写しが OS に依る事情を持つ**（Linux では本物の DLL を読み込めず、Windows では読める）。吸収できない | `golden.OS_BOUND` に載せ、Linux 以外では写しを使わず生の Python と比べる。Python を外すときは、この試験だけ別の守り（Rust だけの固定の期待値など）が要る |
+| (d) `test_fingerprints` の大きさ | 1 | 指紋のファイルの中の公開先の絶対の道が、`\\` 区切り（Windows）と `/` 区切りで文字数が違い、大きさの数が 204 と 161 | **試験の印の不足**（道の書き方で大きさが変わる） | 両側とも道を `<T>` に直し、区切りをそろえて、大きさを数え直してから比べる |
+
+  - **鍵が見つからなかった 6 つの原因（`KEYDBG` と Linux の控えの見比べ）と直し**
+    1. 記号のあとのパス区切り: `<T>/ac3py/data` が Windows では `<T>\ac3py\data`。→ `_canon_tails`（鍵が見つからないときだけ）。
+    2. 入れ子の JSON の中の置き場（`\` が 2 重・4 重）が `<T>` に直らない。→ `tok` が 4 重の形も直す。
+    3. 頼みに入る環境の変数: Windows は `COMPUTERNAME`・`USERNAME` を持つ（試験が決めた物でなく、PC のもの）。→ `golden.inherited_env`（この PC がもともと持つ値と同じなら頼みに入れない。Linux では何もしない）。
+    4. ファイルの並び（`fs_state`・`gold_fs`・`_others`）: Windows の `Path` は大小文字を区別せず、`config` が `DataRelay.exe` より前になり、Linux の `DataRelay.exe`、`config` の順と違った。→ 部品（`parts`）で、大小文字を区別して並べる。
+    5. ファイルの中身の控え: Windows の `write_text` が改行を `\r\n` にする、中の置き場の区切りが違う。→ Linux 以外では、そのままの控えのほかに、区切りをそろえた控え・さらに改行をそろえた控えを持ち（`_Sha`）、鍵が見つからないときだけ、そろえた形でも引く。
+    6. `test_rust_config` の入力に、PC の `Path.home()` が入る（Linux の写しは `/root`）。→ 写しの道で Linux 以外なら `/root`。
+  - **残りの確かめ**: 上の直しで鍵が合うかは、手元（Linux）では Windows の頼みを再現できないため、**3 回目の CI で確かめる**。鍵が見つからない頼みは、引き続き `KEYDBG` で出る。

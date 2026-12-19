@@ -4,7 +4,7 @@
 - 取り付け: 写しを使った試験の中でだけ許し付き（使わない試験・Linux の既定は厳密）。許しで救えない差（変異）は、許し付きでも赤
 - 写しを 1 件壊すと、Windows の比べ方（tolerant）でも赤になること（Windows 風の差し替えを、環境変数で手元で再現する）
 """
-import gzip,json,math,os,subprocess,sys,tempfile,unittest
+import gzip,hashlib,json,math,os,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
@@ -106,6 +106,7 @@ class DiffTest(unittest.TestCase):
   self.assertTrue(C.same('{"t": "C:\\\\Users\\\\x\\\\out"}','{"t": "C:\\Users\\x/out"}'),'入れ子の JSON の中の \\\\')
 
 
+@unittest.skipIf(golden.USE=='live','生の Python の道では写しを使わない')
 class WindowsLikeKeysTest(unittest.TestCase):
  """Windows の頼みが、Linux で取った写しの鍵と合うようにする工夫（実測: PR #255 の Windows CI で鍵が見つからない試験が多かった）を、Linux で再現して確かめる。"""
  def store(self):
@@ -116,10 +117,12 @@ class WindowsLikeKeysTest(unittest.TestCase):
 
  def test_untok_survives_windows_roots(self):
   env=[('R','D:\\a\\DataRelay\\DataRelay'),('P','D:\\a\\DataRelay')]
-  got=golden.untok({'p':'<R>/lib/x.py','q':['<P>'],'r':'<Rf>/y'},None,env=env)
-  self.assertEqual(got['p'],'D:\\a\\DataRelay\\DataRelay/lib/x.py','\\ を含む書き方でも JSON が壊れない（実測: Windows で Invalid \\escape）')
-  self.assertEqual(got['q'],['D:\\a\\DataRelay'])
-  self.assertEqual(golden.untok(golden.tok({'p':'D:\\a\\DataRelay\\DataRelay\\x'},env=env),None,env=env),{'p':'D:\\a\\DataRelay\\DataRelay\\x'},'記号を通って元に戻る')
+  got=golden.untok({'p':'<R>/lib/x.py','q':['<P>'],'r':'<Rf>/y','nested':'{\"u\": \"<R>/z\"}'},None,env=env)
+  self.assertEqual(got['p'],'D:/a/DataRelay/DataRelay/lib/x.py','/ 区切りで戻る（\\ だと入れ子の JSON で壊れる。実測: Windows で Invalid \\escape）')
+  self.assertEqual(got['q'],['D:/a/DataRelay'])
+  self.assertEqual(json.loads(got['nested']),{'u':'D:/a/DataRelay/DataRelay/z'},'入れ子の JSON の本文も壊れない')
+  t=Path(tempfile.gettempdir())
+  self.assertEqual(golden.untok({'x':'<T>/s'},t)['x'],str(t).replace('\\','/')+'/s')
 
  def test_key_found_when_path_tails_use_backslashes(self):
   st=self.store();t=self.store()
@@ -136,12 +139,35 @@ class WindowsLikeKeysTest(unittest.TestCase):
   sha=golden.file_sha(d/'a.txt')
   if sys.platform.startswith('linux'):
    self.assertNotEqual(sha,lin_sha)
-   sha=golden._Sha(sha,lin_sha)   # Linux 以外では file_sha がこの形で返す（ここでは同じ形を作って確かめる）
+   sha=golden._Sha(sha,[lin_sha])   # Linux 以外では file_sha がこの形で返す（ここでは同じ形を作って確かめる）
   self.put(st,'m2',{'files':[['a.txt',str(lin_sha)]]})
   got=golden.answer('m2','tag',{'files':[['a.txt',sha]]},None,lambda:self.fail('live は流さない'),store=st)
   self.assertEqual(got,{'ans':1},'改行の違いだけなら、そろえた控えで鍵が見つかる')
   with self.assertRaises(AssertionError):
    golden.answer('m2','tag',{'files':[['a.txt','ffff']]},None,lambda:{},store=st)
+
+
+ def test_tok_handles_nested_json_backslashes(self):
+  t='C:\\Users\\x\\tmp1'
+  body=json.dumps({'path':t+'\\zips\\ok.zip'})            # 本文（JSON の字）の中の道は \\ が 2 重
+  got=golden.tok({'reqs':[{'body':body}]},t)   # ケースに入ると 4 重
+  self.assertNotIn('Users',json.dumps(got),'どの深さの書き方でも <T> に直る')
+  self.assertEqual(golden._canon_tails(got['reqs'][0]['body']),'{"path": "<T>/zips/ok.zip"}')
+
+ def test_text_sha_variants_and_tails(self):
+  t='{"a": "<T>\\\\x\\\\y", "b": "q\\"z"}\r\n'   # Windows の書き方: 記号のあとが \\、改行が \r\n
+  self.assertEqual(golden._canon_tails(t),'{"a": "<T>/x/y", "b": "q\\"z"}\r\n','引用符で止まる（あとの文字は変えない）')
+  v=golden.text_sha('{"a": "<T>/x/y"}\n')
+  lin=hashlib.sha256('{"a": "<T>/x/y"}\n'.encode('utf-8')).hexdigest()[:16]
+  self.assertEqual(str(v),lin,'Linux の写しの鍵に入る控えは、そのままの中身の SHA-256')
+  if not sys.platform.startswith('linux'):
+   w=golden.text_sha('{"a": "<T>\\\\x\\\\y"}\r\n');self.assertIn(lin,[str(a) for a in w.alts])
+
+ def test_sorted_by_parts_like_linux(self):
+  d=self.store()
+  for n in ('DataRelay.exe','config/a.json','Zed.txt','b.txt'):
+   (d/n).parent.mkdir(parents=True,exist_ok=True);(d/n).write_text('x',encoding='utf-8')
+  self.assertEqual([r[0] for r in golden.fs_state(d)],['DataRelay.exe','Zed.txt','b.txt','config/a.json'],'大小文字を区別して並べる（Windows の Path の並びに任せない）')
 
  def test_keydebug_prints_parts_for_a_miss(self):
   import io,contextlib

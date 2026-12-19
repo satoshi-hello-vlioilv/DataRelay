@@ -55,7 +55,7 @@ class ValidateParityTest(unittest.TestCase):
 
  def same(self,case,expect_rust=True):
   py,rs,name=case
-  mask=lambda body,n:json.loads(body.replace(json.dumps(str(self.t/n))[1:-1],'ENV'))
+  mask=lambda body,n:json.loads(body.replace(json.dumps(str(self.t/n))[1:-1],'ENV').replace((self.t/n).as_posix(),'ENV'))   # 写しの道では、Python 側の置き場は / 区切りで戻る（Windows の Rust の答えは \\ 区切り）
   if not expect_rust:
    self.assertEqual(rs['status'],0,f'Rust が答えるはずでない: {name}');return json.loads(py['body'])
   self.assertNotEqual(rs['status'],0,f'Rust が答えなかった: {name}')
