@@ -28,8 +28,26 @@ OS_TEXT_RULES=[
 ]
 
 
+def _dynamic_rules():
+ """この PC 自身の名前を含む文言の規則（実測: PR #255 の Windows CI 3 回目）。
+ - Windows の Rust は、プロファイルの下の道を `%USERPROFILE%\\…` と略して答える。写しの側は `C:/Users/<名>/…` の字。どちらも <USERPROFILE> にする
+ - 名乗り `tester@<ホスト名>`: 写しは Linux で取ったホスト名、いまの答えはこの PC の名前（COMPUTERNAME）。ホスト名の部分だけを <host> にする"""
+ out=[]
+ up=os.environ.get('USERPROFILE','')
+ if up and not sys.platform.startswith('linux') or os.environ.get('DATARELAY_GOLDEN_COMPARE')=='tolerant' and up:
+  out.append(('userprofile','|'.join(re.escape(x) for x in {up,up.replace('\\','/')})+'|%USERPROFILE%','<USERPROFILE>',re.I))
+ hosts={'vm',os.environ.get('COMPUTERNAME',''),os.environ.get('HOSTNAME','')}
+ try:
+  import socket;hosts.add(socket.gethostname())
+ except OSError:pass
+ hosts={h for h in hosts if h}
+ out.append(('host','(?<=\\w@)(?:'+'|'.join(re.escape(h) for h in sorted(hosts,key=len,reverse=True))+')(?![\\w.-])','<host>',0))
+ return out
+
+
 def _norm_text(s):
  for _,pat,sym in OS_TEXT_RULES:s=re.sub(pat,sym,s)
+ for _,pat,sym,fl in _dynamic_rules():s=re.sub(pat,sym,s,flags=fl)
  return s
 
 
@@ -125,6 +143,11 @@ def same(a,b,rel=REL_TOL,abs_=ABS_TOL):
  return all(d['ok'] for d in diff(a,b,rel,abs_))
 
 
+def loose_equal(a,b):
+ """== のかわりに使う（assertEqual を通らない比べ方の場所用）。写しを使った試験の中で、Linux 以外（か tolerant）のときだけ、許し付きで比べる。"""
+ return a==b or (gold_in_test() and tolerant_mode() and same(a,b))
+
+
 def _brief(v,n=700):
  s=v if isinstance(v,str) else repr(v)
  return s if len(s)<=n else s[:n]+f'…（{len(s)} 字）'
@@ -147,6 +170,9 @@ def tolerant_mode():
 def mark_gold():
  """この試験は写した答えを使った（以後の assertEqual は許し付き）。golden.use_gold が写しを使うと答えたとき呼ぶ。"""
  _TL.gold=True
+
+
+def current_test():return getattr(_TL,'test',None)
 
 
 def gold_in_test():return getattr(_TL,'gold',False)
@@ -177,8 +203,9 @@ def _assert_equal(self,first,second,msg=None):
 
 
 def _run(self,result=None):
- _TL.gold=False
- return _ORIG['run'](self,result)
+ _TL.gold=False;_TL.test=getattr(self,'_testMethodName',None)
+ try:return _ORIG['run'](self,result)
+ finally:_TL.test=None
 
 
 def install():

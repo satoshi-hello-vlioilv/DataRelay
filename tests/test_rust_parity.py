@@ -14,6 +14,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'tests'))
 import golden  # noqa: E402
+import golden_cmp  # noqa: E402
 CASES=ROOT/'tests'/'parity'/'cases.json'
 EXE='datarelay-core'+('.exe' if os.name=='nt' else '')
 
@@ -105,13 +106,14 @@ class RustParityTest(unittest.TestCase):
 
  def test_same_answers(self):
   self.assertEqual(len(self.py),len(self.cases));self.assertEqual(len(self.rs),len(self.cases))
+  golden.use_gold('test_rust_parity')   # 写しを使うなら、以後の比べ方は許し付き（setUpClass で使った印は、試験が始まるときに消える）
   bad=[]
   for c,p,r in zip(self.cases,self.py,self.rs):
    if r['status']==0:bad.append(f"{c['name']}: Rust が答えない（ROUTES に無い）");continue
    if p['status']!=r['status']:bad.append(f"{c['name']}: 番号 Python={p['status']} Rust={r['status']}");continue
    if c.get('compare','json')=='json':
     a,b=comparable(p['body'],c.get('ignore',[]),c.get('resolve_value',False)),comparable(r['body'],c.get('ignore',[]),c.get('resolve_value',False))
-    if a!=b:
+    if not golden_cmp.loose_equal(a,b):
      diff={k:(a.get(k),b.get(k)) for k in set(a)|set(b) if a.get(k)!=b.get(k)} if isinstance(a,dict) and isinstance(b,dict) else (a,b)
      bad.append(f"{c['name']}: {json.dumps(diff,ensure_ascii=False)[:400]}")
   self.assertEqual(bad,[],f'{len(bad)}件で Python と Rust の答えが違う')

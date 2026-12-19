@@ -33,7 +33,16 @@ USE=os.environ.get('DATARELAY_GOLDEN_USE','')   # ''（既定）・'force'・'li
 
 
 # 写し（Linux の答え）が、その OS でしか決まらない事情に依る試験。Linux 以外では写しを使わず、生の Python と比べる（Python を外すときは、別の守りが要る）
-OS_BOUND={'test_rust_diagworker':'診断が本物の DLL を読み込めるか（Linux では読めず、Windows では読める）で答えが変わる（PR #255 の Windows CI の実測: dll_bits が 64 と None）'}
+# 値が None なら試験ファイルまるごと、名前の集合ならその試験だけ。理由は、写しが Linux の振る舞いを写していて、Windows の答えが正しく違うため
+# （PR #255 の Windows CI の実測）。
+#  diagworker: 本物の DLL を読めるか（dll_bits が 64 と None）／ validate: DLL 候補の並び（Windows は x64 が先）
+#  releasestatus: C:\\dl\\x.zip の名前取り（Rust は Windows で \\ 区切りを割る）／ config.test_functions: Rust がその OS の Python の strftime・basename をまねる
+#  rne_key 系: 試験の SQL の見本が os.path.normcase（Windows は小文字）を通して作られ、鍵が OS で変わる（rnemaster・splittrial・runsplit・axisblock・rnelayout・navidiag・variantspreview）
+OS_BOUND={'test_rust_diagworker':None,
+ 'test_rust_validate':frozenset({'test_rne_jobs','test_accdb_template_missing_and_no_login','test_login_states','test_join_jobs','test_text_jobs','test_dll_and_empty','test_column_limit_edge_and_other_base'}),
+ 'test_rust_releasestatus':frozenset({'test_status_full','test_variants','test_rel_root_follows_the_place_when_data_root_is_not_forced'}),
+ 'test_rust_config':frozenset({'test_functions'}),
+ **{m:None for m in ('test_rust_rnemaster','test_rust_splittrial','test_rust_runsplit','test_rust_axisblock','test_rust_rnelayout','test_rust_navidiag','test_rust_variantspreview')}}
 
 
 def use_gold(mod,store=EXPECTED):
@@ -44,7 +53,9 @@ def use_gold(mod,store=EXPECTED):
  Linux 以外では、浮動小数の最後の桁・errno の文言・パス区切りが写し（Linux）と違いうるので、写しを使った試験の assertEqual は
  tests/golden_cmp.py の「許し付きの比べ方」になる（Linux は厳密）。"""
  if RECORD or USE=='live' or not path_of(mod,store).exists():return False
- if mod in OS_BOUND and not sys.platform.startswith('linux'):return False
+ if mod in OS_BOUND and not sys.platform.startswith('linux'):
+  only=OS_BOUND[mod]
+  if only is None or golden_cmp.current_test() in only:return False
  golden_cmp.mark_gold()   # この試験は写しを使う（Linux 以外では、以後の assertEqual が許し付きになる）
  return True
 
@@ -225,7 +236,7 @@ def _alt_sha(v,i):
   if isinstance(v,dict):return {k:_alt_sha(x,i) for k,x in v.items()}
   if isinstance(v,(list,tuple)):return [_alt_sha(x,i) for x in v]
   return v
-
+_TAIL=re.compile(r'(<(?:T|R|P|V|Rw|Rw2|Rf)>)([^<\n"]*)')
 
 _TAIL=re.compile(r'(<[A-Za-z][A-Za-z0-9]*>)([^<\n"]*)')
 

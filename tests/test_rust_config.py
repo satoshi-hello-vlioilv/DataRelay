@@ -21,7 +21,7 @@ from test_rust_paths import ref_python  # noqa: E402
 import golden  # noqa: E402
 
 # 段 9h: 写しを使う道では、Windows でも写し（Linux）と同じ入力を作る（生の Python が Windows で strftime の未知の指定を断る物を避ける枝は、生の Python の道だけ）
-NT_LIVE=os.name=='nt' and not golden.use_gold('test_rust_config')
+NT_LIVE=os.name=='nt'   # Windows では test_functions は常に生の Python（golden.OS_BOUND）。入力の作り方もそれに合わせる
 
 FIXED='2026-11-01T09:05:07.123456'
 

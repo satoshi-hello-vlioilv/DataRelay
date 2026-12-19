@@ -343,3 +343,17 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
     5. ファイルの中身の控え: Windows の `write_text` が改行を `\r\n` にする、中の置き場の区切りが違う。→ Linux 以外では、そのままの控えのほかに、区切りをそろえた控え・さらに改行をそろえた控えを持ち（`_Sha`）、鍵が見つからないときだけ、そろえた形でも引く。
     6. `test_rust_config` の入力に、PC の `Path.home()` が入る（Linux の写しは `/root`）。→ 写しの道で Linux 以外なら `/root`。
   - **残りの確かめ**: 上の直しで鍵が合うかは、手元（Linux）では Windows の頼みを再現できないため、**3 回目の CI で確かめる**。鍵が見つからない頼みは、引き続き `KEYDBG` で出る。
+
+- **並走 3 回目の結果（PR #255 の 5a8618b。Windows）と、その分類**
+  - ③ 生の Python の道（写しのある 452 件）: **全部通った**（skip 19）。
+  - ① 差の収集: 450 件中、失敗 28・エラー 1。② 既定: 1208 件中、失敗 44・エラー 1（1 回目は 161・2、2 回目は 92・9）。
+| 種類 | 件数 | 実測 | 分類 | 直し |
+|---|---|---|---|---|
+| (a) 鍵が見つからない: `rne_key` 系 | 約 30（rnemaster・splittrial・runsplit・axisblock・rnelayout・navidiag・variantspreview） | 試験の SQL の見本が `os.path.normcase`（Windows は小文字）を通して作られ、`fresh.RNE` が `fresh.rne` になる | **試験の作りが OS で値を変える**。Linux の鍵に合わせる読み替えは推測が多い | 該当 7 ファイルは Windows で生の Python（`OS_BOUND`）。生の道は 3 回目に全部通っている |
+| (a') 鍵が見つからない: `test_rust_paths`・`test_rust_splitrun` | 4 | 頼みに、Linux の字のままの `<PC>\x`（試験が書いた字）がある。`_canon_tails` が `<PC>` も記号と見て `\` を `/` に変え、**Linux の字を壊していた** | 直し方の誤り | `_canon_tails` が直す記号を `<T>`・`<R>`・`<P>`・`<V>` 系に限った |
+| (b) `DiagWorker`（whole）・`test_rust_validate`（DLL 候補の並び）・`test_rust_releasestatus` の 3（`C:\dl\x.zip` の名前取り）・`test_rust_config.test_functions`（Rust が OS の Python の strftime・basename をまねる） | 約 12 試験 | 写しが Linux の振る舞いを写している。Windows の答えが正しく違う | OS で答えが変わる | その試験だけ Windows で生の Python（`OS_BOUND` を試験名の単位に） |
+| (c) `%USERPROFILE%` の略（`test_rust_exit.test_dir_save`・`test_rust_releasedir.test_dry`） | 2 | Rust は Windows でプロファイルの下の道を `%USERPROFILE%\…` と略す。写しは `C:/Users/<名>/…` | この PC の名前を含む文言 | `golden_cmp` の動的な規則（両側を `<USERPROFILE>` に） |
+| (d) 名乗りのホスト名（`test_rust_releaseset` の 2） | 2 | `tester@<この PC>` と写しの `tester@vm` | 同上 | 動的な規則（`@` のあとのホスト名を `<host>` に。別の名前は別物のまま） |
+| (e) `test_rust_releasewatch` の `<top>` の隠し | 1 | 隠しが `\` の形だけで、`/` の形が残る | 試験の隠し方の不足 | `as_posix()` の形も隠す |
+| (f) `test_rust_parity.test_same_answers` | 1（16 件） | 辞書の比べが `==` で、assertEqual を通らず許しが掛からない。パスは `/` と `\` の 2 通り | 比べ方の取りこぼし | `golden_cmp.loose_equal`（写しを使うときだけ許し付き） |
+  - **収束の判断**: 鍵が見つからない件数は 91 → 28 → 7 ファイル（3 回目の直しで 0 の見込み）まで減ったが、直しを CI で確かめるまでは収束と言えない。**診断（`ECHO`・`KEYDEBUG`・差の収集）は 4 回目の確認まで残す**。

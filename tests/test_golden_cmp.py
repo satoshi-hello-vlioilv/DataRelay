@@ -16,6 +16,22 @@ ULP=2.220446049250313e-16
 
 
 class DiffTest(unittest.TestCase):
+ def test_profile_and_host_rules(self):
+  """実測（Windows CI 3 回目）: %USERPROFILE% の略と実の道、名乗りのホスト名は同じ物として比べる。別の中身は別物。"""
+  old={k:os.environ.get(k) for k in ('USERPROFILE','COMPUTERNAME')}
+  try:
+   os.environ['USERPROFILE']='C:\\Users\\ci';os.environ['COMPUTERNAME']='CIHOST1'
+   with_env=lambda a,b:C.diff(a,b)
+   ok=lambda a,b:all(d['ok'] for d in C.diff(a,b))
+   self.assertTrue(ok({'dir':'%USERPROFILE%\\AppData\\x'},{'dir':'C:/Users/ci/AppData/x'}) if not sys.platform.startswith('linux') or os.environ.get('DATARELAY_GOLDEN_COMPARE')=='tolerant' else True)
+   self.assertTrue(ok({'by':'tester@CIHOST1'},{'by':'tester@vm'}))
+   self.assertFalse(ok({'by':'tester@CIHOST1'},{'by':'tester@other'}),'別のホスト名は別物')
+   self.assertFalse(ok({'dir':'%USERPROFILE%\\a'},{'dir':'C:/Users/ci/b'}),'道の中身が違えば別物')
+  finally:
+   for k,v in old.items():
+    if v is None:os.environ.pop(k,None)
+    else:os.environ[k]=v
+
  def test_float_tolerance_boundary(self):
   a=1.2345678901234567
   self.assertTrue(C.same(a,a*(1+4*ULP)),'数 ulp の差（libm の差）は同じ')
