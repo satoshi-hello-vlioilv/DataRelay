@@ -3,8 +3,9 @@
 考え方（migration/PYTHON_REMOVAL.md の 11 節）:
 - Python が居る PC で `DATARELAY_GOLDEN=record` を付けて試験ファイルを丸ごと流すと、Python 側の答え（試験が比べる形に直したあとの値）を
   `<置き場>/<試験ファイル名>.json.gz` へ書く。鍵は「頼み」（入力。一時フォルダーの名前は `<T>` に直す）の SHA-256。
-- 普段は、写した答えがあれば Python を起こさずにそれと比べる。写しが無い・取り直す・Linux 以外のときは、これまでどおり生の Python を流す
-  （写した答えは Linux〈glibc〉の Python 3.12 の答え。sin の最後の 1 ビットや errno の文言が OS で違うので、Windows では使わない）。
+- 普段は、写した答えがあれば Python を起こさずにそれと比べる。写しが無い・取り直すときは、これまでどおり生の Python を流す。
+  段 9h から、Windows でも写しを使う（写しは Linux〈glibc〉の Python 3.12 の答えのまま。sin の最後の 1 ビット・errno の文言・パス区切りの OS の差は、
+  tests/golden_cmp.py の比べ方で吸収する）。`DATARELAY_GOLDEN_USE=live` で生の Python に戻せる。
 - 写しの置き場: M 言語（9a）は tests/parity/golden_m、ルート・ワーカー（9b）は tests/parity/expected。
 
 使い方（試験の側）:
@@ -14,6 +15,9 @@
 """
 import atexit,base64,gzip,hashlib,json,os,sys
 from pathlib import Path
+
+sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import golden_cmp  # noqa: E402
 
 ROOT=Path(__file__).resolve().parent.parent
 EXPECTED=ROOT/'tests'/'parity'/'expected'
@@ -25,11 +29,19 @@ _DIRTY=set()
 def path_of(mod,store=EXPECTED):return Path(store)/f'{mod}.json.gz'
 
 
+USE=os.environ.get('DATARELAY_GOLDEN_USE','')   # ''（既定）・'force'・'live'（段 9h）。下の use_gold
+
+
 def use_gold(mod,store=EXPECTED):
- """写した答えで比べるのは Linux だけ。写した答えは Linux（glibc の libm）の Python 3.12 の答えなので、Windows では、
- sin・pow・fsum の最後の 1 ビットや、errno の文言（OS が作る文）が食い違う（#238 の Windows CI で 3 件割れた）。
- Windows などは、これまでどおり生の Python と比べる（その OS の Python と同じ OS の Rust を比べる）。"""
- return not RECORD and sys.platform.startswith('linux') and path_of(mod,store).exists()
+ """写した答えで比べるか（段 9h から OS を問わない）。
+ - 既定・`DATARELAY_GOLDEN_USE=force`: 写しがあれば、Linux でも Windows でも写しを使う（`force` は CI が「写しの道」を名指しで流すための印で、既定と同じ）。
+ - `DATARELAY_GOLDEN_USE=live`: 写しがあっても使わず、生の Python と比べる（移行の間、Windows で写しと生の Python が一致することを CI で確かめる並走用）。
+ - 写し取るとき（RECORD）・写しが無い試験は、生の Python。
+ Linux 以外では、浮動小数の最後の桁・errno の文言・パス区切りが写し（Linux）と違いうるので、写しを使った試験の assertEqual は
+ tests/golden_cmp.py の「許し付きの比べ方」になる（Linux は厳密）。"""
+ if RECORD or USE=='live' or not path_of(mod,store).exists():return False
+ golden_cmp.mark_gold()   # この試験は写しを使う（Linux 以外では、以後の assertEqual が許し付きになる）
+ return True
 
 
 def load(mod,store=EXPECTED):
@@ -49,6 +61,8 @@ def flush():
    Path(store).mkdir(parents=True,exist_ok=True)
    path_of(mod,store).write_bytes(gzip.compress(json.dumps(g,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode('utf-8'),9,mtime=0))
 
+
+golden_cmp.install_if_needed()
 
 if RECORD:
  assert sys.platform.startswith('linux'),'写した答えは Linux で取る'

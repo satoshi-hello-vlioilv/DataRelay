@@ -20,6 +20,9 @@ from test_rust_parity import core_exe,EXE  # noqa: E402
 from test_rust_paths import ref_python  # noqa: E402
 import golden  # noqa: E402
 
+# 段 9h: 写しを使う道では、Windows でも写し（Linux）と同じ入力を作る（生の Python が Windows で strftime の未知の指定を断る物を避ける枝は、生の Python の道だけ）
+NT_LIVE=os.name=='nt' and not golden.use_gold('test_rust_config')
+
 FIXED='2026-11-01T09:05:07.123456'
 
 PY_FN=r"""
@@ -193,7 +196,7 @@ def gen_strftime(r):
   k=r.random()
   if k<0.6:parts.append('%'+r.choice(DIRECTIVES))
   elif k<0.65:parts.append('%:z')
-  elif k<0.7 and os.name!='nt':parts.append('%'+r.choice('-_0^#')+r.choice('dmHMSjeYyaAbBp'))
+  elif k<0.7 and not NT_LIVE:parts.append('%'+r.choice('-_0^#')+r.choice('dmHMSjeYyaAbBp'))
   else:parts.append(r.choice(['_','-','年','x',' ','%%','%%f']))
  return ''.join(parts)
 
@@ -204,7 +207,7 @@ TOKEN_KEYS=['now','exec','datetime','date','time','rne_mtime','mtime','rne_ctime
 def gen_token(r):
  key=r.choice(TOKEN_KEYS)
  if r.random()<0.35:key+=''.join(r.choice(['+1D','-1M','+2Y','-7d','+3W','-1H','+30I','-15S','+１D','+1X','+99999Y'])  for _ in range(r.randint(1,2)))
- arg=r.choice(['','YYYYMMDD','YYMD','%Y-%m-%d','%H%M','%Q' if os.name!='nt' else '%d','left:2','right:3','mid:1:2','mid:-3:2','upper','lower','replace:a:b','replace:x','left:x','h:m:s','YYYYYY'])
+ arg=r.choice(['','YYYYMMDD','YYMD','%Y-%m-%d','%H%M','%Q' if not NT_LIVE else '%d','left:2','right:3','mid:1:2','mid:-3:2','upper','lower','replace:a:b','replace:x','left:x','h:m:s','YYYYYY'])
  return '{'+(' ' if r.random()<0.1 else '')+key+(':'+arg if arg else '')+'}'
 
 
@@ -234,7 +237,7 @@ def cases(seed=20261102):
   add('job_extra_formats',job=job)
  dts=['2026-11-01T09:05:07.123456','2024-02-29T23:59:59.000001','0001-01-01T00:00:00.000000','9999-12-31T12:00:00.999999','2026-01-04T00:30:00.000000','2027-01-01T13:00:00.500000']
  for _ in range(400):add('strftime',dt=r.choice(dts),fmt=gen_strftime(r))
- for f in ['%','abc%','%Y%','%%','%c','%x','%X','%s' if os.name!='nt' else '%y','\x00%Y']:add('strftime',dt=dts[0],fmt=f)
+ for f in ['%','abc%','%Y%','%%','%c','%x','%X','%s' if not NT_LIVE else '%y','\x00%Y']:add('strftime',dt=dts[0],fmt=f)
  for _ in range(150):add('format_custom_datetime',dt=r.choice(dts),pattern=''.join(r.choice(['Y','YY','YYYY','YYYYYY','M','MM','D','dd','H','hh','m','ss','s','S','-','年','/','x',' ']) for _ in range(r.randint(0,6))))
  for _ in range(200):add('apply_date_offset',dt=r.choice(dts),offset=''.join(r.choice(['+1D','-1M','+2Y','-7d','+3W','-1H','+30I','-15S','+１D','+1X','x','+-1D','-13M','+12M','+99999999D','+9999Y','-2026Y','+0D']) for _ in range(r.randint(0,3))))
  for v in ['ABCDEFG','仕掛データ','','ß','ﬀx']:

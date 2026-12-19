@@ -15,6 +15,18 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.217.0"
+date = "2026-12-19"
+title = "段 9h: 写し取った答えを Windows でも使えるようにした（OS の差は比べ方で吸収する共通部品・写しの道と生の Python の道の並走・変異の見張り。試験の整理。画面と動きは変えていない）"
+notes = [
+  "【変わること】アプリの画面・動きは変えていない。開発用の試験の整理（段 9h。Python を外したあと、Windows に固定の答えによる保護が残るようにする下ごしらえ）。",
+  "【決めたこと】Windows の固定の答えは、OS ごとの写しを持たず、Linux の写しをそのまま使い、OS の差は比べ方で吸収する。比べ方は tests/golden_cmp.py の 1 つの部品にした（辞書・並び・入れ子を再帰で比べ、葉だけに許しを掛ける: 浮動小数の相対誤差 1e-12・0 の近くは絶対誤差 1e-15・NaN と inf、パス区切りとドライブ文字の大小、OS の文言は CI の実測で出た差だけ）。許しを掛けるのは、写しを使った試験の割れた比べだけ（Linux は今までどおり厳密）。",
+  "【並走】Windows の CI で、写しのある試験ファイルを、写しの道（差を全部書き出す回）・既定（写しの道）・生の Python の道の 3 つで流し、写しと生の Python が Windows で一致することを示す（移行の間だけ）。環境変数 DATARELAY_GOLDEN_USE（force・live）と DATARELAY_GOLDEN_COMPARE（tolerant・exact）で道を選べる。",
+  "【確かめたこと】比べ部品の単体試験（許容の境界・NaN・inf・入れ子・並び・鍵・型・パス）と、写しを 1 件壊すと Windows 風の比べ方でも赤になる変異。Linux で Windows 風の比べ方にして全写しの試験を流した結果は migration/PYTHON_REMOVAL.md の 11.11。",
+  "【確かめていない】Windows の実測（CI 待ち）。",
+]
+
+[[release]]
 version = "2.216.0"
 date = "2026-12-19"
 title = "段 9g: 写し取った答えの作りの欠陥を直した（実行した日で答えが変わる試験を、「いま」を決めた日時にそろえた・写しの大きさの上限を 3 つに分けた・写しに残る日付と版の見張りを足した。試験の整理。画面と動きは変えていない）"
