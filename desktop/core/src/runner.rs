@@ -64,6 +64,29 @@ pub struct State {
     pub stopping: bool,
 }
 
+impl State {
+    /// Runner::pending_ids の中身（状態の鍵を握ったまま、待機キュー・流している指令・状態の3つを同じ瞬間に見る）。
+    pub fn pending_ids(&self) -> Vec<String> {
+        if self.status.get("running").is_some_and(pyish::truthy) {
+            return Vec::new();
+        }
+        let ids_of = |x: &Map<String, Value>| {
+            x.get("job_ids").and_then(Value::as_array).into_iter().flatten().map(pyish::py_str).collect::<Vec<_>>()
+        };
+        let mut out = Vec::new();
+        if let Some(a) = &self.cmds.active {
+            // 流し始めた指令は、process が run_id（＝指令の id）を状態へ入れて running にするまでが「開始前」
+            if a.get("id") != self.status.get("run_id") {
+                out.extend(ids_of(a));
+            }
+        }
+        for q in &self.cmds.queue {
+            out.extend(ids_of(q));
+        }
+        out
+    }
+}
+
 /// 実行の受け付けと、流す役。
 pub struct Runner {
     pub st: Mutex<State>,
@@ -468,6 +491,14 @@ impl Runner {
         st.cmds.queue.len() + usize::from(st.cmds.active.is_some())
     }
 
+    /// 受け付けたが、まだ実行中にならない指令の対象の id（2.219.0）。待機キューで順番を待つ指令と、流し始めたが
+    /// 状態に run_id がまだ入っていない指令（設定を読む・材料の関係を決める・ワーカーを起こすあいだ）の和。
+    /// 実行中（running）の間は空。受け付けた瞬間から running になるまで途切れず空でない（画面が「開始中」を出し続ける根拠）。
+    pub fn pending_ids(&self) -> Vec<String> {
+        let st = self.lock();
+        st.pending_ids()
+    }
+
     /// いま実行が走っているか。
     pub fn is_running(&self) -> bool {
         self.lock().status.get("running").is_some_and(pyish::truthy)
@@ -855,6 +886,51 @@ impl Runner {
         v.insert("job_errors".into(), json!([{"job": name, "error": msg}]));
         self.set_status(v);
         Err(msg)
+    }
+}
+
+#[cfg(test)]
+mod pending_tests {
+    use super::*;
+
+    fn item(id: &str, jobs: &[&str]) -> Map<String, Value> {
+        json!({"id": id, "job_ids": jobs}).as_object().cloned().unwrap_or_default()
+    }
+
+    fn state() -> State {
+        State { status: idle_status("t"), ..State::default() }
+    }
+
+    #[test]
+    fn accepted_command_is_pending_from_queue_to_running_without_a_gap() {
+        let mut st = state();
+        assert!(st.pending_ids().is_empty(), "何も受けていなければ空");
+        // 受け付けた（待機キューにいる）
+        st.cmds.queue.push(item("c1", &["a", "b"]));
+        assert_eq!(st.pending_ids(), ["a", "b"]);
+        // 流し始めた（待機キューから出て active になったが、run_id はまだ入っていない）— ここで空にならない
+        let c = st.cmds.queue.remove(0);
+        st.cmds.active = Some(c);
+        assert_eq!(st.pending_ids(), ["a", "b"], "待機キューを出た直後も受付済みのまま");
+        // 前の実行の run_id が残っていても、別の指令なら開始前
+        st.status.insert("run_id".into(), json!("old"));
+        assert_eq!(st.pending_ids(), ["a", "b"]);
+        // 実行中になった（run_id が指令の id、running が true）
+        st.status.insert("run_id".into(), json!("c1"));
+        st.status.insert("running".into(), json!(true));
+        assert!(st.pending_ids().is_empty(), "実行中は受付済みの印を出さない");
+        // 終わった（running が false、active は締めるまで残る）— 終わった指令は開始前に戻らない
+        st.status.insert("running".into(), json!(false));
+        assert!(st.pending_ids().is_empty(), "終わった指令を開始前と見ない");
+    }
+
+    #[test]
+    fn waiting_commands_behind_a_finished_one_stay_pending() {
+        let mut st = state();
+        st.cmds.active = Some(item("c1", &["a"]));
+        st.status.insert("run_id".into(), json!("c1"));
+        st.cmds.queue.push(item("c2", &["b"]));
+        assert_eq!(st.pending_ids(), ["b"], "次の指令だけが受付済み");
     }
 }
 

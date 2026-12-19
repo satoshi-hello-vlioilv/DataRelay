@@ -183,6 +183,25 @@ class RunResponseTest(unittest.TestCase):
   self.assertEqual(self.run_js("(runPend={t:Date.now()-RUN_PEND_MS-1,ids:new Set(['a']),rid0:'x',seen:false},runPendOn())"),False,'いつまでも「開始中」のままにしない')
 
 
+ # --- 2.219.0: 受け付けたあとは、サーバーが受付済み（run_pending）を返す間、上限なしで「開始中」を出し続ける ---
+ def test_pending_has_no_cap_while_server_says_accepted(self):
+  old="Date.now()-RUN_PEND_MS-1"
+  # 受け付けた応答が戻る前（acc 無し）は、従来どおり上限で外す
+  self.assertEqual(self.run_js(f"(runPend={{t:{old},ids:new Set(['a']),rid0:'x',seen:false}},runPendOn())"),False,'受け付ける前は上限で外す')
+  # 受け付けたあと（acc あり）は、上限を過ぎても外さない（遅い開始）
+  self.assertEqual(self.run_js(f"(runPend={{t:{old},acc:Date.now(),ids:new Set(['a']),rid0:'x',seen:false}},runPendSeen({{running:false,run_id:'x',run_pending:true}}),[runPendOn(),runPendRow('a').state])"),[True,'開始中'],'サーバーが受付済みを返す間は、上限を過ぎても「開始中」')
+  # 受付済みの印が消え、実行も見えなければ（取り消し・失敗）外す
+  self.assertEqual(self.run_js("(runPend={t:Date.now(),acc:Date.now(),ids:new Set(['a']),rid0:'x',seen:false},runPendSeen({running:false,run_id:'x',run_pending:false}),runPend)"),None,'受付済みでなくなり、実行も無ければ外す')
+  # 実行が見えたら処理中の段へ進む（開始中のまま途切れず移る）
+  self.assertEqual(self.run_js(f"(runPend={{t:{old},acc:Date.now(),ids:new Set(['a']),rid0:'x',seen:false}},runPendSeen({{running:true,run_id:'y',run_pending:false}}),[runPendOn(),runPend.seen])"),[False,True],'遅れて実行が始まったら、処理中の段へ進む')
+  # 受付済みの印を持たない状態（古い版）は、従来の上限に戻る
+  self.assertEqual(self.run_js(f"(runPend={{t:{old},acc:Date.now(),ids:new Set(['a']),rid0:'x',seen:false}},runPendSeen({{running:false,run_id:'x'}}),runPend)"),None,'印が無ければ上限で外す')
+  # 押していなくても、サーバーが受け付けた指令を持っていれば「開始中」を出す（画面を開き直した・予定で始まった）
+  self.assertEqual(self.run_js("(runPend=null,runPendSeen({running:false,run_id:'x',run_pending:true,run_pending_ids:['a']}),[runPendOn(),runPendRow('a').state,runPendRow('b')])"),[True,'開始中',None],'サーバーの受付済みを採る')
+
+ def test_response_sent_before_acceptance_is_dropped(self):
+  self.assertEqual(self.run_js("(runPend={t:100,acc:300,ids:new Set(['a']),rid0:'x',seen:false},[gateAdmit({k:'status',seq:1,at:200}),gateAdmit({k:'status',seq:2,at:300})])"),[False,True],'受け付ける前に出した応答は、受付済みを語らないので捨てる')
+
  # --- 表示を一方向に保つ規則（2.203.0）。押した後に、古い応答が画面を前の表示へ戻さない ---
  def test_older_response_is_dropped(self):
   self.assertEqual(self.run_js("(a=gateSend('status'),b=gateSend('status'),[gateAdmit(b),gateAdmit(a)])"),[True,False],'追い越された古い応答は捨てる')
