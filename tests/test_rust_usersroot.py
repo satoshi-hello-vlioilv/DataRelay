@@ -5,7 +5,7 @@
 同じ問い合わせを同じ順で流して、答えと、置き場に残った物（install.json の中身・写されたユーザーのフォルダー）を比べる。
 実行: python -m unittest tests.test_rust_usersroot -v
 """
-import json,os,shutil,subprocess,sys,unittest
+import hashlib,json,os,re,shutil,subprocess,sys,time,unittest
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
@@ -13,6 +13,7 @@ import test_rust_save  # noqa: E402
 import test_rust_writes as W  # noqa: E402
 from test_rust_config import MAKE,full_cfg  # noqa: E402
 from test_rust_paths import ref_python  # noqa: E402
+import golden  # noqa: E402
 
 post,NOW,ASK,ROOT=W.post,W.NOW,W.ASK,test_rust_save.ROOT
 
@@ -24,6 +25,105 @@ class UsersRootParityTest(unittest.TestCase):
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  paths,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('paths','twin'))
+
+ # --- 段 9e: Python 側の答え・置き場の残りを、写し取った答えで置き換える道具（この群の継ぎ先の試験すべてが借りる） ---
+ # 写しの置き場は、継いだ試験ファイルごと（tests/parity/expected/<試験ファイル名>.json.gz）。鍵は、Python の答えを決める頼みの全部:
+ # 問い合わせの並び・環境変数（置き場の指し方・利用者名など）・Python が動く前の置き場の中身・設定の材料（cfg・sql・旗）・流す台本。
+ # 材料の設定の写し（SQLite）は Python が作る（py_make）が、Python 側の答えは写しを読むので、Python 側の材料づくりは写しを使うときは省く（Rust 側は作る）。
+ GOLD_CODE=('app.py','lib','templates','static')   # 置き場の外の、アプリの写し（コードは頼みに入れない。変えたら取り直す）
+ GOLD_ENV=('DATARELAY_RUNNER','DATARELAY_FAKE_SHELL','DATARELAY_EXE','NAVI_LOCAL_ROOT','NAVI_DATA_ROOT','NAVI_CONFIG_DIR','NAVI_SECRET_FILE','USERNAME','USER','COMPUTERNAME')
+
+ def gmod(self):return type(self).__module__.split('.')[-1]
+
+ def gold_on(self):return golden.use_gold(self.gmod())
+
+ def gold_salt(self):return ASK
+
+ def gold_body(self,p):
+  """Python の答えの本文（JSON ならその値。読めなければ状態だけ）。"""
+  try:return json.loads(p['body'])
+  except ValueError:return {'_status':p['status']}
+
+ def gold_env(self,name):
+  e=self.env(name+'py');keep={k:e[k] for k in self.GOLD_ENV if k in e}
+  for k in ('HOME','USERPROFILE'):
+   if str(e.get(k,'')).startswith(str(self.t)):keep[k]=e[k]
+  return keep
+
+ def gold_sha(self,p,top):
+  """ファイルの中身の控え。一時フォルダーの道は <T> に直し、いまに近い数（名乗りの時刻など）は、いまからの時間数に直す（流すたびに鍵が変わらないように）。"""
+  b=p.read_bytes()
+  try:text=b.decode('utf-8')
+  except UnicodeDecodeError:return hashlib.sha256(b).hexdigest()[:16]
+  text=golden.tok(text,top,self.t)
+  if p.suffix=='.json':
+   now=time.time()
+   def near(x):
+    if isinstance(x,dict):return {k:near(v) for k,v in x.items()}
+    if isinstance(x,list):return [near(v) for v in x]
+    if isinstance(x,(int,float)) and not isinstance(x,bool) and abs(x-now)<40*86400:return f'<now{round((x-now)/3600)}h>'
+    if isinstance(x,str):   # 持ち出しのたびに変わる書き出しの時刻と、振り直す id（乱数）
+     return re.sub(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32}','<id>',re.sub(r'\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?','<time>',x))
+    return x
+   try:text=json.dumps(near(json.loads(text)),ensure_ascii=False,sort_keys=True)
+   except ValueError:pass
+  return hashlib.sha256(text.encode('utf-8')).hexdigest()[:16]
+
+ def gold_fs(self,top):
+  """Python が動く前の置き場の中身の控え（相対の名前と中身。設定の写し・コード・Python が自分で書く置き場は数えない）。"""
+  top=Path(top);out=[]
+  for p in sorted(top.rglob('*')):
+   rel=p.relative_to(top);parts=rel.parts
+   if parts[0] in ('local','data','s.json'):continue
+   if parts[0]=='app' and len(parts)>1 and (parts[1] in self.GOLD_CODE or (parts[1]=='config' and parts[-1] not in ('local.json','install.json'))):continue
+   if p.suffix=='.sqlite3' or p.name.endswith(('-wal','-shm','-journal')):continue
+   name=rel.as_posix().replace(f'.{os.getpid()}.','.<pid>.')   # 書きかけの名前に入る、この試験のプロセス番号
+   if p.is_dir():out.append([name+'/',''])
+   elif p.is_file():out.append([name,self.gold_sha(p,top)])
+  return out
+
+ def gold_inputs(self,reqs):
+  """問い合わせが指す、置き場の外のファイル（配布の zip など）の中身の控え。zip は、中の名前と中身（zip の中の時刻は流すたびに変わる）で控える。"""
+  seen={}
+  def walk(v):
+   if isinstance(v,dict):[walk(x) for x in v.values()]
+   elif isinstance(v,list):[walk(x) for x in v]
+   elif isinstance(v,str) and len(v)<500:
+    try:p=Path(v)
+    except (OSError,ValueError):return
+    try:ok=p.is_absolute() and p.is_file()
+    except OSError:return
+    if ok and str(self.t) in str(p) and p.parent.name.startswith(('zips','zips2','zips3')):seen[v]=p
+  for q in reqs:
+   try:walk(json.loads(q.get('body') or 'null'))
+   except ValueError:pass
+  out=[]
+  for v,p in sorted(seen.items()):
+   import zipfile
+   if zipfile.is_zipfile(p):
+    with zipfile.ZipFile(p) as z:h=hashlib.sha256(json.dumps([[i.filename,hashlib.sha256(z.read(i)).hexdigest()] for i in z.infolist()]).encode()).hexdigest()[:16]
+   else:h=hashlib.sha256(p.read_bytes()).hexdigest()[:16]
+   out.append([golden.tok(v,self.t),h])
+  return out
+
+ def gold_case(self,name,reqs,**mat):
+  """Python の答えを決める頼み。Python が動く前（py_make の前でも後でも、同じ中身になる）に呼ぶ。"""
+  case={'reqs':reqs,'env':self.gold_env(name),'fs':self.gold_fs(self.t/(name+'py')),'inputs':self.gold_inputs(reqs),'mat':mat,'flags':{k:getattr(self,k,None) for k in ('use_running','free_data','runner_off','fake_home','shared_setting')}}
+  self.__dict__.setdefault('gcases',{})[name]=case
+  return case
+
+ def gold_side(self,name,tag,live):
+  """Python 側で流したあとの値（答え・置き場の残り・設定の中身）。写しが使えるときは Python を流さずに写しを返す。live は、比べる形に直した値を返す。"""
+  return golden.answer(self.gmod(),tag,self.gcases[name],self.t,live,salt=self.gold_salt())
+
+ def gold_answers(self,name,reqs,live):
+  """Python の答えの並び。1 件ずつ {'m': 比べる形（印〈mask〉を当てた値）, 'b': 試験が中身を確かめるときの本文}。
+  mask が [状態, 本文] の形を返す試験は、本文も印を当てた物（流すたびに変わる値を含まない）。ほかの形を返す試験（accdb）は、素の本文。"""
+  def one(p):
+   body=self.gold_body(p);m=self.mask((p['status'],body),name,'py')
+   pair=isinstance(m,(list,tuple)) and len(m)==2 and m[0]==p['status']
+   return {'m':m,'b':m[1] if pair else body}
+  return self.gold_side(name,'ans',lambda:[one(p) for p in live()])
 
  def env(self,name):
   e=test_rust_save.SaveParityTest.env(self,name)

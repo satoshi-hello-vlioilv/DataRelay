@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_usersroot as U  # noqa: E402
+import golden  # noqa: E402
 from test_rust_config import full_cfg  # noqa: E402
 
 get=U.get
@@ -81,18 +82,16 @@ class DefaultsParityTest(U.UsersRootParityTest):
    apps[s]=(app,place)
   self.me=me
   try:
-   for s in ('py','rs'):self.py_make(name+s,cfg,sql)
-   py=self.py(name+'py',reqs,apps['py'][0]);rs=self.rust(name+'rs',reqs,apps['rs'][0])
+   self.gold_case(name,reqs,cfg=cfg,sql=list(sql),installed=installed,me=me,local=local,git=git)
+   for s in (('rs',) if self.gold_on() else ('py','rs')):self.py_make(name+s,cfg,sql)   # 材料の設定の写し。Python 側の答えを写しで読むときは、Python 側の分は要らない
+   pm=self.gold_answers(name,reqs,lambda:self.py(name+'py',reqs,apps['py'][0]));rs=self.rust(name+'rs',reqs,apps['rs'][0])
   finally:del self.me
-  for i,(q,p,x) in enumerate(zip(reqs,py,rs)):
+  for i,(q,m,x) in enumerate(zip(reqs,pm,rs)):
    what=f'{i}: {q["method"]} {q["path"]}'
    if i in expect_pass:self.assertEqual(x['status'],0,what);continue
-   self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {what}'+('' if x['status'] else self.why_passed(apps['rs'],name+'rs',p)))
-   self.assertEqual(self.mask((x['status'],json.loads(x['body'])),name,'rs'),self.mask((p['status'],json.loads(p['body'])),name,'py'),what)
-  def body(x):
-   try:return json.loads(x['body'])
-   except ValueError:return {'_status':x['status']}   # Python が落ちた（HTML の 500）
-  return [body(x) for x in py]
+   self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {what}'+('' if x['status'] else self.why_passed(apps['rs'],name+'rs',{'body':m['b']})))
+   self.assertEqual(golden.rt(self.mask((x['status'],json.loads(x['body'])),name,'rs')),m['m'],what)
+  return [m['b'] for m in pm]
 
  def why_passed(self,app,name,py_answer):
   """Rust が答えなかった（Python へ回した）ときの手がかり。置き場の既定の中身（名前・大きさ）と Python の答えの頭を添える（Windows の CI だけで出る揺れの原因をつかむため）。"""

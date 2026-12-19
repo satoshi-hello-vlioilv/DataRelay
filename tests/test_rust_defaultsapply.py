@@ -50,12 +50,19 @@ class DefaultsApplyParityTest(D.DefaultsParityTest):
    D.put(mine/'data.json',{'note':'前の印'});D.put(mine/'rne'/'a.RNE','x');D.put(mine/'rne'/'B.RNE','違う中身')
   return f
 
+ def calm(self,dump):
+  """比べる前の、設定の中身の整え方（更新時刻は流すたびに変わるので印にする）。写しにも、整えたあとの形を残す。"""
+  return {t:(self.strip_stamps(rows) if t in ('app_settings','jobs','schedules','text_layouts','join_recipes','m_queries') else rows) for t,rows in dump.items()}
+
  def state(self,name,side):
+  """設定の中身と、置き場に残った物（控え・RNE・印）。Python 側（py）は、写しが使えるときは写しを返す。"""
+  if side=='py':return self.gold_side(name,'state',lambda:self.state_live(name,'py'))
+  return self.state_live(name,side)
+
+ def state_live(self,name,side):
   m=W.Masker()
   db=self.paths(name+side)[0]
-  out=m(W.dump(db))
-  for t in out['app_settings']:
-   pass
+  out=self.calm(m(W.dump(db)))
   mine=self.t/(name+side)/'place'/'users'/'alice'
   tree={}
   for f in sorted(mine.rglob('*')):
@@ -81,7 +88,7 @@ class DefaultsApplyParityTest(D.DefaultsParityTest):
   self.assertEqual(a[1],b[1],'置き場に残った物（控え・RNE・印）が違う')
   for t in a[0]:
    if t in ('app_settings','jobs','schedules','text_layouts','join_recipes','m_queries'):
-    self.assertEqual(self.strip_stamps(a[0][t]),self.strip_stamps(b[0][t]),t)
+    self.assertEqual(a[0][t],b[0][t],t)
   return r,a,b
 
  @staticmethod
