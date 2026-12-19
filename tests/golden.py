@@ -3,8 +3,9 @@
 考え方（migration/PYTHON_REMOVAL.md の 11 節）:
 - Python が居る PC で `DATARELAY_GOLDEN=record` を付けて試験ファイルを丸ごと流すと、Python 側の答え（試験が比べる形に直したあとの値）を
   `<置き場>/<試験ファイル名>.json.gz` へ書く。鍵は「頼み」（入力。一時フォルダーの名前は `<T>` に直す）の SHA-256。
-- 普段は、写した答えがあれば Python を起こさずにそれと比べる。写しが無い・取り直す・Linux 以外のときは、これまでどおり生の Python を流す
-  （写した答えは Linux〈glibc〉の Python 3.12 の答え。sin の最後の 1 ビットや errno の文言が OS で違うので、Windows では使わない）。
+- 普段は、写した答えがあれば Python を起こさずにそれと比べる。写しが無い・取り直すときは、これまでどおり生の Python を流す。
+  段 9h から、Windows でも写しを使う（写しは Linux〈glibc〉の Python 3.12 の答えのまま。sin の最後の 1 ビット・errno の文言・パス区切りの OS の差は、
+  tests/golden_cmp.py の比べ方で吸収する）。`DATARELAY_GOLDEN_USE=live` で生の Python に戻せる。
 - 写しの置き場: M 言語（9a）は tests/parity/golden_m、ルート・ワーカー（9b）は tests/parity/expected。
 
 使い方（試験の側）:
@@ -12,8 +13,11 @@
     rs=golden.rt(Rust 側の値)      # 写した答えと同じ形（タプル→配列・bytes→印つきの文字）にそろえて比べる
 `live` は写した答えを使うときは呼ばれない（Python を起こさない）。
 """
-import atexit,base64,gzip,hashlib,json,os,sys
+import atexit,base64,gzip,hashlib,json,os,re,sys
 from pathlib import Path
+
+sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import golden_cmp  # noqa: E402
 
 ROOT=Path(__file__).resolve().parent.parent
 EXPECTED=ROOT/'tests'/'parity'/'expected'
@@ -25,11 +29,37 @@ _DIRTY=set()
 def path_of(mod,store=EXPECTED):return Path(store)/f'{mod}.json.gz'
 
 
-def use_gold(mod,store=EXPECTED):
- """写した答えで比べるのは Linux だけ。写した答えは Linux（glibc の libm）の Python 3.12 の答えなので、Windows では、
- sin・pow・fsum の最後の 1 ビットや、errno の文言（OS が作る文）が食い違う（#238 の Windows CI で 3 件割れた）。
- Windows などは、これまでどおり生の Python と比べる（その OS の Python と同じ OS の Rust を比べる）。"""
- return not RECORD and sys.platform.startswith('linux') and path_of(mod,store).exists()
+USE=os.environ.get('DATARELAY_GOLDEN_USE','')   # ''（既定）・'force'・'live'（段 9h）。下の use_gold
+
+
+# 写し（Linux の答え）が、その OS でしか決まらない事情に依る試験。Linux 以外では写しを使わず、生の Python と比べる（Python を外すときは、別の守りが要る）
+# 値が None なら試験ファイルまるごと、名前の集合ならその試験だけ。理由は、写しが Linux の振る舞いを写していて、Windows の答えが正しく違うため
+# （PR #255 の Windows CI の実測）。
+#  diagworker: 本物の DLL を読めるか（dll_bits が 64 と None）／ validate: DLL 候補の並び（Windows は x64 が先）
+#  releasestatus: C:\\dl\\x.zip の名前取り（Rust は Windows で \\ 区切りを割る）／ config.test_functions: Rust がその OS の Python の strftime・basename をまねる
+#  rne_key 系: 試験の SQL の見本が os.path.normcase（Windows は小文字）を通して作られ、鍵が OS で変わる（rnemaster・splittrial・runsplit・axisblock・rnelayout・navidiag・variantspreview）
+OS_BOUND={'test_rust_diagworker':None,
+ 'test_rust_validate':frozenset({'test_rne_jobs','test_accdb_template_missing_and_no_login','test_login_states','test_join_jobs','test_text_jobs','test_dll_and_empty','test_column_limit_edge_and_other_base'}),
+ 'test_rust_releasestatus':frozenset({'test_status_full','test_variants','test_rel_root_follows_the_place_when_data_root_is_not_forced'}),
+ 'test_rust_config':frozenset({'test_functions'}),
+ 'test_rust_exit':frozenset({'test_dir_save'}),   # 配る入口のショートカットを作れるか（shortcut.available が Windows では True）
+ 'test_rust_releasedir':frozenset({'test_dry'}),   # `a\\..` のように無いフォルダーを経由する道を、Windows は解けない（reachable が False）
+ **{m:None for m in ('test_rust_rnemaster','test_rust_splittrial','test_rust_runsplit','test_rust_axisblock','test_rust_rnelayout','test_rust_navidiag','test_rust_variantspreview')}}
+
+
+def use_gold(mod,store=EXPECTED,force=False):
+ """写した答えで比べるか（段 9h から OS を問わない）。
+ - 既定・`DATARELAY_GOLDEN_USE=force`: 写しがあれば、Linux でも Windows でも写しを使う（`force` は CI が「写しの道」を名指しで流すための印で、既定と同じ）。
+ - `DATARELAY_GOLDEN_USE=live`: 写しがあっても使わず、生の Python と比べる（移行の間、Windows で写しと生の Python が一致することを CI で確かめる並走用）。
+ - 写し取るとき（RECORD）・写しが無い試験は、生の Python。
+ Linux 以外では、浮動小数の最後の桁・errno の文言・パス区切りが写し（Linux）と違いうるので、写しを使った試験の assertEqual は
+ tests/golden_cmp.py の「許し付きの比べ方」になる（Linux は厳密）。"""
+ if RECORD or USE=='live' or not path_of(mod,store).exists():return False
+ if mod in OS_BOUND and not force and not sys.platform.startswith('linux'):
+  only=OS_BOUND[mod]
+  if only is None or golden_cmp.current_test() in only:return False
+ golden_cmp.mark_gold()   # この試験は写しを使う（Linux 以外では、以後の assertEqual が許し付きになる）
+ return True
 
 
 def load(mod,store=EXPECTED):
@@ -49,6 +79,8 @@ def flush():
    Path(store).mkdir(parents=True,exist_ok=True)
    path_of(mod,store).write_bytes(gzip.compress(json.dumps(g,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode('utf-8'),9,mtime=0))
 
+
+golden_cmp.install_if_needed()
 
 if RECORD:
  assert sys.platform.startswith('linux'),'写した答えは Linux で取る'
@@ -112,13 +144,24 @@ def _env_pairs(roots=None):
  return sorted(out,key=lambda x:-len(x[1]))
 
 
+def _jesc(x):return json.dumps(str(x),ensure_ascii=False)[1:-1]
+
+
+def _root_forms(r):
+ """一時フォルダー r の書き方。r・実体の名前（Windows の短い名前 RUNNER~1 と長い名前）・それぞれ \\ の二重・四重・/ の形。"""
+ out=[]
+ for base in (str(r),os.path.realpath(str(r))):
+  for form in (base,base.replace('\\','\\\\'),base.replace('\\','\\\\\\\\'),base.replace('\\','/')):   # 入れ子の JSON（本文・ファイルの中身）の中では \\ が 2 重・4 重になる（実測: Windows の CI で、ファイルの中身や本文の中の置き場が <T> に直らなかった）
+   if form and form not in out:out.append(form)
+ return sorted(out,key=lambda x:-len(x))
+
+
 def tok(v,*roots,env=None):
  """頼み・答えの中の一時フォルダーの名前を <T>、この作業フォルダーを <R>、その親を <P> に直す（鍵や写しが、場所で変わらないように）。文字・辞書・並びを渡せる。"""
  s=json.dumps(v,ensure_ascii=False,sort_keys=True,default=str)
  for r in roots:
-  r=str(r)
-  for form in (r,r.replace('\\','\\\\'),r.replace('\\','/')):
-   if form:s=s.replace(form,'<T>')
+  for form in _root_forms(r):
+   s=re.sub(re.escape(form),'<T>',s,flags=re.I) if os.name=='nt' else s.replace(form,'<T>')   # Windows は大小文字を区別しない
  for mark,form in _env_pairs(env):
   s=s.replace(form,mark)
  return json.loads(s)
@@ -127,8 +170,10 @@ def tok(v,*roots,env=None):
 def untok(v,t,env=None):
  """<T> を、いまの一時フォルダー t に、<R>・<P> を、いまの作業フォルダーとその親に戻す（写すとき tok で直した物）。t が None なら <T> はそのまま。"""
  s=json.dumps(v,ensure_ascii=False,sort_keys=True)
- if t is not None:s=s.replace('<T>',json.dumps(str(t),ensure_ascii=False)[1:-1])
- for mark,form in _env_pairs(env):s=s.replace(mark,form)
+ # Windows の書き方（\\ 区切り）を差し込むと、写しの中の入れ子の JSON（本文など）で \\ の数が合わず壊れる（実測: Invalid \\escape）。/ 区切りの形で戻す
+ # （Windows もこの形を受け付ける。Rust の答えの \\ 区切りとの違いは、比べ方〈golden_cmp〉が区切りの違いとして吸収する）
+ if t is not None:s=s.replace('<T>',_jesc(str(t).replace('\\','/')))
+ for mark,form in _env_pairs(env):s=s.replace(mark,form if mark.endswith(('w>','w2>')) else _jesc(form.replace('\\','/')))   # w の形は JSON の書き方のまま。ほかは、\ を含む Windows の書き方でも JSON を壊さないよう直す（実測: Windows で Invalid \escape）
  return json.loads(s)
 
 
@@ -136,9 +181,9 @@ def fs_state(t,skip=()):
   """一時フォルダー t の下のファイルの中身の控え（相対の名前と中身の SHA-256）。頼みの鍵に入れる（Python の答えが、置いたファイルの中身で変わる試験用）。
   skip: 数えない最上位の名前（作り物の DLL や、Python 自身が書き足していく置き場）。"""
   out=[]
-  for p in sorted(Path(t).rglob('*')):
+  for p in sorted(Path(t).rglob('*'),key=lambda q:q.relative_to(t).parts):   # 並べ方は大小文字を区別する（Windows の Path は区別しないので、Linux の写しと同じ順に、部品で並べる）
    rel=p.relative_to(t)
-   if p.is_file() and rel.parts[0] not in skip:out.append([rel.as_posix(),hashlib.sha256(p.read_bytes()).hexdigest()[:16]])
+   if p.is_file() and rel.parts[0] not in skip:out.append([rel.as_posix(),bytes_sha(p.read_bytes())])
   return out
 
 
@@ -157,7 +202,72 @@ def file_sha(p):
       if typ=='table':parts.append([[type(v).__name__,v.hex() if isinstance(v,bytes) else v] for r in c.execute('SELECT * FROM "'+name.replace('"','""')+'" ORDER BY rowid') for v in r])
      return hashlib.sha256(json.dumps(parts,ensure_ascii=False,default=str).encode('utf-8')).hexdigest()[:16]
    except sqlite3.Error:pass
-  return hashlib.sha256(p.read_bytes()).hexdigest()[:16]
+  return bytes_sha(p.read_bytes())
+
+
+def bytes_sha(raw):
+  """中身の控え（SHA-256 の先頭 16 字）。Linux 以外では、改行を \\n にそろえた控えも持つ（_Sha）。"""
+  h=hashlib.sha256(raw).hexdigest()[:16]
+  return h if sys.platform.startswith('linux') else _Sha(h,[hashlib.sha256(raw).hexdigest()[:16],hashlib.sha256(raw.replace(b'\r\n',b'\n')).hexdigest()[:16]])
+
+
+def text_sha(text):
+  """文字の中身の控え。Linux 以外では、記号のあとのパス区切りをそろえた控えと、そのうえで改行も \\n にそろえた控えも持つ（_Sha。Linux の写しの鍵と合わせるため）。"""
+  def h(s):return hashlib.sha256(s.encode('utf-8')).hexdigest()[:16]
+  if sys.platform.startswith('linux'):return h(text)
+  return _Sha(h(text),[h(_canon_tails(text)),h(_canon_tails(text.replace('\r\n','\n')))])
+
+
+def inherited_env(k,v):
+  """この環境変数は、試験が決めた物でなく、この PC がもともと持っている物か（Linux 以外だけ。Windows は COMPUTERNAME・USERNAME などを持っていて、Linux の写しの鍵に無い）。"""
+  return not sys.platform.startswith('linux') and BASE_ENV.get(k)==v
+
+
+BASE_ENV=dict(os.environ)
+
+
+class _Sha(str):
+  """Linux 以外で取る中身の控え。str としては、そのままの中身の控え。alt は、改行の \\r\\n を \\n にそろえた中身の控え
+  （Windows で write_text が改行を \\r\\n にして書く試験の材料が、Linux の写しの鍵と合うように。写しの鍵が見つからないときだけ answer が使う）。"""
+  def __new__(cls,v,alts):
+   o=super().__new__(cls,v);o.alts=alts;return o
+
+
+def _alt_leaves(v):
+  """_Sha の葉の通し番号のうち、控えが別の物を持つ（改行などで変わりうる）葉の番号。"""
+  out=[];c=[0]
+  def go(x):
+   if isinstance(x,_Sha):
+    if len({str(a) for a in x.alts}|{str(x)})>1:out.append(c[0])
+    c[0]+=1
+   elif isinstance(x,dict):
+    for y in x.values():go(y)
+   elif isinstance(x,(list,tuple)):
+    for y in x:go(y)
+  go(v);return out
+
+
+def _alt_sha(v,pick):
+  """_Sha の葉を、pick（葉の通し番号 → 使う控えの番号）に従って別の控えに替える（番号は葉の並びの順）。"""
+  it=iter(range(10**6))
+  def go(x):
+   if isinstance(x,_Sha):
+    n=next(it);return str(x.alts[min(pick(n),len(x.alts)-1)])
+   if isinstance(x,dict):return {k:go(y) for k,y in x.items()}
+   if isinstance(x,(list,tuple)):return [go(y) for y in x]
+   return x
+  return go(v)
+
+
+_TAIL=re.compile(r'(<(?:T|R|P|V|Rw|Rw2|Rf)>)([^<\n"]*)')
+
+
+def _canon_tails(v):
+  """<T>・<R> などの記号に続くパスの区切り（\\・\\\\）を / にそろえる（Windows の頼みが、Linux で取った写しの鍵と合うように。鍵が見つからないときだけ使う）。"""
+  if isinstance(v,str):return _TAIL.sub(lambda m:m.group(1)+re.sub(r'\\+','/',m.group(2)),v)
+  if isinstance(v,dict):return {_canon_tails(k):_canon_tails(x) for k,x in v.items()}
+  if isinstance(v,(list,tuple)):return [_canon_tails(x) for x in v]
+  return v
 
 
 def _enc(v):
@@ -180,16 +290,29 @@ def rt(v):
  return _dec(json.loads(json.dumps(_enc(v),ensure_ascii=False)))
 
 
-def answer(mod,tag,case,t,live,store=EXPECTED,salt='',dirs=False,restore=True):
+def answer(mod,tag,case,t,live,store=EXPECTED,salt='',dirs=False,restore=True,force=False):
  """Python 側の答え。写した答えが使えるときはそれを返し、そうでなければ live() を流して返す（取り直すときは写しへ入れる）。
  case: 頼み（Python の答えを決める入力の全部。一時フォルダー t の名前は直る）。salt: 流す Python の台本の文字（変えれば鍵が変わる）。
  restore: 写した答えの中の <T> を、いまの一時フォルダーに戻す（既定）。試験が自分で <T> に直した値を写すときは False（そのまま返す）。
  dirs: True なら、Python が一時フォルダーの下に作ったフォルダーの一覧も写し、写した答えを使うときは、その空のフォルダーを作り直す
  （Rust の答えが、先に流した Python の残したフォルダーの有る無しで変わる試験用。中のファイルまでは写さない）。"""
  mod=mod.split('.')[-1]
- key=key_of(tag,tok(case,*([t] if t is not None else [])),hashlib.sha256(salt.encode('utf-8')).hexdigest() if salt else '')
- if use_gold(mod,store):
+ troots=[t] if t is not None else []
+ sh=hashlib.sha256(salt.encode('utf-8')).hexdigest() if salt else ''
+ case_t=tok(case,*troots);key=key_of(tag,case_t,sh)
+ if use_gold(mod,store,force):
   g=load(mod,store)
+  if key not in g:
+   # 写しは Linux の頼みで引いた鍵。Windows の頼みは、改行（\\r\\n）の中身の控えと、パスの区切りが違いうるので、そろえた形でも引く（どれも見つからなければ下で落ちる）
+   alts=[_canon_tails(case_t)]
+   # 控え（改行の違いなど）を葉ごとに選び直す。Python が書く CSV は Linux でも \r\n で、write_text の物だけが Windows で \r\n になる（葉ごとに別）
+   dl=_alt_leaves(case);nl=len(dl)
+   masks=[(1<<nl)-1,0]+[m for m in range(1<<nl) if m not in ((1<<nl)-1,0)] if nl<=8 else [(1<<nl)-1,0]
+   for m in masks:
+    a=tok(_alt_sha(case,lambda n,m=m:(m>>dl.index(n))&1 if n in dl else 0),*troots);alts+=[a,_canon_tails(a)]
+   for alt in alts:
+    k2=key_of(tag,alt,sh)
+    if k2 in g:key=k2;break
   if key not in g:
    raise AssertionError(f'写し取った Python の答えがありません（{mod}・{tag}）。Python 3.12 が居る PC で DATARELAY_GOLDEN=record を付けて、その試験ファイルを丸ごと流して作り直してください')
   e=g[key]

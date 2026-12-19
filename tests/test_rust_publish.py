@@ -215,7 +215,15 @@ class PublishParityTest(unittest.TestCase):
    fp('remember',target=str(target),digest=d,rows=5,cols=2)
    # 指紋のファイルの名前は公開先の道の指紋（一時フォルダーの名前で変わる）。印にして、中身を比べる（名前の付け方は、このあとの unchanged が読み戻して確かめる）
    calm=lambda snap:{re.sub(r'[0-9a-f]{16}\.json$','<道の指紋>.json',k):v for k,v in snap.items()}
-   self.assertEqual(calm(snapshot(t/'rs',mtime=False)),py('snapshot',lambda P:calm(snapshot(t/'py',mtime=False))),'指紋のファイル')   # 指紋の更新時刻は書いた瞬間で、比べる意味がない
+   def fpc(snap):
+    """指紋のファイルの中身に入る公開先の絶対の道は、書き方〈Linux は /、Windows は JSON の中の \\\\〉で文字数が変わる。両側とも道を <T> に直し、区切りをそろえて、大きさも数え直す。"""
+    out={}
+    for k,v in snap.items():
+     text=v[1]
+     for form in golden._root_forms(t)+[Path(t).as_posix()]:text=text.replace(form,'<T>')
+     text=golden._canon_tails(text);out[k]=[len(text.encode('utf-8')),text]+list(v[2:])
+    return out
+   self.assertEqual(fpc(calm(snapshot(t/'rs',mtime=False))),fpc(py('snapshot',lambda P:calm(snapshot(t/'py',mtime=False)))),'指紋のファイル')   # 指紋の更新時刻は書いた瞬間で、比べる意味がない
    for i,dig in enumerate((d,d+'x','',py('digest-target',lambda P:P.intermediate_fingerprint(target)))):
     self.assertEqual(fp('unchanged',target=str(target),digest=dig),py(f'unchanged2-{i}',lambda P:P.unchanged_since_last(target,dig),digest=dig),dig)
    target.write_bytes(b'longer than before')                  # 大きさが変わった

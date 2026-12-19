@@ -5,7 +5,7 @@
 同じ問いを Python の関数と Rust の関数（datarelay-core call）へ出して、答えを比べる。
 実行: python -m unittest tests.test_rust_paths -v
 """
-import json,os,shutil,subprocess,sys,tempfile,unittest
+import json,os,re,shutil,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -69,6 +69,19 @@ def write(path,text):
  path.parent.mkdir(parents=True,exist_ok=True);path.write_text(text,encoding='utf-8')
 
 
+_TT=re.compile(r'(<T>)((?:\\\\|\\(?!u[0-9a-fA-F]{4})|/|[^\\/"<\s])*)')
+
+
+def text_sha_keep_escapes(text):
+  """中身の控え。Linux 以外は、<T> のあとの区切り（\\・\\\\）を / にそろえ、改行も \\n にそろえた控えも持つ。
+  ただし JSON の文字の逃がし（\\u4f5c）の \\ は区切りとして直さない（実測: Windows CI 5 回目。install.json）。"""
+  import hashlib
+  def h(x):return hashlib.sha256(x.encode('utf-8')).hexdigest()[:16]
+  if sys.platform.startswith('linux'):return h(text)
+  c=_TT.sub(lambda m:m.group(1)+re.sub(r'\\\\|\\','/',m.group(2)),text)
+  return golden._Sha(h(text),[h(c),h(c.replace('\r\n','\n'))])
+
+
 class RustPathsTest(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
@@ -93,7 +106,13 @@ class RustPathsTest(unittest.TestCase):
  def fixture_files(t):
   """置いたファイルの中身の控え（鍵に入れる）。中身に一時フォルダーの道が入る物（local.json など）は、道を <T> に直してから控える。"""
   import hashlib
-  return [[p.relative_to(t).as_posix(),hashlib.sha256(p.read_bytes().replace(str(t).encode('utf-8'),b'<T>').replace(json.dumps(str(t))[1:-1].encode('utf-8'),b'<T>')).hexdigest()[:16]] for p in sorted(t.rglob('*')) if p.is_file()]
+  out=[]
+  for p in sorted((q for q in t.rglob('*') if q.is_file()),key=lambda q:q.relative_to(t).parts):   # 並べ方は部品で（Windows の Path は大小文字を区別しない）
+   raw=p.read_bytes().replace(str(t).encode('utf-8'),b'<T>').replace(json.dumps(str(t))[1:-1].encode('utf-8'),b'<T>')
+   try:sha=text_sha_keep_escapes(raw.decode('utf-8'))   # Linux 以外は、<T> のあとの区切り・改行をそろえた控えも持つ
+   except UnicodeDecodeError:sha=golden.bytes_sha(raw)
+   out.append([p.relative_to(t).as_posix(),sha])
+  return out
 
  @classmethod
  def tearDownClass(cls):cls.tmp.cleanup()

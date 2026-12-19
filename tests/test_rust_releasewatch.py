@@ -47,9 +47,9 @@ class ReleaseWatchParityTest(RS.ReleaseStatusParityTest):
   for f in sorted(fl.glob('*-tester*.json')) if fl.exists() else []:
    d=json.loads(f.read_text(encoding='utf-8'))
    d['at']=d['epoch']='<時刻>'
-   out['announce/'+f.name]=json.loads(json.dumps(d,ensure_ascii=False).replace(str(top),'<top>').replace(str(top).replace('\\','\\\\'),'<top>'))
+   out['announce/'+f.name]=json.loads(json.dumps(d,ensure_ascii=False).replace(str(top),'<top>').replace(str(top).replace('\\','\\\\'),'<top>').replace(top.as_posix(),'<top>'))
   mirror=top/'app'/'config'/'update.json'
-  out['update.json']=mirror.read_text(encoding='utf-8').replace(str(top),'<top>').replace(str(top).replace('\\','\\\\'),'<top>') if mirror.is_file() else None
+  out['update.json']=mirror.read_text(encoding='utf-8').replace(str(top),'<top>').replace(str(top).replace('\\','\\\\'),'<top>').replace(top.as_posix(),'<top>') if mirror.is_file() else None
   return out
 
  def watch(self,name,reqs,fill=None,**kw):
