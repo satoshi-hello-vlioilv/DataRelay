@@ -388,3 +388,10 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
     | `expand('~')` | 試験が決めた homedir | 実際のプロファイル | Windows の試験の環境では HOME を差し替えない作り |
     | `data_root`（`~` を含む `localbom`） | 同上 | 同上 | 同上 |
   - 直し: 比べを `loose_equal` にし、この 5 件だけ、写しの道の Windows では飛ばす（`os_dependent`）。Python を外したあとの安全網は、(1) 写しの道の残り 633 件、(2) この 5 件は Rust 自身の単体試験（`cargo test`）と Windows の自己診断。生の Python の道は、Python を外すと同時になくなる。外す前に、この 5 件に当たる Rust の単体試験が Windows で走っていることを確かめる（要確認）。
+
+- **並走 7 回目の結果（PR #255 の d200df5。Windows）と、飛ばし方の変更**
+  - 生の Python の道は 452 件すべて通過。既定は 1216 件中、失敗 1（`test_rust_paths.test_same_answers`）。638 件中 3 件が割れた: `expand("~/x")`・`expand("~x")`・`py_path("//a/b")`（UNC）。いずれも Python の `os.path`・`Path` が OS で答えを変える例で、Rust は動いている OS の Python（ntpath）をまねる。
+  - 5・6 回目と値を足していく直し方はモグラ叩きになるので、**関数単位の分類**に変えた（`OS_NATIVE_FNS`: `expand`・`py_path`・`resolve`・`release_root`・`update_dir`・`data_root`・`users_root`・`user_dir`）。写しの道の Windows では、この関数の呼び出しをまとめて飛ばす。
+  - 洗い出し: 手元で `os.path=ntpath`・`os.sep='\\'` にして同じ 638 件を流し、答えが変わる関数を調べた（expand の `%%`・`~`、data_root の `~` が変わる。`resolve_path`・`locate`・`resolve_in` は区切りの出力が変わるだけで、試験は区切りを許す）。実測の Windows CI で、分類の外の関数に、区切り以外の差は 1 件も出ていない。
+  - **安全網**: 飛ばした呼び出しは、Windows では「生の Python の道」が同じ呼び出しを Python（ntpath）と Rust で突き合わせる（試験のコードにも書いた）。Python を外すときは、この分類の関数ごとに、Windows の期待値を固定した Rust の単体試験が要る。
+  - **Windows でしか確かめられない**: `Path` の Windows 側の意味・UNC は、手元（Linux）では ntpath をまねても再現できない。

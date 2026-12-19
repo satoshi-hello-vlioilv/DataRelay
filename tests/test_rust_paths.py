@@ -83,17 +83,18 @@ def text_sha_keep_escapes(text):
   return golden._Sha(h(text),[h(c),h(c.replace('\r\n','\n'))])
 
 
-def os_dependent(c):
-  """Python の os.path が OS で振る舞いを変える呼び出し（Rust は、動いている OS の Python をまねる）。写し（Linux の posixpath）の答えは Windows に当てはまらない。
-  実測（PR #255 の Windows CI 6 回目。生の Python の道は同じ呼び出しで Rust と一致して通っている）: `\\` を区切りと見るか（release_root・update_dir の `\\versions`）、
-  `%%` を `%` にするか・`~` を何に開くか（expand）、`~` のホームが環境の変数か実際のプロファイルか（data_root）。
-  これらは Windows では生の Python との並走が確かめる。"""
-  fn,a=c['fn'],c['args']
-  if fn=='release_root' and a.get('path')=='C:\\s\\versions\\2.0.0':return True
-  if fn=='expand' and a.get('value') in ('%%x','~'):return True
-  if fn=='update_dir' and a.get('shared')=='%DR_A%\\versions':return True
-  if fn=='data_root' and str(a.get('base','')).replace('\\','/').endswith('/localbom/app'):return True
-  return False
+# 写しの道の Windows で、呼び出しごと飛ばす関数（値の列挙でなく、関数単位の分類）。
+# これらは Python の os.path・Path の、OS で変わる振る舞い（`\\` を区切りと見るか・`%%`・`~`・`~name`・UNC の `//a/b`・ホームの引き方）に答えが依る。
+# 写しは Linux（posixpath）の答えで、Windows の Rust は動いている OS の Python（ntpath）をまねるので、写しとは答えが違うのが正しい。
+# 実測（PR #255 の Windows CI 5〜7 回目）: 割れた呼び出しは、すべてこの分類の関数。残りの関数は、区切りの違い以外の差が 1 件も出ていない。
+# 手元で ntpath をまねて（os.path=ntpath・os.sep='\\'）同じ呼び出しを流して洗い出した（expand の `%%`・`~`、data_root の `~` が変わる）。
+# **安全網**: この分類の呼び出しは、Windows では生の Python の道（DATARELAY_GOLDEN_USE=live。CI の「生の Python の道」の手順）が、同じ呼び出しを
+# Windows の Python（ntpath）と Rust で突き合わせる。Python を外すときは、この分類の関数ごとに、Windows の期待値を固定した Rust の単体試験が要る。
+# 手元（Linux）で洗い出せない分（Path の Windows 側の意味・UNC）は、Windows でしか確かめられない。
+OS_NATIVE_FNS=frozenset({'expand','py_path','resolve','release_root','update_dir','data_root','users_root','user_dir'})
+
+
+def os_dependent(c):return c['fn'] in OS_NATIVE_FNS
 
 
 class RustPathsTest(unittest.TestCase):
