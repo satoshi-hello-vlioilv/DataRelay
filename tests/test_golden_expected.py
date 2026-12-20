@@ -119,6 +119,23 @@ class ExpectedRecordingsTest(unittest.TestCase):
    self.assertEqual(golden.tree_state(a,skip=('sub',)),[e for e in golden.tree_state(a) if not e[0].startswith('sub')])
    self.assertEqual(golden.tree_state(a,mtime=False)[0][:2],['sub','dir'])
 
+ def test_windows_roots_nested_in_json_come_back_to_the_linux_key(self):
+  """段 9i（Windows の CI で見つかった差の種類）: 入れ子の JSON（本文の中の本文）の中の Windows の置き場は、バックスラッシュが 8 重になる。
+  <T> に直り、パスの区切りは / にそろい、入れ子の " の逃がし（\\\"）は壊さない。ntpath の形の置き場を、Linux の置き場と同じ鍵にそろえる。"""
+  import json
+  root='C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\tmpab'
+  def make(r,sep,depth):
+   out=[]
+   for f in ('big.xlsx','files','files'+sep+'a.txt'):
+    v={'code':'Excel.Workbook(File.Contents("%s"))'%(r+sep+'mpr_books'+sep+f).replace('"','""')}
+    for _ in range(depth):v=json.dumps(v)
+    out.append(v)
+   return out
+  for depth in (0,1,2,3):
+   w=golden.tok({'x':make(root,'\\',depth)},root);l=golden.tok({'x':make('/tmp/tmpab','/',depth)},'/tmp/tmpab')
+   self.assertNotIn('RUNNER',json.dumps(w),depth)
+   self.assertEqual(golden._canon_tails(w),l,depth)
+
  def test_local_export_gets_python_only_through_golden(self):
   """段 9i: 持ち出しの JSON（local_export）を使う defaults 系 3 本は、Python の答えを `golden.answer` の道だけで取る（直に流す Python は live の中だけ）。"""
   src=(ROOT/'tests'/'test_rust_defaults.py').read_text(encoding='utf-8')

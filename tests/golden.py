@@ -191,7 +191,8 @@ def _root_forms(r):
  """一時フォルダー r の書き方。r・実体の名前（Windows の短い名前 RUNNER~1 と長い名前）・それぞれ \\ の二重・四重・/ の形。"""
  out=[]
  for base in (str(r),os.path.realpath(str(r))):
-  for form in (base,base.replace('\\','\\\\'),base.replace('\\','\\\\\\\\'),base.replace('\\','/')):   # 入れ子の JSON（本文・ファイルの中身）の中では \\ が 2 重・4 重になる（実測: Windows の CI で、ファイルの中身や本文の中の置き場が <T> に直らなかった）
+  for form in [base]+[base.replace('\\','\\'*n) for n in (2,4,8,16)]+[base.replace('\\','/')]:   # 入れ子 1 段ごとに \ は 2 倍になる（本文の中の本文は 8 重・16 重）
+   # 入れ子の JSON（本文・ファイルの中身）の中では \\ が 2 重・4 重になる（実測: Windows の CI で、ファイルの中身や本文の中の置き場が <T> に直らなかった）
    if form and form not in out:out.append(form)
  return sorted(out,key=lambda x:-len(x))
 
@@ -304,7 +305,7 @@ _TAIL=re.compile(r'(<(?:T|R|P|V|Rw|Rw2|Rf)>)([^<\n"]*)')
 
 def _canon_tails(v):
   """<T>・<R> などの記号に続くパスの区切り（\\・\\\\）を / にそろえる（Windows の頼みが、Linux で取った写しの鍵と合うように。鍵が見つからないときだけ使う）。"""
-  if isinstance(v,str):return _TAIL.sub(lambda m:m.group(1)+re.sub(r'\\+','/',m.group(2)),v)
+  if isinstance(v,str):return _TAIL.sub(lambda m:m.group(1)+re.sub(r'\\+(?=[^\\])','/',m.group(2)),v)
   if isinstance(v,dict):return {_canon_tails(k):_canon_tails(x) for k,x in v.items()}
   if isinstance(v,(list,tuple)):return [_canon_tails(x) for x in v]
   return v
