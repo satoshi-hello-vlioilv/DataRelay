@@ -26,6 +26,16 @@ ASK=ASK.replace('for m in (app,navi_web,navi_textrun,navi_joinrun,navi_mrun):','
 def gold_on():return golden.RECORD or golden.use_gold('test_rust_mpreview')
 
 
+def path_spans(b,code,root='mpr_books'):
+ """式の中に置き場（一時フォルダー）の道が入る式は、字の位置（spans）がその道の長さで変わる（Linux の写しの道と、Windows の長い道）。
+ 道の始まりより後ろの位置は、道の長さに依る値なので印にそろえる（道の始まりまでの位置〈写しも同じ〉と、道の無い式の位置は、そのまま比べる）。root は式の中の道の始まりを見つける印（一時フォルダーの道）。"""
+ at=code.find(root) if isinstance(code,str) else -1
+ if at<0 or not isinstance(b,dict):return b
+ for q in b.get('queries') or []:
+  if isinstance(q,dict) and isinstance(q.get('spans'),list):q['spans']=[[x if x<=at else '<道に依る>' for x in sp] if isinstance(sp,list) else sp for sp in q['spans']]
+ return b
+
+
 def mask(b):
  if gold_on():b=golden.calm_now(b)   # 段 9i: 読ませたフォルダーの一覧に出る、作った・読んだ時刻（流すたびに変わる）は「いま」の印にそろえる
  if isinstance(b,dict):
@@ -50,6 +60,12 @@ class MPreviewParityTest(unittest.TestCase):
  make=test_rust_writes.WritesParityTest.make
  rust_q=test_rust_writes.WritesParityTest.rust_q
 
+ @staticmethod
+ def code_of(r):
+  try:c=json.loads(r.get('body','')).get('code')
+  except (ValueError,AttributeError):return None
+  return c
+
  def lenient(self,tag,reqs):
   """Rust が答えた物だけを Python と比べる。答えた数・Python の答え・Rust の答えを返す。"""
   self.make(tag);self.twin(tag,tag+'py',tag+'rs')
@@ -57,8 +73,17 @@ class MPreviewParityTest(unittest.TestCase):
   rs=self.rust_q(tag+'rs',reqs);used=0
   for r,p,x in zip(reqs,py,rs):
    if x['status']==0:continue
-   self.assertEqual((x['status'],mask(json.loads(x['body'].replace(tag+'rs',tag+'py')))),(p['status'],mask(json.loads(p['body']))),f'{r.get("body","")[:600]}');used+=1
+   code=self.code_of(r)
+   self.assertEqual((x['status'],path_spans(mask(json.loads(x['body'].replace(tag+'rs',tag+'py'))),code,str(self.t))),(p['status'],path_spans(mask(json.loads(p['body'])),code,str(self.t))),f'{r.get("body","")[:600]}');used+=1
   return used,py,rs
+
+ def test_path_spans_are_masked_only_after_the_path(self):
+  """置き場の道が入る式だけ、道より後ろの位置を印にする。道の前・道の無い式は、そのまま比べる。"""
+  a=lambda code,sp:path_spans({'queries':[{'spans':sp}]},code)['queries'][0]['spans']
+  self.assertEqual(a('Folder.Files("C:\\tmp\\mpr_books\\files")',[[0,48]]),[[0,'<道に依る>']])
+  self.assertEqual(a('Folder.Files("C:\\much\\longer\\tmp\\mpr_books\\files")',[[0,83]]),[[0,'<道に依る>']])
+  self.assertEqual(a('1 + 2',[[0,5]]),[[0,5]])
+  self.assertEqual(a(None,[[0,5]]),[[0,5]])
 
  def books(self):
   tmp=self.t/'mpr_books';tmp.mkdir()   # 一時フォルダーの下に置く（鍵と写しの中の場所は <T> に直る。後始末はクラスの一時フォルダーごと）
