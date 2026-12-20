@@ -15,6 +15,18 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.222.0"
+date = "2026-12-20"
+title = "段 9i: Python の答えを写し取った答えに置き換える試験を 7 本ふやした（持ち出しの JSON・実ファイルの木・偽の DLL・手元のテキストの実行。試験の整理。画面と動きは変えていない）"
+notes = [
+  "【変わること】アプリの画面・動きは変えていない。開発用の試験の整理（段 9i。Python を外したあと、固定の答えが守りになるようにする下ごしらえの続き）。",
+  "【置き換えた試験】持ち出しの JSON を使う既定の設定の 3 本・画面の下読み・実ファイルの木を読む M の式・偽の DLL へつなぐ Navigator API・手元のテキストの実行の 7 本。Python の答えは、写し取った答え（tests/parity）で比べ、写しが使えるときは Python を起こさない。",
+  "【道具】作ったファイルの時刻など、流すたびに変わる「いま」の前後の日時を印にそろえる部品と、試験が作った入力の木の控え（写しの鍵に入れる）を足した。実ファイルの木を読む M の式は、Windows では生の Python と比べる（ファイルの属性・リンク・作成時刻は OS ごとの意味のため）。",
+  "【残り】jobrun・postrun・mxlsx・sidecar_parity。sidecar_parity は Rust の単体試験へ書き直す方針で、守っていた 11 の観点を migration/PYTHON_REMOVAL.md の 11.12 に残した。",
+  "【確かめていない】Windows の実測（CI 待ち）。",
+]
+
+[[release]]
 version = "2.221.0"
 date = "2026-12-19"
 title = "段 9h: 写し取った答えを Windows でも使えるようにした（OS の差は比べ方で吸収する共通部品・写しの道と生の Python の道の並走・変異の見張り。試験の整理。画面と動きは変えていない）"

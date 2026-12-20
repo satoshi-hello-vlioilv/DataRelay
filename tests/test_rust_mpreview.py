@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_save,test_rust_writes  # noqa: E402
+import golden  # noqa: E402
 from test_rust_writes import ASK,NOW,post  # noqa: E402
 import test_rust_mxlsx as xl  # noqa: E402
 from test_rust_mpostpreview import HEAD,ROWS,TYPES  # noqa: E402
@@ -22,7 +23,11 @@ PREVIEW='/api/m-query/preview'
 ASK=ASK.replace('for m in (app,navi_web,navi_textrun,navi_joinrun,navi_mrun):','for m in (app,navi_web,navi_textrun,navi_joinrun):')
 
 
+def gold_on():return golden.RECORD or golden.use_gold('test_rust_mpreview')
+
+
 def mask(b):
+ if gold_on():b=golden.calm_now(b)   # 段 9i: 読ませたフォルダーの一覧に出る、作った・読んだ時刻（流すたびに変わる）は「いま」の印にそろえる
  if isinstance(b,dict):
   if 'elapsed' in b:b['elapsed']=0
   if isinstance(b.get('timing'),dict):b['timing']={k:0 for k in b['timing']}
@@ -31,6 +36,13 @@ def mask(b):
 
 class MPreviewParityTest(unittest.TestCase):
  maxDiff=None
+ gold_py=True   # 段 9i: 材料の設定の写し・Python の答えを、写し取った物から置く（tests/materials.py）
+ gold_dirs=('mpr_books',)   # 読ませるブック・CSV の入力のフォルダー（置き場の外。中身が Python の答えの鍵に入る）
+
+ def gold_calm(self,out):
+  """写し取る Python の答え（流すたびに変わる、かかった時間・ファイルの時刻）を、比べる形（0・「いま」の印）に直して残す。"""
+  return [dict(p,body=json.dumps(mask(json.loads(p['body'])),ensure_ascii=False)) if isinstance(p,dict) and isinstance(p.get('body'),str) else p for p in out]
+
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py,rust,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py','rust','twin'))
@@ -49,7 +61,7 @@ class MPreviewParityTest(unittest.TestCase):
   return used,py,rs
 
  def books(self):
-  tmp=Path(tempfile.mkdtemp(prefix='mpreview_'));self.addCleanup(shutil.rmtree,tmp,ignore_errors=True)
+  tmp=self.t/'mpr_books';tmp.mkdir()   # 一時フォルダーの下に置く（鍵と写しの中の場所は <T> に直る。後始末はクラスの一時フォルダーごと）
   rows=[(i,[xl.cell(f'A{i}',i),xl.cell(f'B{i}',i*1.5),xl.cell(f'C{i}','名前'+str(i),t='str')]) for i in range(1,1201)]
   xl.raw_book(tmp/'big.xlsx',{'s':xl.sheet_xml(rows,dim='A1:C1200')},package=True)
   small=[(1,[xl.cell('A1','列A',t='str'),xl.cell('B1','列B',t='str'),xl.cell('C1','日',t='str')]),(2,[xl.cell('A2',1),xl.cell('B2',2.5),xl.cell('C2',44927,s=1)]),(3,[xl.cell('A3',2),xl.cell('B3','#N/A',t='e'),xl.cell('C3',44928.5,s=1)])]

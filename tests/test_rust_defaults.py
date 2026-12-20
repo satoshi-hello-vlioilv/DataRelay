@@ -63,13 +63,17 @@ class DefaultsParityTest(U.UsersRootParityTest):
   return e
 
  def local_export(self,name,cfg=None,sql=()):
-  """この設定を持ち出しの形にしたもの（部分ごとの JSON の字）。既定を「手元と同じ」にするための材料。"""
+  """この設定を持ち出しの形にしたもの（部分ごとの JSON の字）。既定を「手元と同じ」にするための材料。
+  段 9i: Python（app の /api/bundle/export）の答えは、写し取った答え（tests/parity/expected/<試験ファイル名>.json.gz の 'export'）を使う。
+  写しが使えない（Windows で DATARELAY_GOLDEN_USE=live・写し取るとき・写しが無いとき）だけ、生の Python を流す。"""
   import subprocess
   (self.t/name).mkdir(exist_ok=True)
-  self.py_make(name,cfg,sql)
-  r=subprocess.run([U.ref_python(),'-c',EXPORT,str(U.ROOT)],env=self.env(name),cwd=str(U.ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
-  if r.returncode:raise AssertionError(r.stderr[-3000:])
-  return json.loads(r.stdout.strip().split('\n')[-1])
+  def live():
+   self.py_make(name,cfg,sql)
+   r=subprocess.run([U.ref_python(),'-c',EXPORT,str(U.ROOT)],env=dict(self.env(name),**golden.py_env(type(self).__module__)),cwd=str(U.ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
+   if r.returncode:raise AssertionError(r.stderr[-3000:])
+   return json.loads(r.stdout.strip().split('\n')[-1])
+  return golden.answer(type(self).__module__,'export',{'cfg':cfg or full_cfg(''),'sql':list(sql)},self.t,live,salt=EXPORT)
 
  def both(self,name,reqs,setup=None,installed=False,me='tester',cfg=None,expect_pass=(),local=True,git=False,sql=()):
   for s in ('py','rs'):(self.t/(name+s)).mkdir()

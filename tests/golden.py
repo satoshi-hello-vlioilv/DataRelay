@@ -42,6 +42,7 @@ OS_BOUND={'test_rust_diagworker':None,
  'test_rust_validate':frozenset({'test_rne_jobs','test_accdb_template_missing_and_no_login','test_login_states','test_join_jobs','test_text_jobs','test_dll_and_empty','test_column_limit_edge_and_other_base'}),
  'test_rust_releasestatus':frozenset({'test_status_full','test_variants','test_rel_root_follows_the_place_when_data_root_is_not_forced'}),
  'test_rust_config':frozenset({'test_functions'}),
+ 'test_rust_mfiles':None,   # ファイルの属性・リンク・作った時刻・時差は OS ごとの意味（Windows は隠し属性・作成時刻・リンクの作れるかが別）。Windows は生の Python と比べる
  'test_rust_exit':frozenset({'test_dir_save'}),   # 配る入口のショートカットを作れるか（shortcut.available が Windows では True）
  'test_rust_releasedir':frozenset({'test_dry'}),   # `a\\..` のように無いフォルダーを経由する道を、Windows は解けない（reachable が False）
  **{m:None for m in ('test_rust_rnemaster','test_rust_splittrial','test_rust_runsplit','test_rust_axisblock','test_rust_rnelayout','test_rust_navidiag','test_rust_variantspreview')}}
@@ -85,6 +86,45 @@ golden_cmp.install_if_needed()
 if RECORD:
  assert sys.platform.startswith('linux'),'写した答えは Linux で取る'
  atexit.register(flush)
+
+
+# 段 9i: 試験が作ったファイルの時刻（作った・変えた・読んだ時刻。ctime・atime は決められず、流すたびに変わる）は、写しに「いま」の印で残す。
+# 決めた時計（FIXED_NOW。写した日の前日）や、試験が決めた古い日付とは、窓が狭い（既定 60 分）ので混ざらない。
+_STAMP=re.compile(r'(\d{4})[-/](\d{2})[-/](\d{2})[ T](\d{1,2}):(\d{2}):(\d{2})')   # 時は 1 桁もある（M の日時の字は `2026/12/20 0:10:02`）
+
+
+def calm_now(v,now=None,minutes=60):
+ """答え v の中の、「いま」の前後 minutes 分以内の日時の字（2026/12/19 23:34:05・2026-12-19T23:34:05 の形）を '<今>' に直した写し。
+ now: 比べる時刻（現地の時刻。省くとこのプロセスの現地時刻。TZ を変えて流した答えには、その時差で見た「いま」を渡す）。"""
+ import datetime as dt
+ now=now or dt.datetime.now()
+ def sub(m):
+  try:t=dt.datetime(*(int(x) for x in m.groups()))
+  except ValueError:return m.group(0)
+  return '<今>' if abs((now-t).total_seconds())<=minutes*60 else m.group(0)
+ return json.loads(_STAMP.sub(sub,json.dumps(v,ensure_ascii=False)))
+
+
+def tree_state(root,mtime=True,skip=()):
+ """試験が一時フォルダー root の下に作った入力の木の控え（頼みの鍵に入れる。Python の答えが、置いたファイルで変わる試験用）。
+ 相対の名前（大小文字を区別して部品で並べる）と、フォルダー・ファイル〈大きさ・更新時刻・中身の SHA-256〉・リンク〈先の名前。root は <T> に直す〉。
+ 作った時刻・読んだ時刻は決められないので入れない（フォルダーの時刻も入れない）。
+ mtime: False なら、ファイルの更新時刻も入れない（試験が「いま」に書いた物で、答えに更新時刻が効かないとき）。skip: 数えない最上位の名前。"""
+ root=Path(root);out=[]
+ for p in sorted(root.rglob('*'),key=lambda q:q.relative_to(root).parts):
+  rel=p.relative_to(root).as_posix()
+  if p.relative_to(root).parts[0] in skip:continue
+  if p.is_symlink():out.append([rel,'link',tok(os.readlink(p),root)])
+  elif p.is_dir():out.append([rel,'dir'])
+  elif p.is_file():
+   st=p.stat();b=p.read_bytes()
+   out.append([rel,'file',st.st_size]+([st.st_mtime_ns] if mtime else [])+[text_sha(tok(b.decode('utf-8'),root)) if _is_utf8(b) else bytes_sha(b)])   # 中身の控えは、改行・パス区切りの OS の差を許す形（text_sha・bytes_sha）
+ return out
+
+
+def _is_utf8(b):
+ try:b.decode('utf-8');return True
+ except UnicodeDecodeError:return False
 
 
 def key_of(*parts):return hashlib.sha256(json.dumps(parts,ensure_ascii=False,sort_keys=True,default=str).encode('utf-8')).hexdigest()

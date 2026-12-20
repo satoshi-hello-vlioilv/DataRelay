@@ -27,7 +27,10 @@ NAMES+=HIER+['publish']
 # 段 9f: 材料の設定の写し・Python の答え・Python が動いたあとの写しを、写し取った物から置く試験（GOLDPY は tests/test_rust_save.py の py を借りる群。クラスに gold_py=True がある）。
 # HIER の 13 本は、Rust 側の材料づくり（py_make）も写しから置く（tests/materials.py）
 GOLDPY='axisblock post poststeps mpostpreview mqueries navidiag scheduler validate commands rnelayout variantspreview rnemaster runsplit splittrial'.split()
-NAMES+=GOLDPY
+# 段 9i: 読ませるファイルを一時フォルダーの下に置く画面の下読み（mpreview）
+GOLDPY+='mpreview'.split()
+NAMES9I='navi localrun'.split()   # 段 9i: golden.answer を直に呼ぶ試験（navi は Python の navigator_api を偽の DLL につないで流し、localrun は Python のワーカーを流していた）
+NAMES+=GOLDPY+NAMES9I
 MATERIALS=ROOT/'tests'/'parity'/'materials'
 MATS=HIER+GOLDPY
 
@@ -76,6 +79,57 @@ class ExpectedRecordingsTest(unittest.TestCase):
    self.assertTrue(classes,n)
    for c in classes:self.assertIs(getattr(c,'gold_py',False),True,f'{n}.{c.__name__}: gold_py=True がありません（親から継いでもよい）')
    self.assertNotIn('subprocess.run([ref_python()',(ROOT/'tests'/f'test_rust_{n}.py').read_text(encoding='utf-8'),f'{n}: Python は self.py だけで流す')
+
+ def test_9i_tests_do_not_load_python_parts_at_import(self):
+  """段 9i の navi・localrun は、Python の部品（app・navigator_api・lib の navi_*）を、読み込むとき（モジュールの先頭）には読み込まない。写しが使えるときは Python を起こさず、読み込むのは live の中だけ。"""
+  import ast
+  for n in NAMES9I:
+   src=(ROOT/'tests'/f'test_rust_{n}.py').read_text(encoding='utf-8')
+   top=[(x.module if isinstance(x,ast.ImportFrom) else a.name) for x in ast.parse(src).body if isinstance(x,(ast.Import,ast.ImportFrom)) for a in (x.names if isinstance(x,ast.Import) else [x])]
+   bad=[m for m in top if m and (m.split('.')[0] in ('app','navigator_api') or m.startswith('navi_'))]
+   self.assertEqual(bad,[],f'{n}: Python の部品を先頭で読み込んでいる')
+   self.assertIn('golden.answer(',src,n)
+
+ def test_calm_now_masks_only_times_near_now(self):
+  """段 9i: 試験が作ったファイルの時刻（流すたびに変わる）は「いま」の印にそろえ、決めた日付（写した日の決めた時計・試験が決めた日付）は残す。"""
+  import datetime as dt
+  n=dt.datetime(2026,12,19,23,34,5)
+  self.assertEqual(golden.calm_now({'x':'2026/12/20 0:10:02'},now=dt.datetime(2026,12,20,0,12,0)),{'x':'<今>'},'時が 1 桁の字（0 時台）も印にする')
+  v={'a':'2026/12/19 23:30:00','b':['2026-12-19T23:34:05'],'c':'2026-12-18T12:00:00','d':'2024-01-05 09:03:00','e':'2026-12-19 21:00:00','f':{'k':'2026-12-19T23:34:05.5 x'}}
+  out=golden.calm_now(v,now=n)
+  self.assertEqual((out['a'],out['b'],out['c'],out['d'],out['e']),('<今>',['<今>'],'2026-12-18T12:00:00','2024-01-05 09:03:00','2026-12-19 21:00:00'))
+  self.assertEqual(out['f'],{'k':'<今>.5 x'},'秒までの字を印にする（小数の続きは残る）')
+  self.assertEqual(golden.calm_now({'x':'2026-12-19 23:34:05'},now=n+dt.timedelta(hours=2)),{'x':'2026-12-19 23:34:05'},'窓（60 分）の外は残す')
+  self.assertEqual(golden.calm_now({'x':'2026-12-19 23:34:05'},now=n+dt.timedelta(hours=2),minutes=180),{'x':'<今>'})
+
+ def test_tree_state_is_about_names_and_contents(self):
+  """段 9i: 入力の木の控えは、名前・中身・リンク先で変わり、作った時刻では変わらない（更新時刻を入れない道では、更新時刻でも変わらない）。"""
+  import os,tempfile
+  with tempfile.TemporaryDirectory() as tmp:
+   a=Path(tmp)/'a';b=Path(tmp)/'b'
+   for d in (a,b):
+    (d/'sub').mkdir(parents=True);(d/'x.txt').write_text('abc',encoding='utf-8');(d/'sub'/'y.bin').write_bytes(b'\xff\x00')
+   for d in (a,b):
+    for f in ('x.txt','sub/y.bin'):os.utime(d/f,ns=(10**18,10**18))
+   self.assertEqual(golden.tree_state(a),golden.tree_state(b))
+   os.utime(b/'x.txt',ns=(2*10**18,2*10**18))
+   self.assertNotEqual(golden.tree_state(a),golden.tree_state(b));self.assertEqual(golden.tree_state(a,mtime=False),golden.tree_state(b,mtime=False))
+   (b/'x.txt').write_text('abd',encoding='utf-8')
+   self.assertNotEqual(golden.tree_state(a,mtime=False),golden.tree_state(b,mtime=False))
+   self.assertEqual(golden.tree_state(a,skip=('sub',)),[e for e in golden.tree_state(a) if not e[0].startswith('sub')])
+   self.assertEqual(golden.tree_state(a,mtime=False)[0][:2],['sub','dir'])
+
+ def test_local_export_gets_python_only_through_golden(self):
+  """段 9i: 持ち出しの JSON（local_export）を使う defaults 系 3 本は、Python の答えを `golden.answer` の道だけで取る（直に流す Python は live の中だけ）。"""
+  src=(ROOT/'tests'/'test_rust_defaults.py').read_text(encoding='utf-8')
+  body=src[src.index(' def local_export'):src.index(' def both(')]
+  self.assertIn("golden.answer(type(self).__module__,'export'",body)
+  live=body[body.index('def live():'):body.index('return golden.answer')]
+  self.assertIn('subprocess.run(',live)
+  self.assertNotIn('subprocess.run(',body.replace(live,''),'Python は live の中でだけ流す')
+  for n in ('defaultsapply','defaultstick'):
+   t=(ROOT/'tests'/f'test_rust_{n}.py').read_text(encoding='utf-8')
+   self.assertIn('self.local_export(',t,n);self.assertNotIn('EXPORT',t.replace('A.EXPORT',''),n)
 
  def test_materials_have_a_recording_for_each_test(self):
   have={p.name[:-len('.json.gz')] for p in MATERIALS.glob('*.json.gz')}

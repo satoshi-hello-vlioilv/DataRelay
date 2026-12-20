@@ -8,7 +8,7 @@ File.Contents・Folder.Files・Folder.Contents を、実ファイルの木（一
 Python と同じに決められない物（場所の書き方が pathlib で整えられる・1971 年より前・2038 年以降の時刻・大文字小文字だけが違う名前）は、Rust が Unsupported と答える。
 実行: python -m unittest tests.test_rust_mfiles -v
 """
-import calendar,os,shutil,sys,tempfile,unittest
+import calendar,os,shutil,sys,tempfile,time,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -33,6 +33,7 @@ def put(p,data=b'x',when=None):
 
 
 class MFilesTest(unittest.TestCase):
+ maxDiff=None
  @classmethod
  def setUpClass(cls):
   me.MEvalTest.setUpClass.__func__(cls)
@@ -76,6 +77,14 @@ class MFilesTest(unittest.TestCase):
    cls.tie=len(os.listdir(ties))==2
   except OSError:cls.tie=False
   cls.ties=ties
+  cls.gold_roots=(cls.tmp,)   # 段 9i: 作った入力の木（鍵に控えを入れる。場所は写しの中で <T>）
+  # 最終アクセス時刻は、読むたびに動く（relatime では、変えた時刻より前なら、最初の読みで「いま」になる）。どの試験が先に読んでも同じ見え方になるよう、
+  # 最初に「いま」にして、1 回読んで落ち着かせる（更新時刻はそのまま。写した答えの最終アクセス時刻は「いま」の印で比べる）
+  now=time.time_ns()
+  for p in cls.tmp.rglob('*'):
+   if p.is_file() and not p.is_symlink():os.utime(p,ns=(now,p.stat().st_mtime_ns))
+  for p in cls.tmp.rglob('*'):
+   if p.is_file() and not p.is_symlink():p.read_bytes()
 
  @classmethod
  def tearDownClass(cls):
