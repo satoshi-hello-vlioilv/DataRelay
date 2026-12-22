@@ -15,8 +15,10 @@ NEEDED=['DataRelay.exe','install_local.cmd','app.py','sidecar.py','lib/navi_vers
         'config/app_settings.template.sqlite3','assets/empty.accdb','README.md']
 # 8a: Python は配らない。旧い exe（2.198.0 以前）がアプリのフォルダーと見分ける app.py・sidecar.py だけ、1行の見張り（stub）で置く
 STUBS=['app.py','sidecar.py']
+# 窓と中身のソース（desktop/）は配る（2.223.0 からの方針）。作るのに要る物が揃っていて、作った物（target/）は混ざらない
+SOURCE=['desktop/'+x for x in ('Cargo.toml','Cargo.lock','build.rs','tauri.conf.json','src/main.rs','core/Cargo.toml','core/src/lib.rs','ui/Cargo.toml','splash/index.html')]
 # 作る側・確かめる側だけが使うもの（.gitattributes の export-ignore）と、1.96.0 で外したブラウザ版の入口
-NOT_SHIPPED=['tests/','desktop/','migration/','samples/','.github/','.gitattributes','.gitignore','CLAUDE.md',
+NOT_SHIPPED=['tests/','migration/','samples/','.github/','.gitattributes','.gitignore','CLAUDE.md',
              'start.vbs','start.bat','start_app.py','stop_app.bat','loading.html']
 
 
@@ -31,7 +33,9 @@ class PackageTest(unittest.TestCase):
   if out.returncode:raise AssertionError(out.stderr)
   cls.stdout=out.stdout
   cls.zpath=d/'out'/'DataRelay.zip'
-  cls.names=zipfile.ZipFile(cls.zpath).namelist()
+  with zipfile.ZipFile(cls.zpath) as zf:
+   cls.names=zf.namelist()
+   cls.stubs={s:zf.read('DataRelay/'+s).decode('utf-8').strip() for s in STUBS}
   cls.notes=(d/'out'/'notes.md').read_text(encoding='utf-8')
   cls.exe=(d/'out'/'DataRelay.exe').read_bytes()
 
@@ -44,13 +48,17 @@ class PackageTest(unittest.TestCase):
   self.assertEqual(missing,[])
 
  def test_python_is_not_shipped(self):
-  zf=zipfile.ZipFile(self.zpath)
-  py=sorted(n for n in self.names if n.endswith('.py'))
+  """Python のアプリは入らない（desktop/ の .py は、ソースと一緒に置く作る側の道具。アプリは使わない）。"""
+  py=sorted(n for n in self.names if n.endswith('.py') and not n.startswith('DataRelay/desktop/'))
   self.assertEqual(py,['DataRelay/app.py','DataRelay/lib/navi_version.py','DataRelay/sidecar.py'])
   mark=re.search(r'STUB_MARK: &str = "([^"]+)"',(ROOT/'desktop'/'src'/'locate.rs').read_text(encoding='utf-8')).group(1)
   for s in STUBS:
-   self.assertEqual(zf.read('DataRelay/'+s).decode('utf-8').strip(),mark,'stub の1行は窓（locate.rs）の STUB_MARK と同じ')
+   self.assertEqual(self.stubs[s],mark,'stub の1行は窓（locate.rs）の STUB_MARK と同じ')
   self.assertNotIn('DataRelay/config/requirements.txt',self.names)
+
+ def test_source_is_shipped(self):
+  self.assertEqual([x for x in SOURCE if 'DataRelay/'+x not in self.names],[])
+  self.assertEqual([n for n in self.names if '/target/' in n],[],'作った物は配らない')
 
  def test_build_and_test_files_are_not_shipped(self):
   shipped=[x for x in NOT_SHIPPED if any(n.startswith('DataRelay/'+x) for n in self.names)]
