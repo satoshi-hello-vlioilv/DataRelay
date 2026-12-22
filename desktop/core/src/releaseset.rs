@@ -12,16 +12,16 @@
 use crate::config::Pass;
 use crate::http::{Ask, Reply};
 use crate::releasepub::base_dir;
+use crate::releasestatus::{placed_versions, release_of as release};
 use crate::routes::Core;
+use crate::stage::sha256_of;
 use crate::{defaults, defaultswrite, masters, paths, pyish};
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 type R<T> = Result<T, Pass>;
 
 const RELEASE: &str = "release.json";
-const MANIFEST: &str = "manifest.json";
 const VERSIONS: &str = "versions";
 const FLEET: &str = "fleet";
 const ENTRY_EXE: &str = "DataRelay.exe";
@@ -30,32 +30,6 @@ const SEED: &str = "install.json";
 /// `str(data.get('version') or '').strip()`。
 fn version_of(data: &Map<String, Value>) -> R<String> {
     Ok(pyish::strip(&defaults::text_of(data.get("version"))?).to_string())
-}
-
-/// 配る版（release.json）。決めていなければ None（navi_release.release）。
-fn release(base: &Path) -> Option<Map<String, Value>> {
-    match paths::read_json(&base.join(RELEASE)) {
-        Value::Object(m) if m.get("version").is_some_and(pyish::truthy) => Some(m),
-        _ => None,
-    }
-}
-
-/// 置いてある版の名前（manifest の無いフォルダー・書きかけは数えない）（navi_release.versions）。
-fn placed_versions(base: &Path) -> Vec<String> {
-    let Ok(rd) = std::fs::read_dir(base.join(VERSIONS)) else { return Vec::new() };
-    let mut out = Vec::new();
-    for e in rd.flatten() {
-        let name = e.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') || !e.path().is_dir() {
-            continue;
-        }
-        if let Value::Object(m) = paths::read_json(&e.path().join(MANIFEST)) {
-            if m.get("version").and_then(Value::as_str) == Some(name.as_str()) {
-                out.push(name);
-            }
-        }
-    }
-    out
 }
 
 /// OSError の文（Python の str(e)）。Linux は `[Errno N] <strerror>: '道'`、Windows は `[WinError N] <システムの文>: '道'`。
@@ -70,10 +44,6 @@ pub(crate) fn os_text(e: &std::io::Error, path: &Path) -> String {
     } else {
         format!("[Errno {code}] {msg}: {shown}")
     }
-}
-
-fn sha256_of(p: &Path) -> std::io::Result<String> {
-    Ok(format!("{:x}", Sha256::digest(std::fs::read(p)?)))
 }
 
 /// 途中のファイルへ書いてから名前を替える（navi_release._write_text）。

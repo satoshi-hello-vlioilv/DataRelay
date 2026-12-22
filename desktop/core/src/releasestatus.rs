@@ -22,7 +22,7 @@ const REACH_SEC: f64 = 3.0;
 const FLEET_STALE_SEC: i64 = 7 * 86400;
 
 /// 版を数として比べる鍵（1.10.0 > 1.9.0）。数でない欠片は 0。数は桁の多さ→字の順で比べる（桁あふれしない）。
-fn version_key(v: &str) -> Vec<(usize, String)> {
+pub(crate) fn version_key(v: &str) -> Vec<(usize, String)> {
     v.split(['.', '-'])
         .map(|x| {
             if !x.is_empty() && x.chars().all(|c| c.is_ascii_digit()) {
@@ -93,6 +93,15 @@ fn versions(base: &Path) -> R<Vec<Value>> {
     rows.sort_by(|a, b| a.0.cmp(&b.0));
     rows.sort_by_key(|r| std::cmp::Reverse(version_key(&r.0)));
     Ok(rows.into_iter().map(|r| r.1).collect())
+}
+
+/// 置いてある版の名前（manifest の無いフォルダー・書きかけは数えない）。
+pub(crate) fn placed_versions(base: &Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(base.join(VERSIONS)) else { return Vec::new() };
+    let placed = |e: &std::fs::DirEntry, name: &str| {
+        !name.starts_with('.') && read_obj(&e.path().join(MANIFEST)).is_some_and(|m| m.get("version").and_then(Value::as_str) == Some(name))
+    };
+    rd.flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), e)).filter(|(n, e)| placed(e, n)).map(|(n, _)| n).collect()
 }
 
 /// 版のフォルダーの中に紛れた版（versions\<版>\versions\<別の版>）（navi_release.nested_versions）。

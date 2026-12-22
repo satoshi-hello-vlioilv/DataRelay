@@ -12,13 +12,13 @@ use crate::{
 };
 use crate::{
     bundle, defaults, defaultsapply, defaultswrite, favicon, inspectroutes, inspecttask, instance, mpreview, navidiag, postpreview,
-    releasepub, releaseset, releasestatus, releasewatch, residency, restart, rnelayout, rnemaster, runsplit, shortcut, splitbatch,
-    splittrial, usersroot, validate, variantscount, variantsroutes,
+    releasepub, releaseset, releasestatus, releaseupdate, releasewatch, residency, restart, rnelayout, rnemaster, runsplit, shortcut,
+    splitbatch, splittrial, usersroot, validate, variantscount, variantsroutes,
 };
 use chrono::{Datelike, Local, NaiveDateTime};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 type Handler = fn(&Core, &Ask, &[String]) -> Reply;
 
@@ -133,6 +133,9 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/release/dir", releaseset::post_dir),
     ("GET", "/api/release/brief", releasewatch::get_brief),
     ("POST", "/api/release/check", releasewatch::post_check),
+    ("GET", "/api/release/update", releaseupdate::get_update),
+    ("GET", "/api/release/titles", releaseupdate::get_titles),
+    ("POST", "/api/release/recommend", releaseupdate::post_recommend),
     ("POST", "/api/release/remove-version", releaseset::post_remove),
     ("GET", "/api/shortcut", shortcut::get_state),
     ("POST", "/api/shortcut/make", shortcut::post_make),
@@ -267,7 +270,7 @@ pub struct Core {
     pub(crate) splits: crate::splitbatch::State,
     me: OnceLock<std::sync::Weak<Core>>,
     /// 配る版を読み直す係の状態（最後に読んだ結果・知らせた版。releasewatch.rs）
-    pub(crate) watch: Mutex<releasewatch::Watch>,
+    pub(crate) watch: Arc<Mutex<releasewatch::Watch>>,
 }
 
 /// Rust が答えなかった理由。
