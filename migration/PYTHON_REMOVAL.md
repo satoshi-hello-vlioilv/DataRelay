@@ -139,7 +139,7 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
 | 6 | **A の置き換え**: `Pass` を、Rust が決めた失敗の答えに替える。試験は「Python の答え」ではなく「決めた答え」で固定。**2.188.0 で最初の一歩**: 分岐の棚卸しと (a)(b)(c) の分け方は `migration/PASS_INVENTORY.md`、置き換えたのは `POST /api/users-root` の「本文が辞書でない」だけ（残りは同文書の 2〜4 節） | CI |
 | 7 | **窓から Python を外す**: `find_python`・pip・`Supervisor`・`sidecar.py` の起動をやめ、Python が居ない形で全部の自己診断（full・close・restart・local・update・release）を通す。`DATARELAY_RUNNER=python` の退避口を消す。**2.190.0 で準備・2.191.0 で自己診断を通し、2.197.0 で既定を「Python が居ない形」に切り替えた**（逃げ道は `DATARELAY_PYTHON_MODE=python`。段 8 まで残す。ACCESS の既定も Rust にした〈実機の ACE は未確認〉。落ちる機能と自己診断の結果は `migration/PYTHON_REMOVAL_STEP7.md`） | CI（自己診断）＋実機 |
 | 8 | **配る zip から Python 一式を外す**（`app.py`・`lib/*.py`・`sidecar.py`・`config/requirements.txt`・`install_local.cmd` の Python 前提）。`.github` の `setup-python`・pip を外す。**2.199.0（段 8a）で、配る zip から Python を外した**（`.gitattributes` の export-ignore。旧い exe〈2.198.0 以前〉が app.py・sidecar.py でフォルダーを見分けるため、中身の無い 1 行の目印だけを `release.py` が足す。窓の見分けは `lib/navi_version.py`＋`templates/index.html`〈`locate.rs` の `PROGRAM_MARKERS`〉。圧縮後 約 1.27 MB → 約 0.58 MB）。`setup-python`・pip と目印の 2 ファイルは、段 9（試験の整理）のあとで外す | CI＋実機（新しい PC で入れる） |
-| 9 | **試験の整理**: Python との突き合わせの基準（`app.py`）が無くなるので、期待値を記録（固定）して残し、Python 側の試験を外す。突き合わせの道具（`probe`・`parity`）の扱いを決める **2.200.0（段 9a）で最初の 1 まとまり**: M 言語の突き合わせ 20 本（`tests/test_rust_m*.py` のうち `meval` の `both`・`check` だけを使う物）を、Python を流さず `tests/parity/golden_m/*.json.gz`（写し取った Python の答え）で比べる形にした。残りは 11 節の「9a の記録」。**2.206.0（段 9b）で、ルート・ワーカーの突き合わせ 12 本**（設定・実行・分割・値ごと・期間の系）**を、同じ仕組み〈`tests/golden.py` に共通化〉で `tests/parity/expected/*.json.gz` の写し取った答えと比べる形にした**。範囲と残りは 11 節の「9b の記録」。**2.210.0（段 9c）で、Python の関数を直に呼ぶ・Python の台本を流す 13 本**（分割・行の軸・値ごと・出力・読み取り・M の構文と演算）**を、同じ仕組みで写し取った答えと比べる形にした**。全残りの棚卸しと次の順番は 11 節の「9c の記録」。**2.215.0（段 9f）で、試験の材料〈設定の写し〉を Python 無しで置く道具〈`tests/materials.py`〉を作り、設定の写しを 1 回の呼び出しで作る易しい 14 本の Python 側を写しに置き換えた**。記録と残りは 11 節の「9f の記録」〈11.9〉。**2.222.0（段 9i）で、持ち出しの JSON を使う defaults 系 3 本・画面の下読み・実ファイルの木を読む M の式・偽の DLL へつなぐ Navigator API・手元のテキストの実行の 7 本を写しに置き換えた**。範囲と残り〈`jobrun`・`postrun`・`mxlsx`・`sidecar_parity`〉は 11 節の「9i の記録」〈11.12〉 | CI |
+| 9 | **試験の整理**: Python との突き合わせの基準（`app.py`）が無くなるので、期待値を記録（固定）して残し、Python 側の試験を外す。突き合わせの道具（`probe`・`parity`）の扱いを決める **2.200.0（段 9a）で最初の 1 まとまり**: M 言語の突き合わせ 20 本（`tests/test_rust_m*.py` のうち `meval` の `both`・`check` だけを使う物）を、Python を流さず `tests/parity/golden_m/*.json.gz`（写し取った Python の答え）で比べる形にした。残りは 11 節の「9a の記録」。**2.206.0（段 9b）で、ルート・ワーカーの突き合わせ 12 本**（設定・実行・分割・値ごと・期間の系）**を、同じ仕組み〈`tests/golden.py` に共通化〉で `tests/parity/expected/*.json.gz` の写し取った答えと比べる形にした**。範囲と残りは 11 節の「9b の記録」。**2.210.0（段 9c）で、Python の関数を直に呼ぶ・Python の台本を流す 13 本**（分割・行の軸・値ごと・出力・読み取り・M の構文と演算）**を、同じ仕組みで写し取った答えと比べる形にした**。全残りの棚卸しと次の順番は 11 節の「9c の記録」。**2.215.0（段 9f）で、試験の材料〈設定の写し〉を Python 無しで置く道具〈`tests/materials.py`〉を作り、設定の写しを 1 回の呼び出しで作る易しい 14 本の Python 側を写しに置き換えた**。記録と残りは 11 節の「9f の記録」〈11.9〉。**2.222.0（段 9i）で、持ち出しの JSON を使う defaults 系 3 本・画面の下読み・実ファイルの木を読む M の式・偽の DLL へつなぐ Navigator API・手元のテキストの実行の 7 本を写しに置き換えた**。範囲と残り〈`jobrun`・`postrun`・`mxlsx`・`sidecar_parity`〉は 11 節の「9i の記録」〈11.12〉。**2.223.0（段 9j）で、偽の DLL へつなぐ対象 1 件の実行〈`jobrun`〉と後処理の実行〈`postrun`〉の Python 側を写しに置き換え、窓口の枠〈`frame.rs`〉の Rust 単体試験を足した**。残りと `sidecar_parity` の対応表は 11.13 | CI |
 | 10 | 起動画面を作り直す（CLAUDE.md の 3）。**2.209.0 で済**（7 案・2 回の採点。記録は `tests/ui-proposals/2026-12-splash.json`） | 画面の評価 |
 
 段 5 までは Python が居るまま戻せる。段 7 から先は戻しにくいので、**段 5 の実機の確認が通るまで進めない**。
@@ -442,3 +442,54 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
 - **確かめていないこと**
   - Windows の結果（CI 待ち）。Windows の目で見直した所: `mpreview`・`navi`・`localrun` の鍵は、`golden.answer` の既存の道（`<T>` の後ろの区切りを `/` にそろえた鍵・改行の別の控え）で Linux の写しを引く。`navi` の呼び出しの記録・結果の中の置き場は、`/` 区切りで戻る置き場の形（`untok`）も `<D>` に直す。`mfiles` は Windows では生の Python と比べる（`OS_BOUND`）。ntpath をまねた入力で、鍵が Linux の写しと同じになることは確かめた（`<T>\py\x` → `<T>/py/x`）が、Windows の `Path`・UNC・短い名前（`RUNNER~1`）は手元で再現できない。
   - 写しの中の `<今>` の窓（60 分）は、Windows の NTFS の最終アクセス時刻（更新が遅れる）が窓を超える場合を確かめていない。
+
+
+### 11.13 9j: 対象 1 件の実行・後処理を写しにする、窓口の枠の単体試験を足す（2.223.0）
+
+**置き換えた試験（2 ファイル・33 本）**
+
+| 試験 | 本数 | 置き換えた Python 側 | 写し |
+|---|---|---|---|
+| `jobrun` | 20（うち 3 本は下記の理由で生の Python のまま） | 本物の `app.process_api_parallel_job` を、偽の DLL へつないで流した答え | `expected/test_rust_jobrun.json.gz`（43 件） |
+| `postrun` | 13 | 同じ道具 `run_one` を借りる（`gold_mod` で自分の名前の写しを引く） | `expected/test_rust_postrun.json.gz`（21 件） |
+
+- **頼みの鍵**に入れた物: 対象・設定（パスは `<T>`）・読ませる RNE の中身の控え（`bytes_sha`）・保存 CSV の控え・流す回数・前もて（`pre`）を置いたあとの置き場の木・偽の DLL の元（`desktop/fakenavi` の `.rs`・`.toml` の控え。DLL そのものは OS ごとに別の物なので元で見る）・流す台本（`PY_RUNNER`・`SHIM`）。
+- **写した形**: 結果（秒・場所を除いた形）・公開先と控えのファイル（SQLite3・XLSX は中身）・進み具合の板の最後・偽の DLL の呼び出しの記録・読める形（CSV・TXT）のファイルの中身。パスは自分で `<B>`・`<T>` に直してから写す（`restore=False`）。
+- **道具**: `golden.tree_state(mtime='age')`（更新時刻を「いまから何日前」で控える。バックアップの世代・日数の試験が、流す日が変わっても同じ鍵になる）。
+- **観点（落としていないもの）**: 形式（CSV・TXT・SQLite3・XLSX）・期間指定・前回と同じなら更新しない・保留の適用・控えの設定（有無・世代・日数・方式）・RNE が無い・形式の食い違い・同時出力・値ごと（まとめて・並列・すべて・行の軸）・後処理（手順・M の式・0 件・誤りのセル）と、それぞれの結果の 1 行・進み具合の板・偽の DLL への問い合わせの順序と引数。`test_pinned_contents`（期待する中身の固定）は、Python の公開ファイルの中身を写しから置き直して `peek` で読む。
+- **OS で答えが変わる 1 本**: `test_extra_formats_failure`（公開先をフォルダーにして断つ。Linux は「失敗」、Windows は「更新保留」）は `os_native=True`。Linux 以外では写しを使わず、生の Python と比べる（`localrun` と同じ方式。値の列挙はしない）。
+- **生の Python のまま残した 3 本**: `test_split_run`・`test_split_fallback`・`test_split_goes_to_python_unless_chosen`。分割の裏付け（列定義の控えと割り当て）を、Python（`app.save_column_cache`・`navi_split.save_split_plan`）が設定の写しへ書いて作る。Rust 側の入力も Python が作る物なので、写しにするには材料（設定の写し）を固定ファイルで置く段が先に要る（9f の `materials` の道へ、この SEED の結果を載せる）。
+
+**Windows の差を先に減らした点検（既知の種類を当てた）**
+- パスの区切り・大文字小文字: `tok` が使う置き場の形に 2・4・8・16 重の `\` を持つ（9i）。写しの中の結果の `<B>\out\out.csv` と `<B>/out/out.csv` は、`golden_cmp` の「パス」の許しで通る（`assertEqual` を通る比べ方だけ。この 2 ファイルの比べは全部 `assertEqual`）。
+- 入れ子 JSON の `\`: 頼みの中の文字列は 1 重の辞書の値だけで、入れ子の本文は持たない（`localrun`・`mpreview` の件と違う）。
+- 道の長さに依る位置: 結果に文字の位置・長さが出る物は無い（`spans` は `mpreview` だけ）。
+- 改行: 前もての書き込みは改行を含まない。保存 CSV・RNE は `bytes_sha`。写しの CSV の中身は `\r\n` のバイトのまま置き直す（Windows でも `write_bytes`）。偽の DLL の元の `.rs` は `text_sha`（CRLF の別の控えを持つ）。
+- OS の文言: Rust と Python の OS の失敗の文は「あるか」だけ比べる（元の試験のまま）。
+- `os.path` の OS 別の動き: 結果の中のパスは `<B>`・`<T>` に直し、区切りの差は上の許しで通る。
+- `loose_equal`: 自前の `==` 比べは無い（全部 `assertEqual`）。
+- 手元の確認: 今日を 2027-03-01・2028-02-29・2031-05-05 にずらして 33 本が通る。一時フォルダーを長い道（約 120 字）にしても通る。写しを 2 回取り直して同じバイト。生の Python の道（`DATARELAY_GOLDEN_USE=live`）も通る。Windows の `Path`・UNC・短い名前は手元では再現できない。
+
+**`sidecar_parity` の観点と、いま守っている試験の対応表**（Python の窓口 `sidecar.py` は、Python を外すと対象ごと無くなる。Rust の親側〈`desktop/src/sidecar.rs`・`frame.rs`〉と中身〈`desktop/core`〉が持つ分を調べた）
+
+| 観点 | いま守っている物 | 状態 |
+|---|---|---|
+| 1 起動して `ready` を知らせる | `sidecar.rs` の `spawn` が最初の枠の `ready` を待つ。試験は Python を起こす物しか無い（`without_python_…` は起こさない側） | **守る試験なし**。Python が居る形だけの観点で、Python を外すと対象が無くなる |
+| 2 URL 表の全ルート | `tests/test_route_plan.py`（全ルートに行き先・Rust の表との一致）・`tests/test_rust_core_only.py`・自己診断 | 守られている（Python の URL 表を使う部分は Python を外すと Rust の表だけになる） |
+| 3 直と枠で答えが同じ | Rust 側は `tests/test_rust_serve.py`（窓の道と中身の道の答え）・各ルートの写しの突き合わせ（9b〜9j） | 守られている（Python 同士の比べは無くなる） |
+| 4 日本語・約 1 MB・ZIP/XLSX・multipart・書いて読み戻す | **9j で足した** `frame.rs` の `large_and_binary_bodies_round_trip_unchanged`・`round_trip_with_binary_and_japanese`。書き出しの中身は `test_rust_export` など | 枠の層は守られた。ルートごとの書き出しは各ルートの試験 |
+| 5 同時に 40 本 | **9j で足した** `forty_interleaved_frames_keep_their_ids_and_bodies`（枠の層）。`sidecar.rs` の待ち表（id で答えを引く）の並行の試験は無い | 枠の層だけ守られた。待ち表は**未**（宿題） |
+| 6 入力を閉じたら終わる（終了コード 0） | 自己診断の `close` 型（窓を閉じて後始末が済むこと） | 窓の側は守られている。Python の窓口の終わり方は対象が無くなる |
+| 7 書き出しの保存名・ログの揃え方 | 試験の補助だけの観点（比べ方）。Python 同士の比べを外すと不要 | 対象が無くなる |
+| 8 壊れた枠でも止まらず `bad-frame` を知らせる | **9j で足した** `a_non_json_header_is_an_error_not_a_panic`（読み手は誤りを返し、次の枠は読める）。**ただし `sidecar.rs` の `read_loop` は誤りで読みを終える**（Python の窓口のように次へ進まない） | 枠の層は守られた。親の挙動は Python の窓口と**違う**（宿題: 続けるか終えるかを決めて試験にする） |
+| 9 子プロセスが標準出力へ大量に書いても枠が壊れない | **9j で足した** `frames_survive_one_byte_reads_and_header_lookalikes`（細切れ入力・本文中のヘッダーに見える行）。子の標準出力を枠から離す部分は Python の窓口の作り | 枠の層は守られた。Python の窓口の作りは対象が無くなる |
+| 10 起動の理由・後始末のログ | `desktop/selftest_runner.py` の `APP_EXIT_PREPARE source=desktop-close`・`CLEANUP done still_running=false`（Python 無し） | 守られている |
+| 11 他の形が動いていれば `busy`（終了コード 2） | `desktop/src/router.rs` の `each_kind_goes_to_its_place`・`main.rs` の `busy` の返し。`sidecar.rs` の `SpawnError` の分類の単体試験は無い | 一部（分類の試験は**未**） |
+
+**残り（次の PR）**
+- `mxlsx`: openpyxl・xlsxwriter・自前の zip が作るブックのバイトが、zip の各要素の時刻（`time.localtime()`）と `docProps` の作成時刻で流すたびに変わり、`tree_state` の鍵が安定しない。ブックを決まった時刻・決まった作成日時で組む書き手（または固定ファイルに置く）にしてから写す。zip の構造そのものを見る試験（`test_zip_variants` など）は、バイトの控えを残す必要がある。
+- `jobrun` の分割 3 本: 上の材料の固定が先。
+- `sidecar_parity`: 上の表の「未」を Rust の試験にする（観点 5 の待ち表・8 の続け方・11 の分類・1 の `ready`）。観点 8 は挙動を決めてから。
+
+**確かめていないこと**
+- Windows の結果（CI 待ち）。

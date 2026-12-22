@@ -13,7 +13,7 @@
     rs=golden.rt(Rust 側の値)      # 写した答えと同じ形（タプル→配列・bytes→印つきの文字）にそろえて比べる
 `live` は写した答えを使うときは呼ばれない（Python を起こさない）。
 """
-import atexit,base64,gzip,hashlib,json,os,re,sys
+import atexit,base64,gzip,hashlib,json,os,re,sys,time
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
@@ -109,7 +109,7 @@ def tree_state(root,mtime=True,skip=()):
  """試験が一時フォルダー root の下に作った入力の木の控え（頼みの鍵に入れる。Python の答えが、置いたファイルで変わる試験用）。
  相対の名前（大小文字を区別して部品で並べる）と、フォルダー・ファイル〈大きさ・更新時刻・中身の SHA-256〉・リンク〈先の名前。root は <T> に直す〉。
  作った時刻・読んだ時刻は決められないので入れない（フォルダーの時刻も入れない）。
- mtime: False なら、ファイルの更新時刻も入れない（試験が「いま」に書いた物で、答えに更新時刻が効かないとき）。skip: 数えない最上位の名前。"""
+ mtime: False なら、ファイルの更新時刻も入れない（試験が「いま」に書いた物で、答えに更新時刻が効かないとき）。'age' なら、いまから何日前か（四捨五入）だけ入れる（「N 日前の控え」を置く試験。流す日が変わっても鍵が変わらない）。skip: 数えない最上位の名前。"""
  root=Path(root);out=[]
  for p in sorted(root.rglob('*'),key=lambda q:q.relative_to(root).parts):
   rel=p.relative_to(root).as_posix()
@@ -118,7 +118,7 @@ def tree_state(root,mtime=True,skip=()):
   elif p.is_dir():out.append([rel,'dir'])
   elif p.is_file():
    st=p.stat();b=p.read_bytes()
-   out.append([rel,'file',st.st_size]+([st.st_mtime_ns] if mtime else [])+[text_sha(tok(b.decode('utf-8'),root)) if _is_utf8(b) else bytes_sha(b)])   # 中身の控えは、改行・パス区切りの OS の差を許す形（text_sha・bytes_sha）
+   out.append([rel,'file',st.st_size]+([st.st_mtime_ns] if mtime is True else [round((time.time()-st.st_mtime)/86400)] if mtime=='age' else [])+[text_sha(tok(b.decode('utf-8'),root)) if _is_utf8(b) else bytes_sha(b)])   # 中身の控えは、改行・パス区切りの OS の差を許す形（text_sha・bytes_sha）
  return out
 
 

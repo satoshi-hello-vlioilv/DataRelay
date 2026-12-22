@@ -85,4 +85,72 @@ mod tests {
         let mut r = Cursor::new(b"{\"id\":1,\"len\":10}\nabc".to_vec());
         assert!(read_frame(&mut r).is_err());
     }
+
+    /// 読み手が 1 バイトずつしか返さなくても（パイプは細切れに届く）、枠は壊れない。
+    /// 本文に改行・NUL・「枠のヘッダーに見える行」が入っていても、len どおりにだけ読む。
+    #[test]
+    fn frames_survive_one_byte_reads_and_header_lookalikes() {
+        struct OneByte<R: Read>(R);
+        impl<R: Read> Read for OneByte<R> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let n = buf.len().min(1);
+                self.0.read(&mut buf[..n])
+            }
+        }
+        let mut buf = Vec::new();
+        let tricky = b"{\"id\":99,\"len\":3}\nabc\n\0\r\n".to_vec();
+        write_frame(&mut buf, &json!({"id": 1}), &tricky).unwrap();
+        write_frame(&mut buf, &json!({"id": 2}), b"z").unwrap();
+        let mut r = io::BufReader::with_capacity(1, OneByte(Cursor::new(buf)));
+        let a = read_frame(&mut r).unwrap().unwrap();
+        assert_eq!((a.head["id"].as_u64(), a.body), (Some(1), tricky), "本文の中のヘッダーに見える行を、次の枠と取り違えない");
+        let b = read_frame(&mut r).unwrap().unwrap();
+        assert_eq!((b.head["id"].as_u64(), b.body.as_slice()), (Some(2), &b"z"[..]));
+    }
+
+    /// 約 1 MB の本文（ZIP・XLSX の書き出しや、大きな一覧）と、日本語のファイル名を含む multipart の本文が、1 バイトも変わらず往復する。
+    #[test]
+    fn large_and_binary_bodies_round_trip_unchanged() {
+        let zip_like: Vec<u8> = (0..1_048_576u32).map(|i| (i.wrapping_mul(2654435761) >> 24) as u8).collect();
+        let multipart =
+            "------b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"集計表.xlsx\"\r\n\r\nPK\u{3}\u{4}\r\n------b--\r\n"
+                .as_bytes()
+                .to_vec();
+        let mut buf = Vec::new();
+        write_frame(&mut buf, &json!({"id": 7, "path": "/api/import", "query": "名前=日本語"}), &zip_like).unwrap();
+        write_frame(&mut buf, &json!({"id": 8, "headers": {"Content-Type": "multipart/form-data; boundary=----b"}}), &multipart).unwrap();
+        let mut r = Cursor::new(buf);
+        let a = read_frame(&mut r).unwrap().unwrap();
+        assert_eq!((a.head["query"].as_str(), a.body == zip_like), (Some("名前=日本語"), true));
+        let b = read_frame(&mut r).unwrap().unwrap();
+        assert_eq!(b.body, multipart);
+    }
+
+    /// 40 本の枠が混ざって届いても、id ごとに取り違えない（呼び出し側は id で答えを引く）。
+    #[test]
+    fn forty_interleaved_frames_keep_their_ids_and_bodies() {
+        let mut buf = Vec::new();
+        for i in 0..40u64 {
+            write_frame(&mut buf, &json!({"id": i}), format!("本文{i}").repeat(i as usize + 1).as_bytes()).unwrap();
+        }
+        let mut r = Cursor::new(buf);
+        for i in 0..40u64 {
+            let f = read_frame(&mut r).unwrap().unwrap();
+            assert_eq!(f.head["id"].as_u64(), Some(i));
+            assert_eq!(f.body, format!("本文{i}").repeat(i as usize + 1).into_bytes());
+        }
+        assert!(read_frame(&mut r).unwrap().is_none());
+    }
+
+    /// JSON でない行（壊れた枠）は、止まらずに誤り（InvalidData）として返る。続きの枠は、読み手が呼び直せば読める位置に残る
+    /// （窓口は誤りを知らせて次の枠へ進む。進み方は sidecar.rs の read_loop が決める）。
+    #[test]
+    fn a_non_json_header_is_an_error_not_a_panic() {
+        let mut buf = b"this is not json\n".to_vec();
+        write_frame(&mut buf, &json!({"id": 5}), b"ok").unwrap();
+        let mut r = Cursor::new(buf);
+        assert_eq!(read_frame(&mut r).err().map(|e| e.kind()), Some(io::ErrorKind::InvalidData));
+        let next = read_frame(&mut r).unwrap().unwrap();
+        assert_eq!((next.head["id"].as_u64(), next.body), (Some(5), b"ok".to_vec()), "壊れた行の次の枠は読める");
+    }
 }

@@ -137,7 +137,15 @@ def diff(a,b,rel=REL_TOL,abs_=ABS_TOL,path='$',out=None):
  r=_leaf(a,b,rel,abs_)
  if r is None:return out
  out.append({'path':path,'kind':r or 'mismatch','ok':bool(r),'a':_brief(a),'b':_brief(b)})
+ if not r and a==b:out[-1]['eq']=True   # 型だけ違って == では同じ（100 と 100.0）。下の blocking を見る
  return out
+
+
+def blocking(ds):
+ """試験を落とす差だけを返す。許しは == をゆるめるための物なので、== で同じ葉（eq。100 と 100.0 など）は落とさない。
+ 実測（PR #259 の Windows CI）: 同じ辞書の別の所に区切りの差があると、== なら通る percent の 100 と 100.0 まで落ちていた。
+ same は型の違いも別物とする（型まで確かめたい所で使う）。"""
+ return [d for d in ds if not d['ok'] and not d.get('eq')]
 
 
 def same(a,b,rel=REL_TOL,abs_=ABS_TOL):
@@ -147,7 +155,7 @@ def same(a,b,rel=REL_TOL,abs_=ABS_TOL):
 
 def loose_equal(a,b):
  """== のかわりに使う（assertEqual を通らない比べ方の場所用）。写しを使った試験の中で、Linux 以外（か tolerant）のときだけ、許し付きで比べる。"""
- return a==b or (gold_in_test() and tolerant_mode() and same(a,b))
+ return a==b or (gold_in_test() and tolerant_mode() and not blocking(diff(a,b)))
 
 
 def _brief(v,n=700):
@@ -194,7 +202,7 @@ def _assert_equal(self,first,second,msg=None):
   if not gold_in_test():raise
   ds=diff(first,second)
   if not ds:raise   # この比べ方では差が見つからない（型の違いなど。元の失敗のまま）
-  bad=[d for d in ds if not d['ok']]
+  bad=blocking(ds)
   for d in ds:
    _write(dict(d,test=self.id(),platform=sys.platform))
    if os.environ.get('DATARELAY_GOLDEN_ECHO')=='1' and (not d['ok'] or d['kind'] in ('float','os-text')):   # CI のログに全文を残す（artifact は取れないことがある）
