@@ -118,7 +118,7 @@ impl VersionView {
         VersionView { model, all_open, bar: VBar::new() }
     }
 
-    /// 「すべて開く」（true）／「最新だけ開く」（false）。
+    /// 「すべて開く」（true）／「先頭だけ開く」（false）。
     pub fn set_all_open(&mut self, all: bool, cx: &mut Context<Self>) {
         if self.all_open != all {
             self.all_open = all;
@@ -171,7 +171,7 @@ fn entry_row(e: &Entry, latest: bool, open: bool) -> impl IntoElement {
                 .text_color(c(theme::SURFACE))
                 .text_size(px(10.0))
                 .font_weight(FontWeight::BLACK)
-                .child("最新")
+                .child("いまの版")
         }))
         .child(
             ellipsis(div())
@@ -302,7 +302,7 @@ impl Render for VersionView {
             .bg(c(0xf7fafb))
             .child(div().font_weight(FontWeight::BOLD).text_color(c(0x22404d)).child("更新履歴"))
             .child(div().text_size(px(size::SMALL)).text_color(c(theme::MUTED)).child(sh(format!(
-                "全{}版 / 最新 {}",
+                "全{}版 / いまの版 {}",
                 m.entries.len(),
                 m.version
             ))))
@@ -317,7 +317,7 @@ impl Render for VersionView {
                             .on_click(cx.listener(|v, _, _, cx| v.set_all_open(true, cx))),
                     )
                     .child(
-                        button("最新だけ開く", Kind::Secondary, true)
+                        button("先頭だけ開く", Kind::Secondary, true)
                             .id("version-collapse")
                             .on_click(cx.listener(|v, _, _, cx| v.set_all_open(false, cx))),
                     ),

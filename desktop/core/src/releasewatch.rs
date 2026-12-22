@@ -9,7 +9,7 @@
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
 use crate::routes::Core;
-use crate::{defaults, masters, paths, pyish, release, releasestatus, restart, shortcut};
+use crate::{defaults, masters, paths, pyish, release, releasestatus, releaseupdate, restart, shortcut};
 use serde_json::{json, Map, Value};
 use std::path::Path;
 use std::sync::Arc;
@@ -44,6 +44,8 @@ impl Default for Last {
 pub(crate) struct Watch {
     last: Last,
     told: String,
+    /// 新しい版の「変わること」・推奨・裏の取り込み（releaseupdate.rs）
+    pub(crate) update: releaseupdate::Update,
 }
 
 fn epoch() -> f64 {
@@ -126,7 +128,8 @@ pub(crate) fn check(core: &Core) -> R<Map<String, Value>> {
     remember(program, &shared);
     let base_s = paths::py_path(&base.to_string_lossy());
     let (ok, why) = release::reachable(&base_s, REACH_SEC);
-    let want = match releasestatus::release_of(&base).filter(|_| ok).and_then(|m| m.get("version").cloned()) {
+    let rel = if ok { releasestatus::release_of(&base) } else { None };
+    let want = match rel.as_ref().and_then(|m| m.get("version").cloned()) {
         None => String::new(),
         Some(Value::String(s)) => s,
         Some(_) => return Err(Pass),
@@ -145,9 +148,12 @@ pub(crate) fn check(core: &Core) -> R<Map<String, Value>> {
         }
         fresh
     };
+    if ok {
+        releaseupdate::follow(core, &base, rel.as_ref(), &want, &version);
+    }
     if fresh {
         let how = if place == "installed" {
-            "DataRelay を開き直すと入れ替わります（実行中の処理が終わってから。画面の上の帯からも開き直せます）"
+            "DataRelay を開き直すと入れ替わります（実行中の処理が終わってから。版の横の「更新あり」からも開き直せます）"
         } else {
             "次に開くとき、このPCへ写して開きます"
         };

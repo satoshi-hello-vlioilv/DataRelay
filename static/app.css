@@ -2449,10 +2449,9 @@ body>main{width:var(--app-shell);max-width:var(--app-shell);
 
 /* ==== 配布と更新（1.98.0） ====
    色の決まり: 緑＝配る版でそろっている／琥珀＝次の起動で変わる・古い版／赤＝置き場に届かない・置けない／
-   灰＝まだ決めていない・しばらく名乗っていない／青＝このPC。帯は「気づいてほしいが壊れてはいない」ので琥珀の淡い面。
+   灰＝まだ決めていない・しばらく見えない／青＝このPC／藍＝推奨。
    バッジの色は保守の操作を表す藍（ほかの設定の青緑と見分ける）。 */
 .settings-badge.cat-release{background:#ecebfa;color:#4a3fa3}
-.rel-block{max-width:900px!important}
 /* Navigator の接続情報（1.99.0）。配布と更新と同じ「事実の札＋状態の丸札」の形にそろえる（同じ種類の情報は同じ見た目）。
    色の意味も同じ: 緑＝このPCに登録済み／琥珀＝共有のファイルから読んでいる（動くが、移すべき）／赤＝要るのに無い／灰＝いまは要らない */
 .login-block{max-width:900px!important;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:#fff;margin:12px 0 4px}
@@ -2467,7 +2466,86 @@ body>main{width:var(--app-shell);max-width:var(--app-shell);
 .login-safe{display:flex;gap:8px;align-items:baseline;margin:12px 0 0;font-size:11px;color:#647581}.login-safe b{flex:none;color:#4b6470}
 .login-error{margin:10px 0 0;padding:8px 10px;border-left:4px solid #c9574c;background:#fdf0ee;border-radius:6px;color:#8f352c;font-size:12px}
 .login-decline{margin-right:auto;color:#647581}
-.rel-block.rel-wide{max-width:1100px!important}
+/* 配布と更新（2.226.0・LotScope の方式）。上から 置き場 → 配る流れ3段 → 版の表 → 新しいPCへ。ほかは畳む。
+   強いボタンは画面に1つ（いま次にすること）。表の操作は白いボタン、消すは離して字だけにする */
+.rel-page{display:grid;gap:12px;max-width:1360px;margin-top:12px}
+.rel-page>[hidden]{display:none}
+.rel-page code{font:12.5px Consolas,"BIZ UDGothic",monospace;background:#eef3f5;border-radius:5px;padding:2px 7px;color:#244653;overflow-wrap:anywhere}
+.rel-page button{white-space:nowrap}
+.rel-place{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;padding:9px 14px;border:1px solid #dfe7eb;border-radius:11px;background:#fbfcfd;font-size:12.5px}
+.rel-place b{color:#17384e}.rel-place small{font-size:12px;color:#5f737d}.rel-place small.is-warn{color:#8a5200}.rel-place .sp{flex:1}
+.rel-place button{height:30px;padding:0 12px;font-size:12px}.rel-bad{color:#a5372c;font-weight:700}
+.rel-flow{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr 1.15fr;gap:26px}
+.rel-step{position:relative;display:flex;flex-direction:column;gap:4px;min-width:0;padding:13px 16px;border:1px solid #dfe7eb;border-radius:12px;background:#fff}
+.rel-step+.rel-step::before{content:"";position:absolute;left:-18px;top:50%;width:9px;height:9px;margin-top:-5px;border:solid #a3b5bf;border-width:2px 2px 0 0;transform:rotate(45deg)}
+.rel-step>b{font-size:12.5px;color:#4f6873}
+.rel-step>strong{font-size:21px;font-weight:800;line-height:1.3;color:#17384e;font-variant-numeric:tabular-nums}
+.rel-step>small{font-size:12px;line-height:1.6;color:#5f737d}
+.rel-step.is-done{background:#f4fbf7;border-color:#cbe6d8}
+.rel-step.is-next{background:#f1f9fb;border-color:#9fcdd8;box-shadow:0 0 0 3px #0b7e8f14}
+.rel-step-act{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;margin-top:auto;padding-top:8px;min-height:40px}
+.rel-step-act button{height:32px;padding:0 14px;font-size:12.5px}.rel-step-act .textbtn{padding:0 6px}.rel-step-act .textbtn:first-child,.rel-meter+.textbtn{margin-left:-6px}
+.rel-page .textbtn:hover{text-decoration:underline;text-underline-offset:3px}
+.rel-meter{flex:1 1 100%;margin-bottom:4px;height:7px;border-radius:99px;background:#e1e9ed;overflow:hidden}
+.rel-meter i{display:block;height:100%;border-radius:inherit;background:#1f9d6b}
+.rel-rec{display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px;padding:10px 14px;border:1px solid #cfdcf6;border-radius:11px;background:#f4f7ff}
+.rel-rec label{margin-right:12px;display:grid;gap:1px;font-size:12px;color:#4d6080}.rel-rec label b{font-size:12.5px;color:#274b8f}
+.rel-rec input{flex:1 1 260px;width:auto;min-width:0}
+.rel-page>.rel-note:empty{display:none}.rel-page>.rel-note{margin:0}
+.rel-table{width:100%;border-collapse:separate;border-spacing:0;font-size:12.5px;background:#fff;border:1px solid #dfe7eb;border-radius:12px;overflow:hidden}
+.rel-table th{background:#f3f6f8;color:#5d7681;font-size:11.5px;font-weight:700;text-align:left;padding:8px 12px;white-space:nowrap}
+.rel-table td{padding:8px 12px;border-top:1px solid #e9eff2;vertical-align:middle;color:#33505d;white-space:nowrap}
+.rel-table td small{display:block;font-size:11.5px;color:#7a8a92}
+.rel-table .rel-ver{font-size:14px;font-weight:800;color:#17384e;font-variant-numeric:tabular-nums}
+.rel-table .rel-what{white-space:normal;width:34%;line-height:1.5}
+.rel-table tr.is-current td{background:#f4fbf7}
+.rel-table tr.is-stale td{color:#8d9ca3}.rel-table tr.is-stale .rel-ver{color:#6b7f88}
+.rel-table .rel-act{text-align:right;padding-left:0}.rel-table .rel-act button{height:30px;padding:0 13px;font-size:12px}
+.rel-table .rel-act:last-child .rel-del{margin-right:-12px}.rel-table .rel-del.is-used{color:#9aa7ad}
+.rel-table .rel-del{background:transparent;color:#a4463d;border:1px solid transparent}.rel-table .rel-del:hover{background:#fdf1ef;border-color:#ecd2ce;filter:none}
+.rel-old td{background:#fbfcfd;padding:4px 12px!important}.rel-old .textbtn{padding-left:2px}
+.rel-muted{color:#7a8a92;font-size:12px}
+.rel-tag{display:inline-block;font-style:normal;font-size:11px;font-weight:700;line-height:1.5;padding:2px 9px;border-radius:999px;margin-right:5px;white-space:nowrap}
+.rel-tag:last-child{margin-right:0}
+.rel-tag.is-ok{background:#e2f4ec;color:#0b6b4a}.rel-tag.is-warn{background:#fbf0dc;color:#8a5200}.rel-tag.is-bad{background:#fde7e4;color:#a5372c}
+.rel-tag.is-idle{background:#eef2f4;color:#5f6f77}.rel-tag.is-here{background:#e3f0fb;color:#1f5c91}.rel-tag.is-new{background:#e4f4f7;color:#0b6577}.rel-tag.is-rec{background:#dfe9ff;color:#274b8f}
+.rel-fold{border:1px solid #dfe7eb;border-radius:11px;background:#fff}
+.rel-fold>summary{display:flex;align-items:baseline;gap:10px;padding:10px 14px;cursor:pointer;list-style:none;font-size:12.5px}
+.rel-fold>summary::-webkit-details-marker{display:none}
+.rel-chev,.rel-fold summary::before{content:"";display:inline-block;flex:none;width:6px;height:6px;border:solid #7a8f99;border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .15s}
+.rel-fold details>summary{list-style:none;display:flex;align-items:center;gap:10px}.rel-fold details>summary::-webkit-details-marker{display:none}
+.rel-fold[open]>summary::before,.rel-fold details[open]>summary::before,[aria-expanded=true]>.rel-chev{transform:rotate(45deg)}
+.rel-chev{margin-right:9px;vertical-align:1px}
+.rel-page .rel-fold .setting-intro{display:grid!important;grid-template-columns:1fr;gap:2px}.rel-page .rel-fold .setting-intro>*{margin:0;padding:0}.rel-fold .rel-facts b{white-space:normal;overflow-wrap:anywhere;font-family:Consolas,"Yu Gothic UI",monospace}
+.rel-fold>summary:hover{background:#f6fafb;border-radius:11px}.rel-fold>summary:focus-visible{outline:3px solid #ccebef;border-radius:11px}
+.rel-fold>summary b{color:#17384e}.rel-fold>summary span{font-size:12px;color:#6b7f88}
+.rel-fold>:not(summary){margin:2px 14px 14px}
+/* 版の札の横の「更新あり」（使う人が押すのはここだけ）。緑＝新しい版／藍＝配る人が推奨にした版／灰＝前の版へ戻る */
+.upd{position:relative;display:inline-flex}.upd[hidden]{display:none}
+.appbar .upd-pill{height:24px;padding:0 11px;border-radius:999px;background:#1f9d6b;color:#fff;font-size:12px;line-height:1;white-space:nowrap}
+.appbar .upd-pill i{font-style:normal;margin-left:6px}
+.version-chips[hidden]{display:none}
+.appbar .upd-pill:hover{background:#25ad78;filter:none}
+.appbar .upd-pill.is-rec{background:#dfe9ff;color:#274b8f}.appbar .upd-pill.is-rec:hover{background:#eef3ff}
+.appbar .upd-pill.is-back{background:#ffffff1f;color:#e3f1f4}
+.upd-pop{position:absolute;left:0;top:100%;z-index:60;width:400px;padding-top:9px;visibility:hidden;opacity:0;transition:opacity .12s .12s,visibility 0s .24s;cursor:default}
+.upd:hover .upd-pop,.upd:focus-within .upd-pop{visibility:visible;opacity:1;transition:opacity .12s .18s,visibility 0s .18s}
+.upd-pop>.upd-card{display:grid;gap:8px;padding:15px 16px;border:1px solid #d3dfe4;border-radius:12px;background:#fff;box-shadow:0 18px 44px #17333d3d;color:#33505d;font-size:12.5px;line-height:1.6}
+.upd-card h3{margin:0;font-size:15px;color:#17384e;font-variant-numeric:tabular-nums}.upd-card p{margin:0}.upd-card>b{color:#4f6873}
+.upd-card .upd-why{padding:7px 10px;border-radius:8px;background:#eef3ff;color:#274b8f;font-weight:700}
+.upd-card ul{margin:0;padding-left:18px}.upd-more{list-style:none;color:#7a8a92}.upd-card small{white-space:pre-line;font-size:12px;color:#5f737d}
+.upd-card .r{display:flex;gap:8px;justify-content:flex-end}
+.upd-box{display:flex;align-items:center;gap:14px;margin:0 0 12px;padding:12px 14px;border:1px solid #b9e0cd;border-radius:10px;background:#eef8f3;font-size:12.5px;line-height:1.65;color:#274a3d}
+.upd-box[hidden]{display:none}.upd-box>div{flex:1;min-width:0}.upd-box b{display:block;font-size:13.5px}.upd-box small{display:block;color:#5d7681;font-size:12px}.upd-box button{flex:none}
+.cl-flag.is-new{background:#0b7e8f}
+/* 上の細い帯: 推奨の版（藍）と、起動アイコンの申し出（青） */
+.release-banner{flex:none;display:flex;align-items:center;gap:10px;margin:8px 0 0;padding:6px 7px 6px 13px;border:1px solid #c9dbe6;border-radius:10px;background:#eef6fb;color:#4b6a7a;font-size:12.5px}
+.release-banner[hidden]{display:none}
+.release-banner[data-kind=recommend]{background:#eef3ff;border-color:#cfdcf6;color:#3f5578}
+.rb-icon{font-style:normal;font-weight:900;font-size:15px;color:#155f80}.release-banner[data-kind=recommend] .rb-icon,.release-banner[data-kind=recommend] .rb-text b{color:#274b8f}
+.rb-text{display:flex;flex-wrap:wrap;gap:0 12px;min-width:0;flex:1}.rb-text b{color:#14445c}
+.rb-actions{display:flex;flex-direction:row-reverse;gap:7px;flex:none}.rb-actions button{height:28px;padding:0 13px;font-size:12px}
+@media(max-width:1000px){.rel-flow{grid-template-columns:1fr;gap:12px}.rel-step+.rel-step::before{display:none}}
 .rel-pill.is-ok{background:#e5f5ef;color:var(--ok)}
 .rel-pill.is-warn{background:#fbf0dc;color:#8a5200}
 .rel-pill.is-bad{background:#fde7e4;color:#a5372c}
@@ -2476,29 +2554,11 @@ body>main{width:var(--app-shell);max-width:var(--app-shell);
 .rel-facts>div{display:grid;gap:2px;padding:8px 10px;background:#f6f9fa;border:1px solid #dce6ea;border-radius:8px;min-width:0}
 .rel-facts small{font-size:10px;font-weight:900;color:#71858e}
 .rel-facts b{font:12.5px Consolas,"Yu Gothic UI";color:#244653;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.rel-facts>div.is-ok{border-color:#cce8db;background:#f0f9f5}.rel-facts>div.is-ok b{color:var(--ok)}
-.rel-facts>div.is-warn{border-color:#ecd3a3;background:#fdf7ec}.rel-facts>div.is-warn b{color:#8a5200}
-.rel-facts>div.is-idle b{color:#7a8a92}
 .rel-note{font-size:11.5px;color:#5d7380;line-height:1.55}
 .rel-note code,.rel-steps code{font:11.5px Consolas,monospace;background:#eef3f5;border-radius:4px;padding:1px 5px;overflow-wrap:anywhere}
 .rel-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .rel-empty{margin:0;padding:14px;border:1px dashed #c9d7dc;border-radius:9px;color:#6b7e87;font-size:12px;background:#fbfcfd}
 .rel-warn{margin:0 0 8px;padding:9px 11px;border-left:4px solid #d39a37;background:#fdf7ec;border-radius:6px;color:#7a4c06;font-size:12px}
-.rel-table{width:100%;border-collapse:collapse;font-size:12px;background:#fff;border:1px solid var(--line);border-radius:9px;overflow:hidden}
-.rel-table th{background:#edf3f6;color:#536671;font-size:10.5px;text-align:left;padding:7px 9px;border-bottom:1px solid #cdd9df;white-space:nowrap}
-.rel-table td{padding:7px 9px;border-bottom:1px solid #e7edf0;vertical-align:middle;color:#263d48}
-.rel-table tr:last-child td{border-bottom:0}
-.rel-table tr.is-current td{background:#f0f9f5}
-.rel-table tr.is-old td{background:#fdf9f1}
-.rel-table tr.is-stale td{color:#8d9ca3}
-.rel-table td.rel-act{text-align:right;white-space:nowrap}
-.rel-table td.rel-act button{padding:5px 11px;font-size:11.5px}
-.rel-muted{color:#8d9ca3;font-size:11px}
-.rel-tag{display:inline-block;font-style:normal;font-size:10px;font-weight:800;padding:2px 7px;border-radius:10px;margin-right:4px;border:1px solid transparent}
-.rel-tag.is-ok{background:#e5f5ef;color:var(--ok);border-color:#cce8db}
-.rel-tag.is-warn{background:#fbf0dc;color:#8a5200;border-color:#ecd3a3}
-.rel-tag.is-idle{background:#eef2f4;color:#5f6f77}
-.rel-tag.is-here{background:#e6f2f8;color:#155f80;border-color:#c3dfec}
 .rel-progress{display:grid;gap:6px;padding:10px 12px;background:#f2f8fa;border-left:4px solid #14979e;border-radius:7px}
 .rel-progress-head{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:#145b70}
 .rel-progress-head span{font:11px Consolas,monospace;color:#5d7380}
@@ -2508,20 +2568,6 @@ body>main{width:var(--app-shell);max-width:var(--app-shell);
 .rel-result.is-ok{background:#f0f9f5;border:1px solid #cce8db;color:#1f5b45}
 .rel-result.is-bad{background:#fff1ef;border:1px solid #efc4bf;color:#8d2f28}
 .rel-result span{color:inherit;opacity:.9}
-.rel-steps{margin:0;padding-left:22px;display:grid;gap:10px}
-.rel-steps li{font-size:12px;color:#425661}
-.rel-steps li b{display:block;color:#203d4a;margin-bottom:3px}
-.rel-steps li>span{display:block;color:#5d7380;line-height:1.55}
-.rel-copy{display:flex;align-items:center;gap:7px;margin:2px 0 4px}
-.rel-copy code{flex:1;min-width:0;padding:6px 8px!important;font-size:12px!important}
-.rel-copy button{padding:5px 11px;font-size:11.5px}
-.rel-fleet-sum{display:flex;flex-wrap:wrap;gap:6px}
-.rel-chip{font-size:11px;font-weight:800;padding:4px 10px;border-radius:999px;border:1px solid transparent}
-.rel-chip.is-ok{background:#e5f5ef;color:var(--ok);border-color:#cce8db}
-.rel-chip.is-warn{background:#fbf0dc;color:#8a5200;border-color:#ecd3a3}
-.rel-chip.is-idle{background:#eef2f4;color:#5f6f77}
-.rel-dir summary{cursor:pointer;display:flex;align-items:baseline;gap:10px;font-size:12.5px;color:#305265}
-.rel-dir summary span{font-size:11px;color:var(--muted)}
 .rel-dir-body{display:grid;gap:10px;margin-top:10px}
 .rel-progress[hidden],.rel-result[hidden]{display:none}
 /* 版を置く前の確かめ（1.99.1）。置く先（いちばん大事な事実）を等幅で大きく、警告は琥珀の左帯で1行ずつ。
@@ -2550,19 +2596,6 @@ body>main{width:var(--app-shell);max-width:var(--app-shell);
 .rel-dir-preview code{font:12px Consolas,monospace;overflow-wrap:anywhere}.rel-dir-preview .is-warn{color:#7a4c06}.rel-dir-preview .is-bad{color:#a5372c}
 
 /* 上の帯（新しい版・起動アイコン）。main の先頭（タブの上）に置く。body は「帯・中身・足」の3段なので、段は増やさない */
-.release-banner{flex:0 0 auto;display:flex;align-items:center;gap:12px;margin:8px 0 0;padding:10px 14px;border-radius:10px;
- background:#fdf7ec;border:1px solid #ecd3a3;box-shadow:0 4px 14px #a7610014}
-.release-banner[hidden]{display:none}
-.release-banner[data-kind=shortcut]{background:#eef6fb;border-color:#c3dfec;box-shadow:0 4px 14px #155f8012}
-.rb-icon{font-style:normal;font-weight:900;font-size:17px;width:32px;height:32px;flex:none;display:grid;place-items:center;border-radius:50%;background:#f6e2bd;color:#8a5200}
-.release-banner[data-kind=shortcut] .rb-icon{background:#d5e9f4;color:#155f80}
-.rb-text{display:grid;gap:2px;min-width:0;flex:1}
-.rb-text b{font-size:13px;color:#5b3a05}
-.release-banner[data-kind=shortcut] .rb-text b{color:#14445c}
-.rb-text span{font-size:11.5px;color:#6f5a3a;line-height:1.5}
-.release-banner[data-kind=shortcut] .rb-text span{color:#4b6a7a}
-.rb-actions{display:flex;gap:7px;flex:none}
-.rb-actions button{padding:7px 13px}
 
 /* 既定の設定（2.0.0）。3択は当て方を替えても窓の高さが変わらないよう、説明の枠に最低の高さを持たせる（窓が上下に跳ねない）
    : 起動時の3択（案 F: カードで選ぶ＋下に何が起きるか）・配布と更新の欄（案 H: 札と項目・外す）・作る窓 */
@@ -2611,7 +2644,6 @@ body>main{width:var(--app-shell);max-width:var(--app-shell);
 .def-pick-opts>label>span{display:grid;gap:2px}.def-pick-opts small{color:#647581;font-size:11.5px}
 .def-pick-opts .def-pick-note{display:grid;gap:4px}.def-pick-note>span{font-size:12px;color:#425661;font-weight:700}
 .def-pick-sum{margin-right:auto;font-size:12px;color:#425661;align-self:center}
-.rel-table td.rel-act .rel-del{margin-left:6px}
 
 /* 条件の値ごとに分けて出す（2.1.0。案 K）: タブ「値ごとに分ける」・1ページ目の札・一覧の印・実行結果の値ごとの行 */
 .eb-variant{background:#e7f1f9;color:#1d5f8a}
@@ -2880,7 +2912,7 @@ body>main{width:var(--app-shell);max-width:var(--app-shell);
 /* ==== 2.1.3 共通設定の横幅（案 J。tests/ui-proposals/2026-10-settings-width） ====
    項目は表の行「項目｜設定｜説明と推奨」にし、枠で右端をそろえる。中身の幅の上限を外して区分の幅いっぱいを使う。
    区分の見出しの札は区分名の隣、見出しの下に帯（推奨と違う所・直すところ）。 */
-.settings-pane .settings-block,.settings-pane .rel-block,.settings-pane .rel-block.rel-wide,.settings-pane .login-block,
+.settings-pane .settings-block,.settings-pane .login-block,
 .settings-pane .dll-block,.settings-pane .api-dll-block,.settings-pane .backup-settings{max-width:none!important}
 .settings-pane>.panelhead h2{display:flex;align-items:center;gap:10px}
 .settings-pane>.panelhead h2 .sn-pill{font-size:11px}

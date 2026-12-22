@@ -7,7 +7,7 @@ Python（lib/navi_web.py・lib/navi_release.py の Watch・app.py の release_ch
 実行役が Rust でなければ（知らせを積む先が無い）、Rust は答えずに Python へ回すことも確かめる。
 実行: python -m unittest tests.test_rust_releasewatch -v
 """
-import json,os,re,sys,unittest
+import hashlib,json,os,re,sys,unittest
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
@@ -102,6 +102,31 @@ class ReleaseWatchParityTest(RS.ReleaseStatusParityTest):
   try:out=self.rust('wh',[get('/api/release/brief'),post('/api/release/check',{})],app)
   finally:self.runner_off=False
   self.assertEqual([x['status'] for x in out],[0,0],'実行役が Rust でなければ、知らせを積む先が無いので Python が答える')
+
+ def test_update_is_fetched_in_the_background_and_news_are_told(self):
+  """新しい版の「変わること」・裏の取り込み・推奨（releaseupdate.rs。2.226.0）。Rust だけが答えるので、答えの形をここで決める。"""
+  (self.t/'wu').mkdir();app,place=self.app_tree('wu',installed=True);self.py_make('wu');self.fill(place)
+  v=place/'versions'/'99.0.0';(v/'lib').mkdir(parents=True)
+  log=''.join(f'[[release]]\nversion = "{x}"\ntitle = "{x} の題名"\ndate = "2026-12-22"\nnotes = ["【変わること】あ"]\n' for x in ('99.1.0','99.0.0','98.0.0',running_version(app),'0.0.1'))
+  files={'lib/changelog.toml':log,'lib/a.py':'a=1\n'}
+  for rel,text in files.items():(v/rel).write_text(text,encoding='utf-8',newline='\n')
+  listed=[{'path':k,'size':len(t.encode()),'sha256':hashlib.sha256(t.encode()).hexdigest()} for k,t in files.items()]
+  (v/'manifest.json').write_text(json.dumps({'version':'99.0.0','payload':['lib'],'files':listed}),encoding='utf-8')
+  (place/'release.json').write_text(json.dumps({'version':'99.0.0','previous':'2.0.0'}),encoding='utf-8')
+  left=app/'.update'/'98.0.0.stage';left.mkdir(parents=True);(left/'x').write_text('前の写しかけ',encoding='utf-8')
+  update=get('/api/release/update')
+  out=self.rust('wu',[update,post('/api/release/check',{}),{'sleep':1.5},update,get('/api/release/titles'),
+    post('/api/release/recommend',{'on':True,'note':' 出力の\n不具合を直しました '}),update,get('/api/release/status'),post('/api/release/recommend',{'on':False}),update],app)
+  r=[json.loads(x['body']) for x in out if not x.get('slept')]
+  self.assertEqual((r[0]['want'],r[0]['stage'],r[0]['news']),('','none',[]),'まだ確かめていなければ何も言わない')
+  self.assertEqual((r[2]['want'],r[2]['stage'],r[2]['stageWhy'],r[2]['back']),('99.0.0','done','',False))
+  self.assertEqual([n['version'] for n in r[2]['news']],['99.0.0','98.0.0'],'いまの版より新しく、配る版まで')
+  self.assertEqual((app/'.update'/'99.0.0.stage'/'lib'/'a.py').read_text(encoding='utf-8'),'a=1\n','手元へ写してある')
+  self.assertFalse(left.exists(),'ほかの版の写しかけは片付ける')
+  self.assertEqual(r[3]['titles'].get('99.0.0'),'99.0.0 の題名');self.assertNotIn('98.0.0',r[3]['titles'],'置いていない版は言わない')
+  self.assertEqual((r[4]['recommend'],r[5]['recommend'],r[6]['release']['recommend']),('出力の 不具合を直しました',)*3)
+  self.assertEqual((r[6]['release']['version'],r[6]['release']['previous']),('99.0.0','2.0.0'),'配る版の記録はそのまま')
+  self.assertEqual((r[7]['recommend'],r[8]['recommend']),('',''))
 
 
 if __name__=='__main__':

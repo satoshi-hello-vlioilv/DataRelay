@@ -10,7 +10,7 @@
 //! アプリのフォルダーは皆が使っている置き場そのものなので、1台の PC が入れ替えてはいけない。
 //!   1. `release.json` を読む（届かなければ `REACH` で打ち切ってそのまま起動・共有が無い日も開ける）
 //!   2. 手元の版（`lib\navi_version.py` の `APP_VERSION`）と同じなら何もしない
-//!   3. 違えば `<アプリ>\.update\<版>.stage\` へ写して **大きさと sha256 を全部確かめる**
+//!   3. 違えば `<アプリ>\.update\<版>.stage\` へ写して **大きさと sha256 を全部確かめる**（使っているあいだに裏で写してあれば、確かめるだけ）
 //!   4. `payload` の項目ごとに入れ替える（今の物は `<アプリ>\.update\<前の版>.old\` へ）。途中で失敗したら**戻す**
 //!
 //! **データは `payload` に入らないので触らない**（設定のマスター・接続ファイル・登録した RNE は共有のアプリの
@@ -18,24 +18,19 @@
 //! （配る版を選び直すだけ）。開発の作業ツリー（`.git` が在る）は入れ替えない。
 
 // 置き場・写しの見分け・設定ファイルの読み方は、中身の Rust の側（datarelay-core の paths）と同じ物を使う（2.16.0。2か所で持たない）
-pub use datarelay_core::paths::{installed, read_json, safe_version, update_dir, DATA_DIR, DATA_KEY, FROM_KEY, SEED, VERSIONS};
+pub use datarelay_core::paths::{installed, read_json, safe_version, update_dir, DATA_KEY, FROM_KEY, SEED, VERSIONS};
+// 版を写して確かめる処理は、使っているあいだの裏の取り込みと同じ物（2.226.0）
+use datarelay_core::stage::{self, join, payload_of, sha256_of, WORK};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
 pub const RELEASE: &str = "release.json";
-pub const MANIFEST: &str = "manifest.json";
 /// 共有に届くのを待つ長さ。届かない UNC は OS が数十秒待たせることがある（起動を待たせない）。
 pub const REACH: Duration = Duration::from_secs(3);
-/// 手元の作業場所（`<アプリ>\.update`）。
-pub const WORK: &str = ".update";
 /// 最後にそろえた版の目録の控え（次にそろえるとき、前の版にだけあった項目も片付けるため）。
 const APPLIED: &str = "applied.json";
-/// データと配る物が同居するフォルダー。項目は1段下で数える（Python の `MIXED` と同じ）。
-const MIXED: &str = "config";
-const FORBIDDEN: [&str; 4] = [WORK, ".git", "__pycache__", DATA_DIR];
 
 /// 何が起きたか（起動画面と記録が言う）。
 #[derive(Debug, PartialEq)]
@@ -118,83 +113,6 @@ pub fn mirror_seed(app_root: &Path, dir: &Path) -> Result<bool, String> {
     let tmp = dst.with_extension("json.tmp");
     std::fs::write(&tmp, &text).and_then(|_| std::fs::rename(&tmp, &dst)).map_err(|e| format!("{} を書けません: {e}", dst.display()))?;
     Ok(true)
-}
-
-pub fn sha256_of(p: &Path) -> std::io::Result<String> {
-    let mut f = std::fs::File::open(p)?;
-    let mut h = Sha256::new();
-    std::io::copy(&mut f, &mut h)?;
-    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
-}
-
-/// `/` 区切りの道を部品へ（空・`..`・ドライブの `:` を含むなら None）。
-fn parts(rel: &str) -> Option<Vec<&str>> {
-    let p: Vec<&str> = rel.split('/').collect();
-    (!rel.is_empty() && p.iter().all(|x| !x.is_empty() && *x != ".." && *x != "." && !x.contains(':') && !x.contains('\\'))).then_some(p)
-}
-
-/// 入れ替えの項目として正しいか: 1段（最上位の名前）か、`config/<名前>` の2段。`config` そのもの・作業場所は不可。
-fn valid_item(item: &str) -> bool {
-    let Some(p) = parts(item) else { return false };
-    let first_mixed = p[0].eq_ignore_ascii_case(MIXED);
-    let forbidden = p.iter().any(|x| FORBIDDEN.iter().any(|f| x.eq_ignore_ascii_case(f)));
-    !forbidden
-        && match p.len() {
-            1 => !first_mixed,
-            2 => first_mixed,
-            _ => false,
-        }
-}
-
-/// 道 `rel` が項目 `item` の中か（部品の頭がそろう）。
-fn under(rel: &[&str], item: &str) -> bool {
-    let it: Vec<&str> = item.split('/').collect();
-    rel.len() >= it.len() && rel.iter().zip(&it).all(|(a, b)| a == b)
-}
-
-fn join(root: &Path, rel: &str) -> PathBuf {
-    rel.split('/').fold(root.to_path_buf(), |a, p| a.join(p))
-}
-
-/// 目録の入れ替える項目（`payload`）。正しくなければ理由。
-fn payload_of(man: &Value) -> Result<Vec<String>, String> {
-    let payload: Vec<String> = man["payload"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect();
-    if payload.is_empty() || !payload.iter().all(|p| valid_item(p)) {
-        return Err(format!("入れ替える項目が正しくありません: {payload:?}"));
-    }
-    Ok(payload)
-}
-
-/// 版のフォルダーを `stage` へ写し、manifest どおりか（大きさ・sha256）を全部確かめる。戻り値は入れ替える項目。
-pub fn stage(src: &Path, stage: &Path, progress: &dyn Fn(&str)) -> Result<Vec<String>, String> {
-    let man: Value =
-        serde_json::from_slice(&std::fs::read(src.join(MANIFEST)).map_err(|e| format!("版の目録（manifest.json）を読めません: {e}"))?)
-            .map_err(|e| format!("版の目録の形が違います: {e}"))?;
-    let payload = payload_of(&man)?;
-    let files = man["files"].as_array().ok_or("版の目録にファイルの並びがありません")?;
-    let _ = std::fs::remove_dir_all(stage);
-    let total = files.len();
-    for (i, f) in files.iter().enumerate() {
-        let rel = f["path"].as_str().unwrap_or("");
-        match parts(rel) {
-            Some(p) if payload.iter().any(|it| under(&p, it)) => {}
-            _ => return Err(format!("目録に正しくない道があります: {rel}")),
-        }
-        let (from, to) = (join(src, rel), join(stage, rel));
-        if let Some(d) = to.parent() {
-            std::fs::create_dir_all(d).map_err(|e| format!("写す先を作れません（{}）: {e}", d.display()))?;
-        }
-        std::fs::copy(&from, &to).map_err(|e| format!("写せません（{rel}）: {e}"))?;
-        let size = std::fs::metadata(&to).map(|m| m.len()).unwrap_or(u64::MAX);
-        let sum = sha256_of(&to).map_err(|e| format!("確かめられません（{rel}）: {e}"))?;
-        if Some(size) != f["size"].as_u64() || Some(sum.as_str()) != f["sha256"].as_str() {
-            return Err(format!("写した物が目録と合いません（{rel}）。置き場の版が壊れているか、写す途中で切れました"));
-        }
-        if i % 25 == 0 || i + 1 == total {
-            progress(&format!("写して確かめています {}/{total}", i + 1));
-        }
-    }
-    Ok(payload)
 }
 
 /// 「使用中」で断られた名前の付け替えを待つ長さ（合計）。Windows は Python が終わった直後にもフォルダーを掴んだままの
@@ -293,10 +211,11 @@ pub fn peek(app_root: &Path) -> Peek {
 pub fn apply(app_root: &Path, dir: &Path, have: &str, want: &str, log: &dyn Fn(&str), progress: &dyn Fn(&str)) -> Outcome {
     progress(&format!("{} → {want} にそろえています", if have.is_empty() { "（まだ無い）" } else { have }));
     let work = app_root.join(WORK);
-    let stage_dir = work.join(format!("{want}.stage"));
+    let stage_dir = stage::dir_of(app_root, want);
     let old = work.join(format!("{}.old", if safe_version(have) { have } else { "unknown" }));
     let before = exe_stamp(app_root);
-    let payload = match stage(&dir.join(VERSIONS).join(want), &stage_dir, progress) {
+    let payload = match stage::stage(&dir.join(VERSIONS).join(want), &stage_dir, &|i, n| progress(&format!("写して確かめています {i}/{n}")))
+    {
         Ok(p) => p,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&stage_dir);
@@ -362,7 +281,7 @@ pub(crate) mod tests {
             payload.insert(if ps[0] == "config" { ps[..2].join("/") } else { ps[0].to_string() });
         }
         let man = serde_json::json!({"version": v, "payload": payload, "files": list});
-        fs::write(root.join(MANIFEST), man.to_string()).unwrap();
+        fs::write(root.join(datarelay_core::stage::MANIFEST), man.to_string()).unwrap();
     }
 
     /// 写したアプリ（`config\install.json` で置き場を指す）を作る。
@@ -426,16 +345,6 @@ pub(crate) mod tests {
         std::env::set_var("DR_RELEASE_TEST", "/srv");
         assert_eq!(expand_percent("%DR_RELEASE_TEST%/a %NOPE_X%"), "/srv/a %NOPE_X%");
         fs::remove_dir_all(&t).ok();
-    }
-
-    #[test]
-    fn items_are_checked() {
-        for ok in ["lib", "app.py", "config/rne", "config/README.md", "DataRelay.exe"] {
-            assert!(valid_item(ok), "{ok}");
-        }
-        for bad in ["config", "Config", "a/b", "config/a/b", "..", "", ".update", "lib/__pycache__", "c:x", "a\\b", "data", "Data"] {
-            assert!(!valid_item(bad), "{bad}");
-        }
     }
 
     #[test]

@@ -5054,7 +5054,7 @@ def release_shared():
  try:return str(load().get('update_dir') or '').strip()
  except Exception:return ''
 def _tell_release(want):
- how=('DataRelay を開き直すと入れ替わります（実行中の処理が終わってから。画面の上の帯からも開き直せます）'
+ how=('DataRelay を開き直すと入れ替わります（実行中の処理が終わってから。版の横の「更新あり」からも開き直せます）'
       if release_place()=='installed' else '次に開くとき、このPCへ写して開きます')
  add_alert('update',f'新しい版 {want} が配られました',f'いまの版は {APP_VERSION} です。{how}')
 def release_check():

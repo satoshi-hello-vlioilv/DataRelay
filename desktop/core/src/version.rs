@@ -34,6 +34,15 @@ fn to_json(v: toml::Value) -> Value {
     }
 }
 
+/// 別の版の更新履歴（置き場の `versions\<版>\lib\changelog.toml`）の [[release]]。読めなければ空。
+pub(crate) fn releases_in(text: &str) -> Vec<Value> {
+    let Ok(mut t) = text.parse::<toml::Table>() else { return Vec::new() };
+    match t.remove("release").map(to_json) {
+        Some(Value::Array(a)) => a,
+        _ => Vec::new(),
+    }
+}
+
 pub fn changelog() -> &'static [Value] {
     data().get("release").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
 }

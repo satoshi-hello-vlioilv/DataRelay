@@ -4,5 +4,5 @@
 changelog.toml（navi_changelog.py が読む）にある ―― 3000行余りの読みものなので、それを必要としない経路
 （抽出ワーカー）が読み込まずに済むように分けてある。
 """
-APP_VERSION='2.225.0'; APP_VERSION_TITLE='グループの見た目を一新（1 つのグループを 1 枚の白いカードに。グループごとに変わる色をやめた）'; APP_RELEASED_AT='2026-12-22'
+APP_VERSION='2.226.0'; APP_VERSION_TITLE='新しい版の知らせと配布の画面を LotScope の方式にした（版の横の「更新あり」・裏での取り込み・推奨の版）'; APP_RELEASED_AT='2026-12-22'
 BUILD_VERSION=f'{APP_VERSION}-web'

@@ -456,6 +456,21 @@
    "to": "core",
    "note": "1.98.0 で足した。配る版をいま読み直す。2.146.0（releasewatch.rs）: 読み直し・名乗り・知らせ・10 分おきの糸を Rust が持つ。実行役が Rust のときだけ答え、Python の読み直しの糸は止まる"
   },
+  "GET /api/release/update": {
+   "area": "配布と更新",
+   "to": "core-only",
+   "note": "2.226.0（releaseupdate.rs）で足した。版の札の横の「更新あり」が見る答え（変わること・推奨・裏の取り込み）。Python の受け口は作らない"
+  },
+  "GET /api/release/titles": {
+   "area": "配布と更新",
+   "to": "core-only",
+   "note": "2.226.0 で足した。置いてある版ごとの「変わること」の題名"
+  },
+  "POST /api/release/recommend": {
+   "area": "配布と更新",
+   "to": "core-only",
+   "note": "2.226.0 で足した。配っている版を推奨にする・外す"
+  },
   "POST /api/release/dir": {
    "area": "配布と更新",
    "to": "core",

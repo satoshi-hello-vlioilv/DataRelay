@@ -2371,8 +2371,18 @@ function clText(v){
  CL_TAGS.forEach(tag=>{t=t.split('&lt;'+tag+'&gt;').join('<'+tag+'>').split('&lt;/'+tag+'&gt;').join('</'+tag+'>')});
  return t;
 }
-function renderChangelog(list){let items=list||[];return items.map((e,i)=>{let secs=changelogSections(e.notes),n=secs.reduce((a,b)=>a+b.items.length,0),body=secs.map(sc=>`<div class="cl-sec">${sc.head?`<h4>${clText(sc.head)}</h4>`:''}<ul>${sc.items.map(x=>`<li>${clText(x)}</li>`).join('')}</ul></div>`).join('');return `<details class="cl-entry${i===0?' is-latest':''}"${i===0?' open':''}><summary><b class="cl-ver">${E(e.version)}</b>${i===0?'<i class="cl-flag">最新</i>':''}<span class="cl-title">${E(e.title)}</span><span class="cl-meta">${e.date?`<time>${E(e.date)}</time>`:''}<em>${n}件</em></span></summary><div class="cl-body">${body}</div></details>`}).join('')}
-async function loadVersion(){try{let d=await fetch('/api/version').then(r=>r.json()),log=d.changelog||[],meta=`ビルド: ${d.build_version}`+(d.released_at?` / リリース日: ${d.released_at}`:'');if($('#version-badge'))$('#version-badge').textContent='ver '+d.version;if($('#version-current'))$('#version-current').textContent=`${d.version} ${d.title}`;if($('#version-meta'))$('#version-meta').innerHTML=`<span class="vchip"><i>リリース日</i><b>${E(d.released_at||'—')}</b></span>`+`<span class="vchip"><i>ビルド</i><b>${E(d.build_version||'—')}</b></span>`+`<span class="vchip"><i>画面</i><b>${E(UI_BUILD)}</b></span>`;if($('#version-count'))$('#version-count').textContent=`全${log.length}版 / 最新 ${d.version}`;if($('#version-changelog'))$('#version-changelog').innerHTML=renderChangelog(log);if($('#settings-version-summary'))$('#settings-version-summary').innerHTML=`<div class="version-current-badge"><b>${E(d.version)}</b><span>${E(d.title)}</span></div><p class="hint">${E(meta)}</p>`;if($('#settings-version-changelog'))$('#settings-version-changelog').innerHTML=renderChangelog(log)}catch{if($('#version-badge'))$('#version-badge').textContent='ver ?'}}
+/* cur＝いま動いている版。それより新しい版（配られていて、まだ入れ替えていない分）は「新しい版」と言う */
+function renderChangelog(list,cur){let items=list||[];return items.map((e,i)=>{let flag=e.version===cur?'<i class="cl-flag">いまの版</i>':relCmp(e.version,cur)>0?'<i class="cl-flag is-new">新しい版</i>':'';let secs=changelogSections(e.notes),n=secs.reduce((a,b)=>a+b.items.length,0),body=secs.map(sc=>`<div class="cl-sec">${sc.head?`<h4>${clText(sc.head)}</h4>`:''}<ul>${sc.items.map(x=>`<li>${clText(x)}</li>`).join('')}</ul></div>`).join('');return `<details class="cl-entry${i===0?' is-latest':''}"${i===0?' open':''}><summary><b class="cl-ver">${E(e.version)}</b>${flag}<span class="cl-title">${E(e.title)}</span><span class="cl-meta">${e.date?`<time>${E(e.date)}</time>`:''}<em>${n}件</em></span></summary><div class="cl-body">${body}</div></details>`}).join('')}
+let versionInfo=null;
+function renderVersionLog(){
+ let d=versionInfo;if(!d)return;
+ let news=relPending()?(relUpdate?.news||[]):[],log=[...news,...(d.changelog||[])];
+ if($('#version-current'))$('#version-current').textContent=news.length?`${d.version} → ${relUpdate.want}`:`${d.version} ${d.title}`;
+ if($('#version-meta'))$('#version-meta').hidden=!!news.length;   // リリース日・ビルドはいまの版の値なので、2 つの版を並べた題の下には出さない
+ if($('#version-count'))$('#version-count').textContent=`全${log.length}版 / いまの版 ${d.version}`+(news.length?` / 新しい版 ${news.length}件`:'');
+ ['#version-changelog','#settings-version-changelog'].forEach(id=>{if($(id))$(id).innerHTML=renderChangelog(log,d.version)});
+}
+async function loadVersion(){try{let d=await fetch('/api/version').then(r=>r.json()),meta=`ビルド: ${d.build_version}`+(d.released_at?` / リリース日: ${d.released_at}`:'');if($('#version-badge'))$('#version-badge').textContent='ver '+d.version;if($('#version-meta'))$('#version-meta').innerHTML=`<span class="vchip"><i>リリース日</i><b>${E(d.released_at||'—')}</b></span>`+`<span class="vchip"><i>ビルド</i><b>${E(d.build_version||'—')}</b></span>`+`<span class="vchip"><i>画面</i><b>${E(UI_BUILD)}</b></span>`;versionInfo=d;renderVersionLog();if($('#settings-version-summary'))$('#settings-version-summary').innerHTML=`<div class="version-current-badge"><b>${E(d.version)}</b><span>${E(d.title)}</span></div><p class="hint">${E(meta)}</p>`}catch{if($('#version-badge'))$('#version-badge').textContent='ver ?'}}
 if($('#version-expand'))$('#version-expand').onclick=()=>$$('#version-changelog .cl-entry').forEach(x=>x.open=true);
 if($('#version-collapse'))$('#version-collapse').onclick=()=>$$('#version-changelog .cl-entry').forEach((x,i)=>x.open=i===0);
 if($('#version-badge'))$('#version-badge').onclick=()=>{if(!$('#version-dialog').open)$('#version-dialog').showModal()};
@@ -6203,11 +6213,11 @@ if($('#login-delete'))$('#login-delete').onclick=async()=>{
 
 /* ==== 配布と更新（1.98.0） ===================================================
    判断はすべて中身（lib/navi_release.py・navi_shortcut.py）。画面は答えを描くだけ。
-   - 設定の「配布と更新」: このPCの状態 → 配る版を決める → 版を置く → 新しいPCへの配り方 → 各PCの版 の順
-     （ふだん見る人が多いものほど上。メンテナンスする人の操作はその下）
-   - 上の帯: 短い答え（/api/release/brief）を5分おきに読み、新しい版が配られていれば知らせる（常駐したまま
-     開き直さないPCのため）。新しい版が無く、デスクトップに起動アイコンが無ければ「作りますか」と聞く */
-let relState=null,relBusy=false,relPoll=null,relBrief=null,relBannerDismissed='';
+   見せ方は LotScope の方式（2.226.0。案と採点は tests/ui-proposals/2026-12-version-ui.*）
+   - 使う人: 版の札の横の「更新あり」だけ。短い答え（/api/release/brief と update）を5分おきに読み、押すと開き直して入れ替わる。
+     新しい版は裏で手元へ写してあるので、待つのは開き直しだけ。配る人が「推奨」にした版だけ、細い帯でも知らせる
+   - 配る人: 設定の「配布と更新」。置き場 → ①版を置く ②配る版を選ぶ ③各PCがそろう → 版の表 → 新しいPCへ。ほかは畳む */
+let relState=null,relBusy=false,relPoll=null,relBrief=null,relUpdate=null,relTitles={},relBannerDismissed='',relOldOpen=false,relFleetOpen=false,relRecOpen=false;
 const REL_PLACE={installed:'このPCの写し',app:'共有から直に動かす',dev:'作る途中（開発の木）'};
 const REL_SOURCE={local:'このPCの local.json',shared:'共有の設定',install:'このPCを入れた元',app:'アプリのフォルダー（既定）'};
 const REL_FLEET_PLACE={installed:'写し',app:'共有から直に',dev:'開発'};
@@ -6222,94 +6232,134 @@ function relVerdict(st){
  if(!st||!st.ok)return ['読めません','is-bad'];
  if(!st.reachable)return ['置き場に届きません','is-bad'];
  if(!st.release)return ['配る版は未決定','is-idle'];
- if(st.pending)return [st.installed?'次の起動で入れ替わります':'次の起動で写しへ移ります','is-warn'];
- return ['配る版で動いています','is-ok'];
+ if(st.pending)return ['このPCは開き直すとそろいます','is-warn'];
+ return ['このPCはそろっています','is-ok'];
 }
 async function loadRelease(){
  loadUsersRoot();
  if(relBusy)return;relBusy=true;
- try{relState=await fetch('/api/release/status',{cache:'no-store'}).then(r=>r.json())}catch{relState=null}
+ let read=u=>fetch(u,{cache:'no-store'}).then(r=>r.json()).catch(()=>null);
+ let [st,t]=await Promise.all([read('/api/release/status'),read('/api/release/titles')]);
+ relState=st;relTitles=t?.titles||{};
  relBusy=false;renderRelease();
  if(relState&&relState.progress&&relState.progress.state==='running')relWatchProgress();
 }
+/* 各PCの並びを1度だけ数える（③の数・表の「使っているPC」・PC の一覧が同じ数を言う） */
+function relCount(st,want){
+ let f=st.fleet||[],live=f.filter(x=>!x.stale);
+ return {live,ok:live.filter(x=>x.version===want),rest:live.filter(x=>x.version!==want),stale:f.filter(x=>x.stale)};
+}
+const relNames=(list,max=3)=>list.slice(0,max).map(x=>E(x.pc)).join('・')+(list.length>max?` ほか ${list.length-max} 台`:'');
+const relTag=(tone,word)=>`<i class="rel-tag is-${tone}">${word}</i>`;
+/* まだ配っていない新しい版。前の版へ戻してある（previous のほうが新しい）ときは、戻した先より新しい物だけを言う */
+function relNext(st,want){
+ let top=(st.versions||[])[0]?.version||'',prev=st.release?.previous||'';
+ return top&&want&&relCmp(top,want)>0&&!(prev&&relCmp(prev,top)>=0)?top:'';
+}
 function renderRelease(){
  let st=relState,[label,tone]=relVerdict(st),pill=$('#rel-state');
- if(pill){pill.textContent=label;pill.className='pill rel-pill '+tone}
- if(!st||!st.ok){$('#rel-here').innerHTML='<p class="hint">状態を読めませんでした。少しおいて「配る版を確かめる」を押してください。</p>';return}
- let want=st.release?.version||'';
- let facts=[['動いている版',st.local,want&&st.local!==want?'is-warn':(want?'is-ok':'')],
-  ['配る版',want||'（未決定）',want?'':'is-idle'],
-  ['置き方',REL_PLACE[st.place]||st.place,''],
-  ['置き場',st.dir,'',`${REL_SOURCE[st.dirSource]||st.dirSource}で決まりました\n${st.dir}`],
-  ['データの基準',st.dataRoot,'',`設定のマスターの基準\n${st.dataRoot}`],
-  ['相対パスの基準',st.relRoot||st.dataRoot,'',`相対パス（.\\…）はここを先に見ます（配布の置き場＝入口の DataRelay.exe があるフォルダー。版が変わっても動きません）\n${st.relRoot||st.dataRoot}`]];
- $('#rel-here').innerHTML=facts.map(([k,v,c,t])=>`<div class="${c}"><small>${E(k)}</small><b title="${E(t||v)}">${E(v)}</b></div>`).join('');
- let note=!st.reachable?`置き場に届きません: ${st.why}。BOX Drive・ネットワークを確かめてください。届かない日も、いまの版のまま使えます。`
-  :st.place==='dev'?'作る途中の木（.git がある）では、配る版へそろえません。'
-  :!want?'配る版がまだ決まっていません。下の「版を置く」で ZIP を置いてから、「この版を配る」を押すと配り始めます。'
-  :st.pending&&st.installed?`開き直すと版 ${want} にそろいます（実行中の処理が終わってから）。`
-  :st.pending?'次に開くとき、このPCの写し（%USERPROFILE%\\DataRelay）へアプリを写して開きます。'
-  :st.installed?'起動のたびに配る版を確かめ、違えば自動でそろえます。':'';
- $('#rel-here-note').textContent=note;
- let rs=$('#rel-restart');
- if(rs){rs.hidden=!(st.pending&&st.place!=='dev');rs.disabled=!!st.restartBlock;rs.title=st.restartBlock?`${st.restartBlock}。終わってから押してください`:'後始末をしてから開き直します（自動実行の予定はそのまま続きます）'}
- let pd=$('#rel-publish-dest');
- if(pd){pd.className='rel-dest'+(st.dirNote?' is-warn':'');
-  pd.innerHTML=`置く先: <code>${E(st.versionsDir||'')}\\&lt;版&gt;</code>`+(st.dirNote?`　${E(st.dirNote)}`:'')}
+ if(!pill)return;
+ pill.textContent=label;pill.className='pill rel-pill '+tone;
+ if(!st||!st.ok){$('#rel-place').innerHTML='<span class="rel-bad">状態を読めませんでした。少しおいて、この画面を開き直してください。</span>';return}
+ let want=st.release?.version||'',now=new Date(),hm=`${now.getHours()}:${String(now.getMinutes()).padStart(2,'0')}`;
+ $('#rel-place').innerHTML=`<b>配布の置き場</b><code title="${E(REL_SOURCE[st.dirSource]||st.dirSource)}で決まりました">${E(st.dir)}</code>`
+  +(st.reachable?`${relTag('ok','届いています')}<small>${hm} に確かめました</small>`:`${relTag('bad','届きません')}<small>${E(st.why)}。いまの版のまま使えます</small>`)
+  +(st.dirNote?`<small class="is-warn">${E(st.dirNote)}</small>`:'')
+  +'<span class="sp"></span><button type="button" class="secondary" id="rel-check">確かめ直す</button><button type="button" class="secondary" id="rel-dir-open">置き場を変える…</button>';
+ $('#rel-check').onclick=relCheck;
+ $('#rel-dir-open').onclick=()=>{let d=$('#rel-dir');d.hidden=!d.hidden;if(!d.hidden){$('#rel-dir-input').focus();relDirPreview()}};
  let ns=$('#rel-nested'),nested=st.nested||[];
- if(ns){ns.hidden=!nested.length;
-  ns.innerHTML=nested.length?`<b>版のフォルダーの中に紛れた版があります（1.99.0 までの置き方）</b><br>`+nested.map(n=>`${E(n.version)}: <code>${E(n.path)}</code>`).join('<br>')
-   +`<br>この版は一覧に出ず、配れません。同じ ZIP をもう一度「ZIP を選んで確かめる」から置けば ${E(st.versionsDir)} に並びます（紛れたフォルダーは、置き直したあと消してかまいません）。`:''}
- renderReleaseVersions(st,want);renderReleaseEntry(st);renderReleaseFleet(st,want);
+ ns.hidden=!nested.length;
+ ns.innerHTML=nested.length?`<b>版のフォルダーの中に紛れた版があります（1.99.0 までの置き方）</b><br>`+nested.map(n=>`${E(n.version)}: <code>${E(n.path)}</code>`).join('<br>')
+   +`<br>この版は一覧に出ず、配れません。同じ ZIP をもう一度「ZIP から版を置く」から置けば ${E(st.versionsDir)} に並びます（紛れたフォルダーは、置き直したあと消してかまいません）。`:'';
+ renderReleaseFlow(st,want);renderReleaseRecommend(st,want);renderReleaseFleet(st,want);renderReleaseVersions(st,want);renderReleaseEntry(st);
+ let facts=[['動いている版',st.local],['配る版',want||'（未決定）'],['置き方',REL_PLACE[st.place]||st.place],
+  ['データの基準',st.dataRoot,`設定のマスターの基準\n${st.dataRoot}`],
+  ['相対パスの基準',st.relRoot||st.dataRoot,`相対パス（.\\…）はここを先に見ます（配布の置き場＝入口の DataRelay.exe があるフォルダー。版が変わっても動きません）\n${st.relRoot||st.dataRoot}`]];
+ $('#rel-here').innerHTML=facts.map(([k,v,t])=>`<div><small>${E(k)}</small><b title="${E(t||v)}">${E(v)}</b></div>`).join('');
  let di=$('#rel-dir-input');if(di&&document.activeElement!==di)di.value=st.shared||'';
- let pb=$('#rel-publish');if(pb){pb.disabled=!st.reachable||!!st.publishing;pb.title=st.reachable?'':'置き場に届かないので置けません'}
 }
+/* ①版を置く → ②配る版を選ぶ → ③各PCがそろう。強いボタンは、いま次にすることの1つだけ */
+function renderReleaseFlow(st,want){
+ let vs=st.versions||[],next=relNext(st,want),n=relCount(st,want),r=st.release||{},here=st.pending&&st.place!=='dev';
+ let first=!vs.length?'put':next||!want?'pick':here?'here':'';
+ let cls=k=>first===k?'':'secondary',off=st.reachable?'':' disabled title="置き場に届かないので置けません"';
+ let step=(no,name,tone,big,small,act)=>`<li class="rel-step ${tone}"><b>${no} ${name}</b><strong>${big}</strong><small>${small}</small><div class="rel-step-act">${act}</div></li>`;
+ let ago=n.stale.length?`<br>ほか ${n.stale.length} 台は 7 日以上つながっていません`:'';
+ let pc=here?`このPCは ${E(st.local)} です。`:'';
+ $('#rel-flow').innerHTML=step('①','版を置く',first==='put'?'is-next':'',vs.length?`${vs.length} 版`:'まだありません',vs.length?'GitHub の Releases の ZIP を選びます<br>置いただけでは配りません':'Releases の DataRelay_v（版）.zip を選びます<br>置いただけでは配りません',
+   `<button type="button" id="rel-publish" class="${cls('put')}"${st.publishing?' disabled':off}>ZIP から版を置く…</button>`)
+  +step('②','配る版を選ぶ',first==='pick'?'is-next':want?'is-done':'',want?E(want):'未決定',
+   want?`${E(r.setAt||'')}・${E(r.setBy||'')}${r.previous?`・前は ${E(r.previous)}`:''}${next?`<br>新しい ${E(next)} を置いてあります。まだ配っていません`:''}`:vs.length?'下の表から選びます':'版を置くと選べます',
+   (next||(!want&&vs[0])?`<button type="button" class="rel-set" data-v="${E(next||vs[0].version)}">${E(next||vs[0].version)} を配る</button>`:'')
+   +(want?`<button type="button" class="textbtn" id="rel-rec-open">${E(want)} ${r.recommend?'の推奨を直す…':'を推奨にする…'}</button>`:''))
+  +step('③','各PCがそろう',first==='here'?'is-next':want&&n.live.length&&!n.rest.length?'is-done':'',want?`${n.ok.length} / ${n.live.length} 台`:'—',
+   !want?'配り始めると、各PCがここに並びます':(n.rest.length?`${relNames(n.rest)} は、開き直すとそろいます`:n.live.length?'使っているPCはすべてそろいました':'まだどのPCも開いていません')+ago,
+   (want&&n.live.length?`<span class="rel-meter" role="img" aria-label="${n.live.length} 台のうち ${n.ok.length} 台がそろいました"><i style="width:${Math.round(n.ok.length/n.live.length*100)}%"></i></span>`:'')
+   +(here?`<button type="button" class="${cls('here')}" id="rel-restart"${st.restartBlock?' disabled':''} title="${E(st.restartBlock?st.restartBlock+'。終わってから押してください':pc+'後始末をしてから開き直します。自動実行の予定はそのまま続きます')}">このPCを更新して開き直す</button>`:'')
+   +((st.fleet||[]).length?`<button type="button" class="textbtn" id="rel-fleet-open" aria-expanded="${relFleetOpen}">PCの一覧${relFleetOpen?'を閉じる':''}</button>`:''));
+ $('#rel-publish').onclick=relPublish;
+ $$('#rel-flow .rel-set').forEach(b=>b.onclick=()=>relSetRelease(b.dataset.v));
+ let on=(id,f)=>{let b=$(id);if(b)b.onclick=f};
+ on('#rel-restart',relRestart);
+ on('#rel-rec-open',()=>{relRecOpen=!relRecOpen;renderReleaseRecommend(relState,want);if(relRecOpen)$('#rel-rec-note').focus()});
+ on('#rel-fleet-open',()=>{relFleetOpen=!relFleetOpen;renderRelease()});
+}
+/* 推奨: 配っている版を早めに入れてほしいとき、理由を1行添えて各PCの上に細い帯で出す。配る版を選び直すと外れる */
+function renderReleaseRecommend(st,want){
+ let box=$('#rel-rec'),now=st.release?.recommend||'';box.hidden=!(relRecOpen&&want);if(box.hidden)return;
+ box.innerHTML=`<label for="rel-rec-note"><b>${E(want)} ${now?'の推奨の理由':'を推奨にする'}</b><span>早めに入れてほしい理由。各PCの画面の上に、細い帯で出ます</span></label>`
+  +`<input id="rel-rec-note" maxlength="60" value="${E(now)}" placeholder="例: ACCESS の出力の不具合を直しました">`
+  +`<button type="button" id="rel-rec-go">${now?'理由を保存':'推奨にする'}</button>${now?'<button type="button" class="secondary" id="rel-rec-off">推奨を外す</button>':''}<button type="button" class="textbtn" id="rel-rec-close">閉じる</button>`;
+ let save=async on=>{let r=await relPost('/api/release/recommend',{on,note:$('#rel-rec-note').value}),d=await r.json().catch(()=>({}));
+  if(!r.ok){toast(d.error||'変えられませんでした');return}
+  relRecOpen=false;toast(on?`版 ${want} を推奨にしました`:'推奨を外しました');await loadRelease();loadReleaseBrief()};
+ $('#rel-rec-go').onclick=()=>save(true);if($('#rel-rec-off'))$('#rel-rec-off').onclick=()=>save(false);
+ $('#rel-rec-close').onclick=()=>{relRecOpen=false;box.hidden=true};
+ $('#rel-rec-note').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)save(true)};
+}
+/* 版の表。いま使う版（配っている版・その前・このPCの版と、それより新しい物）を出し、古い版は畳む */
 function renderReleaseVersions(st,want){
- let box=$('#rel-versions');if(!box)return;
- let vs=st.versions||[];
+ let box=$('#rel-versions'),vs=st.versions||[];
+ box.hidden=st.reachable&&!vs.length;   // まだ置いていないときは ① の案内だけにする
  if(!st.reachable){box.innerHTML='<p class="rel-empty">置き場に届かないため、置いてある版を読めません。</p>';return}
- if(!vs.length){box.innerHTML='<p class="rel-empty">まだ版を置いていません。下の「版を置く」から DataRelay_v（版）.zip を選んでください。</p>';return}
- let prev=st.release?.previous||'';
- box.innerHTML=`<table class="rel-table"><thead><tr><th>版</th><th>置いた日時</th><th>置いた人</th><th>中身</th><th>状態</th><th></th></tr></thead><tbody>`
-  +vs.map(v=>{
-   let on=(st.fleet||[]).filter(f=>f.version===v.version&&!f.stale).map(f=>f.pc);
-   let tags=[v.version===want?'<i class="rel-tag is-ok">配布中</i>':'',v.version===prev&&v.version!==want?'<i class="rel-tag is-idle">前に配った版</i>':'',v.version===st.local?'<i class="rel-tag is-here">このPC</i>':'',
-    v.version!==want&&on.length?`<i class="rel-tag is-warn" title="${E(on.join('\n'))}">${E(on.slice(0,3).join('・'))}${on.length>3?` ほか${on.length-3}台`:''} が使用中</i>`:''].join('');
-   let back=want&&relCmp(v.version,want)<0;
-   let act=v.version===want?'<span class="rel-muted">配っています（消せません）</span>'
-    :`<button type="button" class="${back?'secondary':''} rel-set" data-v="${E(v.version)}">${back?'この版へ戻す':'この版を配る'}</button><button type="button" class="secondary rel-del" data-v="${E(v.version)}" title="置き場からこの版を消します">消す</button>`;
-   return `<tr class="${v.version===want?'is-current':''}"><td><b>${E(v.version)}</b></td><td>${E(v.placedAt)}</td><td>${E(v.placedBy)}</td>`
-    +`<td title="${E(v.source)}">${v.files}ファイル・${relBytes(v.bytes)}</td><td>${tags||'<span class="rel-muted">—</span>'}</td><td class="rel-act">${act}</td></tr>`}).join('')
-  +'</tbody></table>';
+ if(!vs.length){box.innerHTML='';return}
+ let prev=st.release?.previous||'',next=relNext(st,want),used=new Set([want,prev,st.local]);
+ let last=vs.reduce((a,v,i)=>used.has(v.version)?i:a,-1),keep=Math.max(last+1,3);if(vs.length-keep<2)keep=vs.length;
+ let row=v=>{
+  let ver=v.version,on=(st.fleet||[]).filter(f=>f.version===ver),live=on.filter(f=>!f.stale),gone=on.filter(f=>f.stale),cur=ver===want,back=want&&relCmp(ver,want)<0;
+  let tags=(cur?relTag('ok','配っている'):'')+(cur&&st.release.recommend?`<i class="rel-tag is-rec" title="${E(st.release.recommend)}">推奨</i>`:'')+(ver===prev&&!cur?relTag('idle','前に配った'):'')+(ver===st.local?relTag('here','このPC'):'')+(ver===next?relTag('new','まだ配っていない'):'');
+  let pcs=(live.length?`<span title="${E(live.map(f=>f.pc).join('\n'))}">${relNames(live)}</span>`:'')+(gone.length?` <span class="rel-muted" title="7 日以上つながっていないPC">${gone.slice(0,2).map(f=>`${E(f.pc)}（${relAge(f.age)}）`).join('・')}${gone.length>2?` ほか ${gone.length-2} 台`:''}</span>`:'');
+  let title=relTitles[ver]||'';
+  return `<tr class="${cur?'is-current':''}"><td class="rel-ver">${E(ver)}</td><td>${tags}</td><td class="rel-what" title="${E(title)}">${E(title)||'<span class="rel-muted">—</span>'}</td>`
+   +`<td title="${E(v.source)}・${v.files} ファイル・${relBytes(v.bytes)}">${E(v.placedAt)}<small>${E(v.placedBy)}</small></td><td>${pcs||'<span class="rel-muted">—</span>'}</td>`
+   +(cur?'<td class="rel-act" colspan="2"><span class="rel-muted">配っている版は消せません</span></td>'
+    :`<td class="rel-act"><button type="button" class="secondary rel-set" data-v="${E(ver)}">${back?'この版へ戻す':'この版を配る'}</button></td><td class="rel-act"><button type="button" class="rel-del${live.length?' is-used':''}" data-v="${E(ver)}" title="${live.length?E(live.map(f=>f.pc).join('・'))+' が使っています。':''}置き場からこの版を消します">消す</button></td>`)+'</tr>'};
+ let old=vs.slice(keep),oldUsed=(st.fleet||[]).filter(f=>!f.stale&&old.some(v=>v.version===f.version));
+ box.innerHTML=`<table class="rel-table"><thead><tr><th>版</th><th>状態</th><th>変わること</th><th>置いた日時・人</th><th>使っているPC</th><th colspan="2"></th></tr></thead><tbody>`+vs.slice(0,keep).map(row).join('')
+  +(old.length?`<tr class="rel-old"><td colspan="7"><button type="button" class="textbtn" id="rel-old" aria-expanded="${relOldOpen}"><i class="rel-chev" aria-hidden="true"></i>古い版 ${old.length} 件</button><span class="rel-muted">${oldUsed.length?`${relNames(oldUsed)} が使用中`:'戻す・消す'}</span></td></tr>`+(relOldOpen?old.map(row).join(''):''):'')+'</tbody></table>';
  box.querySelectorAll('.rel-set').forEach(b=>b.onclick=()=>relSetRelease(b.dataset.v));
  box.querySelectorAll('.rel-del').forEach(b=>b.onclick=()=>relRemoveVersion(b.dataset.v));
+ if($('#rel-old'))$('#rel-old').onclick=()=>{relOldOpen=!relOldOpen;renderReleaseVersions(relState,want);$('#rel-old')?.focus()};
 }
 function renderReleaseEntry(st){
- let box=$('#rel-entry');if(!box)return;
- if(!st.reachable||!st.entry){box.innerHTML='<p class="rel-empty">置き場に届くと、新しいPCへ渡すアドレスをここに出します。</p>';return}
- let e=st.entry;
- box.innerHTML=(e.exists?'':'<p class="rel-warn">配る版を決めると、置き場の直下に入口（DataRelay.exe）が置かれます。それまでは渡すアドレスがありません。</p>')
-  +`<ol class="rel-steps"><li><b>このアドレスを渡す</b><div class="rel-copy"><code>${E(e.path)}</code><button type="button" class="secondary" id="rel-copy-entry"${e.exists?'':' disabled'}>コピー</button></div><span>メール・チャットでアドレスだけを送ります（exe を添付しない）。</span></li>`
-  +`<li><b>ダブルクリックしてもらう</b><span>初回は、そのPCの <code>%USERPROFILE%\\DataRelay</code> へ配る版を写し、上の「既定の設定」を手元（<code>DataRelay\\data</code>）へ入れて開きます（数十秒）。設定はPCごとに持つので、ほかのPCの変更は混ざりません。</span></li>`
-  +`<li><b>起動アイコンを作るか聞かれる</b><span>「作る」を選ぶと、次からはデスクトップのアイコンで開けます。版が変われば、起動のたびに自動でそろいます。</span></li></ol>`
-  +`<p class="rel-note">接続の認証情報は渡りません。各PCで初めて RNE を使うときに、そのPCで登録します。</p>`;
+ let box=$('#rel-entry'),e=st.reachable&&st.entry;
+ box.className='rel-place';box.hidden=!e;if(!e)return;
+ box.innerHTML='<b>新しいPCへ</b>'+(e.exists?`<code>${E(e.path)}</code><button type="button" class="secondary" id="rel-copy-entry">アドレスをコピー</button><small>このアドレスを渡して、ダブルクリックしてもらいます。そのPCへ配る版を写して開きます</small>`
+  :'<small>配る版を決めると、置き場に入口（DataRelay.exe）ができ、渡すアドレスをここに出します。</small>');
  let cp=$('#rel-copy-entry');if(cp)cp.onclick=()=>navigator.clipboard?.writeText(e.path).then(()=>toast('入口のアドレスをコピーしました')).catch(()=>toast('コピーできませんでした'));
 }
 function renderReleaseFleet(st,want){
- let box=$('#rel-fleet'),sum=$('#rel-fleet-sum');if(!box||!sum)return;
- let f=(st.fleet||[]).slice().sort((a,b)=>(b.outdated-a.outdated)||(a.stale-b.stale)||(a.age-b.age));
- if(!want){sum.innerHTML='';box.innerHTML='<p class="rel-empty">配り始めると、各PCが起動のたびに版を名乗り、ここに並びます。</p>';return}
- let n={ok:f.filter(x=>!x.outdated&&!x.stale).length,old:f.filter(x=>x.outdated&&!x.stale).length,stale:f.filter(x=>x.stale).length};
- sum.innerHTML=`<span class="rel-chip is-ok">配る版 ${n.ok}台</span><span class="rel-chip ${n.old?'is-warn':'is-idle'}">古い版 ${n.old}台</span><span class="rel-chip is-idle" title="7日より長く名乗っていないPC（使っていない・置き場に届かない）">しばらく名乗っていない ${n.stale}台</span>`;
- box.innerHTML=f.length?`<table class="rel-table"><thead><tr><th>PC</th><th>利用者</th><th>版</th><th>置き方</th><th>最後に名乗った</th></tr></thead><tbody>`
-  +f.map(x=>`<tr class="${x.stale?'is-stale':x.outdated?'is-old':''}"><td><b>${E(x.pc)}</b></td><td>${E(x.user)}</td><td>${E(x.version)}${x.outdated?' <i class="rel-tag is-warn">古い</i>':''}</td><td>${E(REL_FLEET_PLACE[x.place]||x.place)}</td><td title="${E(x.at)}">${relAge(x.age)}</td></tr>`).join('')
-  +'</tbody></table>':'<p class="rel-empty">まだどのPCも名乗っていません（起動すると名乗ります）。</p>';
+ let box=$('#rel-fleet'),f=(st.fleet||[]).slice().sort((a,b)=>(a.stale-b.stale)||(b.outdated-a.outdated)||(a.age-b.age));
+ box.hidden=!relFleetOpen||!f.length;if(box.hidden)return;
+ box.innerHTML='<table class="rel-table"><thead><tr><th>PC</th><th>利用者</th><th>版</th><th>状態</th><th>置き方</th><th>最後につながった日時</th></tr></thead><tbody>'
+  +f.map(x=>`<tr class="${x.stale?'is-stale':''}"><td class="rel-ver">${E(x.pc)}</td><td>${E(x.user)}</td><td>${E(x.version)}</td><td>${x.stale?relTag('idle','しばらくつながっていません'):x.outdated?relTag('warn','開き直すとそろいます'):relTag('ok','そろっています')}</td><td>${E(REL_FLEET_PLACE[x.place]||x.place)}</td><td title="${E(x.at)}">${relAge(x.age)}</td></tr>`).join('')+'</tbody></table>';
 }
 /* 置いた版を消す。配る版は消せない（各PCが起動のたびにそろえる先）。その版でまだ動いているPCがあれば名前を出して確かめる
    （消しても、そのPCは手元の写しで動き続け、次の起動で配る版へそろう） */
 async function relRemoveVersion(v){
  let on=(relState?.fleet||[]).filter(f=>f.version===v&&!f.stale).map(f=>f.pc);
- if(!confirm(`版 ${v} を置き場から消しますか？\n消した版へは戻せなくなります（同じ ZIP を置き直せば戻せます）。`
+ if(!confirm(`版 ${v} を置き場から消しますか？\n消した版へは戻せなくなります（同じ ZIP を置き直せば戻せます）。${v===relState?.release?.previous?'\n\nこの版は、不具合が出たときに戻す先（前に配った版）です。':''}`
   +(on.length?`\n\nこの版で動いているPC: ${on.join('・')}\nそのPCは手元の写しで動き続け、次の起動で配る版へそろいます。`:'')))return;
  let r=await relPost('/api/release/remove-version',{version:v}),d=await r.json().catch(()=>({}));
  if(!r.ok){toast(d.error||'消せませんでした');return}
@@ -6367,7 +6417,6 @@ async function relDirPreview(){
   +(d.note?`<span class="is-warn">${E(d.note)}</span>`:'')+(d.reachable?'':`<span class="is-bad">いまは届きません: ${E(d.why||'')}</span>`);
 }
 if($('#rel-dir-input'))$('#rel-dir-input').addEventListener('input',()=>{clearTimeout(relDirTimer);relDirTimer=setTimeout(relDirPreview,450)});
-if($('.rel-dir'))$('.rel-dir').addEventListener('toggle',e=>{if(e.target.open)relDirPreview()});
 function relWatchProgress(){
  clearInterval(relPoll);let box=$('#rel-progress'),res=$('#rel-publish-result');
  if(box)box.hidden=false;if(res)res.hidden=true;$('#rel-publish').disabled=true;
@@ -6381,7 +6430,7 @@ function relWatchProgress(){
   clearInterval(relPoll);if(box)box.hidden=true;
   if(res){res.hidden=false;let ok=p.state==='done',x=p.result||{};
    res.className='rel-result '+(ok?'is-ok':'is-bad');
-   res.innerHTML=ok?`<b>版 ${E(x.version)} を置きました</b><span>${x.files}ファイル・${relBytes(x.bytes)}（${p.elapsed}秒）。配るには、上の一覧の「この版を配る」を押してください。</span>`
+   res.innerHTML=ok?`<b>版 ${E(x.version)} を置きました</b><span>${x.files}ファイル・${relBytes(x.bytes)}（${p.elapsed}秒）。配るには、上の ② の「${E(x.version)} を配る」を押してください。</span>`
     :`<b>置けませんでした</b><span>${E(p.error||'理由が分かりません')}</span>`}
   loadRelease();
  },500);
@@ -6413,7 +6462,7 @@ async function loadShortcuts(){
   let tip=on?p.links.join('\n'):old?p.old.map(o=>`${o.path}\n  → いまの行き先 ${o.target}`).join('\n'):p.folder;
   return `<div class="sc-place${tone}" title="${E(tip)}"><i aria-hidden="true">${on?'✓':old?'!':'○'}</i><div><small class="sc-where">${E(p.label)}</small>`
    +`<b>${word}</b>${file?`<small>${file}</small>`:''}</div>`
-   +(on?'':`<button type="button" class="sc-make${old?' secondary':''}" data-where="${E(p.where)}">${old?'ここへ向け直す':E(p.label)+'に作る'}</button>`)+`</div>`}).join('');
+   +(on?'':`<button type="button" class="sc-make secondary" data-where="${E(p.where)}">${old?'ここへ向け直す':E(p.label)+'に作る'}</button>`)+`</div>`}).join('');
  box.querySelectorAll('.sc-make').forEach(b=>b.onclick=()=>relMakeShortcut([b.dataset.where]));   // その場所だけ作る・向け直す
  $('#sc-note').textContent=`開く exe: ${x.exe}`+(x.declined?'（上の帯での「今はしない」は、ここで作れば取り消されます）':'');
 }
@@ -6435,11 +6484,11 @@ async function loadUsersRoot(){
   :`<span class="ud-state is-warn">${x.source==='install'?'共有の設定を使っています（下の「既定の設定」で移せます）':'置き場が届かないため、このPCの写しの data を使っています'}</span>`;
  box.innerHTML=`<div class="ud-two">
   <div class="ud-card"><h4>あなたのデータ</h4><div class="ud-name">${E(x.name||'（ログオン名が分かりません）')}</div><code>${E(x.inUse?x.mine:x.dataRoot)}</code>${st}</div>
-  <div class="ud-card"><h4>ユーザーの置き場（全員共通）</h4><code>${E(x.root)}</code><small>${x.users.length}人分のデータ・PC が変わっても、共有からインストールすればそのまま使えます</small></div></div>
+  <div class="ud-card"><h4>ユーザーの置き場（全員共通）</h4><code>${E(x.root)}</code><small>${x.users.length}人分のデータ・PCが変わっても、共有からインストールすればそのまま使えます</small></div></div>
   <details class="ud-change"><summary>ユーザーの置き場を変える</summary><div class="ud-form">
    <div class="browse"><input id="ud-root-input" value="${E(x.configured)}" placeholder="空なら既定（${E(x.defaultRoot)}）"><div class="path-actions"><button id="ud-root-pick" type="button" class="browse-btn">参照</button></div></div>
    <div class="rel-actions"><button id="ud-root-save" type="button">この置き場にする</button><button id="ud-root-reset" type="button" class="secondary">既定に戻す</button><span id="ud-root-note" class="rel-note"></span></div>
-   <p class="rel-note">いまある全員のフォルダーを新しい置き場へ写します（元の置き場は残します）。この PC は開き直すと、ほかの PC は次の起動から新しい置き場を使います。</p></div></details>`;
+   <p class="rel-note">いまある全員のフォルダーを新しい置き場へ写します（元の置き場は残します）。このPCは開き直すと、ほかの PC は次の起動から新しい置き場を使います。</p></div></details>`;
  $('#ud-root-pick').onclick=async()=>{let p=await browse('folder',$('#ud-root-input').value||x.root);if(p)$('#ud-root-input').value=p};
  let save=async v=>{let note=$('#ud-root-note');note.textContent='写しています…';
   let r=await fetch('/api/users-root',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({value:v})}),d=await r.json().catch(()=>({}));
@@ -6476,7 +6525,7 @@ async function loadDefaults(){
 function renderDefaults(){
  let box=$('#def-body');if(!box)return;
  let x=defState;
- if(!x||!x.ok){box.innerHTML='<p class="rel-empty">既定の設定を読めませんでした。少しおいて「配る版を確かめる」を押してください。</p>';return}
+ if(!x||!x.ok){box.innerHTML='<p class="rel-empty">既定の設定を読めませんでした。少しおいて「確かめ直す」を押してください。</p>';return}
  if(!x.reachable){box.innerHTML=`<p class="rel-empty">置き場に届かないため、既定の設定を読めません: ${E(x.why)}</p>`;return}
  let d=x.defaults||{},block=x.writeBlock||'',lock=block?' disabled':'',lockTitle=block?` title="${E(block)}"`:'';
  let how='<div class="setting-intro"><b>新しいPCは、初回の起動でこの設定を手元へ入れて始めます</b><span>すでに設定のあるPCには、既定を置き直した次の起動で、合わせ方（差分追加・上書き・今のまま）を聞きます。'
@@ -6484,7 +6533,7 @@ function renderDefaults(){
  let warn=block?`<p class="rel-warn">${E(block)}</p>`:'';
  if(!d.exists){
   box.innerHTML=how+warn+`<div class="def-empty"><p><b>まだ既定の設定がありません。</b>新しいPCは、対象も予定も無い空の状態で始まります。</p>`
-   +`<button type="button" id="def-make"${lock}${lockTitle}>このPCの設定から作る…</button></div><p class="rel-note">置く先: <code>${E(x.dir)}</code></p>`;
+   +`<button type="button" class="secondary" id="def-make"${lock}${lockTitle}>このPCの設定から作る…</button></div><p class="rel-note">置く先: <code>${E(x.dir)}</code></p>`;
  }else{
   let c=d.counts||{};
   let facts=[['置いた日時',defWhen(d.savedAt)],['置いた人・PC',`${d.savedBy||'—'}・${d.pc||'—'}`],['対象',`${c.jobs||0}件`],['予定',`${c.schedules||0}件`],['RNE',`${c.rne||0}個`]];
@@ -6496,7 +6545,7 @@ function renderDefaults(){
   box.innerHTML=how+warn+`<div class="rel-facts def-facts">${facts.map(([k,v])=>`<div><small>${E(k)}</small><b title="${E(v)}">${E(v)}</b></div>`).join('')}</div>`
    +(d.note?`<p class="def-memo">メモ: ${E(d.note)}</p>`:'')
    +`<div class="def-parts">${rows}${none.length?`<div class="def-row"><b>入っていない</b><span class="z">${none.join('・')}</span></div>`:''}<div class="def-row"><b>共通設定</b><span class="def-set">${st}</span></div></div>`
-   +`<div class="rel-actions"><button type="button" id="def-make"${lock}${lockTitle}>このPCの設定から作り直す…</button><button type="button" id="def-delete" class="textbtn def-danger"${lock}${lockTitle}>既定を消す</button>`
+   +`<div class="rel-actions"><button type="button" class="secondary" id="def-make"${lock}${lockTitle}>このPCの設定から作り直す…</button><button type="button" id="def-delete" class="textbtn def-danger"${lock}${lockTitle}>既定を消す</button>`
    +`<span class="rel-note">置き場: <code>${E(x.dir)}</code></span></div>`;
  }
  let mk=$('#def-make');if(mk)mk.onclick=openDefaultsPicker;
@@ -6620,11 +6669,43 @@ async function defApply(){
  await init();if($('.settings-pane[data-cat="release"]')?.classList.contains('on'))loadDefaults();
 }
 if($('#def-dialog'))$('#def-dialog').addEventListener('cancel',e=>{e.preventDefault();$('#def-later')?.click()});
-/* 上の帯: 新しい版（いちばん大事）→ 起動アイコンの申し出 の順に1つだけ出す。「あとで」はその版・その申し出のあいだ出さない */
+/* 版の札の横の「更新あり」と、上の細い帯（推奨の版 → 起動アイコンの申し出 の順に1つだけ）。「あとで」はその版・その申し出のあいだ出さない */
 async function loadReleaseBrief(){
  if(appExiting)return;
- try{relBrief=await fetch('/api/release/brief',{cache:'no-store'}).then(r=>r.json())}catch{return}
- paintReleaseBanner();paintUpdateBadge();
+ try{[relBrief,relUpdate]=await Promise.all(['/api/release/brief','/api/release/update'].map(u=>fetch(u,{cache:'no-store'}).then(r=>r.json())))}catch{return}
+ paintReleaseBanner();paintUpdateBadge();paintUpdate();
+ if(relUpdate?.stage==='running')setTimeout(loadReleaseBrief,5000);   // 裏の取り込みが終わったことを、5分待たずに映す
+}
+/* 新しい版が配られているか（作る途中の木では言わない） */
+const relPending=()=>!!(relBrief&&relBrief.pending&&relBrief.place!=='dev');
+/* 更新の1行の説明。札の小窓と更新履歴の上の欄が同じ言葉を使う */
+function relUpdateWord(){
+ let x=relBrief,u=relUpdate||{};
+ if(x.restartBlock)return `${x.restartBlock}。終わったら開き直せます。`;
+ if(x.place!=='installed')return 'このPCへアプリを写して開きます。次からはその写しで動きます。';
+ return ({done:'取り込み済みです。開き直しは数秒で終わります。',running:'裏で取り込んでいます。このまま使えます。',
+  failed:'裏での取り込みは途中で止まりました。開き直したときに、もう一度取り込みます。'}[u.stage]||'開き直したときに取り込みます。')+'\n自動実行の予定は続きます。';
+}
+/* 推奨の理由の1行。「早めに」と必ず言う（理由だけでは急ぎと伝わらない） */
+const relWhy=t=>/早めに|早めの/.test(t)?t:`${t.replace(/。$/,'')}。早めに更新してください`;
+function paintUpdate(){
+ let x=relBrief,u=relUpdate||{},on=relPending(),wrap=$('#upd'),box=$('#version-update');
+ if(!wrap)return;
+ wrap.hidden=!on;box.hidden=!on;renderVersionLog();if(!on)return;
+ let back=u.back,news=u.news||[],pill=$('#upd-pill'),block=x.restartBlock?' disabled':'';
+ pill.className='upd-pill'+(u.recommend&&!back?' is-rec':back?' is-back':'');
+ pill.textContent=back?`前の版 ${x.want} へ戻ります`:u.recommend?`推奨の更新 ${x.want}`:`更新あり ${x.want}`;
+ if(!back)pill.insertAdjacentHTML('beforeend','<i aria-hidden="true">↻</i>');
+ let go=back?'戻して開き直す':'更新して開き直す',more=news.length>4?`<li class="upd-more">ほか ${news.length-4} 件</li>`:'';
+ $('#upd-pop').innerHTML=`<div class="upd-card"><h3>${E(x.version)} → ${E(x.want)}</h3>`+(u.recommend&&!back?`<p class="upd-why">${E(relWhy(u.recommend))}</p>`:'')
+  +(news.length?`<b>変わること</b><ul>${news.slice(0,4).map(n=>`<li>${E(n.title)}</li>`).join('')}${more}</ul>`:back?'<p>配る人が、配る版を前の版へ戻しました。</p>':'')
+  +`<small>${E(relUpdateWord())}</small><div class="r"><button type="button" class="secondary" data-act="log">更新履歴</button><button type="button" data-act="go"${block}>${go}</button></div></div>`;
+ box.innerHTML=`<div><b>${back?`配る版が ${E(x.want)} へ戻りました。`:`新しい版 ${E(x.want)} が配られています。`}</b>${E(relUpdateWord())}<small>押さなくても、次に開いたときに ${E(x.want)} で開きます</small></div><button type="button" data-act="go"${block}>${go}</button>`;
+}
+if($('#upd')){
+ $('#upd-pill').onclick=relRestart;
+ let act=e=>{let a=e.target.closest('[data-act]')?.dataset.act;if(a==='go')relRestart();if(a==='log')$('#version-badge').click()};
+ $('#upd-pop').onclick=act;$('#version-update').onclick=act;
 }
 /* 版の隣の印: 配布の置き場に届かない（更新の仕組みから切り離されている）ときだけ出す（1.99.0）。
    届かなくても、いまの版のまま普通に使える。だから帯（行動を求める）ではなく、控えめな印（状態を知らせる）にする。
@@ -6644,19 +6725,17 @@ function openSettingsPane(cat){
 }
 if($('#update-badge'))$('#update-badge').onclick=()=>openSettingsPane('release');
 function paintReleaseBanner(){
- let b=$('#release-banner'),x=relBrief;if(!b)return;
- let kind=x&&x.pending&&x.place!=='dev'?'update':(x&&x.shortcut&&x.shortcut.show?'shortcut':'');
- let key=kind+':'+(kind==='update'?x.want:'');
+ let b=$('#release-banner'),x=relBrief,u=relUpdate||{};if(!b)return;
+ let kind=relPending()&&u.recommend&&!u.back?'recommend':(!relPending()&&x&&x.shortcut&&x.shortcut.show?'shortcut':'');
+ let key=kind+':'+(kind==='recommend'?x.want:'');
  if(kind&&relBannerDismissed===key)kind='';
  b.hidden=!kind;b.dataset.kind=kind;if(!kind)return;
  let p=$('#rb-primary'),s=$('#rb-secondary');
- if(kind==='update'){
+ if(kind==='recommend'){
   $('#rb-icon').textContent='↻';
-  $('#rb-title').textContent=`新しい版 ${x.want} が配られています`;
-  $('#rb-detail').textContent=x.place!=='installed'?`次に開くとき、このPCへ写して開きます（いまの版 ${x.version}）。`
-   :x.restartBlock?`${x.restartBlock}。終わったら開き直してください（いまの版 ${x.version}）。`
-   :`開き直すと入れ替わります（いまの版 ${x.version}）。自動実行の予定は開き直したあとも続きます。`;
-  p.textContent='開き直す';p.disabled=!!x.restartBlock;p.onclick=relRestart;
+  $('#rb-title').textContent=`推奨の更新 ${x.want}`;
+  $('#rb-detail').textContent=relWhy(u.recommend)+(x.restartBlock?`（${x.restartBlock}。終わったら更新できます）`:'');
+  p.textContent='更新して開き直す';p.disabled=!!x.restartBlock;p.onclick=relRestart;
   s.textContent='あとで';s.onclick=()=>{relBannerDismissed=key;paintReleaseBanner()};
  }else{
   let old=(x.shortcut.old||[]).length;
@@ -6665,13 +6744,10 @@ function paintReleaseBanner(){
   $('#rb-detail').textContent=old?`前からあるアイコン ${old}個を、このPCの写しへ向け直します（名前と場所はそのまま）。`:'このPCへ写した DataRelay を開くアイコンです。次からはそのアイコンで開けます。';
   p.textContent=old?'向け直す':'作る';p.disabled=false;p.onclick=()=>relMakeShortcut();
   s.textContent='今はしない';s.onclick=async()=>{await relPost('/api/shortcut/decline');relBannerDismissed=key;loadReleaseBrief();
-   toast('あとで作るときは、共通設定 →「配布と更新」→「起動アイコン」から作れます')};
+   toast('あとで作るときは、共通設定 →「配布と更新」→「このPCの起動アイコン」から作れます')};
  }
 }
-if($('#rel-check'))$('#rel-check').onclick=async()=>{await relPost('/api/release/check');await loadRelease();loadReleaseBrief();loadDefaults();toast('配る版を確かめました')};
-if($('#rel-restart'))$('#rel-restart').onclick=relRestart;
-
-if($('#rel-publish'))$('#rel-publish').onclick=relPublish;
+async function relCheck(){await relPost('/api/release/check');await loadRelease();loadReleaseBrief();loadDefaults();toast('配る版を確かめました')}
 if($('#rel-dir-save'))$('#rel-dir-save').onclick=()=>relSaveDir($('#rel-dir-input').value.trim());
 if($('#rel-dir-reset'))$('#rel-dir-reset').onclick=()=>{$('#rel-dir-input').value='';relSaveDir('')};
 if($('#rel-dir-pick'))$('#rel-dir-pick').onclick=async()=>{let d=await relPost('/api/pick-folder',{initial:$('#rel-dir-input').value||''}).then(r=>r.json()).catch(()=>({}));if(d.path)$('#rel-dir-input').value=d.path};
