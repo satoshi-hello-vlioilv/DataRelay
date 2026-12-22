@@ -52,7 +52,7 @@ class FolderListTest(unittest.TestCase):
   self.assertIn('フォルダー 3・ファイル 4',r['detail'])
   self.assertEqual({k:r['record']['metrics'][k] for k in ('engine','folder_folders','folder_files','folder_unread')},{'engine':'folder','folder_folders':3,'folder_files':4,'folder_unread':0})
   with closing(sqlite3.connect(self.t/'out'/'list.sqlite3')) as c:
-   self.assertEqual([x[0] for x in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '\_%' ESCAPE '\\'")],['DATA'])
+   self.assertEqual([x[0] for x in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND substr(name,1,1)<>'_'")],['DATA'])
    rows=c.execute('SELECT 種類,名前,階層,サイズ,typeof(サイズ),配下のファイル数,配下のサイズ FROM DATA ORDER BY rowid').fetchall()
    # 親フォルダー → 相対パス で、自分だけの表から木に戻せる
    self.assertEqual(c.execute('SELECT count(*) FROM DATA a WHERE 階層>0 AND NOT EXISTS(SELECT 1 FROM DATA p WHERE p.相対パス=a.親フォルダー)').fetchone()[0],0)
