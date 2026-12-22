@@ -32,12 +32,18 @@ XF_IDS=[0,1,2,9,10,14,15,16,17,18,19,20,21,22,27,28,29,30,31,32,33,34,35,36,37,4
 
 class FZ(zipfile.ZipFile):
  """段 9k: 要素の時刻を決めた値にして書く ZipFile（writestr の既定は「いま」を書くので、同じブックでも流すたびにバイトが変わる。
- ブックのバイトが式の文字（base64）や写しの鍵に入る試験のため）。圧縮の種類・権限は writestr の既定のまま。"""
+ ブックのバイトが式の文字（base64）や写しの鍵に入る試験のため）。書いた OS の印（create_system。
+ 既定は Windows だけ 0）も Linux の 3 に決める。圧縮の種類・権限は writestr の既定のまま。"""
  def writestr(self,zinfo_or_arcname,data,compress_type=None,compresslevel=None):
   if not isinstance(zinfo_or_arcname,zipfile.ZipInfo):
-   zi=zipfile.ZipInfo(zinfo_or_arcname,date_time=(2026,1,1,0,0,0));zi.compress_type=self.compression if compress_type is None else compress_type;zi.external_attr=0o600<<16
+   zi=zipfile.ZipInfo(zinfo_or_arcname,date_time=(2026,1,1,0,0,0));zi.compress_type=self.compression if compress_type is None else compress_type;zi.external_attr=0o600<<16;zi.create_system=3
    zinfo_or_arcname=zi
   return super().writestr(zinfo_or_arcname,data,compress_type,compresslevel)
+
+
+def mp(p):
+ """ブックの場所を M の文字の式に。区切りは、どの OS でも / で書く（写しは Linux で録るので、Windows の \\ のままでは写しの鍵が合わない。Windows の File.Contents は / も受け付ける）。"""
+ return mt(p.as_posix())
 
 
 def colname(n):
@@ -153,7 +159,7 @@ class MXlsxTest(unittest.TestCase):
 
  @staticmethod
  def forms(p):
-  m=mt(str(p));b=f'File.Contents({m})'
+  m=mp(p);b=f'File.Contents({m})'
   return [f'Excel.Workbook({b})',f'Excel.Workbook({b},true)',f'Excel.Workbook({b},null,true)',f'Excel.Workbook({b},[UseHeaders=true])',f'Excel.Workbook({b},[UseHeaders=false])',f'Excel.Workbook({b},[a=1])',f'Excel.Workbook({b},false,false)']
 
  def compare(self,paths,need=0.9,extra=None):
@@ -219,7 +225,7 @@ class MXlsxTest(unittest.TestCase):
  def test_openpyxl_books(self):
   paths=self.rich_books(False);self.compare(paths)
   self.compare(self.rich_books(True)[:1],need=0.0)
-  m=mt(str(paths[0]));b=f'File.Contents({m})'
+  m=mp(paths[0]);b=f'File.Contents({m})'
   cs=[f'Excel.Workbook({b}){{[Item="売上",Kind="Sheet"]}}[Data]',f'Excel.Workbook({b},true){{[Item="売上",Kind="Sheet"]}}[Data]',f'Excel.Workbook({b}){{[Item="売上表",Kind="Table"]}}[Data]',
       f'Excel.Workbook({b}){{[Item="Rng"]}}[Data]',f'Excel.Workbook({b},true){{[Item="Rng"]}}[Data]',f'Table.ColumnNames(Excel.Workbook({b},true){{[Item="売上"]}}[Data])',
       f'Table.SelectRows(Excel.Workbook({b}), each [Kind] = "Sheet")[Name]',f'Table.SelectRows(Excel.Workbook({b}), each [Hidden])[Name]',f'Excel.Workbook({b}){{[Item="nowhere"]}}[Data]',
@@ -234,7 +240,7 @@ class MXlsxTest(unittest.TestCase):
   rs,_=self.both(sum((self.forms(p) for p in paths),[]))
   self.assertNotIn({'unsupported':True},rs)
   # 式の名前付き範囲（Func・Multi など）を持つブックは、Python へ回す
-  rs,_=self.both([f'Excel.Workbook(File.Contents({mt(str(self.rich_books(True)[0]))}))'])
+  rs,_=self.both([f'Excel.Workbook(File.Contents({mp(self.rich_books(True)[0])}))'])
   self.assertEqual(rs,[{'unsupported':True}])
 
  def test_defined_names_forms(self):
@@ -248,13 +254,13 @@ class MXlsxTest(unittest.TestCase):
    names=f'<definedName name="N{n}">{esc(t)}</definedName><definedName name="_xlnm.Print_Area" localSheetId="0">one!A1</definedName><definedName name="_xlnm.Other">one!A1</definedName><definedName name="L1" localSheetId="0">one!A1</definedName><definedName name="H1" hidden="1">one!A1</definedName><definedName name="H2" hidden="true">one!A1</definedName><definedName name="H0" hidden="0">one!B1</definedName><definedName name="E"></definedName>'
    sh={'one':sheet_xml([(1,[cell('A1','a',t='inlineStr',inner='<is><t>a</t></is>'),cell('B1',2),cell('C1',3)]),(2,[cell('A2',4),cell('B2',5)]),(3,[cell('C3',6)])],dim='A1:C3')}
    paths.append(raw_book(self.path(),sh,defined=names))
-  srcs=[f'Excel.Workbook(File.Contents({mt(str(p))}))' for p in paths]
+  srcs=[f'Excel.Workbook(File.Contents({mp(p)}))' for p in paths]
   used=self.check(srcs);self.assertGreater(used,len(srcs)*0.4,f'{used}/{len(srcs)}')
   # 答えるべき形（単純な「シート!範囲」）は Rust が答える
   good=["one!A1","one!$A$1:$C$3","'one'!A1:B2","'a b'!A1","one!A","one!A1:","one!$A:$B","one!1:3","one!A1B2","売上!A1","'売上 2'!B2:C3","ONE!A1","one!ABCD1:XFD9","5","TRUE","abc","one!"]
   for t in good:
    p=raw_book(self.path(),{'one':sheet_xml([(1,[cell('A1',1)])],dim='A1:B2')},defined=f'<definedName name="N">{esc(t)}</definedName>')
-   rs,_=self.both([f'Excel.Workbook(File.Contents({mt(str(p))}))'])
+   rs,_=self.both([f'Excel.Workbook(File.Contents({mp(p)}))'])
    self.assertNotEqual(rs,[{'unsupported':True}],t)
 
  # ---- 数と書式の組み合わせ ----------------------------------------------------------
@@ -268,7 +274,7 @@ class MXlsxTest(unittest.TestCase):
     cells.append((si+1,[cell(f'{colname(j+1)}{si+1}',v,s=si) for j,v in enumerate(vals)]))
    p=raw_book(self.path(),{'s':sheet_xml(cells)},styles=styles_xml(),date1904=d1904)
    self.compare([p])
-   used=self.check([f'Excel.Workbook(File.Contents({mt(str(p))})){{0}}[Data]'])
+   used=self.check([f'Excel.Workbook(File.Contents({mp(p)})){{0}}[Data]'])
    self.assertEqual(used,1)
 
  def test_cell_types(self):
@@ -284,7 +290,7 @@ class MXlsxTest(unittest.TestCase):
         (6,[cell('A6',None,inner='<v>5</v><v>6</v>'),cell('B6',None,inner='<f>x</f><v>5.5</v>'),cell('C6',None,inner='<v>   </v>',t='str'),cell('D6',None,inner='<v>0</v>',t='b')])]
   p=raw_book(self.path(),{'s':sheet_xml(rows,dim='A1:J6')},shared=shared,styles=styles_xml())
   self.compare([p],need=0.0)
-  used=self.check([f'Excel.Workbook(File.Contents({mt(str(p))})){{0}}[Data]'])
+  used=self.check([f'Excel.Workbook(File.Contents({mp(p)})){{0}}[Data]'])
   # 範囲の外の共有文字・数でない v などは Python が落ちる（Rust は答えない）
   bad=[cell('A1',99,t='s'),cell('A1','x',t='s'),cell('A1','-1',t='s'),cell('A1','x',t='b'),cell('A1','1_0'),cell('A1','1e'),cell('A1','nan'),cell('A1','0x10'),cell('A1',' 5 '),cell('A1','１２'),cell('A1','2024-13-01',t='d'),cell('A1','garbage',t='d'),cell('A1','T',t='d'),cell('A1','PT',t='d'),cell('A1','25:00',t='d')]
   for b in bad:
@@ -465,16 +471,23 @@ class MXlsxTest(unittest.TestCase):
   rs,_=self.both(self.forms(books[0])+self.forms(books[-6]))
   self.assertNotIn({'unsupported':True},rs)
 
+ def test_books_have_the_same_bytes_on_every_os(self):
+  """手で組むブックのバイトが、流す OS で変わらない（写しは Linux で録り、Windows でも同じ鍵で引く。zipfile は Windows でだけ違う印を書く）。"""
+  from unittest import mock
+  def book(platform):
+   with mock.patch.object(sys,'platform',platform):return raw_book(self.path('os.xlsx'),{'s':sheet_xml([(1,[cell('A1',1)])])}).read_bytes()
+  self.assertEqual(book('linux'),book('win32'))
+
  def test_in_memory_and_errors(self):
   p=raw_book(self.path(),{'s':sheet_xml([(1,[cell('A1',1),cell('B1','x',t='str')])],dim='A1:B1')},compress=zipfile.ZIP_STORED)   # 段 9k: 式の文字（base64）に入るバイトは、zlib の版・OS で変わる圧縮を使わない（写しの鍵が OS で変わらない）
   b64=base64.b64encode(p.read_bytes()).decode()
-  m=mt(str(p));fc=f'File.Contents({m})'
+  m=mp(p);fc=f'File.Contents({m})'
   cs=[f'Excel.Workbook(Binary.FromText("{b64}"))',f'Excel.Workbook(Binary.FromText("{b64}"),true)',f'Excel.Workbook(#binary({{0,1,2}}))',f'Excel.Workbook(Binary.FromText(""))',f'Excel.Workbook(Binary.FromText("QUJD"))',
       'Excel.Workbook(1)','Excel.Workbook("a")','Excel.Workbook(null)','Excel.Workbook({1})','Excel.Workbook([a=1])','Excel.Workbook()','Excel.Workbook(null,null,null,null)','Excel.Workbook(error "e")',
       f'Excel.Workbook({fc},error "e")',f'Excel.Workbook({fc},1)',f'Excel.Workbook({fc},"x")',f'Excel.Workbook({fc},"")',f'Excel.Workbook({fc},0)',f'Excel.Workbook({fc},{{}})',f'Excel.Workbook({fc},[UseHeaders=1])',f'Excel.Workbook({fc},[UseHeaders="x"])',
       f'Excel.Workbook({fc},[UseHeaders=null])',f'Excel.Workbook({fc},[UseHeaders={{}}])',f'Excel.Workbook({fc},[UseHeaders=error "e"])',f'Excel.Workbook({fc},[usehelders=true])',f'Excel.Workbook({fc},null,error "e")',
       f'Excel.Workbook({fc},true,1,2)','Excel.CurrentWorkbook()','Excel.CurrentWorkbook(1)','Excel.CurrentWorkbook(){[Name="t"]}[Content]','try Excel.CurrentWorkbook() otherwise "x"','try Excel.CurrentWorkbook() catch (e) => [r=e[Reason],d=e[Detail],m=e[Message]]',
-      f'try Excel.Workbook(1) catch (e) => [r=e[Reason],d=e[Detail],m=e[Message]]',f'try Excel.Workbook(File.Contents({mt(str(self.sub/"nowhere.xlsx"))})) catch (e) => [r=e[Reason],d=e[Detail],m=e[Message]]',
+      f'try Excel.Workbook(1) catch (e) => [r=e[Reason],d=e[Detail],m=e[Message]]',f'try Excel.Workbook(File.Contents({mp(self.sub/"nowhere.xlsx")})) catch (e) => [r=e[Reason],d=e[Detail],m=e[Message]]',
       f'Table.RowCount(Excel.Workbook({fc}))',f'Excel.Workbook({fc}){{[Item="s"]}}[Data]{{0}}[Column1]',f'Excel.Workbook({fc}){{[Item="s"]}}[Data]{{0}}',f'Excel.Workbook({fc}){{[Kind="Table"]}}[Data]']
   self.assertGreater(self.check(cs),len(cs)*0.5)
   rs,_=self.both(cs[:3]+[cs[27]])
@@ -482,7 +495,7 @@ class MXlsxTest(unittest.TestCase):
 
  def test_xls_names(self):
   p=raw_book(self.path('data.xls'),{'s':sheet_xml([(1,[cell('A1',1)])])})
-  q2=raw_book(self.path('DATA.XLS'),{'s':sheet_xml([(1,[cell('A1',1)])])})
+  q2=raw_book(self.path('DATA2.XLS'),{'s':sheet_xml([(1,[cell('A1',1)])])})
   q3=raw_book(self.path('a.xlsx.xls'),{'s':sheet_xml([(1,[cell('A1',1)])])})
   q4=raw_book(self.path('a.xl'),{'s':sheet_xml([(1,[cell('A1',1)])])})
   q5=raw_book(self.path('日本.XLs'),{'s':sheet_xml([(1,[cell('A1',1)])])})
@@ -492,7 +505,7 @@ class MXlsxTest(unittest.TestCase):
 
  def test_parity_with_values_used_by_queries(self):
   """Table.* に渡した後の形（型・列名・誤りのセル）も同じ。"""
-  p=self.rich_books(False)[0];m=mt(str(p));b=f'Excel.Workbook(File.Contents({m}),true){{[Item="売上"]}}[Data]'
+  p=self.rich_books(False)[0];m=mp(p);b=f'Excel.Workbook(File.Contents({m}),true){{[Item="売上"]}}[Data]'
   cs=[f'Table.ColumnNames({b})',f'Table.Schema({b})[TypeName]',f'Table.TransformColumnTypes({b},{{{{"数量",type number}}}})',f'Table.SelectRows({b}, each [数量] > 1)',f'Table.AddColumn({b}, "x", each [数量] * 2)',
       f'Table.Column({b},"日付")',f'Table.Column({b},"所要")',f'Table.Column({b},"時刻")',f'List.Sum(Table.Column({b},"数量"))',f'Table.Distinct({b})',f'Table.Sort({b},{{"数量",Order.Descending}})',f'Table.RowCount({b})',
       f'Table.Group({b},{{"完了"}},{{{{"n",each Table.RowCount(_),type number}}}})',f'Table.ColumnNames(Excel.Workbook(File.Contents({m}),null,true){{[Item="売上"]}}[Data])',f'Table.PromoteHeaders(Excel.Workbook(File.Contents({m})){{[Item="売上"]}}[Data])',
@@ -564,7 +577,7 @@ class MXlsxTest(unittest.TestCase):
    cells+=[(3,[cell(f'{colname(j+1)}3','0.3',s=j) for j,_ in enumerate(xf)])]
    for d1904 in (False,True):
     paths.append(raw_book(self.path(),{'s':sheet_xml(cells)},styles=styles_xml(xf,custom),date1904=d1904))
-  srcs=[f'Excel.Workbook(File.Contents({mt(str(p))})){{0}}[Data]' for p in paths]
+  srcs=[f'Excel.Workbook(File.Contents({mp(p)})){{0}}[Data]' for p in paths]
   used=self.check(srcs);self.assertEqual(used,len(srcs))
 
  def realistic_books(self):
@@ -596,7 +609,7 @@ class MXlsxTest(unittest.TestCase):
   except ImportError:self.skipTest('xlsxwriter が無い')
   paths=self.realistic_books()
   self.compare(paths)
-  m=mt(str(paths[0]));b=f'Excel.Workbook(File.Contents({m}),true)'
+  m=mp(paths[0]);b=f'Excel.Workbook(File.Contents({m}),true)'
   cs=[f'{b}{{[Item="売上"]}}[Data]',f'{b}{{[Item="売上表"]}}[Data]',f'{b}{{[Item="Rng"]}}[Data]',f'{b}{{[Item="Two"]}}[Data]',f'{b}{{[Item="hidden"]}}[Data]',f'Table.Schema({b}{{[Item="売上"]}}[Data])[Name]']
   self.assertEqual(self.check(cs),len(cs))
 
@@ -633,7 +646,7 @@ class MXlsxTest(unittest.TestCase):
    for chunk in range(0,len(vals),150):
     rows=[(i+1,[cell(f'{colname(j+1)}{i+1}',v,s=j) for j in range(len(ids))]) for i,v in enumerate(vals[chunk:chunk+150])]
     paths.append(raw_book(self.path(),{'s':sheet_xml(rows)},styles=styles_xml(ids),date1904=d1904))
-  srcs=[f'Excel.Workbook(File.Contents({mt(str(p))})){{0}}[Data]' for p in paths]
+  srcs=[f'Excel.Workbook(File.Contents({mp(p)})){{0}}[Data]' for p in paths]
   used=self.check(srcs);self.assertEqual(used,len(srcs))
 
  def test_attribute_and_part_edge_cases_are_answered(self):
