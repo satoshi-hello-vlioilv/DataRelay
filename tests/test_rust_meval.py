@@ -204,7 +204,7 @@ class MEvalTest(unittest.TestCase):
   a=json.loads(r.stdout.strip().split('\n')[-1]);self.assertTrue(a['ok'],a)
   mod=type(self).__module__.split('.')[-1];g=_gold(mod)
   roots=getattr(self,'gold_roots',())   # 段 9i: 試験が一時フォルダーに作った入力（実ファイル）を読む式。鍵に入力の木の控えを入れ、場所は <T> に直す
-  key=_gold_key(sources,now,tz,row_cap) if not roots else golden.key_of(golden.tok(sources,*roots),now,tz,row_cap,golden.tree_state(roots[0],**getattr(self,'gold_tree',{})))
+  key=_gold_key(sources,now,tz,row_cap) if not roots else golden.key_of(golden.key_sources(sources,*roots),now,tz,row_cap,golden.tree_state(roots[0],**getattr(self,'gold_tree',{})))
   def calm(v):   # 作った・読んだ時刻は決められず流すたびに変わる。「いま」の前後の時刻は印にそろえる（写す物と比べる物の両方）
    if not roots:return v
    if not tz:return golden.calm_now(v)
@@ -223,7 +223,7 @@ class MEvalTest(unittest.TestCase):
    else:return calm(a['result']),calm(json.loads(p.stdout.strip().split('\n')[-1]))   # 生の Python と比べる道も、「いま」の前後の時刻は印にそろえる（同時に動く 2 つの間で 1 秒ずれうる）
   elif key not in g:
    self.fail(f'写し取った Python の答えがありません（{mod}。式 {len(sources)} 件・now={now}・tz={tz}）。Python が居る PC で DATARELAY_GOLDEN=record を付けて、その試験ファイルを丸ごと流して作り直してください'
-             f'。鍵の材料（はじめだけ。OS で変わる物が混ざっていないかを見る）: {str(golden.tok(sources[:1],*roots))[:300]}'+(f' / {str(golden.tree_state(roots[0],**getattr(self,"gold_tree",{})))[:300]}' if roots else ''))
+             f'。鍵の材料（はじめだけ。OS で変わる物が混ざっていないかを見る）: {str(golden.key_sources(sources[:1],*roots))[:300]}'+(f' / {str(golden.tree_state(roots[0],**getattr(self,"gold_tree",{})))[:1500]}' if roots else ''))
   if roots:return calm(a['result']),golden.untok(g[key],roots[0])
   return a['result'],g[key]
 
