@@ -513,3 +513,30 @@ pub fn publish(
     }
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn busy_reason_without_an_error_says_so() {
+        assert_eq!(busy_reason(None), "理由を取得できませんでした");
+    }
+
+    /// 段 9k: 公開先を差し替えられない理由の文は、Windows の OS の番号（5・32・33）を人が読める形にする。
+    /// 期待する文は lib/navi_publish.py の BUSY_WINERROR_LABEL（Windows の CI の生の Python との突き合わせで一致していた文）。
+    /// 番号は Windows でしか意味を持たないので、Windows の `cargo test` だけで走る。
+    #[cfg(windows)]
+    #[test]
+    fn busy_reason_names_the_winerror_like_python() {
+        let r = |n: i32| busy_reason(Some(&io::Error::from_raw_os_error(n)));
+        assert_eq!(r(5), "アクセスが拒否されました（WinError 5）");
+        assert_eq!(r(32), "別のプロセスがこのファイルを使用しています（WinError 32）");
+        assert_eq!(r(33), "ファイルの一部がロックされています（WinError 33）");
+        for n in [5, 32, 33] {
+            assert!(is_busy(&io::Error::from_raw_os_error(n)), "{n}");
+        }
+        let tips = busy_advice(Path::new("D:\\x\\out.csv"), Some(&io::Error::from_raw_os_error(5)));
+        assert!(tips[0].starts_with("out.csv が読み取り専用になっていないか"), "{tips:?}");
+    }
+}
