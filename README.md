@@ -157,7 +157,7 @@ PC ごとに変わる場所は、設定の中では `<PC>` という印で持ち
 
 ## 作る人・確かめる人へ
 
-`DataRelay.exe` は、`desktop/`（Tauri・Rust）から作ります。配る一式には、このソース（`desktop/`）も入ります（アプリの動作には使いません）。確かめる側のフォルダー（`tests/`・`samples/`・`migration/`）は入りません。
+`DataRelay.exe` は、`desktop/`（Tauri・Rust）から作ります。このソースは GitHub の「Code → Download ZIP」に入ります。配る一式（Release の `DataRelay.zip`）には、ソースも、確かめる側のフォルダー（`tests/`・`samples/`・`migration/`）も入りません。
 
 ```
 cd desktop && cargo build --release      # DataRelay.exe を作る

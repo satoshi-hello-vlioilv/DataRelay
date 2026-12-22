@@ -272,7 +272,7 @@ Windows（WebView2）は `.github/workflows/desktop.yml` で同じものを回�
 配り方（`.github/workflows/desktop.yml` の `release`）:
 
 - main に入るたびに、Windows で試験・exe・自己診断を通したものだけを Release `v{版}` に置く。`DataRelay.zip`（`git archive` ＋ exe）と `DataRelay.exe`。
-- zip に入れないもの（試験・exe の作り方・移行の記録・見本・CI）は `.gitattributes` の `export-ignore` にだけ書く。`tests/test_package.py` が、起動に要るものが入り、入れないものが入らないことを見る。
+- zip に入れないもの（試験・exe の作り方・移行の記録・見本・CI）は `.gitattributes` にだけ書く（`export-ignore` は GitHub の「Download ZIP」と両方から、`release-ignore` はこの zip からだけ外す）。`tests/test_package.py` が、起動に要るものが入り、入れないものが入らないことを見る。
 - ファイル名に版を入れない（最新版の取り先 `releases/latest/download/DataRelay.zip` をいつも同じにするため）。版を上げずに main が進んだら、その版の Release をタグごと作り直す（配る zip とタグの指すコミットを食い違わせない）。
 - exe・中身・更新履歴の版の数字が揃っていることも試験で見る（Release のタグは中身の版で付ける）。
 

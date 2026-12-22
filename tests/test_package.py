@@ -1,9 +1,10 @@
 """配る zip（Release の DataRelay.zip）が、展開すればそのまま動く中身になっているか。版の数字が揃っているか。
 
 zip は .github/scripts/release.py が git archive で作る（いまのコミットの中身）。入れないものは .gitattributes だけで決まる。
+GitHub の「Download ZIP」（git archive そのもの）には、作れるだけのソースが入っているかも確かめる。
 実行: python -m unittest tests.test_package -v
 """
-import json,re,subprocess,sys,tempfile,unittest,zipfile
+import io,json,posixpath,re,subprocess,sys,tempfile,unittest,zipfile
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -15,10 +16,10 @@ NEEDED=['DataRelay.exe','install_local.cmd','app.py','sidecar.py','lib/navi_vers
         'config/app_settings.template.sqlite3','assets/empty.accdb','README.md']
 # 8a: Python は配らない。旧い exe（2.198.0 以前）がアプリのフォルダーと見分ける app.py・sidecar.py だけ、1行の見張り（stub）で置く
 STUBS=['app.py','sidecar.py']
-# 窓と中身のソース（desktop/）は配る（2.223.0 からの方針）。作るのに要る物が揃っていて、作った物（target/）は混ざらない
+# 窓と中身のソース。GitHub の「Download ZIP」には入れ、配る zip には入れない（.gitattributes の release-ignore）
 SOURCE=['desktop/'+x for x in ('Cargo.toml','Cargo.lock','build.rs','tauri.conf.json','src/main.rs','core/Cargo.toml','core/src/lib.rs','ui/Cargo.toml','splash/index.html')]+['lib/changelog.toml']
-# 作る側・確かめる側だけが使うもの（.gitattributes の export-ignore）と、1.96.0 で外したブラウザ版の入口
-NOT_SHIPPED=['tests/','migration/','samples/','.github/','.gitattributes','.gitignore','CLAUDE.md',
+# 作る側・確かめる側だけが使うもの（.gitattributes の export-ignore・release-ignore）と、1.96.0 で外したブラウザ版の入口
+NOT_SHIPPED=['tests/','desktop/','lib/changelog.toml','migration/','samples/','.github/','.gitattributes','.gitignore','CLAUDE.md',
              'start.vbs','start.bat','start_app.py','stop_app.bat','loading.html']
 
 
@@ -48,29 +49,12 @@ class PackageTest(unittest.TestCase):
   self.assertEqual(missing,[])
 
  def test_python_is_not_shipped(self):
-  """Python のアプリは入らない（desktop/ の .py は、ソースと一緒に置く作る側の道具。アプリは使わない）。"""
-  py=sorted(n for n in self.names if n.endswith('.py') and not n.startswith('DataRelay/desktop/'))
+  py=sorted(n for n in self.names if n.endswith('.py'))
   self.assertEqual(py,['DataRelay/app.py','DataRelay/lib/navi_version.py','DataRelay/sidecar.py'])
   mark=re.search(r'STUB_MARK: &str = "([^"]+)"',(ROOT/'desktop'/'src'/'locate.rs').read_text(encoding='utf-8')).group(1)
   for s in STUBS:
    self.assertEqual(self.stubs[s],mark,'stub の1行は窓（locate.rs）の STUB_MARK と同じ')
   self.assertNotIn('DataRelay/config/requirements.txt',self.names)
-
- def test_source_is_shipped(self):
-  self.assertEqual([x for x in SOURCE if 'DataRelay/'+x not in self.names],[])
-  self.assertEqual([n for n in self.names if '/target/' in n],[],'作った物は配らない')
-
- def test_shipped_source_has_every_embedded_file(self):
-  """アプリを作るとき組み込むファイル（include_str!・include_bytes!）が、配る zip に全部ある（試験の中だけで読む tests/ の物は除く）。"""
-  import posixpath
-  miss=[]
-  for f in sorted((ROOT/'desktop').glob('*/**/*.rs')):
-   rel=f.relative_to(ROOT).as_posix()
-   if '/target/' in rel:continue
-   for p in re.findall(r'include_(?:str|bytes)!\(\s*"([^"]+)"',f.read_text(encoding='utf-8')):
-    q=posixpath.normpath(posixpath.join(posixpath.dirname(rel),p))
-    if not q.startswith('tests/') and 'DataRelay/'+q not in self.names:miss.append(f'{rel}: {q}')
-  self.assertEqual(miss,[])
 
  def test_build_and_test_files_are_not_shipped(self):
   shipped=[x for x in NOT_SHIPPED if any(n.startswith('DataRelay/'+x) for n in self.names)]
@@ -88,6 +72,28 @@ class PackageTest(unittest.TestCase):
   sys.path.insert(0,str(ROOT/'.github'/'scripts'))
   import doctest,release
   self.assertEqual(doctest.testmod(release,verbose=False).failed,0)   # verbose を決めないと unittest の -v に反応して出力を混ぜる
+
+
+class GitHubDownloadTest(unittest.TestCase):
+ """GitHub の「Download ZIP」（git archive と同じ中身）だけで、アプリを作れるか。"""
+ @classmethod
+ def setUpClass(cls):
+  if not (ROOT/'.git').exists():raise unittest.SkipTest('git の作業場所でないので中身を並べられない')
+  data=subprocess.run(['git','-C',str(ROOT),'archive','--format=zip','HEAD'],check=True,capture_output=True).stdout
+  with zipfile.ZipFile(io.BytesIO(data)) as zf:cls.names=set(zf.namelist())
+
+ def test_source_is_included(self):
+  self.assertEqual([x for x in SOURCE if x not in self.names],[])
+  self.assertEqual([n for n in self.names if '/target/' in n],[],'作った物は入らない')
+
+ def test_every_embedded_file_is_included(self):
+  """アプリを作るとき組み込むファイル（include_str!・include_bytes!）が全部ある（Rust の試験の中だけで読む tests/ の物は除く）。"""
+  miss=[]
+  for f in sorted(n for n in self.names if n.startswith('desktop/') and n.endswith('.rs')):
+   for p in re.findall(r'include_(?:str|bytes)!\(\s*"([^"]+)"',(ROOT/f).read_text(encoding='utf-8')):
+    q=posixpath.normpath(posixpath.join(posixpath.dirname(f),p))
+    if not q.startswith('tests/') and q not in self.names:miss.append(f'{f}: {q}')
+  self.assertEqual(miss,[])
 
 
 class InstallScriptTest(unittest.TestCase):

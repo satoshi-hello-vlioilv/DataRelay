@@ -6,8 +6,9 @@
     out/notes.md      … Release の本文（更新履歴のいまの版）
     標準出力の最後の行に version=… を出す（GITHUB_OUTPUT へ足す）
 
-zip の中身は git archive に任せる。入れないものは .gitattributes の export-ignore にだけ書く
-（ここで別に並べると、片方だけ直して食い違う）。2.199.0 から Python のアプリ（app.py・sidecar.py・lib の .py・requirements.txt）は入れない。
+zip の中身は git archive に任せる。入れないものは .gitattributes にだけ書く（ここで別に並べると、片方だけ直して食い違う）。
+export-ignore は GitHub の「Download ZIP」とこの zip の両方から、release-ignore はこの zip からだけ外す（ソースの desktop/ など）。
+2.199.0 から Python のアプリ（app.py・sidecar.py・lib の .py・requirements.txt）は入れない。
 例外は版の目印 lib/navi_version.py だけ。旧い exe（2.198.0 まで）は app.py・sidecar.py が並ぶ所を「アプリのフォルダー」と見分けるので、
 **中身の無い目印**（STUB_MARK の 1 行）だけをこの zip へ足す。新しい exe は要らない（locate.rs の PROGRAM_MARKERS）。
 ファイル名に版を入れないのは、
@@ -53,16 +54,29 @@ def notes(version,title,released,entry,sha):
  return '\n'.join(lines)+'\n'
 
 
+def git(*args,stdin=None):
+ return subprocess.run(['git','-C',str(ROOT),*args],input=stdin,check=True,capture_output=True).stdout.decode('utf-8')
+
+
+def ignored(names,*attrs):
+ """names（リポジトリの中の道）と、その親フォルダーのうち、.gitattributes で attrs のどれかの印が付いた道。
+ 型（/lib/*）や例外（-export-ignore）も .gitattributes のとおりに効くよう、git に聞く。自己診断の zip（desktop/selftest_runner.py）も使う。"""
+ asked=sorted({n for f in names for n in [f,*[f.rsplit('/',i)[0] for i in range(1,f.count('/')+1)]]})
+ out=git('check-attr','-z','--stdin',*attrs,stdin='\0'.join(asked).encode('utf-8')).split('\0')
+ return {out[i] for i in range(0,len(out)-2,3) if out[i+2]=='set'}
+
+
 def package(exe,out,ref='HEAD'):
  out.mkdir(parents=True,exist_ok=True)
  z=out/'DataRelay.zip'
- subprocess.run(['git','-C',str(ROOT),'archive','--format=zip',f'--prefix={PREFIX}','-o',str(z.resolve()),ref],check=True)
+ drop=ignored([n for n in git('ls-tree','-r','--name-only','-z',ref).split('\0') if n],'release-ignore')
+ git('archive','--format=zip',f'--prefix={PREFIX}','-o',str(z.resolve()),ref,'--','.',*[f':(exclude,literal){n}' for n in sorted(drop)])
  with zipfile.ZipFile(z,'a',zipfile.ZIP_DEFLATED) as f:
   f.write(exe,PREFIX+'DataRelay.exe')
   for name in STUB_FILES:f.writestr(PREFIX+name,STUB_MARK+'\n')
  shutil.copyfile(exe,out/'DataRelay.exe')
  version,title,released,entry=version_info()
- sha=subprocess.run(['git','-C',str(ROOT),'rev-parse',ref],check=True,capture_output=True,text=True).stdout.strip()
+ sha=git('rev-parse',ref).strip()
  (out/'notes.md').write_text(notes(version,title,released,entry,sha),encoding='utf-8')
  return version,title
 

@@ -1,5 +1,6 @@
-# 配る zip（Release の DataRelay.zip）に入れないもの。作る側・確かめる側だけが使う。
-# zip は git archive で作るので、ここに書いたものだけが外れる（.github/scripts/release.py）。
+# 何を配らないかは、ここにだけ書く。印は 2 つ:
+#   export-ignore  … GitHub の「Download ZIP」と、配る zip（Release の DataRelay.zip）の両方から外す（git archive の決まり）
+#   release-ignore … 配る zip からだけ外す。GitHub の「Download ZIP」には入る（このリポジトリの印。.github/scripts/release.py が読む）
 /.github export-ignore
 /.gitattributes export-ignore
 /.gitignore export-ignore
@@ -8,13 +9,16 @@
 /tests export-ignore
 /CLAUDE.md export-ignore
 
-# Python のアプリ（段 8: 2.199.0 から配る zip に Python を同梱しない）。lib は版の目印 navi_version.py と更新履歴だけ残す
+# 窓と中身のソース。GitHub の「Download ZIP」だけで作れるように、desktop/core が組み込む更新履歴（include_str!）も一緒に残す
+/desktop release-ignore
+/lib/changelog.toml release-ignore
+
+# Python のアプリ（段 8: 2.199.0 から配る zip に Python を同梱しない）。lib は版の目印 navi_version.py（と、上の更新履歴）だけ残す
 # （窓が版を読む所と、旧い exe がアプリのフォルダーを見分ける所。app.py・sidecar.py は release.py が目印だけの物を足す）
 /app.py export-ignore
 /sidecar.py export-ignore
 /lib/* export-ignore
 /lib/navi_version.py -export-ignore
-# 更新履歴は desktop/core が組み込む（include_str!）。配ったソースだけで作れるように入れる
 /lib/changelog.toml -export-ignore
 /config/requirements.txt export-ignore
 
