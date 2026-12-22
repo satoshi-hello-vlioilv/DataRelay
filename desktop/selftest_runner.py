@@ -186,7 +186,7 @@ def run(exe,wrap,mode,work):
 
 
 def build_zip(exe,out,version=None,exe_tail=b''):
- """配る zip（Release の DataRelay.zip と同じ形: DataRelay/ の下にアプリのフォルダー一式＋DataRelay.exe）を作業ツリーから作る。
+ """配る zip（Release の DataRelay_v（版）.zip と同じ形: DataRelay/ の下にアプリのフォルダー一式＋DataRelay.exe）を作業ツリーから作る。
  git archive は commit した物しか入らないので、手元の変更も入るよう ls-files（追跡している物＋まだ追跡していない物）から
  .gitattributes の export-ignore・release-ignore を外して詰める。version を渡すと navi_version.py の版を差し替える（次の版のふり）。
  exe_tail は exe の後ろに足す（中身の違う exe にする。後ろに足した物は読み込まれない）。"""

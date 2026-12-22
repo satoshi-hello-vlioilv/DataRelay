@@ -6274,7 +6274,7 @@ function renderReleaseVersions(st,want){
  let box=$('#rel-versions');if(!box)return;
  let vs=st.versions||[];
  if(!st.reachable){box.innerHTML='<p class="rel-empty">置き場に届かないため、置いてある版を読めません。</p>';return}
- if(!vs.length){box.innerHTML='<p class="rel-empty">まだ版を置いていません。下の「版を置く」から DataRelay.zip を選んでください。</p>';return}
+ if(!vs.length){box.innerHTML='<p class="rel-empty">まだ版を置いていません。下の「版を置く」から DataRelay_v（版）.zip を選んでください。</p>';return}
  let prev=st.release?.previous||'';
  box.innerHTML=`<table class="rel-table"><thead><tr><th>版</th><th>置いた日時</th><th>置いた人</th><th>中身</th><th>状態</th><th></th></tr></thead><tbody>`
   +vs.map(v=>{

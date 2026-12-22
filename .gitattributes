@@ -1,5 +1,5 @@
 # 何を配らないかは、ここにだけ書く。印は 2 つ:
-#   export-ignore  … GitHub の「Download ZIP」と、配る zip（Release の DataRelay.zip）の両方から外す（git archive の決まり）
+#   export-ignore  … GitHub の「Download ZIP」と、配る zip（Release の DataRelay_v（版）.zip）の両方から外す（git archive の決まり）
 #   release-ignore … 配る zip からだけ外す。GitHub の「Download ZIP」には入る（このリポジトリの印。.github/scripts/release.py が読む）
 /.github export-ignore
 /.gitattributes export-ignore

@@ -1,4 +1,4 @@
-"""配る zip（Release の DataRelay.zip）が、展開すればそのまま動く中身になっているか。版の数字が揃っているか。
+"""配る zip（Release の DataRelay_v（版）.zip）が、展開すればそのまま動く中身になっているか。版の数字が揃っているか。
 
 zip は .github/scripts/release.py が git archive で作る（いまのコミットの中身）。入れないものは .gitattributes だけで決まる。
 GitHub の「Download ZIP」（git archive そのもの）には、作れるだけのソースが入っているかも確かめる。
@@ -33,7 +33,7 @@ class PackageTest(unittest.TestCase):
                      capture_output=True,text=True,encoding='utf-8',timeout=120)
   if out.returncode:raise AssertionError(out.stderr)
   cls.stdout=out.stdout
-  cls.zpath=d/'out'/'DataRelay.zip'
+  cls.zpath=d/'out'/f'DataRelay_v{navi_version.APP_VERSION}.zip'
   with zipfile.ZipFile(cls.zpath) as zf:
    cls.names=zf.namelist()
    cls.stubs={s:zf.read('DataRelay/'+s).decode('utf-8').strip() for s in STUBS}
@@ -59,6 +59,14 @@ class PackageTest(unittest.TestCase):
  def test_build_and_test_files_are_not_shipped(self):
   shipped=[x for x in NOT_SHIPPED if any(n.startswith('DataRelay/'+x) for n in self.names)]
   self.assertEqual(shipped,[])
+
+ def test_zip_name_has_the_version(self):
+  """zip の名前には版が必ず入る。ワークフローは release.py が答えた名前を使い、Release の本文も同じ名前で案内する。"""
+  name=f'DataRelay_v{navi_version.APP_VERSION}.zip'
+  self.assertEqual([p.name for p in self.zpath.parent.glob('*.zip')],[name])
+  self.assertIn(f'zip={name}',self.stdout.splitlines());self.assertIn(f'`{name}`',self.notes)
+  flow=(ROOT/'.github'/'workflows'/'desktop.yml').read_text(encoding='utf-8')
+  self.assertIn('"out/$ZIP"',flow);self.assertNotIn('DataRelay.zip',flow)
 
  def test_exe_and_notes(self):
   self.assertEqual(self.exe,b'MZ-test','exe だけの差し替え用にも同じものを置く')

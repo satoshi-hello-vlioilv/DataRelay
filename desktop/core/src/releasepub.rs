@@ -118,7 +118,7 @@ fn zip_warnings(names: &[&str], head: &str, rel: &BTreeMap<String, String>) -> (
     }
     if format!("/{}", head.to_lowercase()).contains(&format!("{VERSIONS}/")) {
         warns.push(format!(
-            "DataRelay が ZIP の「{}」の下に入っています。置き場（versions のある場所）を ZIP にしていませんか。Release の DataRelay.zip をそのまま選ぶのが確実です。",
+            "DataRelay が ZIP の「{}」の下に入っています。置き場（versions のある場所）を ZIP にしていませんか。Release の DataRelay_v（版）.zip をそのまま選ぶのが確実です。",
             head.trim_end_matches('/')
         ));
     }

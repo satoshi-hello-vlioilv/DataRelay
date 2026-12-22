@@ -113,7 +113,7 @@ Excel の Power Query と同じ **M の式**で、フォルダーの Excel（シ
 
 複数の PC で使うときは、共有の置き場へ版を置き、各 PC が起動のたびに「配る版」へそろう仕組みを使えます。操作はすべて **共通設定 → 配布と更新** にあります。
 
-1. [Releases](https://github.com/satoshi-hello-vlioilv/DataRelay/releases) から `DataRelay.zip` を落とし、**ZIP を選んで確かめる** で中身と置く先を見てから、置き場へ置きます。
+1. [Releases](https://github.com/satoshi-hello-vlioilv/DataRelay/releases) から `DataRelay_v（版）.zip` を落とし、**ZIP を選んで確かめる** で中身と置く先を見てから、置き場へ置きます。
 2. 置いた版の **この版を配る** を押します。
 3. 各 PC は、次に開いたとき配る版へそろいます。新しい PC には、入口のアドレス（`<置き場>\DataRelay.exe`）だけを渡します。ダブルクリックすると、その PC へ配る版を写し、既定の設定を入れて開き、デスクトップの起動アイコンを作るか聞きます。
 
@@ -157,7 +157,7 @@ PC ごとに変わる場所は、設定の中では `<PC>` という印で持ち
 
 ## 作る人・確かめる人へ
 
-`DataRelay.exe` は、`desktop/`（Tauri・Rust）から作ります。このソースは GitHub の「Code → Download ZIP」に入ります。配る一式（Release の `DataRelay.zip`）には、ソースも、確かめる側のフォルダー（`tests/`・`samples/`・`migration/`）も入りません。
+`DataRelay.exe` は、`desktop/`（Tauri・Rust）から作ります。このソースは GitHub の「Code → Download ZIP」に入ります。配る一式（Release の `DataRelay_v（版）.zip`）には、ソースも、確かめる側のフォルダー（`tests/`・`samples/`・`migration/`）も入りません。
 
 ```
 cd desktop && cargo build --release      # DataRelay.exe を作る

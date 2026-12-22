@@ -94,7 +94,7 @@ goto fail
 :no_source
 echo.
 echo 置く exe が見つかりません: %SRC%
-echo 配る zip（DataRelay.zip）を展開したフォルダーから実行してください。
+echo 配る zip を展開したフォルダーから実行してください。
 goto fail
 :cannot_write
 echo.
