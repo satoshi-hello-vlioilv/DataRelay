@@ -30,7 +30,8 @@ GOLDPY='axisblock post poststeps mpostpreview mqueries navidiag scheduler valida
 # 段 9i: 読ませるファイルを一時フォルダーの下に置く画面の下読み（mpreview）
 GOLDPY+='mpreview'.split()
 NAMES9I='navi localrun'.split()   # 段 9i: golden.answer を直に呼ぶ試験（navi は Python の navigator_api を偽の DLL につないで流し、localrun は Python のワーカーを流していた）
-NAMES+=GOLDPY+NAMES9I
+NAMES9J='jobrun postrun'.split()   # 段 9j: 偽の DLL へつなぐ対象 1 件の実行（postrun は jobrun の run_one を借りるので、写しは試験ごとに持つ）
+NAMES+=GOLDPY+NAMES9I+NAMES9J
 MATERIALS=ROOT/'tests'/'parity'/'materials'
 MATS=HIER+GOLDPY
 
@@ -52,6 +53,8 @@ class ExpectedRecordingsTest(unittest.TestCase):
   for n in NAMES:
    if n in HIER or n in GOLDPY:continue
    src=(ROOT/'tests'/f'test_rust_{n}.py').read_text(encoding='utf-8')
+   if n=='postrun':   # run_one を jobrun から借りる（gold_mod で自分の名前の写しを引く）
+    self.assertIn('gold_mod',src);continue
    self.assertIn('golden.answer(',src,n)
    self.assertIn('import golden',src,n)
 
@@ -89,6 +92,26 @@ class ExpectedRecordingsTest(unittest.TestCase):
    bad=[m for m in top if m and (m.split('.')[0] in ('app','navigator_api') or m.startswith('navi_'))]
    self.assertEqual(bad,[],f'{n}: Python の部品を先頭で読み込んでいる')
    self.assertIn('golden.answer(',src,n)
+
+ def test_9j_run_one_gets_python_only_through_golden(self):
+  """段 9j: 対象 1 件の実行（jobrun・postrun）は、Python の答えを golden.answer の道だけで取る。Python の部品は先頭で読み込まず、
+  分割の裏付け（Python が設定の写しを作る）を使う試験だけが live_py で生の Python を流す。"""
+  import ast
+  src=(ROOT/'tests'/'test_rust_jobrun.py').read_text(encoding='utf-8')
+  top=[(x.module if isinstance(x,ast.ImportFrom) else a.name) for x in ast.parse(src).body if isinstance(x,(ast.Import,ast.ImportFrom)) for a in (x.names if isinstance(x,ast.Import) else [x])]
+  self.assertEqual([m for m in top if m and (m.split('.')[0] in ('app','navigator_api') or m.startswith('navi_'))],[])
+  self.assertIn("golden.answer(mod,'run'",src)
+  uses=[l for l in src.splitlines() if 'seed_split(' in l and 'run_one(' in l]
+  self.assertTrue(uses and all('live_py=True' in l for l in uses),'分割の裏付けを使う run_one は live_py=True')
+
+ def test_tree_state_age_is_days_not_times(self):
+  """段 9j: 「いまから N 日前」の更新時刻は、流す日が変わっても同じ控えになる（日数で控える）。"""
+  import os,time
+  with tempfile.TemporaryDirectory() as tmp:
+   f=Path(tmp)/'a.txt';f.write_text('x',encoding='utf-8')
+   def at(days):
+    ts=time.time()-days*86400;os.utime(f,(ts,ts));return golden.tree_state(tmp,mtime='age')
+   self.assertEqual(at(10),at(10));self.assertNotEqual(at(10),at(40));self.assertEqual(at(0)[0][3],0);self.assertEqual(at(80)[0][3],80)
 
  def test_calm_now_masks_only_times_near_now(self):
   """段 9i: 試験が作ったファイルの時刻（流すたびに変わる）は「いま」の印にそろえ、決めた日付（写した日の決めた時計・試験が決めた日付）は残す。"""

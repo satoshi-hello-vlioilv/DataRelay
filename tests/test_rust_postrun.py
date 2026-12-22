@@ -33,7 +33,7 @@ class PostRunParityTest(unittest.TestCase):
  maxDiff=None
 
  def setUp(self):
-  self.h=J.JobRunParityTest('test_formats')
+  self.h=J.JobRunParityTest('test_formats');self.h.gold_mod=__name__   # Python の答えの写しは、この試験の名前で持つ
 
  def run_one(self,job,**kw):return self.h.run_one(job,**kw)
 
