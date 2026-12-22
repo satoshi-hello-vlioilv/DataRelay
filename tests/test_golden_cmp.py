@@ -61,6 +61,14 @@ class DiffTest(unittest.TestCase):
   self.assertFalse(C.same(2,3));self.assertTrue(C.same(7,7))
   self.assertFalse(C.same(b'a',b'b'));self.assertTrue(C.same(b'a',b'a'))
 
+ def test_the_forgiving_compare_is_never_stricter_than_equality(self):
+  """== で同じ葉は、別の所に区切りの差があっても落とさない（PR #259 の Windows CI）。== で違う葉は落とす。"""
+  win={'detail':'見つかりません: <T>\\rne\\c.RNE','percent':100.0,'ids':{1,2}};lin={'detail':'見つかりません: <T>/rne/c.RNE','percent':100,'ids':{2,1}}
+  self.assertEqual(C.blocking(C.diff(win,lin)),[])
+  self.assertFalse(C.same(win,lin),'same は型の違いを別物とするまま')
+  self.assertEqual([d['path'] for d in C.blocking(C.diff(win,dict(lin,percent=99)))],['$.percent'])
+  self.assertEqual([d['path'] for d in C.blocking(C.diff(win,dict(lin,ids={1,3})))],['$.ids'])
+
  def test_nested_structures(self):
   base={'a':[1,{'b':2.0,'c':[0.1+0.2,'x']}],'d':{'e':None,'f':True}}
   same=json.loads(json.dumps(base));same['a'][1]['c'][0]=0.30000000000000004*(1+3*ULP)
