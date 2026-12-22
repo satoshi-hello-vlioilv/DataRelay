@@ -3493,6 +3493,8 @@ main:has(#layouts.on,#joins.on,#mqueries.on)>.subnav{margin-bottom:0}
 .jobs-table tr.grp-head.is-sub .grp-name{font-size:13px}
 .jobs-table tr.grp-head.is-sub .grp-run{height:26px;background:transparent;border-color:#d3e3e7}
 .jobs-table tr.grp-head.is-sub .grp-run:hover{background:#0f9b97;border-color:#0f9b97}
+.jobs-table tr.grp-head.is-sub .grp-stop{height:26px;background:transparent;border-color:#ecd2ce}
+.jobs-table tr.grp-head.is-sub .grp-stop:hover{background:#fdf1ef}
 .grp-crumb{font-size:11.5px;color:#7a8d96;white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0}
 .grp-pick small{font-size:10.5px;color:#7f929a;font-weight:600;margin-left:2px}
 /* 「共通: 出力先」は列が狭いとき、フォルダーの区切り（\）で3行まで折り返す（切って隠さない。2.12.0） */
