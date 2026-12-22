@@ -1,6 +1,6 @@
 //! 手元のファイルから作る対象 1 件の実行（lib/navi_textrun.py の process_local_job・run_local_in_worker。ワーカーの `local`）。
 //!
-//! 受け持つのは、**固定長・区切りのテキスト（source=text）・複数ファイルの結合（join）・クエリ（mquery）**。
+//! 受け持つのは、**固定長・区切りのテキスト（source=text）・複数ファイルの結合（join）・クエリ（mquery）・フォルダーの一覧（folder）**。
 //! 同時出力（主の形式を公開したあと、同じ中間データから残りの形式も作る）は、2.186.0 から Rust が仕上げ（`finish`）の中でする（後処理は 2.170.0 から）。ACCESS は DATARELAY_ACCDB=python の PC だけ Python のワーカー。
 //! 結合は、EXCEL・ACCESS の材料と「どちらも全部残す」（Python の SQLite の版で決まる）、クエリは Rust の M が読めない式が Python のワーカー。
 //! 流れ: 入口の確認（出力名・形式・読取マスタ／結合マスタ／クエリ・ファイル） → 保留の適用 → 全件を読んで中間 CSV（UTF-8 BOM 付き）へ →
@@ -12,7 +12,7 @@ use crate::finish::{self, Stage};
 use crate::jobrun::Board;
 use crate::publish::{self, Roots};
 use crate::routes::Core;
-use crate::{joinplan, joinrun, masters, naming, paths, pyish, queryrun, settings, textread};
+use crate::{folderlist, joinplan, joinrun, masters, naming, paths, pyish, queryrun, settings, textread};
 use serde_json::{json, Map, Value};
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -37,6 +37,7 @@ enum Kind {
     Text,
     Join,
     Query,
+    Folder,
 }
 
 impl Kind {
@@ -46,6 +47,7 @@ impl Kind {
             "text" => Some(Kind::Text),
             "join" => Some(Kind::Join),
             "mquery" => Some(Kind::Query),
+            "folder" => Some(Kind::Folder),
             _ => None,
         }
     }
@@ -56,6 +58,7 @@ impl Kind {
             Kind::Text => "text",
             Kind::Join => "join",
             Kind::Query => "mquery",
+            Kind::Folder => "folder",
         }
     }
 }
@@ -100,6 +103,7 @@ pub fn route(core: &Core, cfg: &Map<String, Value>, job: &Map<String, Value>) ->
             Some(q) => queryrun::route(&q),
             None => Ok(()),
         },
+        Kind::Folder => Ok(()),
     }
 }
 
@@ -161,11 +165,25 @@ enum Source {
     Text { src: String, layout: Value },
     Join { recipe: Value },
     Query { query: Value },
+    Folder { root: String, spec: Map<String, Value> },
 }
 
 /// 入口の確認（種類ごと）。使えないと分かっている取り決めは、Python と同じ文で断る（公開先にも控えにも触らない）。
 fn check_source(kind: Kind, j: &mut Map<String, Value>, cfg: &Map<String, Value>, b: &paths::Bases) -> Result<Source, String> {
     match kind {
+        Kind::Folder => {
+            let spec = folderlist::normalize(j.get("folder"));
+            let path = text(spec.get("path"));
+            if path.is_empty() {
+                return Err("一覧にするフォルダーが決まっていません。対象の設定で、フォルダーを選んでください".into());
+            }
+            let root = b.resolve_path(Some(&path), None);
+            if !Path::new(&root).is_dir() {
+                return Err(b.missing_message("フォルダー", &path, None));
+            }
+            j.insert("_column_types".into(), folderlist::column_types());
+            Ok(Source::Folder { root, spec })
+        }
         Kind::Query => {
             let Some(query) = find(cfg, "m_queries", j.get("query_id")) else {
                 return Err("クエリが選ばれていません（または削除されています）。対象の設定で、どのクエリで作るかを選んでください".into());
@@ -301,6 +319,19 @@ fn inner(run: &Run, board: &Board, log: &mut Vec<String>) -> Result<Map<String, 
                 j.insert("_column_types".into(), t.clone());
             }
             (rows, cols, st)
+        }
+        Source::Folder { root, spec } => {
+            log.push(format!(
+                "PIPELINE job={name} engine=folder folder={root} 取り決め={} common_intermediate=CSV format={fmt} target={}",
+                Value::Object(spec.clone()),
+                target.display()
+            ));
+            board.update("読み取り", 35.0, root, None, Some(0.0));
+            let mut tell = |n: usize| {
+                let secs = (job_started.elapsed().as_secs_f64() * 10.0).round() / 10.0;
+                board.update("読み取り", 35.0, &format!("{n}件を見つけました"), None, Some(secs));
+            };
+            folderlist::write_intermediate(root, spec, &intermediate, reject, &mut tell, log)?
         }
     };
     let result = finish_local(
@@ -456,6 +487,9 @@ fn finish_local(
         let mut d = format!("{}件/{}列 / {total:.1}秒{hold}", done.rows, done.cols);
         d.push_str(&finish::extra_format_note(&done.extra_results));
         d.push_str(&crate::postrun::note(done.post.as_ref()));
+        if kind == Kind::Folder {
+            d.push_str(&format!(" / {}", text(stat.get("summary"))));
+        }
         // クエリ: 誤りのセルは空で出す。どの列のどんな誤りかを 2 つまで添える
         let errors = stat.get("error_cells").and_then(Value::as_i64).unwrap_or(0);
         if kind == Kind::Query && errors != 0 {
@@ -502,6 +536,11 @@ fn finish_local(
             metrics.insert("m_output".into(), n("output"));
             metrics.insert("m_error_cells".into(), n("error_cells"));
             metrics.insert("m_elapsed".into(), n("elapsed"));
+        }
+        Kind::Folder => {
+            for k in ["folders", "files", "unread", "hidden"] {
+                metrics.insert(format!("folder_{k}"), n(k));
+            }
         }
         Kind::Join => {
             metrics.insert("join_sources".into(), json!(stat.get("sources").and_then(Value::as_array).map_or(0, Vec::len)));

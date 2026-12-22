@@ -563,7 +563,7 @@ fn validate_job(job: &Map<String, Value>) -> Vec<String> {
         bad.push("名前がありません".to_string());
     }
     let src = if truthy(job.get("source")) { t("source") } else { "rne".to_string() };
-    if !["rne", "text", "join", "mquery"].contains(&src.as_str()) {
+    if !crate::settings::JOB_SOURCES.contains(&src.as_str()) {
         bad.push(format!("入力の種類が分かりません（{src}）"));
     }
     if src == "rne" {
@@ -574,6 +574,9 @@ fn validate_job(job: &Map<String, Value>) -> Vec<String> {
     }
     if src == "text" && pyish::strip(&t("text_path")).is_empty() {
         bad.push("読み込むテキストの指定がありません".to_string());
+    }
+    if src == "folder" && crate::folderlist::normalize(job.get("folder")).is_empty() {
+        bad.push("一覧にするフォルダーの指定がありません".to_string());
     }
     if pyish::strip(&t("output_file")).is_empty() {
         bad.push("出力ファイル名がありません".to_string());

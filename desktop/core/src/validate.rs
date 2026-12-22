@@ -319,6 +319,33 @@ fn answer(core: &Core) -> R<Reply> {
         folder_check(core, &c, j, &mut out, &name)?;
     }
 
+    // ---- フォルダーの一覧 ----
+    for j in &jobs {
+        if source_of(j) != "folder" {
+            continue;
+        }
+        let name = name_of(j)?;
+        let path = pyish::text_or_empty(crate::folderlist::normalize(j.get("folder")).get("path"));
+        let at = b.resolve_path(Some(&path), None);
+        let ok = !path.is_empty() && std::fs::metadata(&at).is_ok_and(|m| m.is_dir());
+        let detail = if ok {
+            at
+        } else if path.is_empty() {
+            "一覧にするフォルダーが決まっていません".into()
+        } else {
+            b.missing_message("フォルダー", &path, None)
+        };
+        out.add(
+            "フォルダーの一覧",
+            &format!("{name} 読むフォルダー"),
+            ok,
+            &detail,
+            None,
+            json!({"configured": path, "item": "folder", "job_id": j.get("id").cloned().unwrap_or(Value::Null), "needs_reselect": !ok}),
+        );
+        folder_check(core, &c, j, &mut out, &name)?;
+    }
+
     // ---- テキスト ----
     for j in &jobs {
         if source_of(j) != "text" {

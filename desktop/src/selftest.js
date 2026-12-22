@@ -356,6 +356,27 @@
       repFound === '品名・数量 × 2' && repShown && !$('#mq-rep-dialog').open && repCols === '伝票,番号,品名,数量,合計' && mqView.row_count === 3,
       `${repFound} / 見本 ${repShown} / ${mqView && mqView.step} / ${repCols} / ${mqView && mqView.row_count}行`);
     await mqClose(false);
+    // フォルダーの一覧（2.227.0）: 種類を選んで場所を入れると、形式と名前が先に入り、中の一覧が出る（アプリに入っている config を読む）
+    openEditor(null);
+    document.querySelector('.src-btn[data-src="folder"]').click();
+    const fdFirst = document.querySelector('.src-pane[data-src="folder"]').classList.contains('is-first');
+    $('#m-folder-path').value = '.\\config';
+    $('#m-folder-path').dispatchEvent(new Event('change'));
+    const fdSeen = () => [...document.querySelectorAll('#m-folder-peek tbody tr')].map((x) => x.cells[0].textContent);
+    for (let i = 0; i < 60 && !fdSeen().length; i++) await sleep(150);
+    const fdAll = fdSeen();
+    document.querySelector('#m-folder-conds [data-k="pattern"]').click();
+    const fdIn = document.querySelector('#m-folder-edit input');
+    fdIn.value = 'requirements*.txt';
+    fdIn.dispatchEvent(new Event('input'));
+    document.querySelector('#m-folder-include [data-v="file"]').click();
+    for (let i = 0; i < 60 && !(folderPeek && folderPeek.ok && fdSeen().length && fdSeen().every((x) => x.startsWith('requirements'))); i++) await sleep(150);
+    const fdJob = collectJob(), fdFiles = fdSeen();
+    $('#editor').close();
+    ok('フォルダーの一覧（場所を入れると中が出る・名前で絞れる・新しい対象は SQLite3 で名前も入る）',
+      fdFirst && fdAll[0] === 'config' && fdAll.includes('requirements.txt') && fdFiles.includes('requirements.txt') && fdJob.source === 'folder' && fdJob.folder.include === 'file' && fdJob.folder.pattern.join() === 'requirements*.txt'
+        && fdJob.output_format === 'sqlite3' && fdJob.output_file === 'configの一覧.sqlite3' && fdJob.name === 'configの一覧' && fdJob.table === 'DATA',
+      `${fdFirst} / ${fdAll.slice(0, 4).join(',')}（${fdAll.length}行） / ${fdFiles.join(',')} / ${fdJob.output_file}・${fdJob.name}・${fdJob.table} ${folderPeek && folderPeek.error || ''}`);
     document.querySelector('nav button[data-p="jobs"]').click();
 
     // 上部（2.9.0）: タブは帯の中。絞り込みは小窓にまとめ、いまの条件をボタンに要約する。選ぶと道具の段が選んだ物の操作に替わる

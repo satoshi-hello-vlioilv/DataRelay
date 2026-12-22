@@ -48,7 +48,8 @@ const READ_ONLY_POST: &[&str] = &[
 ];
 
 /// Python 側の受け口を消した（Rust だけが答える）ルートの道。比べる相手が無い（migration/route_plan.json の core-only。tests/test_fallback_report.py が揃いを見張る）。
-pub const CORE_ONLY: &[&str] = &["/api/version", "/api/docs", "/api/release/update", "/api/release/titles", "/api/release/recommend"];
+pub const CORE_ONLY: &[&str] =
+    &["/api/version", "/api/docs", "/api/release/update", "/api/release/titles", "/api/release/recommend", "/api/folder-peek"];
 
 /// 比べる問い合わせか。
 pub fn eligible(method: &str, path: &str) -> bool {

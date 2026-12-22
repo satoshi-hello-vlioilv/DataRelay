@@ -15,6 +15,7 @@ fn kind_tier(kind: &str) -> u8 {
     match kind {
         "rne" => 0,
         "text" | "mquery" => 1,
+        // フォルダーの一覧は中身を材料にしないので待ち合わせはせず、ほかの対象が出し終えやすい後ろへ回すだけにする
         _ => 2,
     }
 }
@@ -33,7 +34,7 @@ fn tier_label(t: u8) -> &'static str {
 const LOCAL_LINES_AUTO_MAX: i64 = 4;
 
 /// 手元の処理の種類（LOCAL_KINDS）。
-pub const LOCAL_KINDS: [&str; 3] = ["text", "join", "mquery"];
+pub const LOCAL_KINDS: [&str; 4] = ["text", "join", "mquery", "folder"];
 
 /// 計画の1件（build_plan の1行）。
 #[derive(Debug, Clone, PartialEq)]

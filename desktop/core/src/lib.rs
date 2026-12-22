@@ -34,6 +34,7 @@ mod favicon;
 mod fieldshape;
 pub mod finish;
 pub mod finishvariants;
+mod folderlist;
 mod folderquery;
 pub mod gates;
 pub mod http;

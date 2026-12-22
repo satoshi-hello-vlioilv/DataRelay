@@ -10,8 +10,8 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// 入力の種類（app.JOB_SOURCES）。知らない値は rne として読む。
-pub const JOB_SOURCES: [&str; 4] = ["rne", "text", "join", "mquery"];
+/// 入力の種類（app.JOB_SOURCES に、Rust だけの folder を足した物）。知らない値は rne として読む。
+pub const JOB_SOURCES: [&str; 5] = ["rne", "text", "join", "mquery", "folder"];
 
 /// normalize_job_source。
 pub fn job_source(v: &str) -> &'static str {
