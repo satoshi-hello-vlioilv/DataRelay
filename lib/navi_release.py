@@ -242,7 +242,7 @@ _NOT_PAYLOAD_FILES = (RELEASE, SEED, 'config/' + SEED, 'config/' + MIRROR, 'conf
 
 
 def _zip_heads(names):
-    """ZIP の中でアプリのフォルダーにあたる頭の候補（浅い順）。Release の DataRelay.zip は `DataRelay/` が1つだけ。"""
+    """ZIP の中でアプリのフォルダーにあたる頭の候補（浅い順）。Release の DataRelay_v（版）.zip は `DataRelay/` が1つだけ。"""
     heads = {n[:-len(_MARKER)] for n in names if n == _MARKER or n.endswith('/' + _MARKER)}
     return sorted(heads, key=lambda h: (h.count('/'), h))
 
@@ -272,7 +272,7 @@ def _zip_warnings(names, head, rel):
                      'アプリのフォルダーや置き場をまるごと ZIP にしていないか確かめてください。' % (len(heads), shown, head or 'ZIP の直下'))
     if '%s/' % VERSIONS in '/' + head.lower():
         warns.append('DataRelay が ZIP の「%s」の下に入っています。置き場（versions のある場所）を ZIP にしていませんか。'
-                     'Release の DataRelay.zip をそのまま選ぶのが確実です。' % head.rstrip('/'))
+                     'Release の DataRelay_v（版）.zip をそのまま選ぶのが確実です。' % head.rstrip('/'))
     outside = [n for n in names if not n.startswith(head) and not n.endswith('/')]
     if outside:
         warns.append('DataRelay のフォルダー（%s）の外にある %d ファイルは入れません（例: %s）。'
@@ -343,7 +343,7 @@ def _open_zip(source):
     try:
         zf = zipfile.ZipFile(source)
     except (zipfile.BadZipFile, OSError) as e:
-        return None, None, None, 'ZIP ファイルとして読めません（GitHub の Releases の DataRelay.zip を選んでください）: %s' % e
+        return None, None, None, 'ZIP ファイルとして読めません（GitHub の Releases の DataRelay_v（版）.zip を選んでください）: %s' % e
     names = zf.namelist()
     head = _zip_root(names)
     if head is None:
@@ -386,7 +386,7 @@ def _copy_payload(zf, rel, tmp, tick):
 
 
 def publish_zip(source, base, uid='', tick=_quiet_tick):
-    """ZIP（Release の DataRelay.zip）を検めて versions/<版>/ として置く。`source` は ZIP の道（または開いたファイル）。
+    """ZIP（Release の DataRelay_v（版）.zip）を検めて versions/<版>/ として置く。`source` は ZIP の道（または開いたファイル）。
 
     断る: ZIP でない・DataRelay の物でない・欠かせない物が無い・**同じ版がもう在る**（版を上げずに置き直すと、
     もうその版を写したPCと中身が食い違う）。途中のフォルダーへ書いてから名前を変える（半端な版を残さない）。

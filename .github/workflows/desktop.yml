@@ -1,7 +1,7 @@
 # DataRelay.exe（desktop/・Tauri）を Windows で作り、本物の WebView2 で自己診断する。
 # main に入ったら、通ったものを Release（v{版}）に置く:
-#   DataRelay.zip … アプリのフォルダー一式＋exe（展開すればそのまま動く）／DataRelay.exe … exe だけの差し替え用
-#   いつもの最新版: https://github.com/satoshi-hello-vlioilv/DataRelay/releases/latest/download/DataRelay.zip
+#   DataRelay_v（版）.zip … アプリのフォルダー一式＋exe（展開すればそのまま動く）／DataRelay.exe … exe だけの差し替え用
+#   いつもの最新版: https://github.com/satoshi-hello-vlioilv/DataRelay/releases/latest
 name: desktop
 
 on:
@@ -163,6 +163,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ steps.pkg.outputs.version }}
           TITLE: ${{ steps.pkg.outputs.title }}
+          ZIP: ${{ steps.pkg.outputs.zip }}
         run: |
           # 版を上げずに main が進んだときは、その版の Release を作り直す（タグも新しいコミットへ）。
           # 配っている zip とタグの指すコミットを、いつも同じにしておくため。
@@ -170,7 +171,7 @@ jobs:
             echo "同じ版 $TAG を作り直します"
             gh release delete "$TAG" --cleanup-tag --yes
           fi
-          gh release create "$TAG" out/DataRelay.zip out/DataRelay.exe \
+          gh release create "$TAG" "out/$ZIP" out/DataRelay.exe \
             --title "$TITLE" --notes-file out/notes.md --target "$GITHUB_SHA" --latest
           echo "### $TITLE" >> "$GITHUB_STEP_SUMMARY"
           echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"

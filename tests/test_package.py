@@ -1,9 +1,10 @@
-"""配る zip（Release の DataRelay.zip）が、展開すればそのまま動く中身になっているか。版の数字が揃っているか。
+"""配る zip（Release の DataRelay_v（版）.zip）が、展開すればそのまま動く中身になっているか。版の数字が揃っているか。
 
 zip は .github/scripts/release.py が git archive で作る（いまのコミットの中身）。入れないものは .gitattributes だけで決まる。
+GitHub の「Download ZIP」（git archive そのもの）には、作れるだけのソースが入っているかも確かめる。
 実行: python -m unittest tests.test_package -v
 """
-import json,re,subprocess,sys,tempfile,unittest,zipfile
+import io,json,posixpath,re,subprocess,sys,tempfile,unittest,zipfile
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -15,8 +16,10 @@ NEEDED=['DataRelay.exe','install_local.cmd','app.py','sidecar.py','lib/navi_vers
         'config/app_settings.template.sqlite3','assets/empty.accdb','README.md']
 # 8a: Python は配らない。旧い exe（2.198.0 以前）がアプリのフォルダーと見分ける app.py・sidecar.py だけ、1行の見張り（stub）で置く
 STUBS=['app.py','sidecar.py']
-# 作る側・確かめる側だけが使うもの（.gitattributes の export-ignore）と、1.96.0 で外したブラウザ版の入口
-NOT_SHIPPED=['tests/','desktop/','migration/','samples/','.github/','.gitattributes','.gitignore','CLAUDE.md',
+# 窓と中身のソース。GitHub の「Download ZIP」には入れ、配る zip には入れない（.gitattributes の release-ignore）
+SOURCE=['desktop/'+x for x in ('Cargo.toml','Cargo.lock','build.rs','tauri.conf.json','src/main.rs','core/Cargo.toml','core/src/lib.rs','ui/Cargo.toml','splash/index.html')]+['lib/changelog.toml']
+# 作る側・確かめる側だけが使うもの（.gitattributes の export-ignore・release-ignore）と、1.96.0 で外したブラウザ版の入口
+NOT_SHIPPED=['tests/','desktop/','lib/changelog.toml','migration/','samples/','.github/','.gitattributes','.gitignore','CLAUDE.md',
              'start.vbs','start.bat','start_app.py','stop_app.bat','loading.html']
 
 
@@ -30,8 +33,10 @@ class PackageTest(unittest.TestCase):
                      capture_output=True,text=True,encoding='utf-8',timeout=120)
   if out.returncode:raise AssertionError(out.stderr)
   cls.stdout=out.stdout
-  cls.zpath=d/'out'/'DataRelay.zip'
-  cls.names=zipfile.ZipFile(cls.zpath).namelist()
+  cls.zpath=d/'out'/f'DataRelay_v{navi_version.APP_VERSION}.zip'
+  with zipfile.ZipFile(cls.zpath) as zf:
+   cls.names=zf.namelist()
+   cls.stubs={s:zf.read('DataRelay/'+s).decode('utf-8').strip() for s in STUBS}
   cls.notes=(d/'out'/'notes.md').read_text(encoding='utf-8')
   cls.exe=(d/'out'/'DataRelay.exe').read_bytes()
 
@@ -44,17 +49,24 @@ class PackageTest(unittest.TestCase):
   self.assertEqual(missing,[])
 
  def test_python_is_not_shipped(self):
-  zf=zipfile.ZipFile(self.zpath)
   py=sorted(n for n in self.names if n.endswith('.py'))
   self.assertEqual(py,['DataRelay/app.py','DataRelay/lib/navi_version.py','DataRelay/sidecar.py'])
   mark=re.search(r'STUB_MARK: &str = "([^"]+)"',(ROOT/'desktop'/'src'/'locate.rs').read_text(encoding='utf-8')).group(1)
   for s in STUBS:
-   self.assertEqual(zf.read('DataRelay/'+s).decode('utf-8').strip(),mark,'stub の1行は窓（locate.rs）の STUB_MARK と同じ')
+   self.assertEqual(self.stubs[s],mark,'stub の1行は窓（locate.rs）の STUB_MARK と同じ')
   self.assertNotIn('DataRelay/config/requirements.txt',self.names)
 
  def test_build_and_test_files_are_not_shipped(self):
   shipped=[x for x in NOT_SHIPPED if any(n.startswith('DataRelay/'+x) for n in self.names)]
   self.assertEqual(shipped,[])
+
+ def test_zip_name_has_the_version(self):
+  """zip の名前には版が必ず入る。ワークフローは release.py が答えた名前を使い、Release の本文も同じ名前で案内する。"""
+  name=f'DataRelay_v{navi_version.APP_VERSION}.zip'
+  self.assertEqual([p.name for p in self.zpath.parent.glob('*.zip')],[name])
+  self.assertIn(f'zip={name}',self.stdout.splitlines());self.assertIn(f'`{name}`',self.notes)
+  flow=(ROOT/'.github'/'workflows'/'desktop.yml').read_text(encoding='utf-8')
+  self.assertIn('"out/$ZIP"',flow);self.assertNotIn('DataRelay.zip',flow)
 
  def test_exe_and_notes(self):
   self.assertEqual(self.exe,b'MZ-test','exe だけの差し替え用にも同じものを置く')
@@ -68,6 +80,28 @@ class PackageTest(unittest.TestCase):
   sys.path.insert(0,str(ROOT/'.github'/'scripts'))
   import doctest,release
   self.assertEqual(doctest.testmod(release,verbose=False).failed,0)   # verbose を決めないと unittest の -v に反応して出力を混ぜる
+
+
+class GitHubDownloadTest(unittest.TestCase):
+ """GitHub の「Download ZIP」（git archive と同じ中身）だけで、アプリを作れるか。"""
+ @classmethod
+ def setUpClass(cls):
+  if not (ROOT/'.git').exists():raise unittest.SkipTest('git の作業場所でないので中身を並べられない')
+  data=subprocess.run(['git','-C',str(ROOT),'archive','--format=zip','HEAD'],check=True,capture_output=True).stdout
+  with zipfile.ZipFile(io.BytesIO(data)) as zf:cls.names=set(zf.namelist())
+
+ def test_source_is_included(self):
+  self.assertEqual([x for x in SOURCE if x not in self.names],[])
+  self.assertEqual([n for n in self.names if '/target/' in n],[],'作った物は入らない')
+
+ def test_every_embedded_file_is_included(self):
+  """アプリを作るとき組み込むファイル（include_str!・include_bytes!）が全部ある（Rust の試験の中だけで読む tests/ の物は除く）。"""
+  miss=[]
+  for f in sorted(n for n in self.names if n.startswith('desktop/') and n.endswith('.rs')):
+   for p in re.findall(r'include_(?:str|bytes)!\(\s*"([^"]+)"',(ROOT/f).read_text(encoding='utf-8')):
+    q=posixpath.normpath(posixpath.join(posixpath.dirname(f),p))
+    if not q.startswith('tests/') and q not in self.names:miss.append(f'{f}: {q}')
+  self.assertEqual(miss,[])
 
 
 class InstallScriptTest(unittest.TestCase):
