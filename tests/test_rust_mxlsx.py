@@ -489,12 +489,12 @@ class MXlsxTest(unittest.TestCase):
   with mock.patch.object(golden,'os',nt):
    for r in (root,PureWindowsPath(str(root).replace('RUNNER~1','runneradmin'))):
     self.assertEqual(golden.key_sources([f'Excel.Workbook(File.Contents({mp(r/"a"/"b1.xlsx")}),[x="\\"])'],root),['Excel.Workbook(File.Contents("<T>/a/b1.xlsx"),[x="\\"])'])
-  def parts(eol):
-   d=self.sub/repr(eol);d.mkdir();wb=openpyxl.Workbook();wb.active['A1']='1\n2'
+  def parts(name,eol):
+   d=self.sub/name;d.mkdir();wb=openpyxl.Workbook();wb.active['A1']='1\n2'
    with mock.patch.object(it,'open',lambda f,m,newline=None,**k:open(f,m,newline=newline or eol,**k),create=True):wb.save(d/'b.xlsx')
    with zipfile.ZipFile(d/'b.xlsx') as z:raw=z.read('xl/worksheets/sheet1.xml')
    return raw,golden.tree_state(d,**self.gold_tree)
-  (lf,a),(crlf,b)=parts('\n'),parts('\r\n')
+  (lf,a),(crlf,b)=parts('lf','\n'),parts('crlf','\r\n')
   self.assertNotEqual(lf,crlf);self.assertEqual(a,b)
 
  def test_in_memory_and_errors(self):
