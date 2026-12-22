@@ -8,12 +8,14 @@
 /tests export-ignore
 /CLAUDE.md export-ignore
 
-# Python のアプリ（段 8: 2.199.0 から配る zip に Python を同梱しない）。lib は版の目印 navi_version.py だけ残す
+# Python のアプリ（段 8: 2.199.0 から配る zip に Python を同梱しない）。lib は版の目印 navi_version.py と更新履歴だけ残す
 # （窓が版を読む所と、旧い exe がアプリのフォルダーを見分ける所。app.py・sidecar.py は release.py が目印だけの物を足す）
 /app.py export-ignore
 /sidecar.py export-ignore
 /lib/* export-ignore
 /lib/navi_version.py -export-ignore
+# 更新履歴は desktop/core が組み込む（include_str!）。配ったソースだけで作れるように入れる
+/lib/changelog.toml -export-ignore
 /config/requirements.txt export-ignore
 
 # Windows のバッチは CRLF・UTF-8 のまま持つ（変換すると改行が LF になり、ラベルへの goto が外れることがある）

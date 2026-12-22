@@ -16,7 +16,7 @@ NEEDED=['DataRelay.exe','install_local.cmd','app.py','sidecar.py','lib/navi_vers
 # 8a: Python は配らない。旧い exe（2.198.0 以前）がアプリのフォルダーと見分ける app.py・sidecar.py だけ、1行の見張り（stub）で置く
 STUBS=['app.py','sidecar.py']
 # 窓と中身のソース（desktop/）は配る（2.223.0 からの方針）。作るのに要る物が揃っていて、作った物（target/）は混ざらない
-SOURCE=['desktop/'+x for x in ('Cargo.toml','Cargo.lock','build.rs','tauri.conf.json','src/main.rs','core/Cargo.toml','core/src/lib.rs','ui/Cargo.toml','splash/index.html')]
+SOURCE=['desktop/'+x for x in ('Cargo.toml','Cargo.lock','build.rs','tauri.conf.json','src/main.rs','core/Cargo.toml','core/src/lib.rs','ui/Cargo.toml','splash/index.html')]+['lib/changelog.toml']
 # 作る側・確かめる側だけが使うもの（.gitattributes の export-ignore）と、1.96.0 で外したブラウザ版の入口
 NOT_SHIPPED=['tests/','migration/','samples/','.github/','.gitattributes','.gitignore','CLAUDE.md',
              'start.vbs','start.bat','start_app.py','stop_app.bat','loading.html']
@@ -59,6 +59,18 @@ class PackageTest(unittest.TestCase):
  def test_source_is_shipped(self):
   self.assertEqual([x for x in SOURCE if 'DataRelay/'+x not in self.names],[])
   self.assertEqual([n for n in self.names if '/target/' in n],[],'作った物は配らない')
+
+ def test_shipped_source_has_every_embedded_file(self):
+  """アプリを作るとき組み込むファイル（include_str!・include_bytes!）が、配る zip に全部ある（試験の中だけで読む tests/ の物は除く）。"""
+  import posixpath
+  miss=[]
+  for f in sorted((ROOT/'desktop').glob('*/**/*.rs')):
+   rel=f.relative_to(ROOT).as_posix()
+   if '/target/' in rel:continue
+   for p in re.findall(r'include_(?:str|bytes)!\(\s*"([^"]+)"',f.read_text(encoding='utf-8')):
+    q=posixpath.normpath(posixpath.join(posixpath.dirname(rel),p))
+    if not q.startswith('tests/') and 'DataRelay/'+q not in self.names:miss.append(f'{rel}: {q}')
+  self.assertEqual(miss,[])
 
  def test_build_and_test_files_are_not_shipped(self):
   shipped=[x for x in NOT_SHIPPED if any(n.startswith('DataRelay/'+x) for n in self.names)]
