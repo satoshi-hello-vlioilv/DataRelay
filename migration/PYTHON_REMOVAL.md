@@ -474,22 +474,163 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
 
 | 観点 | いま守っている物 | 状態 |
 |---|---|---|
-| 1 起動して `ready` を知らせる | `sidecar.rs` の `spawn` が最初の枠の `ready` を待つ。試験は Python を起こす物しか無い（`without_python_…` は起こさない側） | **守る試験なし**。Python が居る形だけの観点で、Python を外すと対象が無くなる |
+| 1 起動して `ready` を知らせる | `sidecar.rs` の `spawn` が最初の枠の `ready` を待つ。試験は Python を起こす物しか無い（`without_python_…` は起こさない側） | **段 8 で一緒に消える**: 窓口を起こす `spawn` は退避口（`DATARELAY_RUNNER=python`）の一部で、同じ文書の「`desktop/src/sidecar.rs` … 退避口ごと消す」の行のとおり退避口ごと消す。Python の窓口が無ければ `ready` を待つ相手も無い（9k で試験は足さない） |
 | 2 URL 表の全ルート | `tests/test_route_plan.py`（全ルートに行き先・Rust の表との一致）・`tests/test_rust_core_only.py`・自己診断 | 守られている（Python の URL 表を使う部分は Python を外すと Rust の表だけになる） |
 | 3 直と枠で答えが同じ | Rust 側は `tests/test_rust_serve.py`（窓の道と中身の道の答え）・各ルートの写しの突き合わせ（9b〜9j） | 守られている（Python 同士の比べは無くなる） |
 | 4 日本語・約 1 MB・ZIP/XLSX・multipart・書いて読み戻す | **9j で足した** `frame.rs` の `large_and_binary_bodies_round_trip_unchanged`・`round_trip_with_binary_and_japanese`。書き出しの中身は `test_rust_export` など | 枠の層は守られた。ルートごとの書き出しは各ルートの試験 |
-| 5 同時に 40 本 | **9j で足した** `forty_interleaved_frames_keep_their_ids_and_bodies`（枠の層）。`sidecar.rs` の待ち表（id で答えを引く）の並行の試験は無い | 枠の層だけ守られた。待ち表は**未**（宿題） |
+| 5 同時に 40 本 | **9j で足した** `forty_interleaved_frames_keep_their_ids_and_bodies`（枠の層）。`sidecar.rs` の待ち表（id で答えを引く）の並行の試験は無い | 枠の層は守られた。`sidecar.rs` の待ち表は退避口の一部なので**段 8 で一緒に消える**（試験は足さない） |
 | 6 入力を閉じたら終わる（終了コード 0） | 自己診断の `close` 型（窓を閉じて後始末が済むこと） | 窓の側は守られている。Python の窓口の終わり方は対象が無くなる |
 | 7 書き出しの保存名・ログの揃え方 | 試験の補助だけの観点（比べ方）。Python 同士の比べを外すと不要 | 対象が無くなる |
-| 8 壊れた枠でも止まらず `bad-frame` を知らせる | **9j で足した** `a_non_json_header_is_an_error_not_a_panic`（読み手は誤りを返し、次の枠は読める）。**ただし `sidecar.rs` の `read_loop` は誤りで読みを終える**（Python の窓口のように次へ進まない） | 枠の層は守られた。親の挙動は Python の窓口と**違う**（宿題: 続けるか終えるかを決めて試験にする） |
+| 8 壊れた枠でも止まらず `bad-frame` を知らせる | **9j で足した** `a_non_json_header_is_an_error_not_a_panic`（読み手は誤りを返し、次の枠は読める）。**ただし `sidecar.rs` の `read_loop` は誤りで読みを終える**（Python の窓口のように次へ進まない） | 枠の層は守られた。親の `read_loop` が誤りで読みを終える動きは、窓口（`sidecar.rs`・`frame.rs`）ごと**段 8 で消える**ので、**変えない**（Python を外したあとに残らない動き） |
 | 9 子プロセスが標準出力へ大量に書いても枠が壊れない | **9j で足した** `frames_survive_one_byte_reads_and_header_lookalikes`（細切れ入力・本文中のヘッダーに見える行）。子の標準出力を枠から離す部分は Python の窓口の作り | 枠の層は守られた。Python の窓口の作りは対象が無くなる |
 | 10 起動の理由・後始末のログ | `desktop/selftest_runner.py` の `APP_EXIT_PREPARE source=desktop-close`・`CLEANUP done still_running=false`（Python 無し） | 守られている |
-| 11 他の形が動いていれば `busy`（終了コード 2） | `desktop/src/router.rs` の `each_kind_goes_to_its_place`・`main.rs` の `busy` の返し。`sidecar.rs` の `SpawnError` の分類の単体試験は無い | 一部（分類の試験は**未**） |
+| 11 他の形が動いていれば `busy`（終了コード 2） | `desktop/src/router.rs` の `each_kind_goes_to_its_place`・`main.rs` の `busy` の返し。`sidecar.rs` の `SpawnError` の分類の単体試験は無い | `SpawnError` の `busy` の分類（`sidecar.rs`）は退避口ごと**段 8 で一緒に消える**。残る側（`router.rs` の種類の振り分け・`main.rs` の `busy` の返し）は既存の試験が守る |
 
 **残り（次の PR）**
 - `mxlsx`: openpyxl・xlsxwriter・自前の zip が作るブックのバイトが、zip の各要素の時刻（`time.localtime()`）と `docProps` の作成時刻で流すたびに変わり、`tree_state` の鍵が安定しない。ブックを決まった時刻・決まった作成日時で組む書き手（または固定ファイルに置く）にしてから写す。zip の構造そのものを見る試験（`test_zip_variants` など）は、バイトの控えを残す必要がある。
 - `jobrun` の分割 3 本: 上の材料の固定が先。
-- `sidecar_parity`: 上の表の「未」を Rust の試験にする（観点 5 の待ち表・8 の続け方・11 の分類・1 の `ready`）。観点 8 は挙動を決めてから。
+- `sidecar_parity`: 9k で表の「未」を整理した（上の表。退避口ごと消えるので試験は足さない）。
 
 **確かめていないこと**
 - Windows の結果（CI 待ち）。
+
+### 11.14 9k: mxlsx を写しに置き換える・OS で外している物の守り・段 8 を妨げる物（2.224.0）
+
+**置き換えた物**
+- `mxlsx`（23 本。1 本は LibreOffice を起こすので、写しの道では飛ばし、生の Python の道で流す）: `golden_m/test_rust_mxlsx.json.gz`（約 0.66 MB）。鍵が流すたびに変わる原因は 2 つだった。(1) ブックのバイトに「いま」が入る（zip の要素の時刻・`docProps` の作成日時）。→ 鍵は `golden.tree_state(zipmode=True)`（要素の名前・圧縮の種類・フラグ・extra・中身の SHA-256。時刻と `docProps` は入れない）で取る。(2) 式の文字に入るブックの base64（`test_in_memory_and_errors`）が、要素の時刻と zlib の圧縮で変わる。→ 自前の組み立て（`raw_book`）は要素の時刻を決めた値にして書く（`FZ`）。式に入れる 1 冊は圧縮しない（`ZIP_STORED`。zlib の版・OS で変わらない）。ほかに、試験ごとの置き場・ブックの番号（`b1.xlsx` …）を試験ごとにそろえた（流す順や、飛ばされた試験で名前が変わらない）。写しは 2 回取り直して同じバイト。生の Python の道・今日をずらした道・長い一時フォルダーでも通る。
+- 写しの上限: M 言語の置き場の合計を 1 MB から 2 MB へ（mxlsx が入って約 1.3 MB。全体は約 3.5 MB で、上限 5 MB の内）。
+- `xlsxwriter` が無い PC では `test_realistic_books` は飛ぶ（CI の `config/requirements.txt` にも無い）。この PC では入れて写しを取った（Windows で xlsxwriter が入っていて版が違うと、写しの鍵が合わず落ちる）。
+- Windows の CI で 21 件が「写しが無い」で落ちた（写しは Linux で録り、鍵は同じはずだった）。鍵に OS で変わる物が 4 つ混ざっていた: ①式の中のブックの場所の区切り（`\` と `/`。鍵を作るときだけそろえる `golden.key_sources`）、②openpyxl が Windows でセルの中の改行を CRLF で書くこと（鍵を作るときだけ LF にそろえる `golden._xml_eol`）、③zipfile が書く「書いた OS」の印（`create_system`。Windows だけ 0。`FZ` で 3 に決める）、④大小文字だけが違う 2 つのファイル名（Windows では同じ 1 つになる）。
+  - 1 回目の直しは ③ だけを手元で再現して push し、①は「式を `/` で書く」という誤った直し方だった（Windows の Rust は `/` の混ざる場所には Unsupported を返すので、17 件が落ちたまま）。2 回目は、4 つの条件をまとめて Linux でまね、CI で落ちた 21 件と同じ物が落ちることを確かめてから直した。
+  - 残る宿題: Windows で `File.Contents("C:/…")` のように `/` で書いた場所は、Rust は答えず Python に任せている（`desktop/core/src/mlang/files.rs` の `clean`）。Python を外す前に答えられるようにする。
+
+**今回の PR に入れなかった物と理由**
+- 分割の裏付けを使う `jobrun` の 3 本: 裏付け（`rne_columns`・`split_plans`・`rne_timing`）の行に、RNE の道が 2 か所入る（鍵の列は `os.path.normcase(normpath(…))`、道の列は与えた形）。Linux の写しは `/` 区切りの小文字でない形で、Windows の Python は別の形（小文字・`\`）で書き、Rust もその形で引く。Windows の形を計算する根拠（Windows での実測）が手元に無く、推測で変換して置くと、Rust が裏付けを見つけられず「分割しない」道へ落ちて、試験の意味が変わる。→ **Windows の CI で Python が書いた設定の写しを取って（`DATARELAY_GOLDEN=record` を Windows で流す）、Windows 用の材料として持つ**段が先に要る。
+
+**OS で写しの道から外している物の一覧と、Python を外したあとの守り**
+
+| 外している物 | 外す理由 | Python を外したあとに守る物 | 状態 |
+|---|---|---|---|
+| `OS_BOUND` `test_rust_diagworker`（全部） | DLL の bit 数の読み方が OS で違う | `diagworker.rs` の試験 1 本（`cfg(windows)` つき）・`naviscan::pe_bits` | 部分 |
+| `OS_BOUND` `test_rust_validate`（7 本） | DLL 候補の並び（Windows は x64 が先） | `naviscan.rs` の試験 3 本（道の書き方・ドライブ・verbatim）。`candidate_dlls` の並びの試験は無い | **守りなし**（候補の並び） |
+| `OS_BOUND` `test_rust_releasestatus`（3 本） | `C:\dl\x.zip` の名前取り・置き場の見つけ方 | `releasestatus.rs` の `source_name_is_the_last_path_part`（`cfg!(windows)` で両方の期待値を持つ） | 名前取りは守られた。置き場の見つけ方は部分 |
+| `OS_BOUND` `test_rust_config.test_functions` | Rust が、その OS の Python の `strftime`・`basename` をまねる | `config.rs` の試験は別の関数の物だけ | **守りなし**（`strftime`・`basename` の OS 別） |
+| `OS_BOUND` `test_rust_mfiles`（全部） | ファイルの属性・リンク・作成時刻・時差 | `mlang/files.rs` の試験 5 本（`cfg(windows)` 7 か所） | 部分 |
+| `OS_BOUND` `test_rust_exit.test_dir_save` | 配る入口のショートカットを作れるか | `shortcut.rs` の試験 2 本（`cfg(windows)` 5 か所） | 部分 |
+| `OS_BOUND` `test_rust_releasedir.test_dry` | `a\..` のように無いフォルダーを経由する道を Windows は解けない | `release.rs` に試験なし | **守りなし** |
+| `OS_BOUND` rne_key 系 7 ファイル（rnemaster・splittrial・runsplit・axisblock・rnelayout・navidiag・variantspreview） | 試験の SQL の見本が `normcase`（Windows は小文字）を通して作られ、鍵が OS で変わる | `runs::rne_key` に試験なし。**9k で `naviscan::norm_key` の Windows の表を足した**（`normcase(normpath)` 4 件。ntpath の答え） | 部分（`rne_key` の `resolve` 込みは守りなし） |
+| `OS_NATIVE_FNS` `expand` | `%%`・`~`・`~name`・`$` の読み方が OS で違う | **9k で足した** `paths.rs` の `expand_user_nt_like_ntpath`・`expand_vars_nt_like_ntpath`（ntpath の答え。OS によらず走る） | **守られた**（`expand` の Windows の部品。`expand` 本体の `%NAME%` 先読みの順は既存の写し） |
+| `OS_NATIVE_FNS` `py_path` | Path の文字が OS で違う | **9k で足した** `py_path_nt_like_purewindowspath`（PureWindowsPath の答え 29 件）。写し（`py_path_nt`）にも同じ呼び出しが入っている | **守られた** |
+| `OS_NATIVE_FNS` `resolve`・`release_root`・`update_dir`・`data_root`・`users_root`・`user_dir` | 実在するフォルダー・ホームの引き方・UNC が OS で変わる | `paths.rs` の `release_root_like_python`（`/` の道だけ）・`portable_profile`・`relpath_like_python`（`!WINDOWS` だけ） | **守りなし**（Windows の期待値が無い。ntpath では計算できない〈実在・ホームに依る〉）。Windows の CI で Python が答えた値を写しにする段が要る |
+| `test_rust_parity` `OS_CASES`（パス〈絶対→相対〉） | `relpath` の区切り | `paths.rs` の `relpath_like_python`（`!WINDOWS` のとき）。Windows の期待値は無い | **守りなし** |
+| `os_native`（`localrun`・`jobrun` の `test_extra_formats_failure`） | 公開先をフォルダーにして断つと、Linux は「失敗」・Windows は「更新保留」（PermissionError を使用中と見る） | `publish.rs` に試験が無かった。**9k で足した**（`busy_reason` の WinError 5・32・33 の文・`is_busy`・助言。期待する文は `lib/navi_publish.py` の `BUSY_WINERROR_LABEL`。`cfg(windows)`）。フォルダーを公開先にした断ち方そのものは未 | 文は守られた。断ち方は**守りなし** |
+| `test_rust_config` の `NT_LIVE`（入力の作り方） | Windows では `strftime` の未知の指定を避ける | 同上（`strftime` の OS 別は守りなし） | 守りなし |
+
+- 9k で足した Windows の期待値は、**Windows の CI で走る `cargo test`**（`cfg(windows)` は `norm_key_like_ntpath`・`busy_reason_names_the_winerror_like_python`。手元では `sh desktop/tools/clippy-windows.sh` で型だけ通した。走らせた結果は CI 待ち）と、OS によらず走る表（`py_path_nt`・`expand_user_nt`・`expand_vars_nt`。Linux で通した）。
+- 「守りなし」の物は、**Windows で Python が答えた値を写しにする段**（`DATARELAY_GOLDEN=record` を Windows の CI で流し、成果物から Windows 用の写しを取る）が、段 8 の前に要る。ntpath で計算できる物（上の 3 つの表）だけ、9k で足した。
+
+**段 8（`app.py`・`sidecar.py`・`lib/` の撤去）を妨げる物**
+`app.py`・`sidecar.py`・`lib/*.py`（`navi_version.py` を除く）を外した写しの上で全試験を流した結果（865 件を流し、落ちた物は 151 件の失敗と 166 件のエラー。読み込めずに 22 本が丸ごと落ちた）。`DATARELAY_GOLDEN_USE=live` を使わない、既定の道での結果。
+
+〈A〉`test_rust_*`（50 ファイル。落ちた本数／全体は、その試験の中で数えた）
+| 試験 | 落ちた／全体 | 何を要るか |
+|---|---|---|
+| `test_rust_accdb` | 7／11 | import navi_output、読む app.py |
+| `test_rust_axisnow` | 1／4 | Python の台本を起こす |
+| `test_rust_book` | 1／6 | import navi_book |
+| `test_rust_config` | 9／10 | import app、読む app.py |
+| `test_rust_core_only` | 1／5 | （上の台本） |
+| `test_rust_defaults` | 7／7 | 読む app.py |
+| `test_rust_defaultsapply` | 5／5 | 読む app.py |
+| `test_rust_defaultstick` | 8／8 | 読む app.py |
+| `test_rust_defaultswrite` | 7／5 | 読む app.py |
+| `test_rust_diag` | 4／4 | import app |
+| `test_rust_diagworker` | 1／4 | import app |
+| `test_rust_exit` | 5／5 | 読む app.py |
+| `test_rust_favicon` | 1／1 | 読む app.py |
+| `test_rust_fieldshape` | 3／4 | import app |
+| `test_rust_inspectroutes` | 10／14 | import app、import navi_xlsx |
+| `test_rust_inspecttask` | 3／3 | import app |
+| `test_rust_jobrun` | 3／20 | import app |
+| `test_rust_join` | 5／5 | import app |
+| `test_rust_logedit` | 9／10 | import app |
+| `test_rust_login` | 2／4 | import app |
+| `test_rust_masters` | 2／2 | import app |
+| `test_rust_mbundle` | 8／8 | import app |
+| `test_rust_mfolder` | 4／4 | import app |
+| `test_rust_navidiag` | 1／2 | import navigator_api |
+| `test_rust_naviscan` | 1／6 | import navigator_api |
+| `test_rust_navistatus_route` | 3／3 | import app |
+| `test_rust_nondict` | 3／4 | import app |
+| `test_rust_parquet` | 3／4 | import navi_output |
+| `test_rust_releasedir` | 4／4 | 読む app.py |
+| `test_rust_releasepub` | 4／4 | 読む app.py |
+| `test_rust_releaseset` | 4／4 | 読む app.py |
+| `test_rust_releasestatus` | 6／6 | 読む app.py |
+| `test_rust_releasewatch` | 6／6 | 読む app.py |
+| `test_rust_residency` | 3／3 | 読む app.py |
+| `test_rust_run` | 10／10 | import app |
+| `test_rust_runner` | 11／11 | import app |
+| `test_rust_save` | 3／3 | import app |
+| `test_rust_schedule` | 3／3 | import app |
+| `test_rust_serve` | 7／8 | import app |
+| `test_rust_settings_init` | 11／11 | Python の台本を起こす、import app |
+| `test_rust_shortcut` | 8／9 | 読む app.py |
+| `test_rust_splitbatch` | 2／2 | import app |
+| `test_rust_splitpart` | 1／7 | import app |
+| `test_rust_splitrun` | 3／3 | Python の台本を起こす |
+| `test_rust_splittrialrun` | 5／5 | Python の台本を起こす、import navigator_api |
+| `test_rust_text` | 4／5 | import app、import navi_text |
+| `test_rust_usersroot` | 4／4 | 読む app.py |
+| `test_rust_variantscount` | 1／8 | import navi_variants |
+| `test_rust_viewer` | 7／9 | import app |
+| `test_rust_writes` | 4／5 | import app |
+
+- **種類**: 「読む app.py」は、置き場の試験の土台が `app.py`・`lib` を偽のアプリの置き場へコピーする所と、`app.py` のソース文字を読んで Python の枝を確かめる所（`test_rust_accdb`・`test_rust_config`）。「import app（`navi_*`・`navigator_api`）」は、Python をその場で呼ぶ物で、写しに置き換えていない（`runner`・`run`・`serve`・`viewer`・`writes`・`mbundle`・`logedit`・`join`・`save`・`schedule`・`inspectroutes`・`inspecttask`・`mfolder`・`diag`・`masters`・`text`・`parquet`・`book`・`variantscount`・`navistatus_route`・`nondict`・`fieldshape`・`splitbatch`・`splitpart`）。「Python の台本を起こす」は、設定の写しを作る・分割を流す台本（`settings_init`・`splitrun`・`splittrialrun`・`axisnow` の 1 本・`core_only` の URL 表を読む 1 本）。
+- **次の段（9l 以降）の順番の見当**: (1) 置き場の土台のコピーを、配る側の目印（`lib/navi_version.py`・`templates/index.html`）だけにする（約 14 ファイル。写しは取り直さない）、(2) `app.py` のソース文字を読む物は Python の枝ごと外す、(3) 「import app」の物を、材料の道具（`gold_py`・`gold_answers`）に載せて写しにする。(3) が最も大きい。
+
+〈B〉`test_*.py`（`test_rust_` でない 37 ファイル）は、Python のアプリ自身（`app.py`・`navi_*`）を試す試験で、Rust との突き合わせではない。**段 8 で `app.py`・`lib/` と一緒に消す**（守る相手が無くなる）。残す価値のある観点（`test_golden_expected` の `navigator_api` を使う 1 本、`test_route_plan`・`test_changelog` のように Rust 側の表を読む物）は、先に Rust の試験か写しに移す。
+| 試験 | 落ちた／全体 | 何を要るか |
+|---|---|---|
+| `test_accdb_types` | 1／4 | import navi_output |
+| `test_changelog` | 1／6 | import navi_changelog |
+| `test_cond_period` | 1／21 | import navi_crosstab |
+| `test_crosstab` | 13／22 | import app、import navi_crosstab |
+| `test_data_root` | 1／24 | import navi_paths |
+| `test_defaults` | 1／7 | import navi_defaults |
+| `test_external_runner` | 4／4 | import app |
+| `test_frontend` | 1／28 | import navi_output |
+| `test_golden_expected` | 1／33 | import navigator_api |
+| `test_instance` | 1／5 | import navi_instance |
+| `test_jikki_check` | 10／10 | import app |
+| `test_job_groups` | 1／5 | import navi_bundle |
+| `test_join_preview` | 1／3 | import navi_join |
+| `test_live_join` | 10／10 | import app |
+| `test_local_worker` | 1／4 | import app |
+| `test_log_handler` | 3／3 | import navi_log |
+| `test_mquery` | 1／59 | import navi_m |
+| `test_mquery_app` | 1／9 | import app |
+| `test_period` | 1／6 | import app |
+| `test_period_point` | 1／8 | import navigator_api |
+| `test_post` | 1／25 | import navi_m |
+| `test_queue_join` | 4／4 | import app |
+| `test_release` | 1／23 | import navi_release |
+| `test_repeat` | 1／15 | import navi_m |
+| `test_route_plan` | 1／9 |  |
+| `test_save_repeat` | 1／3 | import navigator_api |
+| `test_schedule_pause` | 1／8 | import app |
+| `test_secret` | 1／13 | import navi_secret |
+| `test_security` | 1／15 | import navigator_api |
+| `test_settings_cleanup` | 3／3 | import app、読む app.py |
+| `test_shared_read` | 1／14 | import navi_localcopy |
+| `test_sidecar_parity` | 5／11 | import navi_instance |
+| `test_text_delimited` | 1／14 | import navi_text |
+| `test_text_junk` | 1／9 | import navi_text |
+| `test_variants` | 1／40 | import navi_variants |
+| `test_viewer_store` | 1／3 | import navi_viewer |
+| `test_worker_default` | 3／7 | import app、読む app.py |
+
+
+**確かめていないこと**
+- Windows の結果（CI 待ち）。`cfg(windows)` の 2 本は走っていない（型は通した）。
+- 上の一覧は「Python のコードを外したコピー」で既定の道を流した結果。`DATARELAY_GOLDEN_USE=live` の道は、定義上 Python が要る。

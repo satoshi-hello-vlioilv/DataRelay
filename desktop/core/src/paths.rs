@@ -1248,4 +1248,113 @@ mod tests {
             assert_eq!(relpath("/a", "/a").as_deref(), Some("."));
         }
     }
+
+    /// 段 9k: Windows の流儀（PureWindowsPath）の答え。表は Python（3.12）の `str(PureWindowsPath(x))` で計算した固定値（OS によらず、Python 無しで守る）。
+    /// Windows で `py_path` が返す物と同じ（Path は Windows では PureWindowsPath 系）。写しが Windows で飛ばす呼び出しの守りの 1 つ。
+    #[test]
+    fn py_path_nt_like_purewindowspath() {
+        let table: &[(&str, &str)] = &[
+            ("///a", "\\\\\\a"),
+            ("//a", "\\\\a"),
+            ("//a/b", "\\\\a\\b\\"),
+            ("//a/b/", "\\\\a\\b\\"),
+            ("//a/b/c/", "\\\\a\\b\\c"),
+            ("\\\\srv\\share", "\\\\srv\\share\\"),
+            ("\\\\srv", "\\\\srv"),
+            ("\\\\?\\UNC\\srv\\share", "\\\\?\\UNC\\srv\\share\\"),
+            ("\\\\?\\C:\\x", "\\\\?\\C:\\x"),
+            ("\\\\.\\dev\\x", "\\\\.\\dev\\x"),
+            ("C:", "C:"),
+            ("C:x", "C:x"),
+            ("c:/a//b/./", "c:\\a\\b"),
+            ("\\x", "\\x"),
+            ("x/./y/", "x\\y"),
+            ("", "."),
+            (".", "."),
+            ("a\\..\\b", "a\\..\\b"),
+            ("C:\\", "C:\\"),
+            ("////a/b", "\\\\\\\\a\\b"),
+            ("C:/a//b/./c/", "C:\\a\\b\\c"),
+            ("\\\\srv\\share\\x\\", "\\\\srv\\share\\x"),
+            ("./", "."),
+            ("a//b", "a\\b"),
+            ("x\\y", "x\\y"),
+            ("C:\\a\\..\\b", "C:\\a\\..\\b"),
+            ("/a/b", "\\a\\b"),
+            ("d:\\Data\\", "d:\\Data"),
+            ("\\\\srv\\share\\", "\\\\srv\\share\\"),
+        ];
+        for (p, want) in table {
+            assert_eq!(py_path_nt(p), *want, "{p:?}");
+        }
+    }
+
+    /// 段 9k: ntpath.expanduser（Python 3.12）。表は、環境を与えて Python の ntpath.expanduser で計算した固定値。
+    #[test]
+    fn expand_user_nt_like_ntpath() {
+        type Row = (&'static str, &'static [(&'static str, &'static str)], &'static str);
+        let table: &[Row] = &[
+            ("~", &[("USERPROFILE", "C:\\Users\\me"), ("USERNAME", "me")], "C:\\Users\\me"),
+            ("~\\x", &[("USERPROFILE", "C:\\Users\\me"), ("USERNAME", "me")], "C:\\Users\\me\\x"),
+            ("~/x", &[("USERPROFILE", "C:\\Users\\me"), ("USERNAME", "me")], "C:\\Users\\me/x"),
+            ("~x", &[("USERPROFILE", "C:\\Users\\me"), ("USERNAME", "me")], "C:\\Users\\x"),
+            ("~x\\y", &[("USERPROFILE", "C:\\Users\\me"), ("USERNAME", "me")], "C:\\Users\\x\\y"),
+            ("~me\\y", &[("USERPROFILE", "C:\\Users\\me"), ("USERNAME", "me")], "C:\\Users\\me\\y"),
+            ("a~", &[("USERPROFILE", "C:\\Users\\me"), ("USERNAME", "me")], "a~"),
+            ("~x", &[("USERPROFILE", "C:\\Users\\me"), ("USERNAME", "other")], "~x"),
+            ("~x", &[("USERPROFILE", "C:\\Users\\me")], "~x"),
+            ("~\\x", &[("HOMEDRIVE", "D:"), ("HOMEPATH", "\\home\\u")], "D:\\home\\u\\x"),
+            ("~\\x", &[("HOMEPATH", "\\home\\u")], "\\home\\u\\x"),
+            ("~\\x", &[], "~\\x"),
+            ("~", &[("USERPROFILE", "C:\\Users\\me\\")], "C:\\Users\\me\\"),
+            ("~\\a", &[("USERPROFILE", "\\\\srv\\share\\me"), ("USERNAME", "me")], "\\\\srv\\share\\me\\a"),
+            ("~you", &[("USERPROFILE", "\\\\srv\\share\\me"), ("USERNAME", "me")], "\\\\srv\\share\\you"),
+        ];
+        for (v, env, want) in table {
+            let look = |k: &str| env.iter().find(|(n, _)| *n == k).map(|(_, x)| x.to_string());
+            assert_eq!(expand_user_nt(v, &look), *want, "{v:?} {env:?}");
+        }
+    }
+
+    /// 段 9k: ntpath.expandvars（Python 3.12）。表は、同じ環境（下の DRT_*）を与えて Python の ntpath.expandvars で計算した固定値。
+    /// 環境の名前の大文字小文字は Windows では区別されないが、ここでは区別する OS でも通るよう、表は同じ綴りだけを使う。
+    #[test]
+    fn expand_vars_nt_like_ntpath() {
+        std::env::set_var("DRT_A", "alpha");
+        std::env::set_var("DRT_B", "C:\\Users\\b");
+        std::env::set_var("DRT_EMPTY", "");
+        let table: &[(&str, &str)] = &[
+            ("%DRT_A%", "alpha"),
+            ("%DRT_A%\\x", "alpha\\x"),
+            ("%%", "%"),
+            ("%%DRT_A%%", "%DRT_A%"),
+            ("a%DRT_A%b%DRT_B%", "aalphabC:\\Users\\b"),
+            ("%DRT_NONE%", "%DRT_NONE%"),
+            ("%DRT_A", "%DRT_A"),
+            ("100%", "100%"),
+            ("$DRT_A", "alpha"),
+            ("${DRT_A}", "alpha"),
+            ("$DRT_A\\x", "alpha\\x"),
+            ("$$", "$"),
+            ("$$DRT_A", "$DRT_A"),
+            ("'%DRT_A%'", "'%DRT_A%'"),
+            ("'$DRT_A' $DRT_A", "'$DRT_A' alpha"),
+            ("${DRT_NONE}", "${DRT_NONE}"),
+            ("$DRT_NONE", "$DRT_NONE"),
+            ("${DRT_A", "${DRT_A"),
+            ("%DRT_EMPTY%x", "x"),
+            ("$DRT_EMPTY", ""),
+            ("%%%DRT_A%%%", "%alpha%"),
+            ("$", "$"),
+            ("%", "%"),
+            ("${", "${"),
+            ("%DRT_A%%DRT_B%", "alphaC:\\Users\\b"),
+            ("x-$DRT_A-y", "x-$DRT_A-y"),
+            ("$DRT_A-y", "$DRT_A-y"),
+            ("$DRT_B\\z", "C:\\Users\\b\\z"),
+        ];
+        for (v, want) in table {
+            assert_eq!(expand_vars_nt(v), *want, "{v:?}");
+        }
+    }
 }

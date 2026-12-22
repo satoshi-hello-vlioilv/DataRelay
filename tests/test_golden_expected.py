@@ -231,7 +231,7 @@ class ExpectedRecordingsTest(unittest.TestCase):
   1 本の上限は、飛び抜けて大きい 1 本〈rowaxis。約 0.74 MB。同じ形の答えを 4000 件並べた掃引で、gzip 前は約 14 MB〉が、ほかの本の余地を食わないための物。
   置き場ごとの上限は、答えの置き場が 3 MB（いま 1.85 MB。段 9 の残り 25 本ほどで 1 本 30〜100 KB 足す見込み）、M 言語と材料は 1 MB（いま 0.63 MB と 0.11 MB）。
   合計の上限 5 MB は、リポジトリが写しで肥えすぎないための最後の歯止め（tests/ は配る zip に入らない: test_zip_leaves_out_recordings）。"""
-  caps={'expected':3*1024*1024,'golden_m':1024*1024,'materials':1024*1024}
+  caps={'expected':3*1024*1024,'golden_m':2*1024*1024,'materials':1024*1024}   # 段 9k: M 言語は mxlsx（約 0.66 MB。ブック 1 冊ごとの表の答え）が入って 1 MB を超えるので 2 MB に
   every=0
   for d,cap in caps.items():
    files=list((ROOT/'tests'/'parity'/d).glob('*.json.gz'))
