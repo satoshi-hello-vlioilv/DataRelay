@@ -17,7 +17,13 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
 from test_rust_parity import core_exe  # noqa: E402
-import navigator_api as N  # noqa: E402
+import golden  # noqa: E402
+
+
+def nav():
+ """Python の navigator_api。写した答えが使えるときは、読み込まない（Python を起こさない。段 9i）。"""
+ import navigator_api
+ return navigator_api
 
 
 def fake_dll():
@@ -35,6 +41,7 @@ class CapLog:
 
 
 def py_api(dll):
+ N=nav()
  """Python の NavigatorApi を、偽の DLL へつないで作る（本物の __init__ は Windows とパスの探索が前提なので通さず、読み込みのあとの形だけ作る）。"""
  N._ansi=lambda v:str(v).encode('cp932')           # mbcs は Windows にしか無い。日本語の Windows と同じ形で比べる
  N.ANSI='cp932'
@@ -64,6 +71,7 @@ def run_python(dll,ops):
 
 
 def run_python_here(dll,ops):
+ N=nav()
  """操作の並び（navi_run と同じ書式）を、Python の NavigatorApi で流す。→ 操作ごとの {"ok":…} か {"error":…}"""
  a=py_api(dll);out=[]
  for step in ops:
@@ -150,29 +158,36 @@ class NaviParityTest(unittest.TestCase):
  def both(self,ops_for,tmp):
   """同じ操作の並びを Python と Rust へ流す。→ (結果, 呼び出しの記録) の組を 2 つ。ops_for(side) は、その側に書き出すファイルの置き場を使った並び。"""
   dll=fake_dll();res={}
+  tmp=Path(tmp).resolve()
+  files=lambda d:{p.name:p.read_text(encoding='utf-8') for p in sorted(d.iterdir()) if p.name!='trace.jsonl'}
   for side,runner in (('py',run_python),('rs',run_rust)):
    # Windows の一時フォルダーは短い名前（RUNNER~1）で来る。RNE を開くときの道は、両方とも長い名前へ正規化されるので、置き場を先に長い名前へそろえる
-   d=Path(tmp).resolve()/side;d.mkdir()
-   trace=d/'trace.jsonl';os.environ['FAKENAVI_TRACE']=str(trace)
-   try:res[side]=(runner(dll,ops_for(d)),read_trace(trace),d)
-   finally:os.environ.pop('FAKENAVI_TRACE',None)
+   d=tmp/side;d.mkdir()
+   trace=d/'trace.jsonl';ops=ops_for(d)
+   def live(runner=runner,d=d,ops=ops,trace=trace):
+    os.environ['FAKENAVI_TRACE']=str(trace)
+    try:return {'res':runner(dll,ops),'trace':read_trace(trace),'files':files(d)}
+    finally:os.environ.pop('FAKENAVI_TRACE',None)
+   # 段 9i: Python 側の答え（結果・呼び出しの記録・保存したファイル）は、写し取った答えを使う（tests/parity/expected/test_rust_navi.json.gz）
+   v=golden.answer(__name__,'run',{'ops':ops},tmp,live) if side=='py' else live()
+   res[side]=(v['res'],v['trace'],d,v['files'])
   return res
 
  def run_case(self,ops_for):
   with tempfile.TemporaryDirectory() as tmp:
    r=self.both(ops_for,tmp)
-   (py_res,py_trace,py_dir),(rs_res,rs_trace,rs_dir)=r['py'],r['rs']
+   (py_res,py_trace,py_dir,py_files),(rs_res,rs_trace,rs_dir,rs_files)=r['py'],r['rs']
    # 保存先の道は、側ごとの置き場が違うので、置き場より下だけを残して比べる
    def norm(v,d):
     # 置き場（長い名前に直した形・短い名前のままの形のどちらでも）を <D> に置き換える。Windows の道は \\ が JSON で 2 重になる
     text=json.dumps(v,ensure_ascii=False)
     for form in {str(d),str(Path(tmp)/d.name),str(d.resolve())}:text=text.replace(form.replace('\\','\\\\'),'<D>')
+    for form in {str(d),str(Path(tmp)/d.name),str(d.resolve())}:text=text.replace(Path(form).as_posix(),'<D>')   # 写した答えの中の置き場は / 区切りで戻る（untok）ので、その形も印にする
     return json.loads(text)
    self.assertEqual(norm(rs_res,rs_dir),norm(py_res,py_dir),'操作ごとの結果と失敗の文')
    self.assertEqual(norm(rs_trace,rs_dir),norm(py_trace,py_dir),'呼び出しの順序と引数')
-   files=lambda d:{p.name:p.read_text(encoding='utf-8') for p in sorted(d.iterdir()) if p.name!='trace.jsonl'}
-   self.assertEqual(files(rs_dir),files(py_dir),'保存したファイルの中身')
-   return py_res,py_trace,files(py_dir)
+   self.assertEqual(rs_files,py_files,'保存したファイルの中身')
+   return py_res,py_trace,py_files
 
  def rne(self,d,name='受注.RNE'):
   p=d/name;p.write_text('x',encoding='utf-8');return p
@@ -326,7 +341,7 @@ class NaviParityTest(unittest.TestCase):
    case(bytes(raw))
   case(bytes(64));case(bytes(1024))
   def psp(cases):
-   out=[]
+   N=nav();out=[]
    with mock.patch.object(N.NavigatorApi,'_readable_span',staticmethod(lambda addr,limit=4096:0)):pass
    for c in cases:
     mem=[(a,bytes.fromhex(d)) for a,d in c['mem']]
@@ -342,7 +357,7 @@ class NaviParityTest(unittest.TestCase):
     with mock.patch.object(N,'ctypes',shim),mock.patch.object(N,'ANSI','cp932'),mock.patch.object(N.NavigatorApi,'_readable_span',staticmethod(span)):
      a=object.__new__(N.NavigatorApi);out.append(list(a._decode_out(bytes.fromhex(c['raw']))))
    return out
-  py=psp(cases)
+  py=golden.answer(__name__,'decode_out',{'cases':cases},None,lambda:psp(cases))   # 段 9i: Python の読み方の答えは、写し取った物
   q=json.dumps({'fn':'navi_decode_out','args':{'cases':cases}})+'\n'
   r=subprocess.run([str(core_exe()),'call'],input=q,capture_output=True,text=True,encoding='utf-8',timeout=120)
   self.assertEqual(r.returncode,0,r.stderr[-1500:]);rs=json.loads(r.stdout.strip().splitlines()[-1])
@@ -359,9 +374,9 @@ class NaviParityTest(unittest.TestCase):
    pts=[{'location':rng.choice(('条件','表側','表頭')),'index':rng.randrange(0,4),'name':rng.choice(names)} for _k in range(rng.randrange(0,6))]
    cases.append({'points':pts,'unit':rng.choice((None,0,1,2))})
   def py_pick(c):
-   pts=c['points'];p=N.pick_time_point(pts,c['unit'])
+   N=nav();pts=c['points'];p=N.pick_time_point(pts,c['unit'])
    return None if p is None else next(i for i,x in enumerate(pts) if x is p)
-  py=[py_pick(c) for c in cases]
+  py=golden.answer(__name__,'pick',{'cases':cases},None,lambda:[py_pick(c) for c in cases])
   q=json.dumps({'fn':'navi_pick','args':{'cases':cases}},ensure_ascii=False)+'\n'
   r=subprocess.run([str(core_exe()),'call'],input=q,capture_output=True,text=True,encoding='utf-8',timeout=120)
   self.assertEqual(r.returncode,0,r.stderr[-1500:]);rs=json.loads(r.stdout.strip().splitlines()[-1])
@@ -564,7 +579,7 @@ class NaviParityTest(unittest.TestCase):
   q=json.dumps({'fn':'navi_hints','args':{'codes':codes}})+'\n'
   r=subprocess.run([str(core_exe()),'call'],input=q,capture_output=True,text=True,encoding='utf-8',timeout=60)
   self.assertEqual(r.returncode,0,r.stderr[-800:]);a=json.loads(r.stdout.strip().splitlines()[-1]);self.assertTrue(a['ok'],a)
-  self.assertEqual(a['result'],[N.ERROR_HINTS.get(c,'') for c in codes]);self.assertEqual(sum(1 for x in a['result'] if x),4)
+  self.assertEqual(a['result'],golden.answer(__name__,'hints',{'codes':codes},None,lambda:[nav().ERROR_HINTS.get(c,'') for c in codes]));self.assertEqual(sum(1 for x in a['result'] if x),4)
 
  def test_data_item_listing_survives_failures(self):
   def ops(d):

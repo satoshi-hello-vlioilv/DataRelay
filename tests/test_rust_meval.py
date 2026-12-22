@@ -202,15 +202,28 @@ class MEvalTest(unittest.TestCase):
   r=subprocess.run([str(self.exe),'call'],input=json.dumps({'fn':'m_eval','args':args},ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=900,env=env)
   self.assertEqual(r.returncode,0,r.stderr[-2000:])
   a=json.loads(r.stdout.strip().split('\n')[-1]);self.assertTrue(a['ok'],a)
-  mod=type(self).__module__.split('.')[-1];g=_gold(mod);key=_gold_key(sources,now,tz,row_cap)
+  mod=type(self).__module__.split('.')[-1];g=_gold(mod)
+  roots=getattr(self,'gold_roots',())   # 段 9i: 試験が一時フォルダーに作った入力（実ファイル）を読む式。鍵に入力の木の控えを入れ、場所は <T> に直す
+  key=_gold_key(sources,now,tz,row_cap) if not roots else golden.key_of(golden.tok(sources,*roots),now,tz,row_cap,golden.tree_state(roots[0]))
+  def calm(v):   # 作った・読んだ時刻は決められず流すたびに変わる。「いま」の前後の時刻は印にそろえる（写す物と比べる物の両方）
+   if not roots:return v
+   if not tz:return golden.calm_now(v)
+   from datetime import datetime
+   from zoneinfo import ZoneInfo
+   return golden.calm_now(v,now=datetime.now(ZoneInfo(tz)).replace(tzinfo=None))
   if not _use_gold(mod):   # 取り直すとき・Linux 以外・写し取った答えが無い試験（実ファイル・EXCEL に依る物）は、Python を流す
    self.assertTrue(self.py,'この試験は写し取った答えが無い。Python が要る（ref_python）')
    p=subprocess.run([self.py,'-c',PY,str(ROOT)],input=json.dumps(sources,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=900,env=dict(env,**golden.py_env(mod,GOLDEN_DIR,patch_clock=False)))   # 段 9g: 写し取るときは Python の「いま」・hash の種を決める（時計は下の PY が決める）
    self.assertEqual(p.returncode,0,p.stderr[-2000:])
-   if RECORD:_gold_put(mod,key,json.loads(p.stdout.strip().split('\n')[-1]))
-   else:return a['result'],json.loads(p.stdout.strip().split('\n')[-1])
+   if RECORD:
+    v=json.loads(p.stdout.strip().split('\n')[-1])
+    if roots:v=golden.tok(calm(v),*roots)
+    _gold_put(mod,key,v)
+    if roots:return calm(a['result']),golden.untok(v,roots[0])
+   else:return calm(a['result']),calm(json.loads(p.stdout.strip().split('\n')[-1]))   # 生の Python と比べる道も、「いま」の前後の時刻は印にそろえる（同時に動く 2 つの間で 1 秒ずれうる）
   elif key not in g:
    self.fail(f'写し取った Python の答えがありません（{mod}。式 {len(sources)} 件・now={now}・tz={tz}）。Python が居る PC で DATARELAY_GOLDEN=record を付けて、その試験ファイルを丸ごと流して作り直してください')
+  if roots:return calm(a['result']),golden.untok(g[key],roots[0])
   return a['result'],g[key]
 
  def check(self,sources,now=None,tz=None,row_cap=None):

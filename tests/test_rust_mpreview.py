@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_save,test_rust_writes  # noqa: E402
+import golden  # noqa: E402
 from test_rust_writes import ASK,NOW,post  # noqa: E402
 import test_rust_mxlsx as xl  # noqa: E402
 from test_rust_mpostpreview import HEAD,ROWS,TYPES  # noqa: E402
@@ -22,7 +23,21 @@ PREVIEW='/api/m-query/preview'
 ASK=ASK.replace('for m in (app,navi_web,navi_textrun,navi_joinrun,navi_mrun):','for m in (app,navi_web,navi_textrun,navi_joinrun):')
 
 
+def gold_on():return golden.RECORD or golden.use_gold('test_rust_mpreview')
+
+
+def path_spans(b,code,root='mpr_books'):
+ """式の中に置き場（一時フォルダー）の道が入る式は、字の位置（spans）がその道の長さで変わる（Linux の写しの道と、Windows の長い道）。
+ 道の始まりより後ろの位置は、道の長さに依る値なので印にそろえる（道の始まりまでの位置〈写しも同じ〉と、道の無い式の位置は、そのまま比べる）。root は式の中の道の始まりを見つける印（一時フォルダーの道）。"""
+ at=code.find(root) if isinstance(code,str) else -1
+ if at<0 or not isinstance(b,dict):return b
+ for q in b.get('queries') or []:
+  if isinstance(q,dict) and isinstance(q.get('spans'),list):q['spans']=[[x if x<=at else '<道に依る>' for x in sp] if isinstance(sp,list) else sp for sp in q['spans']]
+ return b
+
+
 def mask(b):
+ if gold_on():b=golden.calm_now(b)   # 段 9i: 読ませたフォルダーの一覧に出る、作った・読んだ時刻（流すたびに変わる）は「いま」の印にそろえる
  if isinstance(b,dict):
   if 'elapsed' in b:b['elapsed']=0
   if isinstance(b.get('timing'),dict):b['timing']={k:0 for k in b['timing']}
@@ -31,12 +46,25 @@ def mask(b):
 
 class MPreviewParityTest(unittest.TestCase):
  maxDiff=None
+ gold_py=True   # 段 9i: 材料の設定の写し・Python の答えを、写し取った物から置く（tests/materials.py）
+ gold_dirs=('mpr_books',)   # 読ませるブック・CSV の入力のフォルダー（置き場の外。中身が Python の答えの鍵に入る）
+
+ def gold_calm(self,out):
+  """写し取る Python の答え（流すたびに変わる、かかった時間・ファイルの時刻）を、比べる形（0・「いま」の印）に直して残す。"""
+  return [dict(p,body=json.dumps(mask(json.loads(p['body'])),ensure_ascii=False)) if isinstance(p,dict) and isinstance(p.get('body'),str) else p for p in out]
+
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py,rust,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py','rust','twin'))
  exe=property(lambda self:test_rust_save.SaveParityTest.exe)
  make=test_rust_writes.WritesParityTest.make
  rust_q=test_rust_writes.WritesParityTest.rust_q
+
+ @staticmethod
+ def code_of(r):
+  try:c=json.loads(r.get('body','')).get('code')
+  except (ValueError,AttributeError):return None
+  return c
 
  def lenient(self,tag,reqs):
   """Rust が答えた物だけを Python と比べる。答えた数・Python の答え・Rust の答えを返す。"""
@@ -45,11 +73,20 @@ class MPreviewParityTest(unittest.TestCase):
   rs=self.rust_q(tag+'rs',reqs);used=0
   for r,p,x in zip(reqs,py,rs):
    if x['status']==0:continue
-   self.assertEqual((x['status'],mask(json.loads(x['body'].replace(tag+'rs',tag+'py')))),(p['status'],mask(json.loads(p['body']))),f'{r.get("body","")[:600]}');used+=1
+   code=self.code_of(r)
+   self.assertEqual((x['status'],path_spans(mask(json.loads(x['body'].replace(tag+'rs',tag+'py'))),code,str(self.t))),(p['status'],path_spans(mask(json.loads(p['body'])),code,str(self.t))),f'{r.get("body","")[:600]}');used+=1
   return used,py,rs
 
+ def test_path_spans_are_masked_only_after_the_path(self):
+  """置き場の道が入る式だけ、道より後ろの位置を印にする。道の前・道の無い式は、そのまま比べる。"""
+  a=lambda code,sp:path_spans({'queries':[{'spans':sp}]},code)['queries'][0]['spans']
+  self.assertEqual(a('Folder.Files("C:\\tmp\\mpr_books\\files")',[[0,48]]),[[0,'<道に依る>']])
+  self.assertEqual(a('Folder.Files("C:\\much\\longer\\tmp\\mpr_books\\files")',[[0,83]]),[[0,'<道に依る>']])
+  self.assertEqual(a('1 + 2',[[0,5]]),[[0,5]])
+  self.assertEqual(a(None,[[0,5]]),[[0,5]])
+
  def books(self):
-  tmp=Path(tempfile.mkdtemp(prefix='mpreview_'));self.addCleanup(shutil.rmtree,tmp,ignore_errors=True)
+  tmp=self.t/'mpr_books';tmp.mkdir()   # 一時フォルダーの下に置く（鍵と写しの中の場所は <T> に直る。後始末はクラスの一時フォルダーごと）
   rows=[(i,[xl.cell(f'A{i}',i),xl.cell(f'B{i}',i*1.5),xl.cell(f'C{i}','名前'+str(i),t='str')]) for i in range(1,1201)]
   xl.raw_book(tmp/'big.xlsx',{'s':xl.sheet_xml(rows,dim='A1:C1200')},package=True)
   small=[(1,[xl.cell('A1','列A',t='str'),xl.cell('B1','列B',t='str'),xl.cell('C1','日',t='str')]),(2,[xl.cell('A2',1),xl.cell('B2',2.5),xl.cell('C2',44927,s=1)]),(3,[xl.cell('A3',2),xl.cell('B3','#N/A',t='e'),xl.cell('C3',44928.5,s=1)])]

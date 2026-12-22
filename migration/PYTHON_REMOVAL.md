@@ -139,7 +139,7 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
 | 6 | **A の置き換え**: `Pass` を、Rust が決めた失敗の答えに替える。試験は「Python の答え」ではなく「決めた答え」で固定。**2.188.0 で最初の一歩**: 分岐の棚卸しと (a)(b)(c) の分け方は `migration/PASS_INVENTORY.md`、置き換えたのは `POST /api/users-root` の「本文が辞書でない」だけ（残りは同文書の 2〜4 節） | CI |
 | 7 | **窓から Python を外す**: `find_python`・pip・`Supervisor`・`sidecar.py` の起動をやめ、Python が居ない形で全部の自己診断（full・close・restart・local・update・release）を通す。`DATARELAY_RUNNER=python` の退避口を消す。**2.190.0 で準備・2.191.0 で自己診断を通し、2.197.0 で既定を「Python が居ない形」に切り替えた**（逃げ道は `DATARELAY_PYTHON_MODE=python`。段 8 まで残す。ACCESS の既定も Rust にした〈実機の ACE は未確認〉。落ちる機能と自己診断の結果は `migration/PYTHON_REMOVAL_STEP7.md`） | CI（自己診断）＋実機 |
 | 8 | **配る zip から Python 一式を外す**（`app.py`・`lib/*.py`・`sidecar.py`・`config/requirements.txt`・`install_local.cmd` の Python 前提）。`.github` の `setup-python`・pip を外す。**2.199.0（段 8a）で、配る zip から Python を外した**（`.gitattributes` の export-ignore。旧い exe〈2.198.0 以前〉が app.py・sidecar.py でフォルダーを見分けるため、中身の無い 1 行の目印だけを `release.py` が足す。窓の見分けは `lib/navi_version.py`＋`templates/index.html`〈`locate.rs` の `PROGRAM_MARKERS`〉。圧縮後 約 1.27 MB → 約 0.58 MB）。`setup-python`・pip と目印の 2 ファイルは、段 9（試験の整理）のあとで外す | CI＋実機（新しい PC で入れる） |
-| 9 | **試験の整理**: Python との突き合わせの基準（`app.py`）が無くなるので、期待値を記録（固定）して残し、Python 側の試験を外す。突き合わせの道具（`probe`・`parity`）の扱いを決める **2.200.0（段 9a）で最初の 1 まとまり**: M 言語の突き合わせ 20 本（`tests/test_rust_m*.py` のうち `meval` の `both`・`check` だけを使う物）を、Python を流さず `tests/parity/golden_m/*.json.gz`（写し取った Python の答え）で比べる形にした。残りは 11 節の「9a の記録」。**2.206.0（段 9b）で、ルート・ワーカーの突き合わせ 12 本**（設定・実行・分割・値ごと・期間の系）**を、同じ仕組み〈`tests/golden.py` に共通化〉で `tests/parity/expected/*.json.gz` の写し取った答えと比べる形にした**。範囲と残りは 11 節の「9b の記録」。**2.210.0（段 9c）で、Python の関数を直に呼ぶ・Python の台本を流す 13 本**（分割・行の軸・値ごと・出力・読み取り・M の構文と演算）**を、同じ仕組みで写し取った答えと比べる形にした**。全残りの棚卸しと次の順番は 11 節の「9c の記録」。**2.215.0（段 9f）で、試験の材料〈設定の写し〉を Python 無しで置く道具〈`tests/materials.py`〉を作り、設定の写しを 1 回の呼び出しで作る易しい 14 本の Python 側を写しに置き換えた**。記録と残りは 11 節の「9f の記録」〈11.9〉 | CI |
+| 9 | **試験の整理**: Python との突き合わせの基準（`app.py`）が無くなるので、期待値を記録（固定）して残し、Python 側の試験を外す。突き合わせの道具（`probe`・`parity`）の扱いを決める **2.200.0（段 9a）で最初の 1 まとまり**: M 言語の突き合わせ 20 本（`tests/test_rust_m*.py` のうち `meval` の `both`・`check` だけを使う物）を、Python を流さず `tests/parity/golden_m/*.json.gz`（写し取った Python の答え）で比べる形にした。残りは 11 節の「9a の記録」。**2.206.0（段 9b）で、ルート・ワーカーの突き合わせ 12 本**（設定・実行・分割・値ごと・期間の系）**を、同じ仕組み〈`tests/golden.py` に共通化〉で `tests/parity/expected/*.json.gz` の写し取った答えと比べる形にした**。範囲と残りは 11 節の「9b の記録」。**2.210.0（段 9c）で、Python の関数を直に呼ぶ・Python の台本を流す 13 本**（分割・行の軸・値ごと・出力・読み取り・M の構文と演算）**を、同じ仕組みで写し取った答えと比べる形にした**。全残りの棚卸しと次の順番は 11 節の「9c の記録」。**2.215.0（段 9f）で、試験の材料〈設定の写し〉を Python 無しで置く道具〈`tests/materials.py`〉を作り、設定の写しを 1 回の呼び出しで作る易しい 14 本の Python 側を写しに置き換えた**。記録と残りは 11 節の「9f の記録」〈11.9〉。**2.222.0（段 9i）で、持ち出しの JSON を使う defaults 系 3 本・画面の下読み・実ファイルの木を読む M の式・偽の DLL へつなぐ Navigator API・手元のテキストの実行の 7 本を写しに置き換えた**。範囲と残り〈`jobrun`・`postrun`・`mxlsx`・`sidecar_parity`〉は 11 節の「9i の記録」〈11.12〉 | CI |
 | 10 | 起動画面を作り直す（CLAUDE.md の 3）。**2.209.0 で済**（7 案・2 回の採点。記録は `tests/ui-proposals/2026-12-splash.json`） | 画面の評価 |
 
 段 5 までは Python が居るまま戻せる。段 7 から先は戻しにくいので、**段 5 の実機の確認が通るまで進めない**。
@@ -395,3 +395,50 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
   - 洗い出し: 手元で `os.path=ntpath`・`os.sep='\\'` にして同じ 638 件を流し、答えが変わる関数を調べた（expand の `%%`・`~`、data_root の `~` が変わる。`resolve_path`・`locate`・`resolve_in` は区切りの出力が変わるだけで、試験は区切りを許す）。実測の Windows CI で、分類の外の関数に、区切り以外の差は 1 件も出ていない。
   - **安全網**: 飛ばした呼び出しは、Windows では「生の Python の道」が同じ呼び出しを Python（ntpath）と Rust で突き合わせる（試験のコードにも書いた）。Python を外すときは、この分類の関数ごとに、Windows の期待値を固定した Rust の単体試験が要る。
   - **Windows でしか確かめられない**: `Path` の Windows 側の意味・UNC は、手元（Linux）では ntpath をまねても再現できない。
+
+### 11.12 9i: 実ファイル・偽の DLL・手元のテキストの実行・持ち出しの JSON を写しにする（2.222.0）
+
+9h までに写しへ置き換えた物の残り（11.1 の仕分けで「材料づくりに Python が要る」「実ファイルの時刻が要る」「Python の部品を偽の DLL へつなぐ」とした物）のうち、**7 本**を置き換えた。残りは下の「残り」。
+
+- **置き換えた 7 本と、Python の答えの取り方**
+  | 試験 | 置き換えた Python 側 | 写しの置き場・鍵 |
+  |---|---|---|
+  | `test_rust_defaults`〈`test_offer_diff_buckets`〉・`defaultsapply`・`defaultstick`（3 本。`defaultswrite` は `defaults` の `test_offer_diff_buckets` を継ぐので、同じ写しを持つ） | `local_export`（手元の持ち出し JSON。`/api/bundle/export` を Python で流す） | `expected/<試験ファイル名>.json.gz` の `export`。鍵は設定（cfg）と追加の SQL。`DATARELAY_FIXED_NOW`・`tests/fixednow` の時計は写し取るときの Python に渡す |
+  | `test_rust_mpreview` | 画面の下読み（`/api/m-query/preview`）の Python の答え | `gold_py=True` の道（9f の `materials.gold_py`）。読ませるブック・CSV を置き場の外の `mpr_books` に置き、`gold_dirs` で鍵に入れる |
+  | `test_rust_mfiles` | 実ファイルの木を読む M の式（`Folder.Files`・`File.Contents`・`Csv.Document` など）の Python の答え | `golden_m/test_rust_mfiles.json.gz`。`meval` の `both` に `gold_roots`（作った木。鍵に木の控え `golden.tree_state` を入れる）を足した |
+  | `test_rust_navi` | `NavigatorApi` を偽の DLL へつないで流す Python（操作の並び 1 件ごとの結果・呼び出しの記録・保存したファイル）、`_decode_out`・`pick_time_point`・`ERROR_HINTS` | `expected/test_rust_navi.json.gz`。鍵は操作の並び（置き場は `<T>`） |
+  | `test_rust_localrun` | 手元のテキストから作る対象の Python のワーカー（`lib/api_worker.py` の `local`）の答え・公開先と控えの中身 | `expected/test_rust_localrun.json.gz`。鍵は payload・材料（読取マスタ・結合・クエリ）・置いた入力の木と、動かす前の置き場の木〈更新時刻は入れない〉。比べる形は試験が `<T>`・`<B>` に直してあるので `restore=False`。試験が見る結果の辞書も、秒・時刻の値は写しに残さない（取り直しで同じバイトになる） |
+- **道具の追加（`tests/golden.py`）**
+  1. `calm_now(v, now, minutes=60)`: 試験が作ったファイルの時刻（作成〈ctime〉・最終アクセス・読んだ時刻）は決められず流すたびに変わる。答えの中の「いま」の前後 60 分以内の日時の字（`2026/12/19 23:34:05`・`2026-12-19T23:34:05`）を `<今>` に直す。決めた時計（`FIXED_NOW`）や試験が決めた古い日付は窓の外なので残る（残る側を試験で固定した）。時は 1 桁もある（M の日時の字は `2026/12/20 0:10:02`。0 時台に流して初めて見つかり、直した）。写すとき（Python の答え）と比べるとき（Rust の答え・写し）の両方に同じ関数を掛ける。
+  2. `tree_state(root, mtime, skip)`: 試験が作った入力の木（名前・種類・大きさ・更新時刻〈任意〉・中身の控え・リンク先）の控え。鍵に入れる。作った時刻は入れない。中身の控えは 9f の `text_sha`・`bytes_sha` なので、Windows の改行・区切りの差を既存の道（`_Sha` の別の控え）で吸収する。
+  3. `OS_BOUND['test_rust_mfiles']=None`: ファイルの属性・リンク・作成時刻・時差は OS ごとの意味なので、Windows は写しを使わず生の Python と比べる（Linux の写しを Windows に当てない）。値の列挙はしない。
+- **守る観点（置き換えても落とさないもの）**
+  - defaults 系: 手元の持ち出し（対象・予定・読取マスタ・結合・クエリ）から作る既定の仕分け〔手元と同じ・違う・既定だけ・手元だけ〕と、当て方（上書き・追加・保つ）、巡回（手元が空・開き直す前の選択・違いが無い）。持ち出しの中身は、写し取った Python の答えそのもの（Rust の持ち出しとは突き合わせていない。Rust の持ち出しとの一致は `test_rust_export` の受け持ち）。
+  - mpreview: 式の種類・列の型・200 行の切り詰め・複数クエリ・書き方の誤り・足りない名前・ファイルとブックを読む式・取り出した表の見本。**かかった時間は 0 に、作ったファイルの時刻は `<今>` に**そろえてから比べる。
+  - mfiles: 一覧の列・並び（大文字小文字を無視した名前順・下のフォルダーは深さ優先）・拡張子・属性・更新日時（時差の違う 6 つの TZ と夏時間の境目）・リンク・隠しファイル・中身を読む関数・誤り・Unsupported の見分け。**最終アクセス時刻**は、読むたびに動くので、試験の最初に「いま」にして 1 回読んで落ち着かせ、比べるときは `<今>` にそろえる（未来の更新時刻のファイルだけは、読むたびに最終アクセス時刻が「いま」に動く）。
+  - navi: Python の `NavigatorApi` が、偽の DLL へ出す呼び出しの順序・引数、結果・失敗の文（rc・名前・サーバーのメッセージ）、保存したファイルの中身、出力文字列の読み方〔ポインタ・バッファ・書かない・名前として通らない 1,600 件〕、時間型の管理ポイントの選び方〔1,500 件〕、エラーの手がかり。偽の DLL（`desktop/fakenavi`）の動きを変えたら、写しの取り直しが要る（Python の答えが偽の DLL の答えに依るため）。
+  - localrun: 結果の辞書（秒・時刻を除く）・実行の記録・公開先と控えの中身・保留・同時出力・結合・クエリ・後処理・失敗の文。
+- **Python を起こす所の絞り込み**: 上の 7 本で、写しが使えるとき（既定）は Python を起こさない。`navi`・`localrun` は Python の部品（`navigator_api`・`app`）を読み込む所をモジュールの先頭から `live` の中へ移した（`tests/test_golden_expected.py` が見張る）。
+- **見張りの追加**: 7 本の写し（`expected` 5・`golden_m` 1・`materials` 1）の存在・形・環境の文字が残っていないこと・日付の控え（`dates.json`）・大きさの上限（既存の見張り）。`calm_now`・`tree_state` の単体試験。`local_export` が `golden.answer` を通ること。`navi`・`localrun` が先頭で Python の部品を読み込まないこと。
+- **今日をずらして流した確認**: 写しの道の 7 本を、今日を 2026-12-18・2027-01-01・2028-02-29・2031-05-05 にずらして（`tests/tools/fakedate`）流し、全部通った。取り直しは 2 回続けてバイトが同じ。
+- **大きさ**: 写しは全部で約 2.7〜2.8 MB（上限 5 MB）。最大の 1 本は `expected/test_rust_mpreview`（約 25 KB）。
+
+- **残り（次の PR）と、手を付けなかった理由**
+  - `test_rust_jobrun`・`test_rust_postrun`（後処理は `jobrun` の `run_one` を借りる）: 偽の DLL へ Python の `app._process_api_job_once` をつないで流し、実行ごとの結果・公開先と控えの木・進み具合の板・偽の DLL の呼び出しの記録を比べる。`run_one` 1 つに写しを付ければ済むが、(a) `pre` が Python で設定の写しを作る（分割の裏付け `seed_split`。Rust 側にも置く材料なので、材料の道具 `materials` に載せる）、(b) `test_backup_settings` が更新時刻を「いまから N 日前」にする（鍵に更新時刻を入れない `tree_state(mtime=False)` で足りるが、残す世代の数えが実時計に依らないことの確認が要る）、(c) `postrun` の `peek`（Python が公開したファイルの中身を直に読む）は、写しに公開したファイルのバイト列も入れる、が要る。
+  - `test_rust_mxlsx`: openpyxl・xlsxwriter・LibreOffice が作ったブックを読ませる試験が混ざる。これらのブックは `docProps` の作成時刻や、ライブラリの版で中身が変わるので、鍵に中身の控えを入れると、版が変わるたびに写しが引けなくなる。直し方は、作ったブックを固定のファイル（`tests/parity/books/`。1 つ数 KB）として置き、Python の答えをその固定のファイルで写し取る形にする（ライブラリは作り直しのときだけ要る）。手で XML を組む `raw_book` の物と乱数で作る物は、今の `tree_state` の鍵でそのまま写せる。
+  - `test_sidecar_parity`: Python の `sidecar.py`（標準入出力の枠）と Flask の直の答えを突き合わせる試験で、Rust の答えを使わない（A も B も Python）。写しにしても守る相手が Python だけになるので、**Rust 側の単体試験へ書き直す**（利用者に確認済みの方針）。守っていた観点は次の 11 件。書き直すときは、各観点が Rust のどの試験で守られるかを表にする（下の「書き直しの宿題」）。
+    1. 窓口が起動して `ready`（bits・所要時間）を知らせる
+    2. URL 表の全ルートを 1 回ずつ呼ぶ（書き忘れたルートがあれば不合格）
+    3. 直の呼び出しと枠の呼び出しで、状態・種類・中身が同じ（その時刻・置き場でしか決まらない値だけ揃える）
+    4. 意味のある問い合わせ: 日本語の本文・問い合わせ文字列・約 1 MB の本文・ZIP と XLSX の書き出し・multipart で日本語のファイル名・書いて読み戻す
+    5. 同時に 40 本流しても取り違えない
+    6. 入力を閉じたら窓口が自分で終わる（終了コード 0）
+    7. 書き出しの保存名の比べ方（時刻は揃え、名前の違いは見逃さない）と、ログの揃え方（pid・所要時間）
+    8. 壊れた枠（JSON でない行）を受けても止まらず、`bad-frame` を知らせて次に答える
+    9. 窓口の子プロセスが標準出力へ大量に書いても枠が壊れない
+    10. 起動・常駐の理由・後始末（`APP_START mode=desktop`・`APP_EXIT_PREPARE`・`heartbeat-watchdog` が出ない）
+    11. ほかの形が動かしていれば `busy`（終了コード 2）
+    - **書き直しの宿題（次の PR で調べる）**: Rust 側の窓口（`desktop/src` の枠の読み書き・`desktop/core` の `routes.rs` の URL 表・`answer` の入り口）が、観点 1・2・3（Rust の答え口が全ルートに答える）・6・8・9・10・11 のどれを、いまどの試験・自己診断で守っているかを洗い出し、守られていない観点を Rust の単体試験で足す。観点 4・5・7 は、Python 固有の比べ方の物（7）を除き、Rust の `answer` 口へ流す形で足す。
+- **確かめていないこと**
+  - Windows の結果（CI 待ち）。Windows の目で見直した所: `mpreview`・`navi`・`localrun` の鍵は、`golden.answer` の既存の道（`<T>` の後ろの区切りを `/` にそろえた鍵・改行の別の控え）で Linux の写しを引く。`navi` の呼び出しの記録・結果の中の置き場は、`/` 区切りで戻る置き場の形（`untok`）も `<D>` に直す。`mfiles` は Windows では生の Python と比べる（`OS_BOUND`）。ntpath をまねた入力で、鍵が Linux の写しと同じになることは確かめた（`<T>\py\x` → `<T>/py/x`）が、Windows の `Path`・UNC・短い名前（`RUNNER~1`）は手元で再現できない。
+  - 写しの中の `<今>` の窓（60 分）は、Windows の NTFS の最終アクセス時刻（更新が遅れる）が窓を超える場合を確かめていない。

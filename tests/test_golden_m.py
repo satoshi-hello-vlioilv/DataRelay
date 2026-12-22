@@ -14,6 +14,7 @@ GOLD=ROOT/'tests'/'parity'/'golden_m'
 # meval は、取り直す道具（PY）を持つので別に数える。mlib（段 9d）は、名前の一覧の突き合わせだけ tests/parity/expected の写しで比べ、関数の答えは meval の `both` を借りる
 
 NAMES='mbinary mbuild mcalendar mclock mconvert mcsvjson mdatefmt mdatetext mignorecase mlist mmisc mnumfmt mrecord mtable mtemporal mtext mtypes munavailable mvalues meval mlib'.split()
+NAMES+=['mfiles']   # 段 9i: 実ファイルの木を読む式（鍵に入力の木の控えを入れる。tests/test_rust_meval.py の gold_roots）
 
 
 class GoldenMTest(unittest.TestCase):
