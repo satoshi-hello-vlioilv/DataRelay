@@ -500,6 +500,7 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
 - `mxlsx`（23 本。1 本は LibreOffice を起こすので、写しの道では飛ばし、生の Python の道で流す）: `golden_m/test_rust_mxlsx.json.gz`（約 0.66 MB）。鍵が流すたびに変わる原因は 2 つだった。(1) ブックのバイトに「いま」が入る（zip の要素の時刻・`docProps` の作成日時）。→ 鍵は `golden.tree_state(zipmode=True)`（要素の名前・圧縮の種類・フラグ・extra・中身の SHA-256。時刻と `docProps` は入れない）で取る。(2) 式の文字に入るブックの base64（`test_in_memory_and_errors`）が、要素の時刻と zlib の圧縮で変わる。→ 自前の組み立て（`raw_book`）は要素の時刻を決めた値にして書く（`FZ`）。式に入れる 1 冊は圧縮しない（`ZIP_STORED`。zlib の版・OS で変わらない）。ほかに、試験ごとの置き場・ブックの番号（`b1.xlsx` …）を試験ごとにそろえた（流す順や、飛ばされた試験で名前が変わらない）。写しは 2 回取り直して同じバイト。生の Python の道・今日をずらした道・長い一時フォルダーでも通る。
 - 写しの上限: M 言語の置き場の合計を 1 MB から 2 MB へ（mxlsx が入って約 1.3 MB。全体は約 3.5 MB で、上限 5 MB の内）。
 - `xlsxwriter` が無い PC では `test_realistic_books` は飛ぶ（CI の `config/requirements.txt` にも無い）。この PC では入れて写しを取った（Windows で xlsxwriter が入っていて版が違うと、写しの鍵が合わず落ちる）。
+- Windows の CI で 21 件が「写しが無い」で落ちた（写しは Linux で録り、鍵は同じはずだった）。鍵に OS で変わる物が 3 つ混ざっていた: ①式の中のブックの場所の区切り（`\` と `/`。式には `/` で書く `mp`）、②zipfile が書く「書いた OS」の印（`create_system`。Windows だけ 0。`FZ` で 3 に決める）、③大小文字だけが違う 2 つのファイル名（Windows では同じ 1 つになる）。鍵が合わないときの失敗の文に、鍵の材料のはじめを出すようにした。
 
 **今回の PR に入れなかった物と理由**
 - 分割の裏付けを使う `jobrun` の 3 本: 裏付け（`rne_columns`・`split_plans`・`rne_timing`）の行に、RNE の道が 2 か所入る（鍵の列は `os.path.normcase(normpath(…))`、道の列は与えた形）。Linux の写しは `/` 区切りの小文字でない形で、Windows の Python は別の形（小文字・`\`）で書き、Rust もその形で引く。Windows の形を計算する根拠（Windows での実測）が手元に無く、推測で変換して置くと、Rust が裏付けを見つけられず「分割しない」道へ落ちて、試験の意味が変わる。→ **Windows の CI で Python が書いた設定の写しを取って（`DATARELAY_GOLDEN=record` を Windows で流す）、Windows 用の材料として持つ**段が先に要る。
