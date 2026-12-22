@@ -222,7 +222,8 @@ class MEvalTest(unittest.TestCase):
     if roots:return calm(a['result']),golden.untok(v,roots[0])
    else:return calm(a['result']),calm(json.loads(p.stdout.strip().split('\n')[-1]))   # 生の Python と比べる道も、「いま」の前後の時刻は印にそろえる（同時に動く 2 つの間で 1 秒ずれうる）
   elif key not in g:
-   self.fail(f'写し取った Python の答えがありません（{mod}。式 {len(sources)} 件・now={now}・tz={tz}）。Python が居る PC で DATARELAY_GOLDEN=record を付けて、その試験ファイルを丸ごと流して作り直してください')
+   self.fail(f'写し取った Python の答えがありません（{mod}。式 {len(sources)} 件・now={now}・tz={tz}）。Python が居る PC で DATARELAY_GOLDEN=record を付けて、その試験ファイルを丸ごと流して作り直してください'
+             f'。鍵の材料（はじめだけ。OS で変わる物が混ざっていないかを見る）: {str(golden.tok(sources[:1],*roots))[:300]}'+(f' / {str(golden.tree_state(roots[0],**getattr(self,"gold_tree",{})))[:300]}' if roots else ''))
   if roots:return calm(a['result']),golden.untok(g[key],roots[0])
   return a['result'],g[key]
 
