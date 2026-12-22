@@ -495,4 +495,20 @@ mod tests {
         assert!(!dll_refusal(r"\\?\C:\a\b.dll").contains("名前だけ"));
         assert!(dll_refusal(r"\\?\c:x").contains("名前だけ"), "根の無い形は、どの OS でも名前だけの指定と同じに断る");
     }
+
+    /// 段 9k: Windows の `os.path.normcase(os.path.normpath(p))`（RNE・DLL の「同じ物か」の鍵）。表は Python（3.12 の ntpath）で計算した固定値。
+    /// Linux では別の答え（そのまま）なので Windows だけで走る（Windows の CI の `cargo test`）。
+    #[cfg(windows)]
+    #[test]
+    fn norm_key_like_ntpath() {
+        let table: &[(&str, &str)] = &[
+            ("C:/A//B/./c", "c:\\a\\b\\c"),
+            ("C:\\Nowhere\\Dir\\A.RNE", "c:\\nowhere\\dir\\a.rne"),
+            ("D:\\X\\..\\Y\\Z.RNE", "d:\\y\\z.rne"),
+            ("\\\\SRV\\Share\\Dir\\F.RNE", "\\\\srv\\share\\dir\\f.rne"),
+        ];
+        for (p, want) in table {
+            assert_eq!(norm_key(p), *want, "{p:?}");
+        }
+    }
 }

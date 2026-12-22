@@ -14,7 +14,7 @@ GOLD=ROOT/'tests'/'parity'/'golden_m'
 # meval は、取り直す道具（PY）を持つので別に数える。mlib（段 9d）は、名前の一覧の突き合わせだけ tests/parity/expected の写しで比べ、関数の答えは meval の `both` を借りる
 
 NAMES='mbinary mbuild mcalendar mclock mconvert mcsvjson mdatefmt mdatetext mignorecase mlist mmisc mnumfmt mrecord mtable mtemporal mtext mtypes munavailable mvalues meval mlib'.split()
-NAMES+=['mfiles']   # 段 9i: 実ファイルの木を読む式（鍵に入力の木の控えを入れる。tests/test_rust_meval.py の gold_roots）
+NAMES+=['mfiles','mxlsx']   # 段 9i: 実ファイルの木を読む式（鍵に入力の木の控えを入れる。tests/test_rust_meval.py の gold_roots）   # 段 9k: mxlsx（ブックは要素の中身で鍵に入れる。gold_tree）
 
 
 class GoldenMTest(unittest.TestCase):
@@ -39,7 +39,8 @@ class GoldenMTest(unittest.TestCase):
    src=(ROOT/'tests'/f'test_rust_{n}.py').read_text(encoding='utf-8')
    self.assertNotRegex(src,r'(?m)^\s*(import|from)\s+navi_',f'{n}: Python の部品を読み込んでいる')
    self.assertNotIn('ref_python',src,n)
-   self.assertNotIn('subprocess',src,n)
+   if n=='mxlsx':self.assertNotIn('sys.executable',src,n)   # LibreOffice（soffice）を起こす 1 本がある。Python は起こさない
+   else:self.assertNotIn('subprocess',src,n)
 
  def test_python_is_started_only_when_recording(self):
   src=(ROOT/'tests'/'test_rust_meval.py').read_text(encoding='utf-8')

@@ -14,6 +14,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'tests'))
+import golden  # noqa: E402
 import test_rust_meval as me  # noqa: E402
 from test_rust_mcsvjson import mt  # noqa: E402
 
@@ -27,6 +28,16 @@ CUSTOM={164:'yyyy-mm-dd',165:'[h]:mm:ss',166:'[hh]:mm',167:'[mm]:ss',168:'[s].00
         175:'yyyy"年"m"月"d"日"',176:'[$-411]ge.m.d',177:'[$-F800]dddd\\,\\ mmmm\\ dd\\,\\ yyyy',178:'[H]:MM',179:'0 "m"',180:'_h0',181:'General',182:'dd/mm/yyyy;"x"',183:'"abc\ndef" d',
         184:'[Blue]d',185:'[ss].0',186:'#,##0.00;[Red]-#,##0.00',187:'"a"d"b"',188:'yyyy-mm-dd hh:mm:ss.000'}
 XF_IDS=[0,1,2,9,10,14,15,16,17,18,19,20,21,22,27,28,29,30,31,32,33,34,35,36,37,45,46,47,49,50,51,52,53,54,55,56,57,58,59,164,165,166,167,168,169,170,171,172,173,174,175,176,177,178,179,180,181,182,183,184,185,186,187,188]
+
+
+class FZ(zipfile.ZipFile):
+ """段 9k: 要素の時刻を決めた値にして書く ZipFile（writestr の既定は「いま」を書くので、同じブックでも流すたびにバイトが変わる。
+ ブックのバイトが式の文字（base64）や写しの鍵に入る試験のため）。圧縮の種類・権限は writestr の既定のまま。"""
+ def writestr(self,zinfo_or_arcname,data,compress_type=None,compresslevel=None):
+  if not isinstance(zinfo_or_arcname,zipfile.ZipInfo):
+   zi=zipfile.ZipInfo(zinfo_or_arcname,date_time=(2026,1,1,0,0,0));zi.compress_type=self.compression if compress_type is None else compress_type;zi.external_attr=0o600<<16
+   zinfo_or_arcname=zi
+  return super().writestr(zinfo_or_arcname,data,compress_type,compresslevel)
 
 
 def colname(n):
@@ -88,7 +99,7 @@ def raw_book(path,sheets,styles=None,shared=None,date1904=False,defined='',table
  if styles is not None:rels+=f'<Relationship Id="rId{k}" Type="{RELNS}/styles" Target="styles.xml"/>';k+=1
  if shared is not None:rels+=f'<Relationship Id="rId{k}" Type="{RELNS}/sharedStrings" Target="sharedStrings.xml"/>';k+=1
  rels+=rels_extra+'</Relationships>'
- with zipfile.ZipFile(path,'w',compress) as z:
+ with FZ(path,'w',compress) as z:
   CT='http://schemas.openxmlformats.org/package/2006/content-types'
   if package:
    typ=ct_type or 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml'
@@ -122,6 +133,12 @@ class MXlsxTest(unittest.TestCase):
   me.MEvalTest.setUpClass.__func__(cls)
   cls.tmp=Path(tempfile.mkdtemp(prefix='mxlsx_'))
   cls.n=0
+  cls.gold_tree={'mtime':False,'zipmode':True}   # 段 9k: ブックは「いま」を書く（zip の要素の時刻・作成日時）ので、バイトでなく要素の中身で鍵に入れる（更新時刻も入れない）
+
+ def setUp(self):
+  # 段 9k: 試験ごとの置き場・ブックの番号（鍵に入る名前が、試験の流す順や、飛ばされた試験で変わらないように）
+  self.sub=self.tmp/self._testMethodName;self.sub.mkdir(exist_ok=True);type(self).n=0
+  self.gold_roots=(self.sub,)
 
  @classmethod
  def tearDownClass(cls):
@@ -132,7 +149,7 @@ class MXlsxTest(unittest.TestCase):
 
  def path(self,name=None):
   type(self).n+=1
-  return self.tmp/(name or f'b{type(self).n}.xlsx')
+  return self.sub/(name or f'b{type(self).n}.xlsx')
 
  @staticmethod
  def forms(p):
@@ -340,7 +357,7 @@ class MXlsxTest(unittest.TestCase):
    p=raw_book(self.path(),{'s':sheet_xml(rows,dim='A1:B2')},tables={'s':[('t.xml',tx)]})
    zin=zipfile.ZipFile(p);items={n:zin.read(n) for n in zin.namelist()};zin.close()
    items['xl/worksheets/_rels/sheet1.xml.rels']=(HEAD+f'<Relationships xmlns="{PKG}"><Relationship Id="t" Type="{RELNS}/table" Target="{target}"/></Relationships>').encode()
-   with zipfile.ZipFile(p,'w') as z:
+   with FZ(p,'w') as z:
     for k,v in items.items():z.writestr(k,v)
    self.compare([p],need=0.0)
 
@@ -393,7 +410,7 @@ class MXlsxTest(unittest.TestCase):
     if wb:items['xl/workbook.xml']=wb(items['xl/workbook.xml'].decode()).encode()
     if rels:items['xl/_rels/workbook.xml.rels']=rels(items['xl/_rels/workbook.xml.rels'].decode()).encode()
     for d in drop:items.pop(d,None)
-    with zipfile.ZipFile(p,'w') as z:
+    with FZ(p,'w') as z:
      for k,v in items.items():z.writestr(k,v)
    books.append(p)
   mk();mk(states={'s':'hidden','t':'veryHidden'});mk(states={'s':'visible','t':''})
@@ -422,24 +439,24 @@ class MXlsxTest(unittest.TestCase):
   put(good);put(b'garbage');put(b'');put(b'PK\x05\x06'+b'\0'*18);put(good[:len(good)//2]);put(good+b'trailing junk');put(b'prefix'+good)
   put(good[:-2]);put(good.replace(b'sheet1.xml',b'sheet9.xml'));put(good.replace(b'<v>1</v>',b'<v>2</v>',1))        # 名前の食い違い・CRC の食い違い（deflate は壊れる）
   stored=io.BytesIO()
-  with zipfile.ZipFile(stored,'w',zipfile.ZIP_STORED) as z:
+  with FZ(stored,'w',zipfile.ZIP_STORED) as z:
    z.writestr('xl/workbook.xml',zipfile.ZipFile(p).read('xl/workbook.xml'));z.writestr('xl/_rels/workbook.xml.rels',zipfile.ZipFile(p).read('xl/_rels/workbook.xml.rels'));z.writestr('xl/worksheets/sheet1.xml',zipfile.ZipFile(p).read('xl/worksheets/sheet1.xml'))
   put(stored.getvalue())
   sd=stored.getvalue().replace(b'<v>1</v>',b'<v>7</v>');put(sd)        # 保存の形で CRC が食い違う
   bz=io.BytesIO()
-  with zipfile.ZipFile(bz,'w',zipfile.ZIP_BZIP2) as z:
+  with FZ(bz,'w',zipfile.ZIP_BZIP2) as z:
    for n in zipfile.ZipFile(p).namelist():z.writestr(n,zipfile.ZipFile(p).read(n))
   put(bz.getvalue())
   dup=io.BytesIO()
   import warnings
   with warnings.catch_warnings():
    warnings.simplefilter('ignore')
-   with zipfile.ZipFile(dup,'w') as z:
+   with FZ(dup,'w') as z:
     for n in zipfile.ZipFile(p).namelist():z.writestr(n,zipfile.ZipFile(p).read(n))
     z.writestr('xl/worksheets/sheet1.xml',sheet_xml([(1,[cell('A1',2)])],dim='A1:B2'))
   put(dup.getvalue())
   nonascii=io.BytesIO()
-  with zipfile.ZipFile(nonascii,'w') as z:
+  with FZ(nonascii,'w') as z:
    for n in zipfile.ZipFile(p).namelist():z.writestr(n,zipfile.ZipFile(p).read(n))
    z.writestr('xl/media/画像.png',b'x')
   put(nonascii.getvalue())
@@ -449,7 +466,7 @@ class MXlsxTest(unittest.TestCase):
   self.assertNotIn({'unsupported':True},rs)
 
  def test_in_memory_and_errors(self):
-  p=raw_book(self.path(),{'s':sheet_xml([(1,[cell('A1',1),cell('B1','x',t='str')])],dim='A1:B1')})
+  p=raw_book(self.path(),{'s':sheet_xml([(1,[cell('A1',1),cell('B1','x',t='str')])],dim='A1:B1')},compress=zipfile.ZIP_STORED)   # 段 9k: 式の文字（base64）に入るバイトは、zlib の版・OS で変わる圧縮を使わない（写しの鍵が OS で変わらない）
   b64=base64.b64encode(p.read_bytes()).decode()
   m=mt(str(p));fc=f'File.Contents({m})'
   cs=[f'Excel.Workbook(Binary.FromText("{b64}"))',f'Excel.Workbook(Binary.FromText("{b64}"),true)',f'Excel.Workbook(#binary({{0,1,2}}))',f'Excel.Workbook(Binary.FromText(""))',f'Excel.Workbook(Binary.FromText("QUJD"))',
@@ -457,7 +474,7 @@ class MXlsxTest(unittest.TestCase):
       f'Excel.Workbook({fc},error "e")',f'Excel.Workbook({fc},1)',f'Excel.Workbook({fc},"x")',f'Excel.Workbook({fc},"")',f'Excel.Workbook({fc},0)',f'Excel.Workbook({fc},{{}})',f'Excel.Workbook({fc},[UseHeaders=1])',f'Excel.Workbook({fc},[UseHeaders="x"])',
       f'Excel.Workbook({fc},[UseHeaders=null])',f'Excel.Workbook({fc},[UseHeaders={{}}])',f'Excel.Workbook({fc},[UseHeaders=error "e"])',f'Excel.Workbook({fc},[usehelders=true])',f'Excel.Workbook({fc},null,error "e")',
       f'Excel.Workbook({fc},true,1,2)','Excel.CurrentWorkbook()','Excel.CurrentWorkbook(1)','Excel.CurrentWorkbook(){[Name="t"]}[Content]','try Excel.CurrentWorkbook() otherwise "x"','try Excel.CurrentWorkbook() catch (e) => [r=e[Reason],d=e[Detail],m=e[Message]]',
-      f'try Excel.Workbook(1) catch (e) => [r=e[Reason],d=e[Detail],m=e[Message]]',f'try Excel.Workbook(File.Contents({mt(str(self.tmp/"nowhere.xlsx"))})) catch (e) => [r=e[Reason],d=e[Detail],m=e[Message]]',
+      f'try Excel.Workbook(1) catch (e) => [r=e[Reason],d=e[Detail],m=e[Message]]',f'try Excel.Workbook(File.Contents({mt(str(self.sub/"nowhere.xlsx"))})) catch (e) => [r=e[Reason],d=e[Detail],m=e[Message]]',
       f'Table.RowCount(Excel.Workbook({fc}))',f'Excel.Workbook({fc}){{[Item="s"]}}[Data]{{0}}[Column1]',f'Excel.Workbook({fc}){{[Item="s"]}}[Data]{{0}}',f'Excel.Workbook({fc}){{[Kind="Table"]}}[Data]']
   self.assertGreater(self.check(cs),len(cs)*0.5)
   rs,_=self.both(cs[:3]+[cs[27]])
@@ -588,8 +605,9 @@ class MXlsxTest(unittest.TestCase):
   import subprocess
   exe=shutil.which('soffice') or shutil.which('libreoffice')
   if not exe:self.skipTest('LibreOffice が無い')
+  if golden.RECORD or golden.use_gold('test_rust_mxlsx',me.GOLDEN_DIR):self.skipTest('LibreOffice が書くブックは流すたびに中身が変わる（写しの鍵に入らない）。生の Python の道（DATARELAY_GOLDEN_USE=live）で流す')
   out=[]
-  work=self.tmp/'lo';work.mkdir(exist_ok=True)
+  work=self.sub/'lo';work.mkdir(exist_ok=True)
   try:import xlsxwriter  # noqa: F401
   except ImportError:extra=[]
   else:extra=self.realistic_books()
@@ -627,20 +645,20 @@ class MXlsxTest(unittest.TestCase):
   p=raw_book(self.path(),{'s':sheet_xml(rows),'t':sheet_xml([(1,[cell('A1',99)])])})
   zin=zipfile.ZipFile(p);items={n:zin.read(n) for n in zin.namelist()};zin.close()
   items['xl/workbook.xml']=items['xl/workbook.xml'].replace(b'<sheet name="t"',b'<sheet state="" name="s"').replace(b'r:id="rId1"',b'r:id="rId1"')
-  with zipfile.ZipFile(p,'w') as z:
+  with FZ(p,'w') as z:
    for k,v in items.items():z.writestr(k,v)
   books.append(p)
   p=raw_book(self.path(),{'s':sheet_xml(rows),'t':sheet_xml([(1,[cell('A1',99)])])})
   zin=zipfile.ZipFile(p);items={n:zin.read(n) for n in zin.namelist()};zin.close()
   items['xl/workbook.xml']=items['xl/workbook.xml'].replace(b'<sheet name="t"',b'<sheet name="s"',1)
-  with zipfile.ZipFile(p,'w') as z:
+  with FZ(p,'w') as z:
    for k,v in items.items():z.writestr(k,v)
   books.append(p)
   for flag in ('1','true'):
    p=base()
    zin=zipfile.ZipFile(p);items={n:zin.read(n) for n in zin.namelist()};zin.close()
    items['xl/workbook.xml']=items['xl/workbook.xml'].replace(b'<workbookPr/>',f'<workbookPr date1904="{flag}"/>'.encode())
-   with zipfile.ZipFile(p,'w') as z:
+   with FZ(p,'w') as z:
     for k,v in items.items():z.writestr(k,v)
    books.append(p)
   # 同じ種類の部品が 2 つ（あとの物が使われる）
@@ -648,14 +666,14 @@ class MXlsxTest(unittest.TestCase):
   zin=zipfile.ZipFile(p);items={n:zin.read(n) for n in zin.namelist()};zin.close()
   items['xl/styles2.xml']=styles_xml([0,0]).encode()
   items['xl/_rels/workbook.xml.rels']=items['xl/_rels/workbook.xml.rels'].replace(b'</Relationships>',f'<Relationship Id="rId99" Type="{RELNS}/styles" Target="styles2.xml"/></Relationships>'.encode())
-  with zipfile.ZipFile(p,'w') as z:
+  with FZ(p,'w') as z:
    for k,v in items.items():z.writestr(k,v)
   books.append(p)
   # 表でない関係は読まない
   p=raw_book(self.path(),{'s':sheet_xml(rows,dim='A1:B1')},tables={'s':[('t.xml',table_xml('T','A1:B1'))]})
   zin=zipfile.ZipFile(p);items={n:zin.read(n) for n in zin.namelist()};zin.close()
   items['xl/worksheets/_rels/sheet1.xml.rels']=items['xl/worksheets/_rels/sheet1.xml.rels'].replace(b'/table"',b'/hyperlink"')
-  with zipfile.ZipFile(p,'w') as z:
+  with FZ(p,'w') as z:
    for k,v in items.items():z.writestr(k,v)
   books.append(p)
   self.compare(books,need=1.0)

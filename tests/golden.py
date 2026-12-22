@@ -105,10 +105,12 @@ def calm_now(v,now=None,minutes=60):
  return json.loads(_STAMP.sub(sub,json.dumps(v,ensure_ascii=False)))
 
 
-def tree_state(root,mtime=True,skip=()):
+def tree_state(root,mtime=True,skip=(),zipmode=False):
  """試験が一時フォルダー root の下に作った入力の木の控え（頼みの鍵に入れる。Python の答えが、置いたファイルで変わる試験用）。
  相対の名前（大小文字を区別して部品で並べる）と、フォルダー・ファイル〈大きさ・更新時刻・中身の SHA-256〉・リンク〈先の名前。root は <T> に直す〉。
  作った時刻・読んだ時刻は決められないので入れない（フォルダーの時刻も入れない）。
+zipmode: True なら、zip（xlsx など）の中身の控えを、要素ごとの〈名前・圧縮の種類・フラグ・extra・中身の SHA-256〉で取る。要素の時刻と docProps（作成日時）は入れない
+ （openpyxl・xlsxwriter・zipfile が「いま」を書くので、同じブックでも流すたびにバイトが変わる）。zip として読めない物は、そのままのバイト列の控え。
  mtime: False なら、ファイルの更新時刻も入れない（試験が「いま」に書いた物で、答えに更新時刻が効かないとき）。'age' なら、いまから何日前か（四捨五入）だけ入れる（「N 日前の控え」を置く試験。流す日が変わっても鍵が変わらない）。skip: 数えない最上位の名前。"""
  root=Path(root);out=[]
  for p in sorted(root.rglob('*'),key=lambda q:q.relative_to(root).parts):
@@ -118,8 +120,20 @@ def tree_state(root,mtime=True,skip=()):
   elif p.is_dir():out.append([rel,'dir'])
   elif p.is_file():
    st=p.stat();b=p.read_bytes()
+   if zipmode:
+    zs=_zip_state(p)
+    if zs is not None:out.append([rel,'zip',zs]);continue
    out.append([rel,'file',st.st_size]+([st.st_mtime_ns] if mtime is True else [round((time.time()-st.st_mtime)/86400)] if mtime=='age' else [])+[text_sha(tok(b.decode('utf-8'),root)) if _is_utf8(b) else bytes_sha(b)])   # 中身の控えは、改行・パス区切りの OS の差を許す形（text_sha・bytes_sha）
  return out
+
+
+def _zip_state(p):
+ """zip の要素ごとの控え（時刻・docProps を除く）。zip として読めない物は None。"""
+ import zipfile
+ try:
+  with zipfile.ZipFile(p) as z:
+   return [[i.filename,i.compress_type,i.flag_bits,i.extra.hex(),i.comment.hex(),hashlib.sha256(z.read(i)).hexdigest() if not i.filename.startswith('docProps/') else ''] for i in z.infolist()]
+ except Exception:return None
 
 
 def _is_utf8(b):
