@@ -615,11 +615,12 @@ function render(){let a=filtered(),body=$('#jobs-body');let canReorder=(!$('#sea
  let cols=colVisible(),ctx={canReorder,commonOut:commonOutputFolder(a)};
  colCommonPath=ctx.commonOut||'';renderJobsHead(cols);
  // 子のグループの行は、管理名称を段の深さぶん字下げする（どの段の行か、見出しまで戻らずに分かる）
- let rowHtml=j=>`<tr data-id="${E(j.id)}" draggable="${canReorder}" class="${canReorder?'reorderable':''}"${hasGroups()&&groupParts(groupOf(j)).length>1?` style="--rd:${groupParts(groupOf(j)).length-1}"`:''}>`
+ let grouped=hasGroups(),rowHtml=(j,end)=>`<tr data-id="${E(j.id)}" draggable="${canReorder}" class="${canReorder?'reorderable':''}${end?' grp-end':''}"${grouped&&groupParts(groupOf(j)).length>1?` style="--rd:${groupParts(groupOf(j)).length-1}"`:''}>`
   +cols.map(k=>`<td class="col-${k} ${colDef(k).cls||''}">${cellHtml(k,j,ctx)}</td>`).join('')
   +`</tr>`;
  // グループがあれば、見出しの行で区切る。畳んだグループの行は作らない（見出しに件数と状態が出る）
- body.innerHTML=hasGroups()?groupRows(a).map((r,i)=>r.job?rowHtml(r.job):groupHeadHtml(r,cols,!i,canReorder)).join(''):a.map(rowHtml).join('');
+ body.innerHTML=grouped?groupRows(a).map(r=>r.job?rowHtml(r.job,r.end):groupHeadHtml(r,cols,canReorder)).join(''):a.map(j=>rowHtml(j)).join('');
+ body.closest('.tablebox')?.classList.toggle('is-grouped',grouped);
  bindGroupHeads(body);bindListDnD(body);paintGroupFold();paintRowProgress();
  let tb=body.closest('.tablebox');if(tb&&!tb.dataset.grpPush){tb.dataset.grpPush='1';tb.addEventListener('scroll',()=>requestAnimationFrame(pushGroupHeads),{passive:true})}applyScheduleCells();updateSelCount();$('#empty').hidden=a.length>0;let all=cfg.jobs.length;
  $('#summary').innerHTML=`<b>${a.length===all?all:`${a.length} / ${all}`}<small>件</small></b><span>有効 ${cfg.jobs.filter(j=>j.enabled).length} ・ 自動実行ルール ${cfg.jobs.flatMap(j=>j.schedules||[]).filter(r=>r.enabled).length}</span>`;
@@ -635,13 +636,12 @@ function render(){let a=filtered(),body=$('#jobs-body');let canReorder=(!$('#sea
 /* ==== 対象のグループ（2.11.0。2.12.0 で5階層・ドラッグ・範囲選択。案の比べ方は tests/ui-proposals/2026-10-job-groups・2026-10-job-groups2） ====
    グループは対象ごとの「グループの道筋」1つ（j.group。例: 生産・品質/品質/圧延）。空はグループなし。5階層まで。
    1件でもグループがあると、一覧はグループの木の順（見出し → そのグループの対象 → 子のグループ）に見出しの行で区切る。
-   ・見出し: 畳む・色の印・名前・件数・状態（有効・無効・確認待ち）・実行中の進み具合・グループを実行・操作。数と実行は子のグループも含む
+   ・いちばん上の段のグループ1つが、白いカード1枚（見出しも中の行も入る。見た目の案の比べ方は tests/ui-proposals/2026-12-group-look）
+   ・見出し: 畳む・名前・件数・いつもと違う状態（無効・確認待ち）・実行中の進み具合・グループを実行・操作。数と実行は子のグループも含む
    ・グループの並びは一覧の並びで最初に出てくる順。対象の並び（問い合わせ順）はいつも木の順にそろえて保存する
    ・畳んだかどうかはこの PC の画面だけの好み（localStorage）。検索している間は、当たった行のあるグループを開いて見せる
    保存の決まり（段の区切り・階層の数・1段の長さ）は lib/navi_groups.py と同じ。 */
 const GROUP_CLOSED_KEY='datarelay-groups-closed',GROUP_SEP='/',GROUP_DEPTH=5,GROUP_PART_MAX=40;
-// 色の印。いちばん上の段の並びの順に、隣り合っても見分けやすい色相を配る（子のグループは親の色）。グループなしは灰色
-const GROUP_COLORS=['#0f8a8f','#4a67c9','#b5730f','#8a55b3','#2f8f4e','#c0507a','#5b7f99','#9a7b1c'],GROUP_NONE_COLOR='#9aa9b0';
 let groupClosed=new Set();
 try{groupClosed=new Set(JSON.parse(localStorage.getItem(GROUP_CLOSED_KEY)||'[]'))}catch{}
 function saveGroupClosed(){try{localStorage.setItem(GROUP_CLOSED_KEY,JSON.stringify([...groupClosed]))}catch{}}
@@ -676,18 +676,14 @@ function jobsInTreeOrder(root=groupTree(),jobs=cfg?.jobs||[]){
  (function emit(n){if(n.path)out.push(...jobs.filter(j=>groupOf(j)===n.path));for(let k of n.kids)emit(k)})(root);
  return out.concat(jobs.filter(j=>!groupOf(j)));
 }
-function groupColor(path){
- if(!path)return GROUP_NONE_COLOR;
- let top=groupParts(path)[0],i=groupTree().kids.findIndex(n=>n.path===top);
- return GROUP_COLORS[(i<0?0:i)%GROUP_COLORS.length];
-}
 // 畳んだか: 自分か、上の段のどれかを畳んでいれば隠れる。検索している間は畳まない
 const groupSearching=()=>!!$('#search')?.value.trim();
 function groupIsClosed(path){return groupClosed.has(path)&&!groupSearching()}
 function setGroupClosed(path,closed){closed?groupClosed.add(path):groupClosed.delete(path);saveGroupClosed();render()}
 function openGroupPath(path){let ps=groupParts(path),hit=false;for(let i=1;i<=ps.length;i++)if(groupClosed.delete(ps.slice(0,i).join(GROUP_SEP)))hit=true;if(hit)saveGroupClosed();return hit}
 const groupJobs=path=>(cfg?.jobs||[]).filter(j=>inGroup(groupOf(j),path));
-/* 一覧に出す行の組み立て。a は絞り込み・並べ替えを済ませた対象。返すのは見出しと行の並び */
+/* 一覧に出す行の組み立て。a は絞り込み・並べ替えを済ませた対象。返すのは見出しと行の並び。
+   end は、いちばん上の段のグループ（カード1枚）の最後の行 */
 function groupRows(a){
  let out=[],shown=p=>a.filter(j=>groupOf(j)===p);
  let root=groupTree();
@@ -700,30 +696,30 @@ function groupRows(a){
  })(k,0);
  let none=shown('');
  if(none.length){out.push({head:'',depth:0,shown:none.length});if(!groupIsClosed(''))none.forEach(j=>out.push({job:j}))}
+ out.forEach((r,i)=>{let n=out[i+1];r.end=!n||(!n.job&&!n.depth)});
  return out;
 }
-// 状態の札: 有効・無効と、確認待ち（失敗・未実行など。行の左の線・上の「確認待ち」と同じ言葉と色）
+// いつもと違う状態だけを出す（無効・確認待ち）。有効の数は件数から分かるので出さない。言葉と色は行の札と同じ物（freshWord・freshTone）
 function groupChipsHtml(jobs){
- let on=jobs.filter(j=>j.enabled).length,off=jobs.length-on,fresh={};
+ let off=jobs.filter(j=>!j.enabled).length,by=new Map();
  // この回で済んだ対象は、確認待ちの数から外す（鮮度の読み直しを待たずに、見出しの数を進み具合と合わせる）
- jobs.forEach(j=>{let f=freshInfo[j.id];if(f&&f.state!=='ok'&&FRESH_STATE[f.state]&&rowLive[j.id]?.cls!=='is-done')fresh[f.state]=(fresh[f.state]||0)+1});
- return `<span class="grp-chip on">有効 ${on}</span>`+(off?`<span class="grp-chip off">無効 ${off}</span>`:'')
-  +Object.entries(fresh).map(([s,n])=>`<span class="grp-chip ${FRESH_STATE[s][1]==='fb-ng'?'ng':'warn'}">${E(FRESH_STATE[s][0])} ${n}</span>`).join('');
+ jobs.forEach(j=>{let f=freshInfo[j.id],w=freshWord(f);if(w&&rowLive[j.id]?.cls!=='is-done')by.set(w,{tone:freshTone(f),n:(by.get(w)?.n||0)+1})});
+ let chip=(tone,word,n)=>`<span class="grp-chip ${tone}">${E(word)} ${n}</span>`;
+ return (off?chip('off','無効',off):'')+[...by].map(([w,x])=>chip(x.tone,w,x.n)).join('');
 }
 const GI={down:'<path d="M6 9.5l6 6 6-6"/>',right:'<path d="M9.5 6l6 6-6 6"/>',play:'<path d="M8 5.5v13l10.5-6.5z"/>',more:'<circle cx="5.5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18.5" cy="12" r="1.4"/>',stop:'<rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/>',fold:'<path d="M7 14.5l5-5 5 5"/>'};
 const gsvg=(d,w=14)=>`<svg viewBox="0 0 24 24" width="${w}" height="${w}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-function groupHeadHtml(r,cols,first,reorder){
+function groupHeadHtml(r,cols,reorder){
  let path=r.head,closed=groupIsClosed(path),all=groupJobs(path),leaf=groupLeaf(path),label=groupLabel(path),ncols=cols.length,
      // まとめて選ぶチェックは、行のチェックと縦に揃う位置に置く（チェックの列を先頭に出しているとき）
      ck=cols[0]==='check'&&ncols>1,crumb=groupParts(groupParent(path));
- return (first||r.depth?'':`<tr class="grp-gap" aria-hidden="true"><td colspan="${ncols}"></td></tr>`)
-  +`<tr class="grp-head${closed?' is-closed':''}${r.depth?' is-sub':''}" data-group="${E(path)}" data-depth="${r.depth}" style="--gc:${groupColor(path)};--depth:${r.depth}"`
+ return (r.depth?'':`<tr class="grp-gap" aria-hidden="true"><td colspan="${ncols}"></td></tr>`)
+  +`<tr class="grp-head${closed?' is-closed':''}${r.depth?' is-sub':''}${r.end?' grp-end':''}" data-group="${E(path)}" data-depth="${r.depth}" style="--depth:${r.depth}"`
   +` draggable="${reorder&&!!path}">`
   +`<td colspan="${ncols}"><div class="grp-bar${ck?` has-ck${reorder?' has-dh':''}`:''}">`
   +(ck?`<input class="grp-ck" type="checkbox" title="「${E(label)}」の対象をまとめて選ぶ" aria-label="「${E(label)}」の対象をまとめて選ぶ">`:'')
   +`<span class="grp-indent" aria-hidden="true"></span>`
   +`<button type="button" class="grp-tw" aria-expanded="${!closed}" title="${closed?'開く':'畳む'}（見出しを押しても同じ）">${gsvg(closed?GI.right:GI.down,15)}</button>`
-  +`<i class="grp-dot" aria-hidden="true"></i>`
   +(crumb.length?`<span class="grp-crumb" title="${E(label)}">${E(crumb.join(' › '))} ›</span>`:'')
   +`<b class="grp-name" title="${E(label)}">${E(leaf)}</b><span class="grp-n">${all.length}件${r.shown!==all.length?`<small>（表示 ${r.shown}）</small>`:''}</span>`
   +`<span class="grp-chips">${groupChipsHtml(all)}</span>`
@@ -860,7 +856,7 @@ function askGroup({title,note,value='',ok,onOk,clear,picks=true}){
  let d=$('#group-dialog');if(!d)return;groupAsk=onOk;$('#gd-clear').hidden=!clear;
  $('#gd-title').textContent=title;$('#gd-note').textContent=note||'';$('#gd-name').value=value;$('#gd-ok').textContent=ok||'決める';
  let names=picks?groupOrder():[];
- $('#gd-chips').innerHTML=names.map(n=>`<button type="button" class="grp-pick" data-name="${E(n)}" style="--gc:${groupColor(n)};--depth:${groupParts(n).length-1}"><i class="grp-dot"></i>${E(groupLeaf(n))}${groupParts(n).length>1?`<small>${E(groupParts(groupParent(n)).join(' › '))}</small>`:''}</button>`).join('');
+ $('#gd-chips').innerHTML=names.map(n=>`<button type="button" class="grp-pick" data-name="${E(n)}">${E(groupLeaf(n))}${groupParts(n).length>1?`<small>${E(groupParts(groupParent(n)).join(' › '))}</small>`:''}</button>`).join('');
  $('#gd-chips').hidden=!names.length;
  d.showModal();$('#gd-name').focus();$('#gd-name').select();
 }
@@ -2428,6 +2424,7 @@ function ageShort(m){
 }
 // 予定があるなら「遅れ」でよいが、予定を持たない対象に同じ言い方はできない ――
 // ありもしない予定に遅れたことになる。根拠（expect_source）に合わせて言い分ける。
+// held は、取れているのに共有先へ差し替えられなかった状態（実行は成功でも、共有先を読む人は古いデータを見ている）。
 function freshWord(f){
  if(!f)return '';
  if(f.state==='failed')return '前回失敗';
@@ -3325,9 +3322,6 @@ setInterval(loadAlerts,5000);loadAlerts();
    読み手にとっていちばん大事なのは「このファイルはいつのデータか」。これまでは
    対象一覧の実績欄に散っていて、まとめて見る場所が無かった。
    すべて予定どおりなら何も出さない（問題が無いときに場所を取らない）。 */
-/* held ＝ 取れているのに共有先へ差し替えられなかった状態。実行は成功しているので
-   これまで「最新」と出ていたが、共有先を読む人は古いデータを見ている。失敗の次に急ぐ。 */
-const FRESH_STATE={failed:['失敗','fb-ng'],held:['共有先が古いまま','fb-ng'],stale:['遅れています','fb-warn'],never:['未実行','fb-warn'],ok:['','']};
 function ageText(m){
  if(m==null)return '—';
  if(m<60)return `${m}分前`;

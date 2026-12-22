@@ -920,9 +920,6 @@ body > main{max-width:1620px;padding-left:12px;padding-right:12px}
 .jobs-table tbody tr.dragging{opacity:.35}
 .jobs-table tbody tr.drop-before td{box-shadow:inset 0 3px 0 #0d8191}
 .jobs-table tbody tr.drop-after td{box-shadow:inset 0 -3px 0 #0d8191}
-.jobs-table tbody tr.grp-head.drop-before td{box-shadow:inset 0 3px 0 #0d8191,inset 0 -2px 0 var(--gc)}
-.jobs-table tbody tr.grp-head.drop-after td{box-shadow:inset 0 -3px 0 #0d8191}
-.jobs-table tbody tr.grp-head.drop-into td{background:#e3f4f6;box-shadow:inset 0 0 0 2px #0d8191}
 .jobs-table tbody tr.grp-head[draggable="true"] .grp-name{cursor:grab}
 .drag-label{position:fixed;left:-2000px;top:-2000px;padding:6px 12px;border-radius:8px;background:#0f4d5e;color:#fff;font-size:12px;font-weight:700;white-space:nowrap}
 @media (prefers-reduced-motion:reduce){.jobs-table tbody tr.reorderable{transition:none!important}}
@@ -3357,8 +3354,9 @@ dialog #toast{bottom:auto;top:18px;right:50%;transform:translateX(50%);box-shado
 .fl-only{height:26px;padding:0 10px;font-size:11.5px;background:#fff;color:var(--fl);border:1px solid var(--fl-edge);border-radius:6px;white-space:nowrap}
 .fresh-line .fb-close{height:26px;width:26px;padding:0;display:grid;place-items:center;background:transparent;color:var(--fl);opacity:.75;border-radius:6px}
 .fresh-line .fb-close:hover{opacity:1;background:#ffffffa8}
-.jobs-table tbody tr.is-stale>td:first-child{box-shadow:inset 4px 0 0 #e0a43a}
-.jobs-table tbody tr.is-stale-ng>td:first-child{box-shadow:inset 4px 0 0 #c9574d}
+/* 確認待ちの行の印: 左端の短い角丸の線（行の下地で描くので、カードの角でも曲がらず、落とす先の線とも重ならない） */
+.jobs-table tbody tr.is-stale>td:first-child{--mark:#e0a43a;background-image:linear-gradient(var(--mark),var(--mark));background-repeat:no-repeat;background-size:3px 24px;background-position:3px center}
+.jobs-table tbody tr.is-stale-ng>td:first-child{--mark:#c9574d}
 /* 全行が同じ出力先のときは、見出しに1度だけ書く */
 .jobs-table th .th-sub{display:block;margin-top:1px;font-size:10.5px;font-weight:600;color:#7f929a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .jobs-table th .th-sub .output-link{display:inline;font-size:10.5px;color:#4f7f8e}
@@ -3420,34 +3418,48 @@ main:has(#layouts.on,#joins.on,#mqueries.on)>.subnav{margin-bottom:0}
 .jn-edit .lay-foot #jn-autosave{margin-left:auto}
 .jn-edit #jn-delete{order:9;flex-basis:100%;margin-left:auto;text-align:right;background:transparent;color:#a4463d;font-size:12px;padding:6px 0 0;border:0;border-top:1px dashed #e3ebee;border-radius:0}
 .jn-edit #jn-delete:hover{text-decoration:underline;filter:none}
-/* 対象のグループ（2.11.0。案の比べ方は tests/ui-proposals/2026-10-job-groups）。見出しの下の線とグループの間の空きで
-   区切る（行の左の線は確認待ちの印のまま。グループの色と混ぜない）。見出しは表の見出しの下に残る */
-.jobs-table tr.grp-gap td{height:10px;padding:0;background:#f3f6f8;border:0}
-/* 線は影で引く（表の線は貼り付いたセルと一緒に動かないので、貼り付くと色の線が消える） */
-.jobs-table tr.grp-head td{position:sticky;top:var(--jobs-th,37px);z-index:1;height:44px;padding:0;background:#fff;
- border:0;box-shadow:inset 0 1px 0 var(--line),inset 0 -2px 0 var(--gc);cursor:pointer}
-.jobs-table tr.grp-head:hover td{background:#f7fbfc}
-.jobs-table tr.grp-head.is-closed td{background:#f9fbfc}
-.grp-bar{display:flex;align-items:center;gap:10px;height:42px;padding:0 10px 0 8px;min-width:0}
+/* 対象のグループ（2.11.0。2.225.0 で見た目を一新。案の比べ方は tests/ui-proposals/2026-12-group-look）。
+   いちばん上の段のグループ1つを、白いカード1枚にする。グループごとの色は持たない（色は状態と操作だけに使う）。
+   見出しは表の見出しの下に残る。地と角丸は .grp-bar が持ち、td は画面の地色（角の外から、下を通る行が透けない） */
+#jobs>.tablebox.is-grouped{background:transparent;border-color:transparent}
+.jobs-table tr.grp-gap td{height:12px;padding:0;background:transparent;border:0}
+.jobs-table tr.grp-head td{position:sticky;top:var(--jobs-th,37px);z-index:1;height:44px;padding:0;background:#f3f6f8;border:0;cursor:pointer}
+.grp-bar{display:flex;align-items:center;gap:10px;height:44px;padding:0 10px 0 8px;min-width:0;background:var(--grp-bg);
+ border-radius:12px 12px 0 0;box-shadow:inset 0 0 0 1px var(--grp-line)}
+.jobs-table{--grp-bg:#eaf1f4;--grp-line:#dbe5ea}
+.jobs-table tr.grp-head:hover{--grp-bg:#e2ecf0}
+.jobs-table tr.grp-head.is-closed .grp-bar{border-radius:12px}
+/* カードの中の行: 白い地と左右の縁。落とす先の線（.drop-*）に負けるよう、:where で弱く書く */
+.is-grouped tr[data-id] td{background-color:#fff}
+.is-grouped tr[data-id]:hover td{background-color:#f6fafb}
+.is-grouped tr[data-id]:has(.rowprogress.is-running) td{background-color:#eff9fb}
+.is-grouped tr[data-id]:has(.rowprogress.is-error) td{background-color:#fff8f7}
+.is-grouped tr[data-id].selected td{background-color:#e6f4f7}
+:where(.is-grouped tr[data-id]) td{box-shadow:inset var(--edge-l,0) 0 0 var(--grp-line),inset var(--edge-r,0) 0 0 var(--grp-line),inset 0 var(--edge-b,0) 0 var(--grp-line)}
+.is-grouped tr[data-id] td:first-child{--edge-l:1px}
+.is-grouped tr[data-id] td:last-child{--edge-r:-1px}
+/* カードの最後の行: 下の縁も影で引く（表の罫線は角の丸みに沿わない） */
+.is-grouped tr[data-id].grp-end td{--edge-b:-1px;border-bottom:0}
+.is-grouped tr[data-id].grp-end td:first-child{border-bottom-left-radius:12px}
+.is-grouped tr[data-id].grp-end td:last-child{border-bottom-right-radius:12px}
 .grp-tw{width:26px;height:26px;padding:0;display:grid;place-items:center;border-radius:6px;background:transparent;color:#4f6873;flex:none}
 .grp-tw:hover{background:#e3edf0;filter:none}
-.grp-dot{width:10px;height:10px;border-radius:3px;background:var(--gc);flex:none}
-.grp-name{font-size:14px;color:#17384e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:320px}
+.grp-name{font-size:15.5px;color:#17384e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:320px}
 .grp-n{font-size:11.5px;font-weight:700;color:#6b7f88;white-space:nowrap}
 .grp-n small{font-size:11px;font-weight:600;margin-left:2px}
-.grp-chips{display:flex;gap:6px;align-items:center;min-width:0;overflow:hidden}
-.grp-chip{font-size:11px;font-weight:800;border-radius:999px;padding:1px 8px;white-space:nowrap}
-.grp-chip.on{background:#e5f5ef;color:#087a57}.grp-chip.off{background:#edf0f2;color:#6e7880}
-.grp-chip.warn{background:#fdf3e1;color:#8a5a0c}.grp-chip.ng{background:#fdeeec;color:#a4463d}
+.grp-chips{display:flex;gap:12px;align-items:center;min-width:0;overflow:hidden}
+.grp-chip{--st:#6e7880;display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:700;color:var(--st);white-space:nowrap}
+.grp-chip::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--dot,#b4c1c7)}
+.grp-chip.warn{--st:#8a5a0c;--dot:#e0a43a}.grp-chip.ng{--st:#a4463d;--dot:#c9574d}
 .grp-sp{flex:1}
 .grp-live{display:flex;align-items:center;gap:8px;font-size:11.5px;font-weight:800;color:#0b6577;white-space:nowrap}
 .grp-live[hidden]{display:none}
 .grp-live i{display:block;width:170px;height:7px;border-radius:999px;background:#dce7ea;overflow:hidden}
 .grp-live i b{display:block;height:100%;background:linear-gradient(90deg,#14a39f,#237fbc);transition:width .3s}
 .grp-live em{font-style:normal;color:#a4463d}
-/* グループを実行: まとめて実行するボタン（全件実行・選んだ対象を実行）と同じ明るい青緑に ▷。1件の「実行」（行の青）と色で分ける */
-.grp-run{height:30px;display:inline-flex;align-items:center;gap:6px;padding:0 13px;font-size:12px;white-space:nowrap;background:#14a89f;color:#fff}
-.grp-run:hover{background:#17bdb2;filter:none}
+/* グループを実行: 行の「実行」（塗り）より静かに置き、触れると全件実行と同じ青緑になる。子のグループは枠だけ */
+.grp-run{height:30px;display:inline-flex;align-items:center;gap:6px;padding:0 13px;font-size:12px;white-space:nowrap;background:#fff;color:#0a6e76;border:1px solid #c3dadf}
+.grp-run:hover{background:#0f9b97;border-color:#0f9b97;color:#fff;filter:none}
 .grp-run:disabled{opacity:.55}
 .grp-more{width:30px;height:30px;padding:0;display:grid;place-items:center;border-radius:7px;background:transparent;color:#4f6873;flex:none}
 .grp-more:hover,.grp-more[aria-expanded="true"]{background:#e3edf0;filter:none}
@@ -3473,10 +3485,14 @@ main:has(#layouts.on,#joins.on,#mqueries.on)>.subnav{margin-bottom:0}
 /* 階層（2.12.0）: 子のグループは段の深さぶん字下げし、見出しを一段控えめにする。上の段の名前は小さく前に添える */
 .grp-indent{flex:none;width:calc(var(--depth,0) * 22px)}
 .grp-indent:empty{display:block}
-.jobs-table tr.grp-head.is-sub td{height:38px;background:#fbfcfd}
-.jobs-table tr.grp-head.is-sub .grp-bar{height:38px}
+.jobs-table tr.grp-head.is-sub{--grp-bg:#f5f8fa}
+.jobs-table tr.grp-head.is-sub:hover{--grp-bg:#ecf3f6}
+.jobs-table tr.grp-head.is-sub td{height:38px}
+.jobs-table tr.grp-head.is-sub .grp-bar{height:38px;border-radius:0;box-shadow:inset 1px 0 0 var(--grp-line),inset -1px 0 0 var(--grp-line),inset 0 -1px 0 #e9eff2}
+.jobs-table tr.grp-head.is-sub.grp-end .grp-bar{border-radius:0 0 12px 12px;box-shadow:inset 1px 0 0 var(--grp-line),inset -1px 0 0 var(--grp-line),inset 0 -1px 0 var(--grp-line)}
 .jobs-table tr.grp-head.is-sub .grp-name{font-size:13px}
-.jobs-table tr.grp-head.is-sub td{box-shadow:inset 0 1px 0 var(--line),inset 0 -1px 0 color-mix(in srgb,var(--gc) 55%,#fff)}
+.jobs-table tr.grp-head.is-sub .grp-run{height:26px;background:transparent;border-color:#d3e3e7}
+.jobs-table tr.grp-head.is-sub .grp-run:hover{background:#0f9b97;border-color:#0f9b97}
 .grp-crumb{font-size:11.5px;color:#7a8d96;white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0}
 .grp-pick small{font-size:10.5px;color:#7f929a;font-weight:600;margin-left:2px}
 /* 「共通: 出力先」は列が狭いとき、フォルダーの区切り（\）で3行まで折り返す（切って隠さない。2.12.0） */
@@ -3489,18 +3505,21 @@ main:has(#layouts.on,#joins.on,#mqueries.on)>.subnav{margin-bottom:0}
 .jb-sel .sel-groups{font-size:12px;color:#cfe3ea;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:360px;margin-right:4px}
 .jb-sel .sel-groups:empty{display:none}
 /* 落とす先の言葉（グループの中へ・グループの並べ替え）と、動かしているグループの見出し */
-.jobs-table tbody tr.grp-head.drop-into td{background:#eef8fa;outline:2px dashed #0d8191;outline-offset:-4px;box-shadow:none}
+.jobs-table tbody tr.grp-head.drop-into{--grp-bg:#e3f4f6}
+.jobs-table tbody tr.grp-head.drop-into .grp-bar{outline:2px dashed #0d8191;outline-offset:-4px;box-shadow:none}
 .drop-say-into{margin-left:8px;font-size:11.5px;font-weight:800;color:#0b6577;white-space:nowrap}
 .grp-bar{position:relative}
 .drop-say-move{position:absolute;left:50%;transform:translateX(-50%);font-size:11px;font-weight:800;color:#fff;background:#0d8191;border-radius:999px;padding:1px 10px;white-space:nowrap;z-index:5;pointer-events:none}
 .drop-say-move.before{top:-9px}.drop-say-move.after{bottom:-9px}
-.jobs-table tbody tr.grp-head.drop-before td{box-shadow:inset 0 4px 0 #0d8191}
-.jobs-table tbody tr.grp-head.drop-after td{box-shadow:inset 0 -4px 0 #0d8191}
+.jobs-table tbody tr.grp-head.drop-before .grp-bar{box-shadow:inset 0 4px 0 #0d8191}
+.jobs-table tbody tr.grp-head.drop-after .grp-bar{box-shadow:inset 0 -4px 0 #0d8191}
 .jobs-table tbody tr.grp-head.dragging{opacity:1}
-.jobs-table tbody tr.grp-head.dragging td{background:repeating-linear-gradient(135deg,#f3f6f8 0 8px,#e9eff2 8px 16px)}
+.jobs-table tbody tr.grp-head.dragging .grp-bar{background:repeating-linear-gradient(135deg,#f3f6f8 0 8px,#e9eff2 8px 16px)}
 .jobs-table tbody tr.grp-head.dragging .grp-bar{opacity:.55}
 .grp-names b{font-weight:800;color:#35505b}
 .jobs-table tr[data-id] td.col-name{padding-left:calc(8px + var(--rd,0) * 22px)}
+/* グループの中の行の名前は、見出しの名前より一段下げる（どの見出しの行か、字下げで分かる） */
+.is-grouped tr[data-id] td.col-name{padding-left:calc(24px + var(--rd,0) * 22px)}
 
 /* 2.13.0 自動実行の一時停止。止める入口は状態の札の左に静かに置き（主役の「全件実行」から離す）、
    止めている間は黄色の札でどの画面からも見えるようにする。札に「いつ再開・止める長さ・再開」をまとめ、戻し方を探させない。 */
@@ -3610,3 +3629,6 @@ main:has(#layouts.on,#joins.on,#mqueries.on)>.subnav{margin-bottom:0}
 #run-all.run-busy::before{content:"";display:inline-block;width:.8em;height:.8em;margin-right:.45em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:run-spin .7s linear infinite;vertical-align:-.1em}
 @keyframes run-spin{to{transform:rotate(360deg)}}
 #run-all.run-prog{background:linear-gradient(90deg,#0b7983 0,#0b7983 var(--run-p,0%),#16b3ac var(--run-p,0%),#16b3ac 100%)}
+/* 一覧の枠の上端を 4px 刻みにそろえる。画面の倍率が 125% のとき端数になると、枠と貼り付いた見出しの切り抜きが
+   別々に丸められ、送った行が見出しの上に 1 ドット覗くため（枠線 1px ＋ この 1px で割り切れる） */
+#jobs>.tablebox{margin-top:1px}
