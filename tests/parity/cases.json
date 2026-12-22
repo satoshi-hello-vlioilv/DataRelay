@@ -1,6 +1,7 @@
 {
  "_about": "Rust へ移したルートの突き合わせの場合（tests/test_rust_parity.py が Python と Rust の両方へ送って比べる）。compare: json＝本文の JSON（ignore の鍵を除く）と番号／status＝番号だけ（Flask の失敗の本文は HTML のため）。抽出期間の組み合わせは試験の中で作って足す",
  "covered_elsewhere": {
+  "POST /api/folder-peek": "tests/test_rust_folderlist.py（Python には無い答え。見本のフォルダーを作り、決めた答えと比べる）",
   "GET /api/release/update": "tests/test_rust_releasewatch.py（Python には無い答え。置き場の見本を作り、版が見つかる・取り込む・推奨する・外すの順に流して、決めた答えと比べる）",
   "GET /api/release/titles": "tests/test_rust_releasewatch.py（Python には無い答え。置き場の見本を作り、版が見つかる・取り込む・推奨する・外すの順に流して、決めた答えと比べる）",
   "POST /api/release/recommend": "tests/test_rust_releasewatch.py（Python には無い答え。置き場の見本を作り、版が見つかる・取り込む・推奨する・外すの順に流して、決めた答えと比べる）",

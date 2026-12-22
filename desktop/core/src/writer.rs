@@ -152,7 +152,7 @@ pub fn job_table_name(j: &Map<String, Value>) -> String {
     if !name.is_empty() {
         return name;
     }
-    if ["text", "join", "mquery"].contains(&settings::job_source(&pyish::text_or_empty(j.get("source")))) {
+    if crate::lane::LOCAL_KINDS.contains(&settings::job_source(&pyish::text_or_empty(j.get("source")))) {
         "DATA".into()
     } else {
         "仕掛".into()
@@ -331,7 +331,7 @@ fn write_all(c: &Connection, v: &Map<String, Value>, now: &str, quiet: bool, lin
         let (yes, page, kind, blank) = (json!(true), json!("Page1"), json!("詳細データ"), json!(""));
         exec(
             c,
-            "INSERT OR REPLACE INTO jobs (id,display_order,enabled,name,rne,rne_path,output_folder,output_format,output_file,table_name,sheet_name,read_type,naming_mode,output_pattern,comment,split_mode,split_shape,row_axis_mode,row_axis_index,row_axis_name,extra_formats,index_columns,skip_if_unchanged,period_json,source,text_path,layout_id,recipe_id,query_id,query_out,variants_json,viewer_json,post_json,group_name,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR REPLACE INTO jobs (id,display_order,enabled,name,rne,rne_path,output_folder,output_format,output_file,table_name,sheet_name,read_type,naming_mode,output_pattern,comment,split_mode,split_shape,row_axis_mode,row_axis_index,row_axis_name,extra_formats,index_columns,skip_if_unchanged,period_json,source,text_path,layout_id,recipe_id,query_id,query_out,variants_json,viewer_json,post_json,group_name,folder_json,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             vec![
                 jid.clone(),
                 int(order as i64),
@@ -367,6 +367,10 @@ fn write_all(c: &Connection, v: &Map<String, Value>, now: &str, quiet: bool, lin
                 text(py_dumps(&config::normalize_viewer(j.get("viewer").unwrap_or(&Value::Null))?)),
                 text(py_dumps(&config::normalize_post(j.get("post").unwrap_or(&Value::Null))?)),
                 text(config::normalize_group(j.get("group"))),
+                text(match crate::folderlist::normalize(j.get("folder")) {
+                    m if m.is_empty() => String::new(),
+                    m => py_dumps(&Value::Object(m)),
+                }),
                 text(now),
             ],
         )?;

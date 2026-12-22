@@ -57,7 +57,7 @@ class ShadowReportTest(unittest.TestCase):
   plan=json.loads((ROOT/'migration'/'route_plan.json').read_text(encoding='utf-8'));routes=plan.get('routes',plan)
   only={k.split(' ',1)[1].split('/<')[0] for k,v in routes.items() if isinstance(v,dict) and v.get('to')=='core-only'}
   src=(ROOT/'desktop'/'core'/'src'/'shadow.rs').read_text(encoding='utf-8')
-  listed=set(re.findall(r'"(/api/[^"]+)"',re.search(r'pub const CORE_ONLY: &\[&str\] = &\[(.*?)\];',src,re.S).group(1)))
+  listed=set(re.findall(r'"(/api/[^"]+)"',re.search(r'pub const CORE_ONLY: &\[&str\] =\s*&\[(.*?)\];',src,re.S).group(1)))
   self.assertEqual(listed,only)
 
  def test_parse_shadow(self):

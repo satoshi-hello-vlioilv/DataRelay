@@ -470,6 +470,7 @@ def ensure_schema_upgrades():
   if 'viewer_json' not in cols:c.execute("ALTER TABLE jobs ADD COLUMN viewer_json TEXT NOT NULL DEFAULT ''")
   # 対象のグループ（2.11.0）。グループ名1つで持ち、空ならグループなし（navi_groups）。
   if 'group_name' not in cols:c.execute("ALTER TABLE jobs ADD COLUMN group_name TEXT NOT NULL DEFAULT ''")
+  if 'folder_json' not in cols:c.execute("ALTER TABLE jobs ADD COLUMN folder_json TEXT NOT NULL DEFAULT ''")   # フォルダーの一覧（読み書きは Rust だけ）
   rc=[r['name'] for r in c.execute('PRAGMA table_info(rne_columns)')]
   if rc and 'classify_json' not in rc:c.execute("ALTER TABLE rne_columns ADD COLUMN classify_json TEXT NOT NULL DEFAULT ''")
   # 条件欄のデータ項目。絞り込みの条件が付くのはここにある項目だけなので、行分割の判断に要る。

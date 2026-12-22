@@ -181,9 +181,11 @@ function segmentHtml(segments){return (segments||[]).map(s=>s.var?`<span class="
    固定長テキストの行に「Page1」と出ていたのがこれで、シートという概念そのものが無い。
    full=true では、短く切らずに全部を返す（マウスを当てたときの説明用）。 */
 /* その対象の「入力の名前」。並べ替えと検索が、RNE以外でも同じように効くようにする。 */
+const folderName=p=>String(p||'').split(/[\\/]/).filter(Boolean).pop()||'';
 function jobSourceName(j){
  let src=j.source||'rne';
  if(src==='text')return String(j.text_path||'').split(/[\\/]/).pop()||'';
+ if(src==='folder')return folderName(j.folder?.path);
  if(src==='join'){let r=joinCache.find(x=>x.id===j.recipe_id);return r?r.name:''}
  if(src==='mquery'){let q=mqCache.find(x=>x.id===j.query_id);return q?q.name:''}
  return j.rne||'';
@@ -191,7 +193,7 @@ function jobSourceName(j){
 function jobFormats(j){return [normalizeFormat(j.output_format),...(j.extra_formats||[]).map(normalizeFormat)]}
 function jobMetaCell(j,full){
  let src=j.source||'rne',f=jobFormats(j),bits=[];
- if(j.table&&f.some(x=>x==='sqlite3'||x==='accdb'))bits.push('表 '+j.table);
+ if(j.table&&f.some(x=>x==='sqlite3'||x==='accdb'))bits.push('テーブル '+j.table);
  if(j.sheet&&(src==='rne'||f.includes('xlsx')))bits.push('シート '+j.sheet);
  if(full&&src==='rne'&&j.type)bits.push('読込 '+j.type);
  return bits.join(' / ');
@@ -244,7 +246,7 @@ function markFreshRows(){
   tr.classList.toggle('is-stale',stale);tr.classList.toggle('is-stale-ng',stale&&freshTone(f)==='ng')});
  paintGroupHeads();
 }
-function filtered(){let q=$('#search').value.trim().toLowerCase(),fe=$('#filter-enabled').value,fs=$('#filter-schedule').value,sort=$('#sort').value;let a=cfg.jobs.filter(j=>[j.name,j.rne,j.rne_path,j.text_path,jobSourceName(j),j.output_file,j.output_folder,j.table,j.output_format,j.comment].join(' ').toLowerCase().includes(q)).filter(j=>fe==='all'||fe==='enabled'&&j.enabled||fe==='disabled'&&!j.enabled).filter(j=>fs==='all'||fs==='scheduled'&&(j.schedules||[]).some(r=>r.enabled)||fs==='manual'&&!(j.schedules||[]).some(r=>r.enabled)).filter(j=>!freshOnly||isStale(j.id));let key=j=>sort==='name'?j.name:sort==='rne'?jobSourceName(j):sort==='output'?(j.output_folder||''):sort==='schedule'?(j.schedules||[]).filter(r=>r.enabled).length:cfg.jobs.indexOf(j);a.sort((x,y)=>typeof key(x)==='number'?(key(x)-key(y))*sortDir:String(key(x)).localeCompare(String(key(y)),'ja')*sortDir);return a}
+function filtered(){let q=$('#search').value.trim().toLowerCase(),fe=$('#filter-enabled').value,fs=$('#filter-schedule').value,sort=$('#sort').value;let a=cfg.jobs.filter(j=>[j.name,j.rne,j.rne_path,j.text_path,j.folder?.path,jobSourceName(j),j.output_file,j.output_folder,j.table,j.output_format,j.comment].join(' ').toLowerCase().includes(q)).filter(j=>fe==='all'||fe==='enabled'&&j.enabled||fe==='disabled'&&!j.enabled).filter(j=>fs==='all'||fs==='scheduled'&&(j.schedules||[]).some(r=>r.enabled)||fs==='manual'&&!(j.schedules||[]).some(r=>r.enabled)).filter(j=>!freshOnly||isStale(j.id));let key=j=>sort==='name'?j.name:sort==='rne'?jobSourceName(j):sort==='output'?(j.output_folder||''):sort==='schedule'?(j.schedules||[]).filter(r=>r.enabled).length:cfg.jobs.indexOf(j);a.sort((x,y)=>typeof key(x)==='number'?(key(x)-key(y))*sortDir:String(key(x)).localeCompare(String(key(y)),'ja')*sortDir);return a}
 // 出力先リンク: 1回クリックでフォルダーを開き、2回で詳細（設定編集）を開く。
 // ブラウザは1回目のclickを先に配ってからdblclickを出すので、待たずに開くと必ずフォルダーが先に出てしまう。
 // そこで開く動作だけを DBLCLICK_WINDOW ぶん遅らせ、その間に2回目が来たら取り消して詳細へ回す。
@@ -422,7 +424,7 @@ const COLUMNS=[
   opts:{meta:true,comment:true},
   optUI:[{name:'meta',label:'表・シート名も出す',toggle:true},
          {name:'comment',label:'用途も出す',toggle:true}]},
- {key:'source',name:'入力データ',w:178,sort:'rne',why:'何から作るか（RNE・テキスト・結合・Power Query）'},
+ {key:'source',name:'入力データ',w:178,sort:'rne',why:'何から作るか（RNE・テキスト・結合・Power Query・フォルダー）'},
  {key:'file',name:'出力ファイル',w:228,why:'出来上がるファイルの名前と形式',
   opts:{sub:true},optUI:[{name:'sub',label:'形式も出す',toggle:true}]},
  {key:'folder',name:'出力先',w:0,sort:'output',why:'どこへ置くか',
@@ -1029,9 +1031,9 @@ function showJobContextMenu(e,j,tr){let m=$('#job-context-menu');if(!m)return;co
  let src=j.source||'rne',isRne=src==='rne';
  m.querySelectorAll('[data-action="inspect"],[data-action="inspect-now"]').forEach(b=>b.hidden=!isRne);
  let ob=m.querySelector('[data-action="open-rne"]');
- if(ob){ob.textContent=isRne?'RNEのフォルダー':src==='text'?'テキストのフォルダー':src==='mquery'?'クエリを開く':'結合マスタを開く';ob.hidden=false}
+ if(ob){ob.textContent=isRne?'RNEのフォルダー':src==='text'?'テキストのフォルダー':src==='folder'?'一覧にするフォルダー':src==='mquery'?'クエリを開く':'結合マスタを開く';ob.hidden=false}
  let cb=m.querySelector('[data-action="copy-rne"]');
- if(cb)cb.textContent=isRne?'RNEパス':src==='text'?'テキストのパス':src==='mquery'?'クエリ名':'結合マスタ名';let x=Math.min(e.clientX,innerWidth-m.offsetWidth-8),y=Math.min(e.clientY,innerHeight-m.offsetHeight-8);m.style.left=Math.max(8,x)+'px';m.style.top=Math.max(8,y)+'px'}
+ if(cb)cb.textContent=isRne?'RNEパス':src==='text'?'テキストのパス':src==='folder'?'フォルダーのパス':src==='mquery'?'クエリ名':'結合マスタ名';let x=Math.min(e.clientX,innerWidth-m.offsetWidth-8),y=Math.min(e.clientY,innerHeight-m.offsetHeight-8);m.style.left=Math.max(8,x)+'px';m.style.top=Math.max(8,y)+'px'}
 /* 一覧から、選んだ対象の登録内容だけを書き出す。共通設定の「登録内容の持ち出し」は
    全部まとめて出す口で、こちらは「この1件だけ渡したい」ときの口。中身は同じ形なので、
    受け取った側はどちらも同じように取り込める。使う読取マスタ・結合マスタも一緒に入る
@@ -1086,14 +1088,15 @@ if($('#job-context-menu')){$('#job-context-menu').onclick=e=>{
   if(src==='join')document.querySelector('[data-p="joins"]')?.click();
   else if(src==='mquery'){let it=mqCache.find(x=>x.id===j.query_id);if(it)mqOpen(it);else document.querySelector('[data-p="mqueries"]')?.click()}
   else if(src==='text')openFolderPath(jobFolder(j.text_path)||cfg.text_folder,'テキストのフォルダー');
+  else if(src==='folder')openFolderPath(j.folder?.path,'一覧にするフォルダー');
   else openFolderPath(jobFolder(j.rne_path||j.rne)||cfg.rne_folder,'RNEのフォルダー');
  }
  else if(act==='log')showJobLog(j);
  else if(act==='viewer'){document.querySelector('[data-p="viewer"]')?.click();setTimeout(()=>{let sel=$('#viewer-job');if(sel){selectViewerJob(j.id);sel.dispatchEvent(new Event('change'))}},100)}
  else if(act==='copy-rne'){
   let src=j.source||'rne';
-  copyTextValue(src==='text'?(j.text_path||''):(src==='join'||src==='mquery')?jobSourceName(j):(j.rne_path||j.rne),
-                src==='text'?'テキストのパス':src==='join'?'結合マスタ名':src==='mquery'?'クエリ名':'RNEパス');
+  copyTextValue(src==='text'?(j.text_path||''):src==='folder'?(j.folder?.path||''):(src==='join'||src==='mquery')?jobSourceName(j):(j.rne_path||j.rne),
+                src==='text'?'テキストのパス':src==='folder'?'フォルダーのパス':src==='join'?'結合マスタ名':src==='mquery'?'クエリ名':'RNEパス');
  }
  else if(act==='copy-output')copyTextValue(j.output_folder||cfg.default_output_folder,'出力先');
  else if(act==='copy-file')copyTextValue(j.output_file||'','出力ファイル名');
@@ -1147,7 +1150,7 @@ function refreshTypeHint(){
   box.hidden=false;
  },250);
 }
-function openEditor(job){editing=structuredClone(job||{id:uid(),name:'新しい対象',enabled:true,rne:'NEW.RNE',rne_path:cfg.rne_folder+'\\NEW.RNE',output_folder:cfg.default_output_folder,output_format:DEFAULT_FORMAT,output_file:'NEW'+expectedExt(DEFAULT_FORMAT),extra_formats:[],table:'仕掛',sheet:'Page1',type:'詳細データ',naming_mode:'fixed',output_pattern:'',comment:'',group:'',split_mode:'auto',split_shape:'auto',source:'rne',text_path:'',layout_id:'',recipe_id:'',query_id:'',query_out:'',period:{enabled:false,control_point:'',unit:'month',from_offset:-1,to_offset:0},schedules:[]});$('#modal-title').textContent=job?'対象を編集':'対象を追加';$('#m-id').value=editing.id;$('#m-name').value=editing.name;$('#m-enabled').checked=editing.enabled;$('#m-rne-path').value=editing.rne_path||'';$('#m-output').value=editing.output_folder||cfg.default_output_folder;refreshPathControls($('#editor'));editing.output_format=normalizeFormat(editing.output_format);editing.extra_formats=(editing.extra_formats||[]).map(normalizeFormat);editing.index_columns=(editing.index_columns||[]).map(String);if($('#m-skip-unchanged'))$('#m-skip-unchanged').checked=!!editing.skip_if_unchanged;if($('#m-index-columns'))$('#m-index-columns').value=(editing.index_columns||[]).join(', ');$('#m-format').value=editing.output_format;$('#m-output-file').value=editing.output_file;$('#m-table').value=editing.table;$('#m-sheet').value=editing.sheet;releaseTypeHint(false);$('#m-type').value=editing.type;if($('#m-comment'))$('#m-comment').value=editing.comment||'';if($('#m-group'))$('#m-group').value=editing.group||'';if($('#m-split-mode'))$('#m-split-mode').value=editing.split_mode||'auto';if($('#m-split-shape'))$('#m-split-shape').value=editing.split_shape||'auto';if($('#m-axis-mode'))$('#m-axis-mode').value=editing.row_axis_mode||'first';if($('#m-axis-index'))$('#m-axis-index').value=editing.row_axis_index||1;AXIS_PICK.forEach(g=>{if($(g.n))$(g.n).innerHTML=`<option value="${E(editing.row_axis_name||'')}">${E(editing.row_axis_name||'（先に「RNEを調査」）')}</option>`;if($(g.m))$(g.m).value=editing.row_axis_mode||'first';if($(g.i))$(g.i).value=editing.row_axis_index||1});syncAxisPick();setSource(editing.source||'rne');if($('#m-text-path'))$('#m-text-path').value=editing.text_path||'';fillLayoutPicker(editing.layout_id||'');fillRecipePicker(editing.recipe_id||'');fillQueryPicker(editing.query_id||'',editing.query_out||'');syncOutputExtension();initNaming(editing);setPeriodUI(editing.period);renderRuntimeSplit(null);inspReset();refreshTypeHint();loadMaster(false);splitTrialPoll();rulesRender();updatePeriodBadge();loadJobTrend(editing.id);fillVariants(editing);fillPost(editing);setEditorTab('basic');$('#editor').showModal()}
+function openEditor(job){editing=structuredClone(job||{id:uid(),name:'新しい対象',enabled:true,rne:'NEW.RNE',rne_path:cfg.rne_folder+'\\NEW.RNE',output_folder:cfg.default_output_folder,output_format:DEFAULT_FORMAT,output_file:'NEW'+expectedExt(DEFAULT_FORMAT),extra_formats:[],table:'仕掛',sheet:'Page1',type:'詳細データ',naming_mode:'fixed',output_pattern:'',comment:'',group:'',split_mode:'auto',split_shape:'auto',source:'rne',text_path:'',layout_id:'',recipe_id:'',query_id:'',query_out:'',period:{enabled:false,control_point:'',unit:'month',from_offset:-1,to_offset:0},schedules:[]});$('#modal-title').textContent=job?'対象を編集':'対象を追加';$('#m-id').value=editing.id;$('#m-name').value=editing.name;$('#m-enabled').checked=editing.enabled;$('#m-rne-path').value=editing.rne_path||'';$('#m-output').value=editing.output_folder||cfg.default_output_folder;refreshPathControls($('#editor'));editing.output_format=normalizeFormat(editing.output_format);editing.extra_formats=(editing.extra_formats||[]).map(normalizeFormat);editing.index_columns=(editing.index_columns||[]).map(String);if($('#m-skip-unchanged'))$('#m-skip-unchanged').checked=!!editing.skip_if_unchanged;if($('#m-index-columns'))$('#m-index-columns').value=(editing.index_columns||[]).join(', ');$('#m-format').value=editing.output_format;$('#m-output-file').value=editing.output_file;$('#m-table').value=editing.table;$('#m-sheet').value=editing.sheet;releaseTypeHint(false);$('#m-type').value=editing.type;if($('#m-comment'))$('#m-comment').value=editing.comment||'';if($('#m-group'))$('#m-group').value=editing.group||'';if($('#m-split-mode'))$('#m-split-mode').value=editing.split_mode||'auto';if($('#m-split-shape'))$('#m-split-shape').value=editing.split_shape||'auto';if($('#m-axis-mode'))$('#m-axis-mode').value=editing.row_axis_mode||'first';if($('#m-axis-index'))$('#m-axis-index').value=editing.row_axis_index||1;AXIS_PICK.forEach(g=>{if($(g.n))$(g.n).innerHTML=`<option value="${E(editing.row_axis_name||'')}">${E(editing.row_axis_name||'（先に「RNEを調査」）')}</option>`;if($(g.m))$(g.m).value=editing.row_axis_mode||'first';if($(g.i))$(g.i).value=editing.row_axis_index||1});syncAxisPick();setSource(editing.source||'rne');fillFolder(editing.folder);if($('#m-text-path'))$('#m-text-path').value=editing.text_path||'';fillLayoutPicker(editing.layout_id||'');fillRecipePicker(editing.recipe_id||'');fillQueryPicker(editing.query_id||'',editing.query_out||'');syncOutputExtension();initNaming(editing);setPeriodUI(editing.period);renderRuntimeSplit(null);inspReset();refreshTypeHint();loadMaster(false);splitTrialPoll();rulesRender();updatePeriodBadge();loadJobTrend(editing.id);fillVariants(editing);fillPost(editing);setEditorTab('basic');refreshPathControls($('.src-pane[data-src="folder"]'));askFolder(true);$('#editor').showModal()}
 $('#m-format').onchange=()=>{syncOutputExtension();if(currentNamingMode()==='template')refreshNamePreview();if($('#m-layout'))fillLayoutPicker($('#m-layout').value)};$('#m-rne-check').onclick=async()=>{showWaiting('RNEファイル確認中','設定場所と周辺フォルダーを検索しています...');try{let temp={item:'rne',job_id:editing.id,label:editing.rne,configured:$('#m-rne-path').value,resolved:$('#m-rne-path').value,candidates:[],ok:false};let r=await fetch('/api/path-check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({item:'rne',job_id:editing.id,value:$('#m-rne-path').value,expected_name:$('#m-rne-path').value.split(/[\\/]/).pop()})}),d=await r.json();if(r.ok)showPathResult(d);else toast(d.error)}finally{hideWaiting()}};$('#m-rne-pick').onclick=async()=>{let p=await browse('file',$('#m-rne-path').value,[['RNEファイル','*.RNE'],['すべて','*.*']]);if(p){let i=$('#m-rne-path'),wasRel=wasRelativePath(i);i.value=p;if(wasRel)await convertPath(i,'relative');i._refreshPathControl?.();refreshTypeHint()}};$('#m-output-pick').onclick=async()=>{let p=await browse('folder',$('#m-output').value);if(p){let i=$('#m-output'),wasRel=wasRelativePath(i);i.value=p;if(wasRel)await convertPath(i,'relative');i._refreshPathControl?.()}};enhancePathInput($('#m-rne-path'),'file',()=>cfg.rne_folder||'.\\rne');enhancePathInput($('#m-output'),'folder');$('#m-rne-path').addEventListener('input',()=>{renderInspTarget();refreshTypeHint()});$('#m-name').addEventListener('input',()=>renderInspTarget());
 /* 有効・無効は押した瞬間に効かせる。「設定を反映」を押し忘れて閉じると
    黙って元へ戻る、という切れ目を作らない。まだ保存していない新規の対象だけは
@@ -1174,7 +1177,7 @@ function collectJob(){
   row_axis_mode:($('#m-axis-mode')?.value||'first'),row_axis_index:Number($('#m-axis-index')?.value||1)||1,
   row_axis_name:($('#m-axis-name')?.value||''),period:currentPeriod(),
   source:currentSource(),text_path:($('#m-text-path')?.value||'').trim(),
-  layout_id:($('#m-layout')?.value||''),recipe_id:($('#m-recipe')?.value||''),query_id:($('#m-query')?.value||''),query_out:($('#m-query-out')?.value||''),variants:currentVariants(),post:currentPost()};
+  layout_id:($('#m-layout')?.value||''),recipe_id:($('#m-recipe')?.value||''),query_id:($('#m-query')?.value||''),query_out:($('#m-query-out')?.value||''),folder:currentFolder(),variants:currentVariants(),post:currentPost()};
 }
 /* 条件の値ごとに分けて出す（2.1.0。2.1.1 でタブを「3」へ・取り方を入切の下に。案 K: タブ「値ごとに分ける」＝番号順に決めて右にできあがるファイル、上に1文、1ページ目に札）。
    RNE の条件欄の項目といまのキーを先に読み、項目と値を先回りして出す（RNE の中身を思い出させない）。
@@ -4909,7 +4912,7 @@ function renderMasterList(box,opt){
    「どのファイルを」「どのマスタで切るか」の2つだけを選ぶ。 */
 function currentSource(){return $('.src-btn.on')?.dataset.src||'rne'}
 function setSource(src){
- src=(src==='text'||src==='join'||src==='mquery')?src:'rne';
+ src=$$('.src-btn').some(b=>b.dataset.src===src)?src:'rne';
  $$('.src-btn').forEach(b=>{let on=b.dataset.src===src;b.classList.toggle('on',on);b.setAttribute('aria-selected',String(on))});
  $$('.src-pane').forEach(x=>x.classList.toggle('on',x.dataset.src===src));
  // RNEを調べる道具は、RNEのときだけ意味がある。出したままにすると、押しても
@@ -4941,7 +4944,119 @@ function setSource(src){
  });
  refreshTypeHint();
 }
-$$('.src-btn').forEach(b=>b.onclick=()=>{setSource(b.dataset.src);dirty()});
+$$('.src-btn').forEach(b=>b.onclick=()=>{setSource(b.dataset.src);folderDefaults(b.dataset.src);askFolder(true);dirty()});
+/* ---- 入力の種類「フォルダー」（中を下の階層まで読んで、1 件 1 行の一覧にする） ----
+   選ぶだけで全部を一覧にし、条件は足したぶんだけを出す（既定で済む物を最初から並べない）。
+   条件は folderSpec に持ち、変えるたびに試し読み（/api/folder-peek）をやり直す。条件を増やすときは FOLDER_CONDS に 1 行足す。 */
+const FOLDER_INCLUDE=[['all','両方'],['file','ファイルだけ'],['folder','フォルダーだけ']];
+const FOLDER_DEPTHS=[[0,'すべての階層'],[1,'この直下だけ'],[2,'2 階層まで'],[3,'3 階層まで'],[4,'4 階層まで'],[5,'5 階層まで']];
+const folderDepth=n=>(FOLDER_DEPTHS.find(x=>x[0]===n)||[n,n+' 階層まで'])[1];
+const FOLDER_CONDS=[
+ {k:'depth',add:'深さを決める',none:0,say:v=>folderDepth(v),label:'深さ',
+  field:v=>`<select>${[...FOLDER_DEPTHS,...(v>5?[[v,folderDepth(v)]]:[])].map(([n,t])=>`<option value="${n}" ${n===v?'selected':''}>${E(t)}</option>`).join('')}</select>`,read:i=>Number(i.value)||0},
+ {k:'pattern',add:'ファイル名で絞る',none:[],say:v=>v.join('; ')+' だけ',label:'ファイル名',ph:'例: *.xlsx; *.csv',note:'; で区切る・* は何文字でも'},
+ {k:'exclude',add:'フォルダーを除く',none:[],say:v=>v.join('; ')+' を除く',label:'除くフォルダー',ph:'例: tmp; backup',note:'; で区切る・その中も読みません'},
+ {k:'hidden',add:'隠しファイルも入れる',none:false,say:()=>'隠しファイルも入れる'}];
+let folderSpec={},folderEditing='',folderSeq=0,folderTimer=0,folderPeek=null,folderWide=false,folderAuto=false,folderUnread=false;
+const folderHas=(f,c)=>Array.isArray(c.none)?!!f?.[c.k]?.length:!!f?.[c.k];
+// 一覧の行での短い言い方。brief は行に出す文（「ファイルだけ・条件 2」。窓の「条件」の段と同じ数え方）、full は載せたときに出す中身
+function folderRules(f){
+ let only=f?.include&&f.include!=='all'?FOLDER_INCLUDE.find(x=>x[0]===f.include)?.[1]:'';
+ let conds=FOLDER_CONDS.filter(c=>folderHas(f,c)).map(c=>c.say(f[c.k]));
+ return {brief:[only,conds.length?`条件 ${conds.length}`:''].filter(Boolean).join('・'),full:[only,...conds].filter(Boolean)};
+}
+function currentFolder(){let path=($('#m-folder-path')?.value||'').trim();return path?{...folderSpec,path}:{}}
+function fillFolder(f){
+ folderSpec={include:f?.include||'all',depth:f?.depth||0,pattern:[...(f?.pattern||[])],exclude:[...(f?.exclude||[])],hidden:!!f?.hidden};
+ $('#m-folder-path').value=f?.path||'';folderEditing='';folderPeek=null;folderWide=false;folderAuto=false;folderUnread=false;renderFolderRule();
+}
+function renderFolderRule(){renderFolderConds();renderFolderEdit()}
+function renderFolderConds(){
+ $('#m-folder-include').innerHTML=FOLDER_INCLUDE.map(([v,t])=>`<button type="button" role="radio" aria-checked="${folderSpec.include===v}" data-v="${v}">${t}</button>`).join('');
+ // 並びは変えない（足した条件も同じ場所で色だけが変わる。探し直させない）
+ $('#m-folder-conds').innerHTML=FOLDER_CONDS.map(c=>{let on=folderHas(folderSpec,c),open=folderEditing===c.k;
+  return `<span class="fd-cond${on?' on':''}${open?' open':''}"><button type="button" data-k="${c.k}" ${c.label?`aria-expanded="${open}"`:`aria-pressed="${on}"`} title="${on&&c.label?'押すと直せます':''}">${on?E(c.say(folderSpec[c.k]))+(c.label?'<i>▾</i>':''):'＋ '+c.add}</button>${on?`<button type="button" class="fd-off" data-off="${c.k}" aria-label="${E(c.say(folderSpec[c.k]))}を外す" title="外す">×</button>`:''}</span>`}).join('');
+}
+function renderFolderEdit(){
+ let c=FOLDER_CONDS.find(x=>x.k===folderEditing&&x.label),box=$('#m-folder-edit');box.hidden=!c;
+ if(!c){box.innerHTML='';return}
+ let v=folderSpec[c.k];
+ box.innerHTML=`<label><span>${c.label}</span>${c.field?c.field(v):`<input value="${E(v.join('; '))}" placeholder="${E(c.ph)}"><small>${c.note}</small>`}</label>`;
+ let i=box.querySelector('input,select');
+ // 打っているあいだは札だけを描き直す（欄を描き直すと、文字の位置と、続けて押した札が失われる）
+ i.oninput=()=>{folderSpec[c.k]=c.read?c.read(i):i.value.split(/[;,、\n]/).map(x=>x.trim()).filter(Boolean);renderFolderConds();askFolder()};
+ i.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();folderEditing='';renderFolderRule()}};
+ i.focus();
+}
+// 試し読み。続けて直しているあいだは待ち、最後に頼んだ答えだけを出す
+function askFolder(now){
+ let n=++folderSeq,f=currentFolder(),box=$('#m-folder-peek');clearTimeout(folderTimer);
+ $('.src-pane[data-src="folder"]').classList.toggle('is-first',!f.path);   // 場所が決まるまでは、次にすることだけを出す
+ box.hidden=currentSource()!=='folder';$('#m-folder-line').hidden=box.hidden||!f.path;if(box.hidden)return;
+ if(!f.path){folderPeek=null;return renderFolderPeek()}
+ box.classList.add('is-reading');if(!folderPeek)renderFolderPeek();
+ folderTimer=setTimeout(async()=>{
+  let d=await fetch('/api/folder-peek',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({folder:f})}).then(r=>r.json()).catch(()=>null);
+  if(n!==folderSeq)return;
+  folderPeek=d||{ok:false,error:'読み取れませんでした'};box.classList.remove('is-reading');renderFolderPeek();
+ },now?0:350);
+}
+const folderBytes=n=>n===''||n==null?'':Number(n)>=1073741824?(n/1073741824).toFixed(1)+' GB':relBytes(n);
+function renderFolderPeek(){
+ let box=$('#m-folder-peek'),d=folderPeek,path=($('#m-folder-path').value||'').trim();
+ if(!d||!d.ok){
+  box.classList.toggle('is-reading',!!path&&!d);
+  box.innerHTML=`<p class="fd-empty${d?' is-ng':''}">${!path?'フォルダーを選ぶと、下の階層まで読んだ一覧がここに出ます':d?E(d.error||'読み取れませんでした'):'フォルダーを読んでいます…'}</p>`;return}
+ let at=Object.fromEntries(d.columns.map((c,i)=>[c.name,i])),cell=(r,n)=>r[at[n]]??'',isDir=r=>cell(r,'種類')==='フォルダー',num=n=>Number(n).toLocaleString('ja-JP');
+ let fileOnly=folderSpec.include==='file',noted=d.rows.some(r=>cell(r,'状態')),unread=new Set(d.unread_at.map(x=>x.path)),isBad=r=>unread.has(cell(r,'相対パス')),parent=r=>cell(r,'親フォルダー')==='.'?'（直下）':cell(r,'親フォルダー');
+ let below=(r,k,f)=>cell(r,k)===''?'<span class="fd-none">—</span>':f(cell(r,k));
+ // 見る列は、選んだ物で意味を持つものだけ（ファイルだけなら「配下のファイル」の代わりに場所を出す）
+ let cols=folderWide?d.columns.map(c=>({t:c.name+(/サイズ$/.test(c.name)?'<small>バイト</small>':''),n:c.type==='integer',v:r=>E(c.name==='親フォルダー'?parent(r):cell(r,c.name))})):[
+  {t:'名前',v:r=>`<i class="fd-ic${isDir(r)?' is-dir':''}"></i>${E(cell(r,'名前'))}`,tree:!fileOnly},
+  ...(fileOnly?[{t:'親フォルダー',v:r=>E(parent(r))}]:[]),
+  {t:'サイズ',n:1,v:r=>isDir(r)?below(r,'配下のサイズ',folderBytes):folderBytes(cell(r,'サイズ'))},{t:'更新日時',v:r=>E(cell(r,'更新日時'))},
+  ...(fileOnly?[]:[{t:'配下のファイル数',n:1,v:r=>isDir(r)?below(r,'配下のファイル数',num):''}]),
+  ...(noted?[{t:'状態',v:r=>`<span class="${isBad(r)?'fd-bad':'fd-state'}">${E(cell(r,'状態'))}</span>`}]:[])];
+ let counts=[...(fileOnly?[]:[`フォルダー <b>${num(d.folders)}</b>`]),...(folderSpec.include==='folder'?[]:[`ファイル <b>${num(d.files)}</b>`])].join('・');
+ let f=normalizeFormat($('#m-format')?.value),table=$('#m-table').value.trim();
+ box.innerHTML=`<header><b>できる一覧</b><span class="fd-count">${counts}${d.cut?'（ここまでで試し読みを止めました。実行のときは全部読みます）':''}</span>`
+  +(d.unread?`<button type="button" class="fd-unread" aria-expanded="${folderUnread}">⚠ 読めない所 ${num(d.unread)}<i>${folderUnread?'▴':'▾'}</i></button>`:'')
+  +`<span class="fd-gap"></span><span class="fd-more">右に続きの列あり</span><span class="fd-to" title="形式とファイル名は、タブ「ファイル名」で変えられます">出力 <b>${E(formatName(f))}</b>${['sqlite3','accdb'].includes(f)&&table?`・テーブル <b>${E(table)}</b>`:''}</span><button type="button" class="fd-wide" aria-pressed="${folderWide}">${folderWide?'おもな列だけにする':`全 ${d.columns.length} 列を見る`}</button></header>`
+  +(d.unread&&folderUnread?`<ul class="fd-places">${d.unread_at.map(x=>`<li><b>${E(folderName(d.folder)+(d.folder.includes('\\')?'\\':'/')+x.path)}</b>${E(x.why)}</li>`).join('')}${d.unread>d.unread_at.length?`<li>ほか ${num(d.unread-d.unread_at.length)} か所</li>`:''}<li class="fd-note">この中の物は一覧に入りません</li></ul>`:'')
+  +(d.rows.length?`<div class="fd-wrap"><div class="fd-scroll"><table class="${folderWide?'is-wide':''}"><thead><tr>${cols.map(c=>`<th class="${c.n?'num':''}">${c.t}</th>`).join('')}</tr></thead><tbody>${d.rows.map(r=>`<tr class="${isDir(r)?'is-dir':''}${isBad(r)?' is-bad':''}">${cols.map(c=>`<td class="${c.n?'num':''}"${c.tree?` style="--lv:${Number(cell(r,'階層'))||0}"`:''}>${c.v(r)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`
+   :'<p class="fd-empty">条件に合う物がありません。上の条件を見直してください</p>')
+  +(d.total>d.rows.length?`<footer>先頭の ${num(d.rows.length)} 行だけを見せています（実行すると全部が出ます）</footer>`:'');
+ let sc=box.querySelector('.fd-scroll'),more=()=>box.classList.toggle('has-more',!!sc&&sc.scrollLeft+sc.clientWidth<sc.scrollWidth-4);
+ more();if(sc)sc.onscroll=more;   // 右に列が残っているあいだだけ、続きの印を出す
+}
+if($('#m-folder-path')){
+ let i=$('#m-folder-path');enhancePathInput(i,'folder');
+ i.addEventListener('input',()=>{folderPeek=null;askFolder()});i.addEventListener('change',()=>{nameFromFolder();askFolder(true)});
+ $('#m-folder-pick').onclick=async()=>{let p=await browse('folder',i.value);if(!p)return;let rel=wasRelativePath(i);i.value=p;if(rel)await convertPath(i,'relative');i._refreshPathControl?.();folderPeek=null;nameFromFolder();askFolder(true);
+  $('.sect-input').scrollIntoView({block:'start',behavior:'smooth'})};   // 選んだ場所と、できる一覧がひと目で入る位置へ
+ $('#m-folder-include').onclick=e=>{let b=e.target.closest('[data-v]');if(!b)return;folderSpec.include=b.dataset.v;renderFolderRule();askFolder(true)};
+ $('#m-folder-conds').onclick=e=>{let b=e.target.closest('button');if(!b)return;let c=FOLDER_CONDS.find(x=>x.k===(b.dataset.off||b.dataset.k));
+  if(b.dataset.off||!c.label){folderSpec[c.k]=b.dataset.off?structuredClone(c.none):!folderSpec[c.k];if(folderEditing===c.k)folderEditing='';renderFolderRule();return askFolder(true)}
+  folderEditing=folderEditing===c.k?'':c.k;renderFolderRule()};
+ $('#m-folder-peek').onclick=e=>{if(e.target.closest('.fd-wide')){folderWide=!folderWide;renderFolderPeek()}
+  else if(e.target.closest('.fd-unread')){folderUnread=!folderUnread;renderFolderPeek()}};
+ ['#m-format','#m-table'].forEach(s=>$(s).addEventListener('change',()=>{folderAuto=false;if(folderPeek)renderFolderPeek()}));
+}
+/* 新しい対象でフォルダーを選んだら、形式・名前まで先に埋める（利用者が触った値には触らない）。
+   一覧は「データベースとして引く」ための物なので、形式の既定は SQLite3。 */
+const isNewJob=()=>!cfg.jobs.some(j=>j.id===editing?.id);
+function folderDefaults(src){
+ let f=$('#m-format');if(!isNewJob())return;
+ if(src==='folder'&&normalizeFormat(f.value)===DEFAULT_FORMAT){f.value='sqlite3';folderAuto=true}
+ else if(src!=='folder'&&folderAuto&&normalizeFormat(f.value)==='sqlite3'){f.value=DEFAULT_FORMAT;folderAuto=false}
+ else return;
+ syncOutputExtension();
+}
+function nameFromFolder(){
+ let n=folderName($('#m-folder-path').value).replace(/[:*?"<>|]/g,'');if(!isNewJob()||!n||/^\.+$/.test(n))return;
+ if($('#m-name').value.trim()==='新しい対象')$('#m-name').value=n+'の一覧';
+ let o=$('#m-output-file');if(outputStem(o.value)==='NEW'){o.value=n+'の一覧';syncOutputExtension()}
+}
 async function loadLayouts(force){
  if(layoutCache.length&&!force)return layoutCache;
  try{
@@ -5467,6 +5582,11 @@ function sourceCellBase(j){
   let r=joinCache.find(x=>x.id===j.recipe_id);
   return `<div class="primarytext"><i class="src-tag">結合</i>${E(r?r.name:'結合マスタ未選択')}</div>`
    +`<div class="subtext pathtext">${E(r?(r.sources||[]).map(s=>jnBase(s.path)).join(' → '):'')}</div>`;
+ }
+ if(j.source==='folder'){
+  let rules=folderRules(j.folder);
+  return `<div class="primarytext" title="${E([j.folder?.path,...rules.full].filter(Boolean).join('\n'))}"><i class="src-tag src-tag-dir">フォルダー</i>${E(folderName(j.folder?.path)||'（未設定）')}${rules.brief?`<small class="fd-n">${E(rules.brief)}</small>`:''}</div>`
+   +`<div class="subtext pathtext">${E(j.folder?.path||'')}</div>`;
  }
  if((j.source||'rne')!=='text')
   return `<div class="primarytext" title="${E(j.rne_path||j.rne)}">${E(j.rne)}</div>`

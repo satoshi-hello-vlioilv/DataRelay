@@ -2025,7 +2025,7 @@ body>main{width:var(--app-shell);max-width:var(--app-shell);
 .insp-next.is-ng .in-here{color:#a4463d;background:#fbe9e6;border-color:#e7bdb6}
 
 /* V1.79: 固定長テキストの読取マスタ。RNEの登録と並ぶもう1つの「入力の決め方」。 */
-.src-pick{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:0 0 9px}
+.src-pick{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:0 0 9px}
 .src-btn{display:grid;gap:1px;padding:8px 10px;text-align:left;height:auto;
  background:#fff;border:1px solid #d5e2e6;border-radius:9px;color:#4d6a75}
 .src-btn b{font-size:12px;color:#2b4d59}
@@ -3666,3 +3666,37 @@ main:has(#layouts.on,#joins.on,#mqueries.on)>.subnav{margin-bottom:0}
 /* 一覧の枠の上端を 4px 刻みにそろえる。画面の倍率が 125% のとき端数になると、枠と貼り付いた見出しの切り抜きが
    別々に丸められ、送った行が見出しの上に 1 ドット覗くため（枠線 1px ＋ この 1px で割り切れる） */
 #jobs>.tablebox{margin-top:1px}
+
+/* 入力の種類「フォルダー」（条件の札と、できる一覧の試し読み） */
+.fd-rule{display:flex;align-items:center;gap:12px;margin:2px 0 9px}.fd-rule .fd-seg{flex:1}.fd-name{white-space:nowrap;font-size:12px;font-weight:700;color:#4d6a75}
+.fd-seg{display:grid;grid-template-columns:repeat(3,1fr);gap:0;background:#edf2f4;border-radius:9px;padding:3px}
+.fd-seg button{background:transparent;color:#436072;border:0;border-radius:7px;font-size:12px;font-weight:700;padding:6px 4px}
+.fd-seg button[aria-checked="true"]{background:#fff;color:#0a5f77;box-shadow:0 1px 3px #15384d26}
+.fd-conds{display:flex;flex-wrap:wrap;gap:6px}
+.fd-cond{display:inline-flex;align-items:center;border:1px dashed #a9c1ca;border-radius:14px;max-width:100%;background:#fff}
+.fd-cond button{background:transparent;color:#35606e;border:0;border-radius:14px;padding:4px 11px;font-size:11.5px;font-weight:700;min-height:26px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fd-cond button:hover{background:#e6f1f4;filter:none}
+.fd-cond.on{border:1px solid #9ccfd6;background:#eaf6f8}.fd-cond.on button{color:#0b6570}.fd-cond.open{border-color:#0d8191;box-shadow:0 0 0 2px #0d81911f}
+.fd-cond i{font-style:normal;font-size:9px;margin-left:6px;opacity:.75}.fd-cond .fd-off{flex:none;width:28px;border-left:1px solid #bfdfe4;border-radius:0 14px 14px 0;padding:4px 0;font-size:14px;line-height:1;color:#4d7380}.fd-cond .fd-off:hover{background:#cfe6eb}
+.fd-line{display:flex;align-items:center;gap:12px;margin-top:4px;min-height:34px}.fd-line[hidden],.fd-edit[hidden]{display:none}.fd-line .fd-conds{flex:none}.fd-edit{flex:1;min-width:0}
+@media(max-width:1100px){.fd-line{flex-wrap:wrap}.fd-line .fd-conds{flex:1}.fd-edit{flex-basis:100%}}
+.fd-edit label{display:flex;align-items:center;gap:10px;font-size:12px;font-weight:700;color:#35505c;white-space:nowrap}.fd-edit input,.fd-edit select{flex:1;min-width:0;margin:0}.fd-edit small{color:#647581;font-weight:600;font-size:11px}
+.src-pane.is-first>.fd-rule,.src-pane.is-first .path-tools{display:none}
+.src-pane.is-first #m-folder-path{border-color:#0d8191;box-shadow:0 0 0 3px #0d81911f}
+.fd-peek{margin-top:8px;min-width:0;border:1px solid #d9e4e8;border-radius:11px;overflow:clip;background:#fff}.fd-peek[hidden]{display:none}
+.fd-peek header{display:flex;align-items:center;gap:10px;padding:7px 10px 7px 13px;background:#f5f8f9;border-bottom:1px solid #e3eaed;font-size:12.5px;color:#23434f}
+.fd-count{color:#4d6a75;font-variant-numeric:tabular-nums}.fd-count b{color:#17384e;font-size:14px}.fd-gap{flex:1}
+.fd-more{display:none;color:#647581;font-size:12px}.fd-peek.has-more .fd-more{display:inline}.fd-wrap{position:relative}.fd-peek.has-more .fd-wrap::after{content:"";position:absolute;inset:0 0 0 auto;width:26px;pointer-events:none;z-index:2;background:linear-gradient(90deg,#fff0,#d3dfe4)}.fd-to{color:#5c727c;font-size:12px}.fd-to b{color:#0b6570}
+.fd-peek header button{padding:4px 10px;font-size:11.5px;font-weight:700;border-radius:7px;min-height:26px}
+.fd-wide{background:#fff;color:#35606e;border:1px solid #cddbe0}.fd-unread{background:#fdf1dc;color:#8a5200;border:1px solid #ecd0a0}.fd-unread i{font-style:normal;margin-left:6px;font-size:10px}
+.fd-places{list-style:none;margin:0;padding:7px 13px;background:#fffaf0;border-bottom:1px solid #f0e2c6;font-size:12px;color:#8a5200;display:grid;gap:3px;max-height:96px;overflow:auto}.fd-places b{color:#23434f;margin-right:10px}.fd-places .fd-note{color:#7a6a52}
+.fd-scroll{max-height:min(290px,31vh);overflow:auto}.fd-peek table{width:100%;border-collapse:separate;border-spacing:0;font-size:12px}
+.fd-peek th{position:sticky;top:0;z-index:1;text-align:left;padding:6px 13px;background:#fbfcfd;border-bottom:1px solid #e3eaed;font-size:11px;color:#5f737d;white-space:nowrap}
+.fd-peek th small{font-weight:600;margin-left:4px}.fd-peek table:not(.is-wide) th:first-child{width:38%}.fd-peek td{height:28px;padding:3px 13px;border-bottom:1px solid #f0f4f6;white-space:nowrap;color:#35505c}.fd-peek .num{text-align:right;font-variant-numeric:tabular-nums}
+.fd-peek td[style]{padding-left:calc(13px + var(--lv)*18px);color:#23434f}.fd-peek .is-dir td[style]{font-weight:700}.fd-peek .is-bad td{background:#fffaf0}
+.fd-none{color:#93a5ad}.fd-state{color:#647581}.fd-bad{color:#8a5200;font-weight:700}.fd-empty{margin:0;padding:20px;text-align:center;font-size:12.5px;color:#647581}.fd-empty.is-ng{color:var(--bad);text-align:left;white-space:pre-line}
+.fd-peek footer{padding:7px 13px;border-top:1px solid #e3eaed;font-size:11.5px;color:#5c727c}.fd-peek.is-reading .fd-scroll,.fd-peek.is-reading .fd-count{opacity:.45}
+.fd-ic{display:inline-block;width:10px;height:12px;margin:0 9px 0 3px;border:1.5px solid #a3b5bd;border-radius:2px;background:#fff;vertical-align:-2px;position:relative}
+.fd-ic.is-dir{width:15px;height:11px;margin:0 7px 0 0;border:0;background:#dfb052;vertical-align:-1px}.fd-ic.is-dir::before{content:"";position:absolute;left:0;top:-3px;width:7px;height:4px;border-radius:2px 2px 0 0;background:#dfb052}
+.fd-n{margin-left:8px;font-size:11px;font-weight:600;color:#647581}
+.src-tag-dir{background:#eaeff2;color:#41586a}

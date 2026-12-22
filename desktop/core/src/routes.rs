@@ -7,8 +7,8 @@ use crate::fieldshape::Shape;
 use crate::http::{Ask, Reply};
 use crate::paths::{self, Bases};
 use crate::{
-    accdb, applog, cleanup, config, diag, edits, folderquery, joinplan, joinrun, login, masters, mqueries, period, places, post, poststeps,
-    schedule, serve, textread, version, viewer, writer,
+    accdb, applog, cleanup, config, diag, edits, folderlist, folderquery, joinplan, joinrun, login, masters, mqueries, period, places,
+    post, poststeps, schedule, serve, textread, version, viewer, writer,
 };
 use crate::{
     bundle, defaults, defaultsapply, defaultswrite, favicon, inspectroutes, inspecttask, instance, mpreview, navidiag, postpreview,
@@ -188,6 +188,7 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/m-queries/import", mqueries::post_m_queries_import),
     ("POST", "/api/m-query/repeat", post::post_repeat),
     ("POST", "/api/m-query/folder", folderquery::post_folder),
+    ("POST", "/api/folder-peek", folderlist::post_peek),
     ("POST", "/api/m-query/samples", folderquery::post_samples),
     ("POST", "/api/m-query/preview", mpreview::post_preview),
     ("POST", "/api/post/preview", postpreview::post_preview),

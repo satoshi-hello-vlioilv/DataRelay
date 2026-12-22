@@ -461,6 +461,11 @@
    "to": "core-only",
    "note": "2.226.0（releaseupdate.rs）で足した。版の札の横の「更新あり」が見る答え（変わること・推奨・裏の取り込み）。Python の受け口は作らない"
   },
+  "POST /api/folder-peek": {
+   "area": "対象",
+   "to": "core-only",
+   "note": "2.227.0（folderlist.rs）で足した。フォルダーの一覧を、保存する前に試し読みする。Python の受け口は作らない"
+  },
   "GET /api/release/titles": {
    "area": "配布と更新",
    "to": "core-only",

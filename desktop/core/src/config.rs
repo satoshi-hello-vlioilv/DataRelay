@@ -870,6 +870,11 @@ pub fn load(core: &Core, c: &Connection) -> R<Map<String, Value>> {
             "post": normalize_post(&json_or_empty(g("post_json"))?)?,
             "schedules": rules,
         }));
+        // フォルダーの一覧の取り決めは、使っている対象にだけ持たせる（Rust だけの項目。folderlist.rs）
+        let folder = crate::folderlist::normalize(Some(&json_or_empty(g("folder_json"))?));
+        if let (false, Some(Value::Object(last))) = (folder.is_empty(), jobs.last_mut()) {
+            last.insert("folder".into(), Value::Object(folder));
+        }
     }
     cfg.insert("jobs".into(), Value::Array(jobs));
     let mut layouts = Vec::new();

@@ -51,6 +51,7 @@ const ADD_COLUMNS: &[(&str, &str, &str)] = &[
     ("jobs", "post_json", "TEXT NOT NULL DEFAULT ''"),
     ("jobs", "viewer_json", "TEXT NOT NULL DEFAULT ''"),
     ("jobs", "group_name", "TEXT NOT NULL DEFAULT ''"),
+    ("jobs", "folder_json", "TEXT NOT NULL DEFAULT ''"),
     ("rne_columns", "classify_json", "TEXT NOT NULL DEFAULT ''"),
     ("rne_columns", "condition_json", "TEXT NOT NULL DEFAULT ''"),
     ("split_trials", "metrics", "TEXT NOT NULL DEFAULT ''"),
