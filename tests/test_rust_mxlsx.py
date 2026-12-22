@@ -42,8 +42,8 @@ class FZ(zipfile.ZipFile):
 
 
 def mp(p):
- """ブックの場所を M の文字の式に。区切りは、どの OS でも / で書く（写しは Linux で録るので、Windows の \\ のままでは写しの鍵が合わない。Windows の File.Contents は / も受け付ける）。"""
- return mt(p.as_posix())
+ """ブックの場所を M の文字の式に。その OS のふつうの書き方のまま（Windows の Rust は、/ の混ざる場所には答えない）。写しの鍵の側で区切りをそろえる（golden.key_sources）。"""
+ return mt(str(p))
 
 
 def colname(n):
@@ -477,6 +477,25 @@ class MXlsxTest(unittest.TestCase):
   def book(platform):
    with mock.patch.object(sys,'platform',platform):return raw_book(self.path('os.xlsx'),{'s':sheet_xml([(1,[cell('A1',1)])])}).read_bytes()
   self.assertEqual(book('linux'),book('win32'))
+
+ def test_keys_do_not_depend_on_the_os(self):
+  """写しの鍵の材料が、Windows の書き方（場所の区切り・短い名前・openpyxl の書く CRLF）でも Linux と同じになる。"""
+  import et_xmlfile.incremental_tree as it
+  from unittest import mock
+  from pathlib import PureWindowsPath
+  import openpyxl
+  root=PureWindowsPath(r'C:\Users\RUNNER~1\AppData\Local\Temp\mxlsx_x\t')
+  nt=mock.Mock(wraps=os,path=mock.Mock(realpath=lambda s:s.replace('RUNNER~1','runneradmin')));nt.name='nt'
+  with mock.patch.object(golden,'os',nt):
+   for r in (root,PureWindowsPath(str(root).replace('RUNNER~1','runneradmin'))):
+    self.assertEqual(golden.key_sources([f'Excel.Workbook(File.Contents({mp(r/"a"/"b1.xlsx")}),[x="\\"])'],root),['Excel.Workbook(File.Contents("<T>/a/b1.xlsx"),[x="\\"])'])
+  def parts(eol):
+   d=self.sub/repr(eol);d.mkdir();wb=openpyxl.Workbook();wb.active['A1']='1\n2'
+   with mock.patch.object(it,'open',lambda f,m,newline=None,**k:open(f,m,newline=newline or eol,**k),create=True):wb.save(d/'b.xlsx')
+   with zipfile.ZipFile(d/'b.xlsx') as z:raw=z.read('xl/worksheets/sheet1.xml')
+   return raw,golden.tree_state(d,**self.gold_tree)
+  (lf,a),(crlf,b)=parts('\n'),parts('\r\n')
+  self.assertNotEqual(lf,crlf);self.assertEqual(a,b)
 
  def test_in_memory_and_errors(self):
   p=raw_book(self.path(),{'s':sheet_xml([(1,[cell('A1',1),cell('B1','x',t='str')])],dim='A1:B1')},compress=zipfile.ZIP_STORED)   # 段 9k: 式の文字（base64）に入るバイトは、zlib の版・OS で変わる圧縮を使わない（写しの鍵が OS で変わらない）

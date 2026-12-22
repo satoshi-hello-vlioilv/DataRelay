@@ -127,12 +127,18 @@ zipmode: True なら、zip（xlsx など）の中身の控えを、要素ごと�
  return out
 
 
+def _xml_eol(name,b):
+ """XML の部品の改行を LF にそろえる（鍵用）。openpyxl は、Windows ではセルの中の改行を CRLF で書く（実測: PR #260 の Windows CI。手元で CRLF に直した控えが CI と一致）。
+ XML の読み手はどちらも LF として読むので、答えは変わらない。"""
+ return b.replace(b'\r\n',b'\n') if name.endswith(('.xml','.rels')) else b
+
+
 def _zip_state(p):
  """zip の要素ごとの控え（時刻・docProps を除く）。zip として読めない物は None。"""
  import zipfile
  try:
   with zipfile.ZipFile(p) as z:
-   return [[i.filename,i.compress_type,i.flag_bits,i.extra.hex(),i.comment.hex(),hashlib.sha256(z.read(i)).hexdigest() if not i.filename.startswith('docProps/') else ''] for i in z.infolist()]
+   return [[i.filename,i.compress_type,i.flag_bits,i.extra.hex(),i.comment.hex(),hashlib.sha256(_xml_eol(i.filename,z.read(i))).hexdigest() if not i.filename.startswith('docProps/') else ''] for i in z.infolist()]
  except Exception:return None
 
 
@@ -220,6 +226,11 @@ def tok(v,*roots,env=None):
  for mark,form in _env_pairs(env):
   s=s.replace(form,mark)
  return json.loads(s)
+
+
+def key_sources(sources,*roots):
+ """M の式の並びを鍵用に直す。tok に加えて、<T> の後ろの場所の区切りを / にそろえる（Windows の式は <T>\\b1.xlsx、写しを録った Linux は <T>/b1.xlsx。式そのものは変えない）。"""
+ return [re.sub(r'<T>[^"]*',lambda m:m.group().replace('\\','/'),s) for s in tok(sources,*roots)]
 
 
 def untok(v,t,env=None):
