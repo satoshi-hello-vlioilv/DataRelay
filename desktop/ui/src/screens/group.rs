@@ -1,20 +1,17 @@
-//! グループの道筋を入れる小窓（Web の `#group-dialog`。static/app.js の askGroup・groupParts・groupLeaf・groupColor を写す）。
+//! グループの道筋を入れる小窓（Web の `#group-dialog`。static/app.js の askGroup・groupParts・groupLeaf を写す）。
 //!
 //! 中身は、あるグループの札（1 回で選べる）と、名前の入力欄。道筋は「親/子」のように `/` で区切り、5 階層まで。
 
 use crate::parts::{self, button, field_input, hint, sh, text_state, Kind};
 use crate::scene::Scene;
 use crate::theme::{self, c};
-use gpui::{div, prelude::*, px, rgb, AnyView, App, Context, Entity, Focusable, IntoElement, Render, Window};
+use gpui::{div, prelude::*, px, AnyView, App, Context, Entity, Focusable, IntoElement, Render, Window};
 use gpui_component::input::{InputEvent, InputState};
 
 pub const SEP: char = '/';
 pub const DEPTH: usize = 5;
 /// 道筋の 1 区切りの長さの上限（app.js の GROUP_PART_MAX）
 pub const PART_MAX: usize = 40;
-/// 先頭の道筋ごとに 1 色（app.js の GROUP_COLORS）。道筋なしは灰。
-pub const COLORS: [u32; 8] = [0x0f8a8f, 0x4a67c9, 0xb5730f, 0x8a55b3, 0x2f8f4e, 0xc0507a, 0x5b7f99, 0x9a7b1c];
-pub const NONE_COLOR: u32 = 0x9aa9b0;
 
 pub fn parts_of(path: &str) -> Vec<&str> {
     if path.is_empty() {
@@ -43,13 +40,6 @@ pub fn leaf(path: &str) -> String {
 pub fn parent_label(path: &str) -> String {
     let p = parts_of(path);
     p[..p.len().saturating_sub(1)].join(" › ")
-}
-
-/// 先頭の道筋の並び順（`tops`）から、その道筋の色を決める。
-pub fn color(path: &str, tops: &[&str]) -> u32 {
-    let Some(top) = parts_of(path).first().copied() else { return NONE_COLOR };
-    let i = tops.iter().position(|t| *t == top).unwrap_or(0);
-    COLORS[i % COLORS.len()]
 }
 
 pub fn note() -> String {
@@ -105,7 +95,7 @@ impl GroupView {
     }
 }
 
-fn pick(path: &str, tops: &[&str]) -> gpui::Stateful<gpui::Div> {
+fn pick(path: &str) -> gpui::Stateful<gpui::Div> {
     let kids = parent_label(path);
     div()
         .id(sh(format!("grp-pick-{path}")))
@@ -122,7 +112,6 @@ fn pick(path: &str, tops: &[&str]) -> gpui::Stateful<gpui::Div> {
         .text_size(px(12.0))
         .font_weight(gpui::FontWeight::BOLD)
         .text_color(c(0x22404d))
-        .child(div().flex_none().size(px(10.0)).rounded(px(3.0)).bg(rgb(color(path, tops))))
         .child(sh(leaf(path)))
         .children(
             (!kids.is_empty()).then(|| {
@@ -136,17 +125,6 @@ impl gpui::EventEmitter<crate::parts::Closed> for GroupView {}
 impl Render for GroupView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = &self.model;
-        let tops: Vec<&str> = {
-            let mut t: Vec<&str> = Vec::new();
-            for n in &m.names {
-                if let Some(h) = parts_of(n).first().copied() {
-                    if !t.contains(&h) {
-                        t.push(h);
-                    }
-                }
-            }
-            t
-        };
         let body = div()
             .flex()
             .flex_col()
@@ -155,7 +133,7 @@ impl Render for GroupView {
             .children((!m.names.is_empty()).then(|| {
                 div().flex().flex_wrap().gap(px(6.0)).children(m.names.iter().map(|n| {
                     let name = n.clone();
-                    pick(n, &tops).on_click(cx.listener(move |_, _, _, cx| cx.emit(GroupEvent::Done(name.clone()))))
+                    pick(n).on_click(cx.listener(move |_, _, _, cx| cx.emit(GroupEvent::Done(name.clone()))))
                 }))
             }))
             .child(field_input("グループの名前", &self.name));
@@ -165,7 +143,7 @@ impl Render for GroupView {
                 div()
                     .id("gd-clear")
                     .cursor_pointer()
-                    .child(button("グループから外す", Kind::Secondary, false).text_color(rgb(0xa4463d)))
+                    .child(button("グループから外す", Kind::Secondary, false).text_color(c(0xa4463d)))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(GroupEvent::Done(String::new()))))
                     .into_any_element(),
             );
@@ -251,16 +229,5 @@ mod tests {
         assert_eq!(normalize(""), "");
         assert_eq!(normalize("1/2/3/4/5/6/7"), "1/2/3/4/5");
         assert_eq!(normalize(&"あ".repeat(50)).chars().count(), PART_MAX);
-    }
-
-    #[test]
-    fn colors_follow_the_top_level_and_wrap_around() {
-        let tops = ["a", "b"];
-        assert_eq!(color("", &tops), NONE_COLOR);
-        assert_eq!(color("b/x", &tops), COLORS[1]);
-        assert_eq!(color("z", &tops), COLORS[0]);
-        let many: Vec<String> = (0..9).map(|i| format!("g{i}")).collect();
-        let refs: Vec<&str> = many.iter().map(String::as_str).collect();
-        assert_eq!(color("g8", &refs), COLORS[0]);
     }
 }
