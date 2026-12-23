@@ -8,6 +8,10 @@ permissions:
 jobs:
   record:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]   # 分けて並行に流す（1 台で約 40 分 → 約 10 分）
     timeout-minutes: 90
     defaults:
       run:
@@ -26,4 +30,4 @@ jobs:
           workspaces: desktop
       - working-directory: desktop
         run: cargo build --locked -p datarelay-core -p datarelay-fakenavi
-      - run: python .github/scripts/record_nt.py
+      - run: python .github/scripts/record_nt.py --shard ${{ matrix.shard }}/4
