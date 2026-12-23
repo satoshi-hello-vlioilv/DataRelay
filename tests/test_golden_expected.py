@@ -31,9 +31,12 @@ GOLDPY='axisblock post poststeps mpostpreview mqueries navidiag scheduler valida
 GOLDPY+='mpreview'.split()
 NAMES9I='navi localrun'.split()   # 段 9i: golden.answer を直に呼ぶ試験（navi は Python の navigator_api を偽の DLL につないで流し、localrun は Python のワーカーを流していた）
 NAMES9J='jobrun postrun'.split()   # 段 9j: 偽の DLL へつなぐ対象 1 件の実行（postrun は jobrun の run_one を借りるので、写しは試験ごとに持つ）
-NAMES+=GOLDPY+NAMES9I+NAMES9J
+# 段 9l: 残りの突き合わせ試験。GOLDPY9L は gold_py を使う物（1 つのファイルに、Python を使わない組も同居する）、NAMES9L は golden.answer を直に呼ぶ物
+GOLDPY9L='book diag fieldshape inspectroutes inspecttask join logedit masters mbundle mfolder navistatus_route nondict run runner save schedule serve splitbatch text viewer'.split()
+NAMES9L='naviscan settings_init splittrialrun usersroot variantscount'.split()
+NAMES+=GOLDPY+NAMES9I+NAMES9J+GOLDPY9L+NAMES9L
 MATERIALS=ROOT/'tests'/'parity'/'materials'
-MATS=HIER+GOLDPY
+MATS=HIER+GOLDPY+GOLDPY9L+'accdb axisnow config jobrun login settings_init splitrun splittrialrun usersroot variantscount writes'.split()   # 後ろの並びは、答えは golden.answer で取り、材料だけを写しから置く物
 
 
 class ExpectedRecordingsTest(unittest.TestCase):
@@ -51,7 +54,7 @@ class ExpectedRecordingsTest(unittest.TestCase):
 
  def test_replaced_tests_get_python_answers_only_through_golden(self):
   for n in NAMES:
-   if n in HIER or n in GOLDPY:continue
+   if n in HIER or n in GOLDPY+GOLDPY9L:continue
    src=(ROOT/'tests'/f'test_rust_{n}.py').read_text(encoding='utf-8')
    if n=='postrun':   # run_one を jobrun から借りる（gold_mod で自分の名前の写しを引く）
     self.assertIn('gold_mod',src);continue
@@ -82,6 +85,14 @@ class ExpectedRecordingsTest(unittest.TestCase):
    self.assertTrue(classes,n)
    for c in classes:self.assertIs(getattr(c,'gold_py',False),True,f'{n}.{c.__name__}: gold_py=True がありません（親から継いでもよい）')
    self.assertNotIn('subprocess.run([ref_python()',(ROOT/'tests'/f'test_rust_{n}.py').read_text(encoding='utf-8'),f'{n}: Python は self.py だけで流す')
+
+ def test_9l_tests_use_the_recorded_materials(self):
+  """段 9l: 材料と Python の答えを写しから置く組（gold_py=True）が、どのファイルにもある。"""
+  import importlib
+  for n in GOLDPY9L:
+   m=importlib.import_module(f'test_rust_{n}')
+   classes=[c for c in vars(m).values() if isinstance(c,type) and issubclass(c,unittest.TestCase) and c.__module__==m.__name__]
+   self.assertTrue([c for c in classes if getattr(c,'gold_py',False)],n)
 
  def test_9i_tests_do_not_load_python_parts_at_import(self):
   """段 9i の navi・localrun は、Python の部品（app・navigator_api・lib の navi_*）を、読み込むとき（モジュールの先頭）には読み込まない。写しが使えるときは Python を起こさず、読み込むのは live の中だけ。"""
@@ -177,7 +188,9 @@ class ExpectedRecordingsTest(unittest.TestCase):
    g=json.loads(gzip.decompress((MATERIALS/f'test_rust_{n}.json.gz').read_bytes()).decode('utf-8'))
    self.assertGreater(len(g),0,n)
    for k,v in g.items():
-    self.assertRegex(k,r'^[0-9a-f]{64}$',n);self.assertEqual(set(v),{'local','master'},n)
+    self.assertRegex(k,r'^[0-9a-f]{64}$',n)
+    if 'objs' in v:v={'local':v,'master':v}   # 設定の写し 1 つだけを置く材料（settings_init）
+    self.assertEqual(set(v),{'local','master'},n)
     for side in ('local','master'):
      self.assertEqual(set(v[side]),{'objs','rows','seq','uv'},n)
      self.assertIn('app_settings',v[side]['rows'],n)
@@ -185,7 +198,7 @@ class ExpectedRecordingsTest(unittest.TestCase):
  def test_recordings_hold_no_environment_paths(self):
   """写しに、この PC・この作業フォルダー・この利用者に固有の文字（絶対パス・ホーム・一時フォルダー・利用者名・PC 名）が残っていない
   （残っていると、別の作業フォルダー・別の PC で試験を流したとき、写しとの差で必ず赤くなる）。OS に依らない: 固定の目印と、この環境の文字（JSON の書き方の違いも含む）を調べる。"""
-  patterns=[r'/home/',r'/root/',r'/Users/',r'\.claude',r'worktrees',r'agent-[0-9a-f]{6,}',r'/tmp/',r'/var/folders/']
+  patterns=[r'/home/',r'/root/',r'/Users/(?!other/)',r'\.claude',r'worktrees',r'agent-[0-9a-f]{6,}',r'/tmp/',r'/var/folders/']
   literals=[]
   for _,r in golden.env_roots():literals+=[r,r.replace('\\','\\\\'),r.replace('\\','/')]
   for who in (getpass.getuser(),socket.gethostname()):

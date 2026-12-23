@@ -634,3 +634,40 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
 **確かめていないこと**
 - Windows の結果（CI 待ち）。`cfg(windows)` の 2 本は走っていない（型は通した）。
 - 上の一覧は「Python のコードを外したコピー」で既定の道を流した結果。`DATARELAY_GOLDEN_USE=live` の道は、定義上 Python が要る。
+
+### 11.15 9l: 残っていた突き合わせ試験を写しに置き換える・段 8 で一緒に消す試験の一覧（2.229.0）
+
+**置き換えた物**（11.14 の〈A〉の 50 ファイル）
+- 置き場の試験の土台（`test_rust_usersroot` の `app_tree`）は、写しを使うときは Python のソースを使わず、配る zip と同じ形（目印の `app.py` と `lib/navi_version.py`）で組む。
+- 受け口・実行・キュー・設定の試験は、`tests/materials.py` の `gold_py` に載せた。足した選び方は、足されたファイルを写す `gold_files`・読み取りの控えなど比べない物を落とす `gold_drop`・流すたびに変わる値をそろえる `gold_calm`／`gold_calm_file`・標準入力を鍵にする `gold_stdin`・いまを決める `gold_now`。
+- RNE の覚え（分割の裏付け）が要る試験は `materials.seeded` で置く。写しの中の鍵 `rne_key` は、置くときにその OS の形へ書き直す（11.14 で「Windows で取る写しが先」とした `jobrun` の 3 本は、これで足りた）。
+- 本物のワーカーを使う試験は、製品の既定と同じ Rust のワーカーで流す。
+
+**途中で見つけて直した、守りになっていなかった試験**
+- `test_rust_splittrialrun`: 影実行が残した記録の比べが、空どうしだった（設定の写しの拡張子と、`split_plans` の列の名前が違っていた）。直して比べ、Rust と Python が同じ記録を残すことを確かめた。
+- `test_rust_splitrun.test_failures`: 所要時間の記録が、表が無くて残っていなかった。設定の写しを先に作り、記録がある形で比べる。
+
+**`app.py`・`sidecar.py`・`lib/*.py` を外した写しで全 168 ファイルを流した結果**: 落ちたのは 47 ファイル。`test_rust_*` で落ちるのは次の 10 ファイル・15 本だけになった。どれも旧 Python の側だけを見る試験で、段 8 でソースと一緒に消す。
+
+| 試験 | 段 8 で消す物 |
+|---|---|
+| `test_rust_accdb` | `AccdbTypesTest.test_python_matches_the_table`・`DaoCallsTest`（2 本。`app.py` の文を読む。Rust の側は `cargo test` が同じ記録と比べている） |
+| `test_rust_config` | `ReplaceRetryTest`（2 本。Python の書き換えのやり直し） |
+| `test_rust_core_only` | `test_python_no_longer_has_these_routes` |
+| `test_rust_parquet` | `PythonKnowsTheFormat`（3 本） |
+| `test_rust_run` | `test_run_state_is_published_for_python` |
+| `test_rust_runner` | `test_real_local_worker_then_record`（Python のワーカーを起こす。Rust のワーカーの本物の実行は `test_rust_serve` が通している） |
+| `test_rust_save` | `test_flush_snapshot_while_writing`（Python の持ち出し） |
+| `test_rust_serve` | `test_python_refuses_to_queue_in_rust_mode` |
+| `test_rust_splitpart` | `WorkerCommandTest.test_choice`（Python が起こすワーカーの選び方） |
+| `test_rust_text` | `test_sign_only_number_is_not_a_crash`（Python の読み取りの直し） |
+
+- 残りの 37 ファイルのうち 36 は、11.14 の〈B〉と同じ、Python のアプリ自身を試す物（守る相手と一緒に消す）。あと 1 つの `test_golden_expected` は、この回の見張りの直しで通るようになった。
+- `test_accdb_types`・`test_changelog`・`test_frontend` は、落ちるのが 1 本ずつ（Python の側を読む 1 本）だけなので、その 1 本だけを消す。
+
+**段 8 の前に残る物**
+- `OS_BOUND` の試験（Windows の CI では生の Python と比べている）の、Windows の写し。11.14 の「守りなし」の表の物を含む。この回で、`test_rust_naviscan`・`test_rust_usersroot` の全部と、`test_rust_inspectroutes`・`test_rust_variantscount` の全部と、`navistatus_route`・`runner` の 1 本ずつが加わった。
+- Windows で `/` 区切りの場所を書いた `File.Contents` に、Rust が答えること（`desktop/core/src/mlang/files.rs` の `clean`）。
+- 段 6 の残り（Python へ回す分岐の後始末）。
+
+**確かめていないこと**: Windows の結果（CI で確かめる）。手元では、問い合わせの場所を Windows の形に変えて、写しの鍵が全部引けることだけを確かめた。
