@@ -1,7 +1,4 @@
-//! Rust が答えるルートの表。ここに無い問い合わせは、窓が Python へ回す。
-//!
-//! 1本移すたびに、ここへ足し、migration/route_plan.json を "core" にし、tests/parity/cases.json に突き合わせる場合を足す
-//! （tests/test_route_plan.py と tests/test_rust_parity.py が、どれかを忘れると止める）。
+//! 画面の問い合わせ（ルート）の表。1 本足すときは、ここと tests/parity/cases.json（突き合わせる場合）に足す（tests/test_rust_core_only.py が漏れを止める）。
 
 use crate::fieldshape::Shape;
 use crate::http::{Ask, Reply};
@@ -217,7 +214,7 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/inspect-task/<kind>", inspecttask::post_kind),
     ("GET", "/api/inspect-task/<kind>", inspecttask::get_kind),
     ("POST", "/api/apply-path-suggestion", diag::post_apply_path_suggestion),
-    // 実行・待機キュー・状態・知らせ（serve.rs）。実行役が Rust のときだけ答える（無ければ Python へ回す）。
+    // 実行・待機キュー・状態・知らせ（serve.rs）。実行役が載っているときだけ答える。
     // /api/run/cancel は /api/run/<job_id> より先に（Flask は決まった道を先に当てる）
     ("POST", "/api/run", serve::post_run),
     ("POST", "/api/run/cancel", serve::post_cancel),
@@ -242,7 +239,7 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
 pub struct Core {
     /// いまの日時を決め打ちにする（試験用）。None なら PC の時刻
     pub fixed_now: Option<NaiveDateTime>,
-    /// アプリの場所（Python の BASE。app.py のあるフォルダー）。None なら場所を使うルートは答えない（Python へ回す）
+    /// アプリの場所（templates・static のあるフォルダー）。None なら場所を使うルートは答えない
     program_root: Option<PathBuf>,
     /// データの基準と出どころ。Python と同じく、はじめて要ったとき（中身の起動のあと）に1度だけ決める
     data: OnceLock<(String, String)>,

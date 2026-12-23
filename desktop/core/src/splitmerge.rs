@@ -4,7 +4,7 @@
 //! 行で分けた片は縦に積み（見出しは 1 回）、列で分けた片は共通の列（キー）で突き合わせて横につなぐ。行×列は、行の組ごとに列を結んでから縦に積む。
 //! 読み書きは Python と同じ cp932・csv（QUOTE_MINIMAL・行の終わり \r\n）。
 //! Python と同じ答えになるか分からない物（cp932 で読めない・書けない・ファイルを開けない・欄が上限を超える・行の欄が足りない）は
-//! `MergeErr::Unsure` で返し、呼ぶ側が Python へ回す。
+//! `MergeErr::Unsure` で返し、呼ぶ側が理由を返す。
 //! まだ実行から呼ばれない（分割で取る道を Rust へ移す段で使う）。
 use crate::{navi, pyish, viewer};
 use serde_json::{json, Value};
@@ -18,7 +18,7 @@ pub enum MergeErr {
     Fail(String),
     /// 分割どうしの行の集合が食い違った（SplitRowsetMismatch。呼ぶ側は、この割り当てを以後使わない）
     Mismatch { message: String, first_rows: usize, other_rows: usize, part: String },
-    /// Python と同じ答えになるか分からない（Python へ回す）
+    /// Python と同じ答えになるか分からない
     Unsure,
 }
 

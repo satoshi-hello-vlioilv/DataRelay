@@ -3,8 +3,8 @@
 //!   POST /api/release/publish … 裏の糸で versions\<版>\ へ置き始める（画面は /api/release/progress を問い合わせて描く）
 //!   GET  /api/release/progress … いま置いている版の進み具合
 //!
-//! ZIP は、Rust が読める形（通常の ZIP。保存と deflate）だけ読む。読めない形・壊れた ZIP は、Python の答え（例外の文）が決まらないので Python へ回す。
-//! 置いている最中の状態は、この中身（Rust）の側にある。Python が置いた物は Python の側にあるので、Rust が置いていないときの進み具合は Python が答える。
+//! ZIP は、Rust が読める形（通常の ZIP。保存と deflate）だけ読む。読めない形・壊れた ZIP は決めない（Pass）。
+//! 置いている最中の状態は、この中身（Rust）の側にある。
 
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
@@ -24,7 +24,7 @@ const ENTRY_EXE: &str = "DataRelay.exe";
 const MANIFEST: &str = "manifest.json";
 const VERSIONS: &str = "versions";
 const MARKER: &str = "lib/navi_version.py";
-/// 版に欠かせない物（無い ZIP は断る）。2.199.0 から Python のファイル（app.py・sidecar.py）は要らない（配る zip は Python を同梱しない）。
+/// 版に欠かせない物（無い ZIP は断る）。
 const REQUIRED: [&str; 3] = ["lib/navi_version.py", "templates/index.html", ENTRY_EXE];
 /// 版に入れない名前（どの段でも）。
 const SKIP: [&str; 3] = ["__pycache__", ".update", ".git"];

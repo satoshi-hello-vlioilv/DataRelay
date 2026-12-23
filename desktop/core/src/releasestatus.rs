@@ -58,7 +58,7 @@ pub(crate) fn release_of(base: &Path) -> Option<Map<String, Value>> {
     read_obj(&base.join("release.json")).filter(|m| m.get("version").is_some_and(pyish::truthy))
 }
 
-/// `len(x or [])`。数・真偽（truthy）は Python が落ちるので回す。
+/// `len(x or [])`。数・真偽（truthy）は Python が落ちていた形なので決めない。
 fn len_of(v: Option<&Value>) -> R<usize> {
     match v {
         None | Some(Value::Null) => Ok(0),
@@ -142,7 +142,7 @@ fn fleet(base: &Path, want: &str) -> R<Vec<Value>> {
     for f in files {
         let Some(d) = read_obj(&f) else { continue };
         let Some(version) = d.get("version").filter(|v| pyish::truthy(v)) else { continue };
-        // epoch が整数か、無い・空のとき以外は、Python の読み方（int(...)）が決まらないので回す
+        // epoch が整数か、無い・空のとき以外は、Python の読み方（int(...)）が決まらないので決めない
         let epoch = match d.get("epoch") {
             None | Some(Value::Null) | Some(Value::Bool(false)) => 0.0,
             Some(Value::Number(n)) => n.as_f64().filter(|x| x.is_finite()).map(f64::trunc).ok_or(Pass)?,

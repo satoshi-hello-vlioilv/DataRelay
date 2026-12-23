@@ -2,13 +2,13 @@
 //!
 //!   - GET /api/data-viewer/jobs     … ビュワーで選べる対象（形式・ファイルがあるか）
 //!   - GET /api/data-viewer/<job_id> … 1つの出力ファイルの中身（公開先は直接開かず、手元へ写してから読む。localcopy.rs）
-//!   - POST /api/data-viewer/export-pivot … 集計表を CSV・TXT で書き出す（2.32.0〜。EXCEL は Python が書く）
+//!   - POST /api/data-viewer/export-pivot … 集計表を CSV・TXT で書き出す（EXCEL は受け持たない）
 //!
 //! CSV は CPython の _csv.c（excel の決まり: 区切り , か \t・囲み " ・"" は " ・strict でない）と同じ順で読む。
 //! 文字コードは utf-8-sig → cp932 → utf-8 の順に、読み切れた物を使う（textread.rs と同じ読み方）。
 //! 値ごとに分けて出す対象は、値ごとのファイルを並べる（variants.rs。2.29.0〜）。
-//! Parquet（2.201.0〜）は、書き手と同じ crate の読み手で先頭から読む（parquetout::read_table）。Python は pyarrow を持たないので Rust だけが読む。
-//! EXCEL・ACCESS、1 欄が 131072 字を超える CSV、SQLite のバイト列・数でない小数は Python へ回す。
+//! Parquet（2.201.0〜）は、書き手と同じ crate の読み手で先頭から読む（parquetout::read_table）。
+//! EXCEL・ACCESS、1 欄が 131072 字を超える CSV、SQLite のバイト列・数でない小数は決めない（Pass）。
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
 use crate::localcopy::{self, CopyError};

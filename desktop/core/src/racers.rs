@@ -79,7 +79,7 @@ pub fn time_limit(timeout: i64) -> Duration {
 
 impl Run<'_> {
     /// 全部を起こして、終わった順に集める。返すのは specs と同じ並び。
-    /// Python と同じ答えにならないとき（起こせない・結果が JSON の物でない）は Err（呼ぶ側が Python へ回す）。
+    /// Python と同じ答えにならないとき（起こせない・結果が JSON の物でない）は Err（呼ぶ側が理由を返す）。
     pub fn run(
         &self,
         specs: &[RacerSpec],

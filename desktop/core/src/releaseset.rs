@@ -4,9 +4,7 @@
 //!
 //!   POST /api/release/dir … 置き場を変える。dry なら変える前の確かめ（画面が入力のたびに聞く。書かない）
 //!
-//! `POST /api/release/dir` の保存（dry でないとき）は、中身（Python）が居るあいだは Python が答える（Python のメモリにある「相対パスの基準」
-//! navi_paths.PLACE_ROOT を書き換えるため）。Python が居なければ、Rust が設定へ書き、窓の読む控え（config\update.json）へ写す
-//! （Rust は相対パスの基準の置き場を毎回この控えから決めるので、別に持つ基準は無い）。
+//! 置き場の保存（dry でないとき）は、設定へ書き、窓の読む控え（config\update.json）へ写す（相対パスの基準の置き場は、毎回この控えから決める）。
 //! 配る版を決めたあとの「配る版を読み直す」は releasewatch.rs。
 
 use crate::config::Pass;
@@ -167,7 +165,7 @@ fn pcs_on(base: &Path, version: &str) -> R<Vec<Value>> {
         if !d.get("version").is_some_and(pyish::truthy) {
             continue;
         }
-        // epoch が整数・無い・空のとき以外は、Python の読み方（int(...)）が決まらないので回す
+        // epoch が整数・無い・空のとき以外は、Python の読み方（int(...)）が決まらないので決めない
         let epoch = match d.get("epoch") {
             None | Some(Value::Null) | Some(Value::Bool(false)) => 0,
             Some(Value::Number(n)) if n.is_i64() => n.as_i64().unwrap_or(0),
@@ -183,8 +181,7 @@ fn pcs_on(base: &Path, version: &str) -> R<Vec<Value>> {
 }
 
 /// POST /api/release/remove-version
-/// POST /api/release/dir。確かめ（dry）は常に答える。保存は、中身（Python）が居ないときだけ答える
-/// （Python が居るあいだは、Python のメモリにある相対パスの基準 navi_paths.PLACE_ROOT を書き換えるので Python が答える）。
+/// POST /api/release/dir。dry なら確かめだけ（書かない）。
 pub(crate) fn post_dir(core: &Core, ask: &Ask, _: &[String]) -> Reply {
     dir_answer(core, ask).unwrap_or_else(|_| Reply::pass())
 }

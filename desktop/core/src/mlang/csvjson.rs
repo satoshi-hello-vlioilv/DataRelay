@@ -3,7 +3,7 @@
 //! CSV の区切りは、CPython の csv.reader（Modules/_csv.c の状態遷移。方言は既定の excel）と同じ字にする。
 //! 下読みの行数の上限（Host.row_cap）は、評価の外側の文脈（Host）を移す段で足す（いまの Rust の評価には Host が無い）。
 //!
-//! Python と同じに決められない場合は Unsupported（Python へ回す）: 区切りが文字でない・csv が受けない区切り・NUL を含む文・1 つの欄が 131072 字を超える（csv.Error）、
+//! Python と同じに決められない場合は Unsupported: 区切りが文字でない・csv が受けない区切り・NUL を含む文・1 つの欄が 131072 字を超える（csv.Error）、
 //! JSON が崩れている（Python の誤りの文は位置つきなので）・NaN や Infinity・18 桁を超える整数・深すぎる入れ子・lone surrogate。
 
 use super::binary::decode;

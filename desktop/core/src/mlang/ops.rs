@@ -264,7 +264,7 @@ fn arith_num(op: &str, a: &Value, b: &Value) -> R<Value> {
                 }
                 return Ok(Value::Float(if is_positive(a) { f64::INFINITY } else { f64::NEG_INFINITY }));
             }
-            // 整数どうしの割り算は Python は丸めを1度だけにする。2^53 以上の整数は、2度丸めると食い違うので回す
+            // 整数どうしの割り算は Python は丸めを1度だけにする。2^53 以上の整数は、2度丸めると食い違うので決めない
             for v in [a, b] {
                 if matches!(v, Value::Int(i) if i.unsigned_abs() >= (1u128 << 53)) {
                     return Err(EvalErr::Unsupported);

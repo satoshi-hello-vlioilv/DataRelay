@@ -206,7 +206,7 @@ pub fn dll_requirement(base_dir: Option<&Path>, search_roots: Option<&[String]>)
         "file_name": DLL_FILE_NAME,
         "python_bits": bits,
         "required_bits": bits,
-        "reason": format!("このアプリを動かしているPythonが{bits}bitのため、SymNaviA.dllも{bits}bit版でなければ読み込めません。"),
+        "reason": format!("このアプリが{bits}bitのため、SymNaviA.dllも{bits}bit版でなければ読み込めません。"),
         "folders": fits,
         "preferred_folders": fits.iter().filter(|x| bits_of(x) == bits).map(|x| x["folder"].clone()).collect::<Vec<_>>(),
         "rejected_folders": fits.iter().filter(|x| bits_of(x) != bits).map(|x| x["folder"].clone()).collect::<Vec<_>>(),
@@ -326,7 +326,7 @@ fn describe_found(path: &Path, root: &Path, bits: u32) -> Value {
     };
     let usable = dll_bits == Some(bits);
     let reason = if usable {
-        format!("Python {bits}bitと一致するため、そのまま使えます。")
+        format!("このアプリ（{bits}bit）と一致するため、そのまま使えます。")
     } else if let Some(d) = dll_bits {
         format!("DLLが{d}bit、Pythonが{bits}bitのため使えません。")
     } else {

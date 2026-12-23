@@ -2,7 +2,7 @@
 //!
 //! Python は、ブックの中の XML を直接読む速い読み口（navi_mxlsx）で読み、その形で読めないブックだけ openpyxl で読む。
 //! ここは速い読み口だけを移す。速い読み口が読まない形（Strict Open XML・部品の欠け・壊れた ZIP や XML など）は、
-//! Python が openpyxl に任せるので、ここでも Unsupported を返して Python へ回す。
+//! Python が openpyxl に任せるので、ここでも Unsupported を返す。
 //! openpyxl の関数（日付の書式の判定・シリアル値の変換・ISO 8601 の読み・名前付き範囲の解釈）は、同じ結果になるよう写してある。
 //! 同じと言い切れない形（数の書き方の揺れ・非 ASCII の数字・複雑な式の名前付き範囲など）も Unsupported。
 //!

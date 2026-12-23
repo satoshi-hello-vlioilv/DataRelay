@@ -95,7 +95,7 @@ pub fn open_navi_traced(core: &Core, cfg: &Map<String, Value>) -> Result<Opened,
         let bits = if cand.is_file() { ns::pe_bits(&cand) } else { None };
         if let Some(b) = bits.filter(|b| *b != pybits) {
             attempts.push(json!({"path": shown, "exists": true, "dll_bits": b, "python_bits": pybits, "result": "bit_mismatch"}));
-            errors.push(format!("{shown}: DLL={b}bit / Python={pybits}bit のため対象外"));
+            errors.push(format!("{shown}: DLL={b}bit / アプリ={pybits}bit のため対象外"));
             continue;
         }
         if cand.is_absolute() && !cand.is_file() {
@@ -207,7 +207,7 @@ pub fn process_catalog_inspect(
                     Ok(None) => Err(format!("invalid literal for int() with base 10: {}", pyish::py_repr(v))),
                     Err(_) => Ok(8000),
                 },
-                _ => pyish::int_or(Some(v), 8000).map_err(|_| "Python int too large to convert to C long".to_string()),
+                _ => pyish::int_or(Some(v), 8000).map_err(|_| "数が大きすぎます".to_string()),
             },
             _ => Ok(8000),
         }

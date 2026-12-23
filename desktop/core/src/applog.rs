@@ -218,11 +218,7 @@ pub(crate) fn get_log(_: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 // ==== ログの付け替え・空にする・行の削除（2.46.0〜。navi_web の /api/log/*） ====
-// Python は書くたびに開いて閉じる（lib/navi_log.AppendHandler）ので、書いていない間は誰も掴んでいない。
-// 実行役が窓（Rust）のときだけ、ここで答える。実行中はワーカーが同じファイルへ書くので、付け替え・削除は断る（409）。
-// 載せていなければ（実行役が Python）Python へ回す。読めない入力も Python へ回して、同じ答え（500 など）にする。
-// 違い: Python は付け替えの前に、省略で溜めている最後の1行を書き出す（flush_log）。ここからは Python の中身に触れないので、
-// その1行は付け替えのあとの新しい app.log に出る。
+// 実行役が載っているときだけ、ここで答える。実行中はワーカーが同じファイルへ書くので、付け替え・削除は断る（409）。
 
 fn local_now() -> PathBuf {
     PathBuf::from(paths::py_path(&paths::local_root().to_string_lossy()))
@@ -238,7 +234,7 @@ fn running_refusal(core: &Core, what: &str) -> Option<Reply> {
     })
 }
 
-/// 本文を辞書として読む（request.get_json(silent=True) or {}）。辞書でない真の値は Python が落ちる形なので、Python へ回す。
+/// 本文を辞書として読む（request.get_json(silent=True) or {}）。辞書でない真の値は 決めない（Python は落ちて 500 を返していた）。
 fn body_map(ask: &Ask) -> Option<serde_json::Map<String, Value>> {
     match serde_json::from_slice::<Value>(ask.body) {
         Ok(Value::Object(m)) => Some(m),
@@ -395,7 +391,7 @@ pub(crate) fn post_delete_old(core: &Core, ask: &Ask, _: &[String]) -> Reply {
         return Reply::pass();
     }
     let Some(data) = body_map(ask) else { return Reply::pass() };
-    // int(data.get('days',30) or 30)。読めなければ Python が落ちる（500）ので、Python へ回す
+    // int(data.get('days',30) or 30)。読めなければ 決めない（Python は 500 を返していた）
     let days = match data.get("days") {
         None => 30,
         Some(v) if !pyish::truthy(v) => 30,

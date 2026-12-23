@@ -75,7 +75,7 @@ class JikkiCheckTest(unittest.TestCase):
    if r.returncode:raise AssertionError(r.stderr[-3000:])
    return [json.loads(x) for x in r.stdout.splitlines()]
   now=json.loads(ask({'method':'GET','path':'/api/config'})[0]['body'])
-  a,=ask({'method':'PUT','path':'/api/config','headers':[['Content-Type','application/json']],'body':json.dumps({'jobs':[],**now,**cfg},ensure_ascii=False)});self.assertEqual(a['status'],200,a)
+  a,=ask({'method':'PUT','path':'/api/config','headers':{'Content-Type':'application/json'},'body':json.dumps({'jobs':[],**now,**cfg},ensure_ascii=False)});self.assertEqual(a['status'],200,a)
 
  def fake_worker(self):
   return fakeworker.make(self.t/'fake',FAKE_WORKER)

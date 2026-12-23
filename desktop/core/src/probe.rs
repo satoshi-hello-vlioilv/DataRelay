@@ -1392,7 +1392,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 json!([crate::runs::rne_key(&p), crate::runs::rne_signature(&p)])
             }).collect::<Vec<_>>(), "cpu": crate::runs::cpu_count()})
         }
-        // 材料の関係（joinplan::dependencies）。クエリの対象が入っていれば Python へ回す
+        // 材料の関係（joinplan::dependencies）。クエリの対象が入っていれば決めない
         "job_dependencies" => {
             let mut core = crate::routes::Core::with_program(Path::new(s(a, "base")));
             if let Ok(t) = std::env::var("DATARELAY_FIXED_NOW") {

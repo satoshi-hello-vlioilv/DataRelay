@@ -297,7 +297,7 @@ pub fn resolve_axis_now(
 pub enum PrepErr {
     /// Python が RuntimeError で出す文（そのまま実行の失敗になる）
     Fail(String),
-    /// Python と同じ答えになるか分からない（Python へ回す）
+    /// Python と同じ答えになるか分からない
     Unsure,
 }
 

@@ -3,7 +3,7 @@
 //! #binary・Binary.FromText・Binary.Length・Text.FromBinary・Text.ToBinary・Lines.FromBinary。
 //! 文字コードは Python の codecs と同じ字にする（_codec の表。決まらない番号は utf-8）。
 //!
-//! Python と同じに決められない場合は Unsupported（Python へ回す）: 読めない・書けない字がある euc_jp・iso2022_jp・utf-32 の
+//! Python と同じに決められない場合は Unsupported: 読めない・書けない字がある euc_jp・iso2022_jp・utf-32 の
 //! 非 ASCII の字、cp932・cp1252 へ書く非 ASCII の字（書き方の対応表が Python の物と同じと言えない）、base64 の崩れた文、
 //! Python の例外になる引数（バイトの範囲外・数でない値）。
 

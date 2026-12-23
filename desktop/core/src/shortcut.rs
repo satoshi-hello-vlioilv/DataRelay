@@ -252,7 +252,7 @@ fn state(core: &Core) -> R<Reply> {
 }
 
 /// `data.get(key)` が 文字なら 1 つの並び・並びならその要素・辞書ならその鍵（Python の `[x] if isinstance(x, str) else list(x)`）。
-/// 並びにできない値（数・真偽・null）は Python が TypeError で落ちるので、回す。
+/// 並びにできない値（数・真偽・null）は Python が TypeError で落ちていた形なので決めない。
 fn listed(v: &Value) -> R<Vec<Value>> {
     match v {
         Value::String(_) => Ok(vec![v.clone()]),
@@ -262,7 +262,7 @@ fn listed(v: &Value) -> R<Vec<Value>> {
     }
 }
 
-/// `w in WHERE`（辞書の鍵の検査）。並び・辞書は unhashable で Python が落ちるので回す。
+/// `w in WHERE`（辞書の鍵の検査）。並び・辞書は unhashable で Python が落ちていた形なので決めない。
 fn in_where(v: &Value) -> R<bool> {
     match v {
         Value::Array(_) | Value::Object(_) => Err(Pass),

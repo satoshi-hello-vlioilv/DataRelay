@@ -2,8 +2,8 @@
 //!
 //! 見出し（headers）と本体（body。1 行ずつ、見出しと同じ数の文字）を受け取り、SQLite3・CSV・TXT・XLSX のファイルにする。
 //! 書き出す前に、形式と拡張子の食い違い・列の数の上限を確かめ、書いたあとに件数・整合性・列数を確かめる（Python と同じ文で断る）。
-//! ACCDB は Access（COM）を起動して書く（既定は Rust が `accdb.rs` で書く。DATARELAY_ACCDB=python の PC だけ Python が受け持つ）。
-//! 値の読み方で Python と同じに決められない場合（Unicode の数字など）は `Unsure` で返し、呼ぶ側が Python へ回す。
+//! ACCDB は Access（COM）を起動して書く（`accdb.rs`）。
+//! 値の読み方で Python と同じに決められない場合（Unicode の数字など）は `Unsure` で返し、呼ぶ側が理由を返す。
 use crate::{naming, pyish};
 use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
 use rusqlite::{params_from_iter, Connection};
@@ -16,7 +16,7 @@ use std::path::Path;
 pub enum ExportErr {
     /// Python と同じ文で断る失敗（実行の失敗として画面に出る）
     Fail(String),
-    /// Python と同じ答えになるか分からない（Python へ回す）
+    /// Python と同じ答えになるか分からない
     Unsure,
 }
 

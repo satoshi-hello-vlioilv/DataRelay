@@ -1,7 +1,7 @@
 //! M の標準の関数のうち、リスト（List.*。lib/navi_mlib.py の「リスト」の節）の、Rust へ移した物（段 6 の第 4 回）。
 //!
 //! この回は、鍵（_key）・並べ替え（sort_key）・合計（math.fsum）・日付を使わない物。要素は求めずにそのまま持ち回る（Python の list と同じ）。
-//! Python の例外は「関数名: 理由」の誤りで、同じ文を返す。同じにできない物は Unsupported（Python へ回す）。
+//! Python の例外は「関数名: 理由」の誤りで、同じ文を返す。同じにできない物は Unsupported。
 
 use super::eval::call;
 use super::library::{py_err, py_int, Reg};
@@ -844,7 +844,7 @@ fn register_stats(r: &mut Reg) {
             if xs.is_empty() {
                 return force(&a[1]);
             }
-            // Python は、関数の比べ方を実際に使う（2 引数なら比べる関数・1 引数なら鍵の関数）ので、名前に関わらず Python へ回す
+            // Python は、関数の比べ方を実際に使う（2 引数なら比べる関数・1 引数なら鍵の関数）ので、名前に関わらず決めない
             if matches!(force(&a[2])?, Value::Function(_)) {
                 return Err(EvalErr::Unsupported);
             }

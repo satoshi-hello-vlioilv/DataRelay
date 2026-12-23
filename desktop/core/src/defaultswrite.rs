@@ -315,7 +315,7 @@ fn rne_name(job: &Map<String, Value>) -> R<String> {
     Ok(raw.replace('\\', "/").rsplit('/').next().unwrap_or("").to_string())
 }
 
-/// Pass（Python へ回す）になった段を記録に残す（Pass は値を持たないので、残さないと、どこで回ったか後から分からない）。
+/// Pass になった段を記録に残す（Pass は値を持たないので、残さないと、どこで決められなかったか後から分からない）。
 fn at<T>(core: &Core, route: &str, stage: &str, r: R<T>) -> R<T> {
     r.inspect_err(|_| core.log(&format!("DEFAULTS_PASSED route={route} stage={stage}")))
 }

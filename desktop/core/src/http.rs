@@ -1,4 +1,4 @@
-//! 問い合わせと答えの形。窓が受けた HTTP の問い合わせを、そのまま渡し合う（Python のサイドカーへ送る形と同じ）。
+//! 問い合わせと答えの形。窓が受けた HTTP の問い合わせを、そのまま渡し合う。
 
 use serde_json::Value;
 
@@ -61,7 +61,7 @@ impl Ask<'_> {
     }
 
     /// 問い合わせの ?key=（無ければ None）。request.args.get(key) と同じく、& で区切り、+ を空白に、%XX を戻す（最初の値）。
-    /// 戻した字が UTF-8 でなければ Err（Python は置き換えの字を入れるので、呼ぶ側が Python へ回す）。
+    /// 戻した字が UTF-8 でなければ Err（Python は置き換えの字を入れていた。ここでは決めない）。
     pub fn arg(&self, key: &str) -> Result<Option<String>, BadQuery> {
         for kv in self.query.split('&').filter(|x| !x.is_empty()) {
             let (k, v) = kv.split_once('=').unwrap_or((kv, ""));

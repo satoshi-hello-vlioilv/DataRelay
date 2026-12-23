@@ -26,7 +26,7 @@ const CACHE_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
 #[derive(Debug)]
 pub struct NotCopiedYet(pub String);
 
-/// 写せなかった理由。Python と同じ文を作れない物（OS の例外の文）は Other（呼ぶ側が Python へ回す）。
+/// 写せなかった理由。Python と同じ文を作れない物（OS の例外の文）は Other（呼ぶ側が理由を返す）。
 #[derive(Debug)]
 pub enum CopyError {
     NotCopied(NotCopiedYet),
@@ -388,7 +388,7 @@ fn copy2(src: &str, dst: &str) -> std::io::Result<u64> {
     Ok(std::fs::metadata(dst)?.len())
 }
 
-/// sample（1つのファイルを手元へ写す）。Err（Other）は Python と同じ文を作れない失敗（OS の例外の文。呼ぶ側が Python へ回す）。
+/// sample（1つのファイルを手元へ写す）。Err（Other）は Python と同じ文を作れない失敗（OS の例外の文。呼ぶ側が理由を返す）。
 pub fn sample(src: &str, fmt: &str, log: &dyn Fn(&str)) -> Result<Sample, CopyError> {
     use serde_json::{json, Value};
     let mut info: serde_json::Map<String, Value> = serde_json::Map::new();

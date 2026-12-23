@@ -1,7 +1,7 @@
 //! 対象 1 件を、RNE から取り出して公開するまで行う（app.py の _process_api_job_once。ワーカーの本体。段 N4-6）。
 //!
 //! 受け持つのは、ふつうの 1 本の実行・後処理・同時出力・値ごとに分ける回（2.170.0 から）・分割で取る回（2.173.0 から。`jobsplit.rs`。期間指定つきも 2.179.0 から）。
-//! それ以外（ACCESS・Rust の M が読めない後処理・分割の担当を Python にした PC）は、親が先に見分けて、これまでどおり Python のワーカーへ回す（`eligible`・`route`）。
+//! Rust の M がまだ計算できない後処理は、その理由で失敗にする（`eligible`・`route` が親の側で先に見分ける）。
 //! 流れ: 準備（出力名・形式の確認・保留の適用・RNE の確認・配置） → DLL（セッション・接続・RNE を開く・期間・実行・件数・保存） → 仕上げ
 //! （前回と同じなら何もしない／中間 CSV を読む・書き出す・公開・指紋）。進み具合は NAVI_WORKER_STATUS へ書く（Python の update_parallel_line と同じ形）。
 use crate::export::{self, ExportErr};
@@ -297,7 +297,7 @@ fn inner(
         ExportErr::Unsure => "出力形式を確認できません".into(),
     })?;
     // ACCESS の空テンプレートの場所（親が決める物。Python の parent の `_accdb_template`）
-    // 同時出力: 主と重ならない形式の並び（決められない対象は、親が先に Python へ回している）
+    // 同時出力: 主と重ならない形式の並び（決められない対象は、親が先に断っている）
     let extra_formats: Vec<&'static str> = naming::job_extra_formats(&j).unwrap_or_default();
     if (fmt == "accdb" || extra_formats.contains(&"accdb")) && !j.contains_key("_accdb_template") {
         let raw = naming::text_or(cfg.get("accdb_template"), r".\assets\empty.accdb");

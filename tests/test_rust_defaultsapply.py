@@ -3,10 +3,11 @@
 tests/test_rust_defaults.py と同じ試験場（配布から写したアプリ・ユーザーごとのデータ・置き場の defaults）で、既定は手元の持ち出しを元に作り、
 一部を変えて（対象の中身・予定・読取マスタ・クエリ・共通設定・RNE）当て方（overwrite・add・keep）ごとに同じ問い合わせを Python と Rust に流す。
 比べるのは、答えと、設定の中身（対象・予定・マスタ・共通設定）と、取った控え（data\\backup\\）と、置いた RNE と、手元の印。
-新しく振る id と時刻は印にして比べる。共有の設定を手元へ移す場合（migrate）は、Rust は書かずに Python へ回す。
+新しく振る id と時刻は印にして比べる。共有の設定を手元へ移す場合（migrate）は、Python の答えの写しが無いので、置いた物を直に確かめる。
 実行: python -m unittest tests.test_rust_defaultsapply -v
 """
 import json,os,sys,unittest
+from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_defaults as D  # noqa: E402
@@ -130,6 +131,45 @@ class DefaultsApplyParityTest(D.DefaultsParityTest):
   self.assertIn('配布から写したアプリではない',r[0]['error'])
   r=self.both('ad',[post('/api/defaults/apply',{'mode':'add'})],installed=True,me='alice',setup=lambda a,p,n:D.put(p/'users'/'alice'/'data.json',{}))
   self.assertEqual(r[0]['error'],'既定の設定がありません')
+
+ def migrate(self,name,*reqs,defaults=True):
+  """共有の設定（data）を使ってきた PC（install.json の dataRoot）で、手元のフォルダーがまだ無い人（carol）が選ぶ。→ 答え・移した先・共有の側。"""
+  self.py_make(name)
+  app,place=self.app_tree(name,installed=True);shared=self.t/name/'data'
+  if defaults:D.write_defaults(place)
+  D.put(app/'config'/'install.json',{'from':str(place),'data_root':str(shared)})
+  D.put(shared/'rne'/'日次.RNE','rne');D.put(shared/'rne'/'使わない.RNE','x')
+  self.me='carol'
+  try:
+   cfg=json.loads(self.rust(name,[get('/api/config')],app)[0]['body'])
+   cfg['jobs']=[dict(cfg['jobs'][0],source='rne',rne_path='.\\rne\\日次.RNE')]
+   got=self.rust(name,[{'method':'PUT','path':'/api/config','body':json.dumps(cfg,ensure_ascii=False)},get('/api/defaults/offer'),*reqs],app)
+  finally:del self.me
+  self.assertEqual(got[0]['status'],200,got[0])
+  return [json.loads(x['body']) for x in got[1:]],place/'users'/'carol',shared
+
+ def test_migrate_carries_the_shared_settings(self):
+  """差分追加: いまの共有の設定と、対象が使う RNE を手元へ写し、既定は開き直したあとで当てる（印の pending）。共有の側は変えない。2 回目は断る。"""
+  add=post('/api/defaults/apply',{'mode':'add'})
+  (offer,r,again),dest,shared=self.migrate('mg1',add,add)
+  self.assertEqual((offer['show'],offer['kind']),(True,'migrate'))
+  self.assertEqual((r['ok'],r['restart'],r['copied'],Path(r['to']).resolve()),(True,True,['rne/日次.RNE'],dest.resolve()))
+  self.assertEqual((dest/'Config'/'app_settings.sqlite3').read_bytes(),(shared/'Config'/'app_settings.sqlite3').read_bytes())
+  self.assertEqual(sorted(p.name for p in (dest/'rne').iterdir()),['日次.RNE'])
+  m=json.loads((dest/'data.json').read_text(encoding='utf-8'))
+  self.assertEqual((m['origin'],m['pending'],m['ack']),('shared',{'mode':'add','id':'abc123'},'abc123'))
+  self.assertEqual(Path(m['movedFrom']).resolve(),shared.resolve())
+  self.assertEqual((again['ok'],'もう移してあります' in again['error']),(False,True))
+
+ def test_migrate_keep_and_overwrite(self):
+  """今のまま: 設定だけを写し、既定は当てない。上書き: 空から始める（設定を写さない）。既定が置き場に無くても、今のままで移せる。"""
+  (_,r),dest,_=self.migrate('mg2',post('/api/defaults/apply',{'mode':'keep'}),defaults=False)
+  m=json.loads((dest/'data.json').read_text(encoding='utf-8'))
+  self.assertEqual((r['ok'],m['origin'],m['pending'],m['ack']),(True,'shared',None,''))
+  (_,r),dest,_=self.migrate('mg3',post('/api/defaults/apply',{'mode':'overwrite'}))
+  m=json.loads((dest/'data.json').read_text(encoding='utf-8'))
+  self.assertEqual((r['ok'],r['copied'],m['origin'],m['pending']),(True,[],'defaults',{'mode':'overwrite','id':'abc123'}))
+  self.assertFalse((dest/'Config'/'app_settings.sqlite3').exists() or (dest/'rne').exists())
 
 
 if __name__=='__main__':

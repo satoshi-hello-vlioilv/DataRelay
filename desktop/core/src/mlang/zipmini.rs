@@ -1,4 +1,4 @@
-//! ZIP（.xlsx の入れ物）を読む最小の部品。Python の zipfile と同じ中身が取れる形だけを読み、それ以外は Unsupported（Python へ回す）。
+//! ZIP（.xlsx の入れ物）を読む最小の部品。Python の zipfile と同じ中身が取れる形だけを読み、それ以外は Unsupported。
 //!
 //! 読める形: 通常の ZIP（保存〈0〉と deflate〈8〉）。暗号・ZIP64・先頭に余計な物が付いた形・名前の重なり・
 //! 読めない名前（UTF-8 の印が無い非 ASCII）・CRC や大きさの食い違いは、Python が別の答え（例外）を返すので Unsupported。

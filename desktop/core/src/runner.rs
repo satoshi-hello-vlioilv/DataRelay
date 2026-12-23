@@ -6,8 +6,7 @@
 //!   - 実行の状態（画面の /api/status が読む。Python の status と同じ鍵）
 //!   - いま走っている実行の黒板（board.rs。あとから入れた手動の実行を合流させる先）
 //!
-//! 引き受けない実行（Err(Pass)）: 材料の関係を Rust で決められないとき（Power Query の対象が設定にある。M の式を読むのは段 6）。
-//! 呼ぶ側（5e-2c）は、そのとき Python の実行役へ回す。
+//! 引き受けない実行（Err(Pass)）: 材料の関係を決められないとき（クエリの式が読めない）。失敗として記録に出す。
 use crate::board::{Board, Settings};
 use crate::commands::{self, Commands};
 use crate::config::{self, Pass};
@@ -180,7 +179,7 @@ fn mquery_inputs(env: &Env, jobs: &[Map<String, Value>]) -> Option<HashMap<Strin
         let list =
             |k: &str| -> Vec<String> { end.result.get(k).and_then(Value::as_array).into_iter().flatten().map(pyish::py_str).collect() };
         let _ = std::fs::remove_dir_all(&dir);
-        // Rust のワーカーが読めない式だと答えたら、Python のワーカーに聞き直す（呼び出し側は Pass）
+        // ワーカーが読めない式だと答えたら、材料の関係は決めない（呼び出し側は Pass）
         if end.result.get("unsupported") == Some(&json!(true)) {
             return None;
         }
@@ -345,7 +344,7 @@ impl Runner {
         let trigger = pyish::text_or_empty(item.get("trigger"));
         let ok = plan.board.lock().unwrap_or_else(|e| e.into_inner()).join(core, plan.jobs, &plan.deps, &plan.kinds, &trigger);
         if ok {
-            // 合流の瞬間に、画面の状態（件数・待機の一覧）へ反映する（Python の join は、その場で _publish_locked を呼ぶ）
+            // 合流の瞬間に、画面の状態（件数・待機の一覧）へ反映する
             let v = plan.board.lock().unwrap_or_else(|e| e.into_inner()).status();
             st.status.extend(v);
             if let Some(a) = st.cmds.active.as_mut() {

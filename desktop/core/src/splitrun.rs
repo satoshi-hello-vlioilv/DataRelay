@@ -6,7 +6,7 @@
 //!   - 条件式が長すぎる失敗 … その軸を「使えない」と覚え（axisblock）、割り当ても取り下げる
 //!   - 行の集合が食い違った … その割り当てを取り下げる
 //!
-//! Python と同じ答えにならないとき（結合で読めない文字・結果が JSON の物でないなど）は Unsure（Python へ回す）。
+//! Python と同じ答えにならないとき（結合で読めない文字・結果が JSON の物でないなど）は Unsure。
 //! まだ実行から呼ばれない（競争・値ごとの段と合わせて、親の実行を Rust へ移す段で使う）。
 use crate::axisnow::{self, PrepErr};
 use crate::racers::{RacerSpec, Run};
@@ -22,7 +22,7 @@ use std::time::Instant;
 pub enum SplitErr {
     /// Python が例外で出す文（そのまま実行の失敗になる）
     Fail(String),
-    /// Python と同じ答えになるか分からない（Python へ回す）
+    /// Python と同じ答えになるか分からない
     Unsure,
 }
 

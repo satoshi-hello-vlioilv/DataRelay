@@ -73,7 +73,7 @@ pub fn dll_diagnostic_issues(
     let reason = get(req, "reason")
         .filter(|r| pyish::truthy(r))
         .map(pyish::py_str)
-        .unwrap_or_else(|| format!("このアプリを動かしているPythonが{bits}bitのため、DLLも{bits}bit版でなければ読み込めません。"));
+        .unwrap_or_else(|| format!("このアプリが{bits}bitのため、DLLも{bits}bit版でなければ読み込めません。"));
     let action = format!(
         "{}{}",
         if want.is_empty() {
@@ -225,7 +225,7 @@ pub fn api_readiness(info: &Value) -> Value {
     };
     let bits_ok = dbits_v != 0 && dbits_v == pybits;
     items.push(json!({
-        "key": "bits", "label": "bit数の一致", "need": format!("このアプリのPythonは {pybits}bit。DLLも {pybits}bit 版であること"),
+        "key": "bits", "label": "bit数の一致", "need": format!("このアプリは {pybits}bit。DLLも {pybits}bit 版であること"),
         "have": if dbits_v != 0 { format!("{dbits_v}bit") } else { String::new() },
         "state": if bits_ok { "ok" } else if !found.is_empty() { "ng" } else { "unknown" },
         "fix": if bits_ok { String::new() } else if dbits_v != 0 {

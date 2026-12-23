@@ -2,16 +2,17 @@
 //!
 //! 当て方は 3 つ: overwrite（既定にある物は既定の中身にする）・add（既定にあって手元に無い物だけを足す）・keep（何も変えない）。
 //! どれを選んでも、当てる前に手元の設定の控え（data\backup\）を取る。当てたあとは、手元の印（data.json）に「この既定まで答えた」を残す。
-//! 共有の設定を使ってきた写しを手元へ移す場合（migrate）は、まだ Python が答える。
+//! 共有の設定を使ってきた写しは、先に手元へ移す支度をして（migrate）、開き直したあとで当てる（印の pending。tick）。
 
 use crate::bundle;
 use crate::config::{self, Pass};
 use crate::defaults::{self, Defaults, COMMON_KEYS};
 use crate::http::{Ask, Reply};
+use crate::paths::{self, Bases};
 use crate::routes::Core;
 use crate::{masters, pyish, restart, writer};
 use serde_json::{json, Map, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 type R<T> = Result<T, Pass>;
 
@@ -128,12 +129,11 @@ fn apply(core: &Core, ask: &Ask) -> R<Reply> {
     if !why.is_empty() {
         return Ok(fail(409, &format!("{why}。終わってから選んでください")));
     }
-    // 共有の設定を使ってきた写しを手元へ移す（migrate）は、まだ Python が答える
-    if kind == "migrate" {
-        return Err(Pass);
-    }
     let (base, _) = defaults::where_of(core, &cfg)?;
     let (d, rwhy) = defaults::read_checked(&base)?;
+    if kind == "migrate" {
+        return migrate(core, &cfg, &bases, d.as_ref(), &mode);
+    }
     let Some(d) = d else { return Ok(fail(400, &if rwhy.is_empty() { "既定の設定がありません".to_string() } else { rwhy })) };
     let result = apply_defaults(core, &cfg, &bases, &base, &d, &mode, &mode)?;
     let id = d.manifest.get("id").cloned().unwrap_or(Value::Null);
@@ -144,11 +144,77 @@ fn apply(core: &Core, ask: &Ask) -> R<Reply> {
     Ok(Reply::json(200, &Value::Object(out)))
 }
 
+/// 共有の設定を使ってきた写しを、手元へ移す支度をする。データの基準が変わるので、開き直して効く。
+/// 今のまま・差分追加は、今の設定（共有）を手元へ写す。上書きは空から始める。既定を当てるのは開き直したあと（印の pending）。
+fn migrate(core: &Core, cfg: &Map<String, Value>, bases: &Bases, d: Option<&Defaults>, mode: &str) -> R<Reply> {
+    // 移す先は、共有のユーザーのフォルダー（届かなければアプリの data）
+    let place = bases.place.as_ref().map(PathBuf::from);
+    let dest =
+        paths::user_dir(place.as_deref(), &paths::real_env).unwrap_or_else(|| Path::new(&bases.program_root).join(paths::DATA_DIR));
+    if dest.join(paths::DATA_MARK).is_file() {
+        return Ok(Reply::json(200, &json!({"ok": false, "error": "もう移してあります（開き直すと効きます）"})));
+    }
+    let id = d.and_then(|d| d.manifest.get("id")).cloned();
+    let carry = mode != "overwrite";
+    let copied = match carry_settings(core, cfg, bases, &dest, carry) {
+        Ok(v) => v,
+        Err(e) => return Ok(fail(400, &format!("手元へ移せません: {e}"))),
+    };
+    let pending = if d.is_some() && mode != "keep" { json!({"mode": mode, "id": id}) } else { Value::Null };
+    let to = dest.to_string_lossy();
+    super::defaultswrite::write_mark(
+        core,
+        &to,
+        &[
+            ("origin", json!(if carry { "shared" } else { "defaults" })),
+            ("movedFrom", json!(bases.data_root)),
+            ("pending", pending),
+            ("ack", id.unwrap_or(json!(""))),
+        ],
+    )?;
+    // 作業用の写し（cache）は、開き直したときに settings_init が退ける（共有の正本の写しなので）
+    core.log(&format!("DEFAULTS_MIGRATE mode={mode} from={} to={to} rne={}", bases.data_root, copied.len()));
+    Ok(Reply::json(200, &json!({"ok": true, "restart": true, "copied": copied, "to": to})))
+}
+
+/// 移す先を作り、carry なら今の設定と、対象が相対の道で指している RNE（アプリのフォルダーの .\rne など）を同じ相対の場所へ写す。→ 写した RNE。
+fn carry_settings(core: &Core, cfg: &Map<String, Value>, bases: &Bases, dest: &Path, carry: bool) -> std::io::Result<Vec<String>> {
+    std::fs::create_dir_all(dest.join("Config"))?;
+    let mut copied: Vec<String> = Vec::new();
+    if !carry {
+        return Ok(copied);
+    }
+    writer::flush_now(core, "defaults-migrate");
+    let conf = core.config_dir().ok_or_else(|| std::io::Error::other("設定の置き場が分かりません"))?;
+    std::fs::copy(Path::new(&conf).join("app_settings.sqlite3"), dest.join("Config").join("app_settings.sqlite3"))?;
+    let root = std::fs::canonicalize(&bases.data_root)?;
+    for j in masters::jobs(cfg).iter().filter_map(Value::as_object) {
+        let raw = pyish::strip(&pyish::text_or_empty(j.get("rne_path"))).to_string();
+        let is_rne = matches!(pyish::text_or_empty(j.get("source")).as_str(), "" | "rne");
+        if !is_rne || raw.is_empty() || paths::is_absolute(&raw) || raw.starts_with('\\') {
+            continue;
+        }
+        // 両側を正規化して比べる（短い名前・リンクの道だと、そのままでは外と判定される）
+        let Some(src) = config::rne_path(core, j, cfg).and_then(|p| std::fs::canonicalize(p).ok()).filter(|p| p.is_file()) else {
+            continue;
+        };
+        let Ok(rel) = src.strip_prefix(&root) else { continue };
+        let name = rel.to_string_lossy().replace('\\', "/");
+        if !copied.contains(&name) {
+            let to = dest.join(rel);
+            std::fs::create_dir_all(to.parent().unwrap_or(dest))?;
+            std::fs::copy(&src, to)?;
+            copied.push(name);
+        }
+    }
+    Ok(copied)
+}
+
 /// 既定 d を、いまの手元の設定へ mode で当てる（`_apply_defaults`）。当てる前に控えを取る（控えの名前の終わりは label）。→ 何をしたか。
 fn apply_defaults(
     core: &Core,
     cfg: &Map<String, Value>,
-    bases: &crate::paths::Bases,
+    bases: &Bases,
     base: &str,
     d: &Defaults,
     mode: &str,

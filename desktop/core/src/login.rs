@@ -159,7 +159,7 @@ pub(crate) fn post_import(core: &Core, ask: &Ask, _: &[String]) -> Reply {
             Err(e) => return Reply::error(500, &e),
         }
     } else {
-        // Python の中身はアプリのフォルダーで動く。相対の道はそこから読む（窓のいまのフォルダーとは限らない）
+        // 相対の道は、アプリのフォルダーを基準にそこから読む（窓のいまのフォルダーとは限らない）
         let given = Path::new(&raw);
         Some(if given.is_absolute() {
             given.to_path_buf()

@@ -1,10 +1,9 @@
 //! 設定の保存と、共有のマスターへの書き戻し（2.22.0〜）。app._save_local・flush_local_to_master と navi_web.put_config と同じ結果にする。
 //!
-//! 書き手が2つ（Python と Rust）になっても壊れないように:
+//! 書き手が2つ（窓と、窓なしの口など）になっても壊れないように:
 //!   - 版を確かめる・書く・版を上げる、を1つの取引（BEGIN IMMEDIATE）で行う。ほかの書き手は SQLite の錠で待つ
 //!   - 書き戻しは SQLite のバックアップの仕組みで写す（写している最中に誰かが書けば最初からやり直すので、書きかけの写しにならない）。
-//!     Python の書き戻しも同じ写し方にした（app.snapshot_db）
-//!   - いま Python が読めば写しを替える場合（config::settled が偽）は、書かずに Python へ回す
+//!   - 写しがマスターとそろっていないと分かるとき（config::settled が偽）は、書かずに断る（Pass）
 //!
 //! 書き戻しは保存の答えを返したあと裏で行う（共有の置き場は遅いことがある）。終わるとき（窓の終了・試験の答え口の終わり）は
 //! `settle` で書き戻しの終わりを待ち、失敗して残っている変更があればもう一度書き戻す。
@@ -204,7 +203,7 @@ fn local_db() -> PathBuf {
 }
 
 /// 手元の写しを1つの取引（BEGIN IMMEDIATE）で書く。ほかの書き手（Python）は SQLite の錠で待つ。
-/// いま Python が読めば写しを替える場合（config::settled が偽）は書かずに Pass。f が Err なら巻き戻す。
+/// 写しがマスターとそろっていないと分かるとき（config::settled が偽）は書かずに Pass。f が Err なら巻き戻す。
 /// f が積んだ記録の行は、書き終えて（commit して）から記録へ書く（Python も書き終えてから記録する）。
 pub fn transact<T>(core: &Core, f: impl FnOnce(&Connection, &mut Vec<String>) -> R<T>) -> R<T> {
     transact_in(core, true, f)
@@ -571,7 +570,7 @@ pub fn body_json(ask: &Ask, force: bool) -> R<Option<Value>> {
 
 /// 本文を辞書で読む（`request.get_json(force=…) or {}`）。偽の値・読めない本文は空の辞書。
 /// 辞書でない真の値（並び・数・字・真）は、受け口の手前の番人（`non_dict_reply`）が決めた失敗の答えで返すので、受け口へは来ない
-/// （来たときは Python へ回す）。受け口ごとに同じ読み方を書き写さない。
+/// （来たときは決めない）。受け口ごとに同じ読み方を書き写さない。
 pub fn body_object(ask: &Ask, force: bool) -> R<Map<String, Value>> {
     match body_json(ask, force)? {
         Some(Value::Object(m)) => Ok(m),

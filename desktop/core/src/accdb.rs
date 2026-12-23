@@ -1,13 +1,10 @@
 //! ACCESS（.accdb）出力の下準備と、出力の使える・使えないの答え（GET /api/output-capabilities）。
 //!
-//! ACCESS へ書く作業は、いまは Python の中身が pywin32 の COM で行う（app.py の export_data の accdb の枝）。Python を外すときに出力をなくさないよう、
-//! Rust へ移す準備として次の 2 つを、COM から切り離して作る。
-//!   ・書き出す中身の決まり（列の型の対応・テーブルを作る DDL・取り込み定義 schema.ini の 1 行）。純粋な関数なので Linux で Python と突き合わせて試験できる。
-//!   ・COM の薄い層（`com_probe`。ADODB.Connection を起こせるか）。Windows だけで動く。Linux では「使えません」と答える。
+//!   ・書き出す中身の決まり（列の型の対応・テーブルを作る DDL・取り込み定義 schema.ini の 1 行）は純粋な関数で、Linux で写しと突き合わせて試験できる。
+//!   ・COM の薄い層（`com_probe`。ADODB.Connection を起こせるか）は Windows だけで動く。Linux では「使えません」と答える。
 //!
-//! 書く本体（`write`）は、既定で使う（2.197.0〜）。環境変数 `DATARELAY_ACCDB=python` と書いた PC だけ、これまでどおり Python が書く（逃げ道）。
 //! 道は 2 つ。
-//!   ・DAO の道（既定。Python が実機で動かしていた道と同じ呼び方）: `Access.Application` を起こし、`Visible=False`・`AutomationSecurity=3`・`OpenCurrentDatabase`・
+//!   ・DAO の道（既定。Python 版が実機で動かしていた道と同じ呼び方）: `Access.Application` を起こし、`Visible=False`・`AutomationSecurity=3`・`OpenCurrentDatabase`・
 //!     `CurrentDb().Execute`（DROP・CREATE）・`DoCmd.TransferText(0, Null, 表, bulk.csv, True)`・`OpenRecordset("SELECT COUNT(*) …")` で件数を数え、
 //!     `Close`・`CloseCurrentDatabase`・`Quit(2)` で終える。
 //!   ・ADO の道（退避）: ADODB（ACE の OLEDB。16.0 → 12.0）で開き、`INSERT INTO … SELECT * FROM [Text;…].[bulk#csv]` で一括で取り込む（2.197.0 で入れたが実機の実績が無い）。
@@ -1902,7 +1899,7 @@ pub(crate) fn get_capabilities(core: &Core, _: &Ask, _: &[String]) -> Reply {
 fn answer(core: &Core) -> R<Reply> {
     let c = config::read(core)?;
     let b = core.bases().ok_or(Pass)?;
-    // 設定の値が文字でないときの Python の動きは決まらない（resolve_path が落ちる）ので回す
+    // 設定の値が文字でないときの Python の動きは決まらない（resolve_path が落ちる）ので決めない
     let raw = match c.get("accdb_template") {
         None => r".\assets\empty.accdb".to_string(),
         Some(Value::String(s)) => s.clone(),

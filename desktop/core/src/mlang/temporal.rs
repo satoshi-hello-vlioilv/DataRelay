@@ -322,7 +322,7 @@ pub fn neg(v: &Value) -> Option<R<Value>> {
 
 // ==== コンストラクター（#date・#datetime・#datetimezone・#time・#duration） ===============
 
-/// C の int に収まる整数（収まらない場合の OverflowError の文は Python の版に依るので、回す）。
+/// C の int に収まる整数（収まらない場合の OverflowError の文は Python の版に依るので決めない）。
 pub(super) fn c_int(fname: &str, v: &Value) -> R<i64> {
     let n = py_int(fname, &force(v)?)?;
     if n.unsigned_abs() >= (1u128 << 31) {

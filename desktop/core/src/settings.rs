@@ -1,8 +1,6 @@
-//! 設定の手元の写し（<このPC>\cache\app_settings.sqlite3）を読む（2.17.0〜。まだ読むだけ）。
+//! 設定の手元の写し（<このPC>\cache\app_settings.sqlite3）を読む。
 //!
-//! Python（app.py）は起動したときに1度だけ共有のマスターをこの写しへ取り込み、以降の読み書きはすべてこの写しで行う
-//! （init_settings_db・save）。だから Rust はこの写しを読めば、Python と同じ値を見る。書くのはまだ Python だけ
-//! （書き戻し・版・同期の決まりは、設定の保存を移す段で一緒に移す）。
+//! 起動したときに1度だけ共有のマスターをこの写しへ取り込み（settings_init.rs）、以降の読み書きはすべてこの写しで行う（書くのは writer.rs）。
 
 use crate::pyish;
 use rusqlite::{Connection, OpenFlags};

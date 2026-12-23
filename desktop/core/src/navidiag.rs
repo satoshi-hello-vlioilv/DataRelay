@@ -1,8 +1,8 @@
 //! Navigator API の診断のうち、DLL を読み込まない 4 つのルート（GET /api/navigator-api/requirement・POST /api/navigator-api/search-roots・
 //! POST /api/navigator-api/scan・POST /api/navigator-api/select）。lib/navi_web.py の受け口と同じ答えを返す。
 //!
-//! DLL を読み込む診断（GET /api/navigator-api-status）は、落ちたときに中身ごと消えないよう別のプロセスで読む。読み込みそのものは、いまの Python のワーカー（lib/api_worker.py）に任せ、
-//! 受け口の全体（診断の覚え・失敗の組み立て・問題の一覧・準備状況・記録）を Rust が受け持つ。
+//! DLL を読み込む診断（GET /api/navigator-api-status）は、落ちたときに中身ごと消えないよう別のプロセス（diagworker.rs）で読み、
+//! 受け口の全体（診断の覚え・失敗の組み立て・問題の一覧・準備状況・記録）をここが受け持つ。
 
 use crate::config::{self, Pass, DEFAULT_DLL_SEARCH_ROOTS};
 use crate::http::{Ask, Reply};
@@ -246,7 +246,7 @@ fn answer_select(core: &Core, ask: &Ask) -> R<Reply> {
         String::new()
     } else {
         format!(
-            "このDLLは{}bitです。Pythonは{pybits}bitのため、このままでは読み込めません。",
+            "このDLLは{}bitです。このアプリは{pybits}bitのため、このままでは読み込めません。",
             bits.map_or("不明".to_string(), |b| b.to_string())
         )
     };

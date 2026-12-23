@@ -148,7 +148,7 @@ impl From<String> for SchemaFail {
     }
 }
 
-/// 1度だけ init を行う（失敗したら false。呼び出し側は、これまでどおり Python へ回す）。
+/// 1度だけ init を行う（失敗したら false）。
 pub fn ensure(core: &Core) -> bool {
     static DONE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
     let Some(p) = places(core) else { return false };

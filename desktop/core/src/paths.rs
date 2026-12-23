@@ -1112,7 +1112,7 @@ impl Bases {
 }
 
 /// socket.gethostname（このPCの名前）。Windows は GetComputerNameExW(ComputerNamePhysicalDnsHostname)、Linux は uname の nodename。
-/// 読めなければ None（呼ぶ側が Python へ回す）。
+/// 読めなければ None（呼ぶ側が理由を返す）。
 pub fn host_name() -> Option<String> {
     #[cfg(windows)]
     {

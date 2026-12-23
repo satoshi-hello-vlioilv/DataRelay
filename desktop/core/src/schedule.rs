@@ -2,11 +2,11 @@
 //! job_schedule_preview・schedule_pause・last_run_info と、navi_web の /api/calendar・/api/schedule-preview・/api/job-trend と同じ答えを返す。
 //!
 //! 予定の型: daily（毎日）・weekdays（曜日。0=月）・monthly（月日。-1 は月末）・specific_dates（特定日）・interval（一定間隔・分）。
-//! 予定を走らせる側（schedule_tick・鍵・取り直し）は、まだ Python が受け持つ（設定の書き込みと一緒にスケジューラーの段で移す）。
+//! 予定を走らせる側（巡回・鍵・取り直し）は scheduler.rs。
 //!
 //! Python の読み方に合わせる所: 曜日・日の値は数として等しければ当たる（1・1.0・True は同じ）。字の "1" は当たらない。
 //! 時刻は "時:分" を int() で読み、読めなければ 6:00。読めても日時にできない値（25:00・-1:00）や、並べられない値（数の曜日）は、
-//! Python が落ちる（500）ので Python へ回す。
+//! 決めない（Python は落ちて 500 を返していた）。
 
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
