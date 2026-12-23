@@ -3,8 +3,7 @@
 書き出し … 同じ設定の写しから両方で作ったブックを openpyxl で読み直して比べる（シート名・並び・セルの値と型・見出しと太字の体裁・
             見出しの固定・絞り込みの範囲・列の幅・使っている範囲）。Content-Type・Content-Disposition・Cache-Control も比べる。
 取り込み … 同じブックを両方へ送り、答え（番号・本文）と、取り込んだあとの一覧が同じか比べる。
-            Rust が「同じと言い切れない」形（小数・真偽・日付のセル、見出しの重なり、読めないブック、数の書き方の揺れ）は、
-            何も書かずに答えず（Python へ回す）、Python は同じ形をそのまま読むことも確かめる。
+            小数・真偽・日付のセル、見出しの重なり、指数や桁区切りの数も比べる。読めないブックは理由を返すことを確かめる。
 実行: python -m unittest tests.test_rust_book -v
 """
 import base64,json,os,re,subprocess,sys,tempfile,unittest
@@ -56,7 +55,7 @@ for b in json.loads(sys.stdin.read()):
 print(json.dumps(out,ensure_ascii=False))
 """
 
-# 取り込みに送るブック。openpyxl で作る（Python の書き方・手で直した形・Rust が答えない形）
+# 取り込みに送るブック。openpyxl で作る（Python の書き方・手で直した形・文字でないセルや読めない形）
 GEN=r"""
 import base64,datetime,io,json,re,sys,tempfile,zipfile
 sys.path[:0]=[sys.argv[1]+'/lib']
@@ -176,10 +175,9 @@ SEED=[
   ['R2',1,'三つ','',json.dumps([{'alias':'A','path':'a.xlsx','format':'xlsx','sheet':'Sheet1'},{'alias':'B','path':'b.db','format':'sqlite3','table':'T'},{'alias':'C','path':'c.txt','format':'fixed','layout_id':'L2'}]),
    json.dumps([{'type':'inner','keys':[]},{'type':'full','keys':[{'left':'a','right':'b'}]},{'type':'right','keys':[{'left':'x','right':'y'}]}]),json.dumps([{'source':'A','name':'a'}]),NOW0]],
 ]
-# Rust が答えない（Python へ回す）形。Python は同じ形をそのまま読める（読めることも確かめる）
 VARIANTS=['roundtrip_ss','keys_ss','r_roundtrip_ss','r_keys_ss']
-EDGES=['keys_dim','keys_nodim','keys_emptystr','keys_noheader','keys_row2']
-TO_PYTHON=['float','bool','date','dupheader','expnum','underscore','bignum','notxlsx','r_float','r_bool']
+EDGES=['keys_nodim','keys_emptystr','keys_noheader','keys_row2']
+ODD=['float','bool','date','dupheader','expnum','underscore','r_float','r_bool']   # 小数・真偽・日付・見出しの重なり・指数・桁区切り
 LAYOUT_CASES=['roundtrip','keys','prefixed','noorder','extra','dupname','nocols','nosheet','emptysheet','badvalues','regex']
 RECIPE_CASES=['r_roundtrip','r_full','r_keys','r_one','r_nosheet','r_empty','r_dupe']
 
@@ -273,14 +271,18 @@ class BookParityTest(unittest.TestCase):
   self.assertGreater(len(first[1]['cells']),30)
   self.assertEqual(both[4]['sheets'][4]['cells'][1][1],'結合マスタ')
 
- def test_export_goes_to_python_when_unsure(self):
-  """書けない・同じと言い切れない字（数式に化ける =・制御文字・`_x`）は、Rust が答えない（Python へ回す）。"""
+ def test_export_odd_letters(self):
+  """数式に化ける「=」始まり・`_x` は文字のまま書き、XML に書けない制御文字は外す（旧 Python は落ちるか、数式として書いた）。読み戻すと同じ取り決めになる。"""
   sql=[lay('X1',0,'=SUM(A1)','','cp932','byte','both',0,0,1,0,[{'name':'a','start':1,'length':1}],{}),
        lay('X2',1,'名前_x0041_','','cp932','byte','both',0,0,1,0,[{'name':'a','start':1,'length':1}],{}),
        lay('X3',2,'ふつう','メモ\x01','cp932','byte','both',0,0,1,0,[{'name':'a','start':1,'length':1}],{})]
   self.py(MAKE,'un',json.dumps({'cfg':{'jobs':[]},'sql':sql},ensure_ascii=False))
-  reqs=[{'method':'GET','path':f'/api/text-layouts/export?format=xlsx&ids={i}'} for i in ('X1','X2','X3')]
-  for x in self.rust('un',reqs):self.assertEqual(x['status'],0)
+  out=self.rust('un',[{'method':'GET','path':'/api/text-layouts/export?format=xlsx'}])[0];self.assertEqual(out['status'],200)
+  import openpyxl,io
+  ws=openpyxl.load_workbook(io.BytesIO(base64.b64decode(out['body_b64'])))['読取マスタ']
+  self.assertEqual([(ws.cell(r,1).value,ws.cell(r,1).data_type) for r in (2,3,4)],[('=SUM(A1)','s'),('名前_x0041_','s'),('ふつう','s')]);self.assertEqual(ws.cell(4,2).value,'メモ')
+  back=self.rust('un',[{'method':'POST','path':'/api/text-layouts/import?filename=a.xlsx','body_b64':out['body_b64']}])[0]
+  self.assertEqual(json.loads(back['body'])['replaced'],['=SUM(A1)','名前_x0041_','ふつう'],back['body'])
 
  # ---- 取り込み ----
  def run_import(self,which,cases,name):
@@ -314,31 +316,24 @@ class BookParityTest(unittest.TestCase):
   self.seed(tag+'_py');self.seed(tag+'_rs')
   reqs=[self.post(which,case),{'method':'GET','path':'/api/text-layouts'},{'method':'GET','path':'/api/join-recipes'}]
   py=self.py(ASK,tag+'_py',json.dumps(reqs),FIXED);rs=self.rust(tag+'_rs',reqs)
-  if rs[0]['status']==0:return 'passed',py
   mp,mr=Masker(),Masker()
   self.assertEqual(py[0]['status'],rs[0]['status'],case)
   for a,b in zip(py,rs):
    self.assertEqual(mp(drop_volatile(json.loads(base64.b64decode(a['body_b64'])))),mr(drop_volatile(json.loads(b['body']))),case)
-  return 'answered',py
+  return py
 
  def test_import_excel_forms(self):
-  """Excel が書く形（共有文字列）は Rust が答え、Python と同じ。使っている範囲の書き違い・空の文字のセル・見出しの行が無い形は、答えるなら Python と同じ、同じと言い切れなければ答えない。"""
-  for c in VARIANTS:
-   how,_=self.one(c);self.assertEqual(how,'answered',c)
-  for c in EDGES:
-   how,py=self.one(c);self.assertIn(py[0]['status'],(200,400),c)
+  """Excel が書く形（共有文字列・使っている範囲の書き違い・空の文字のセル・見出しの行が無い）と、文字でないセルの読み方。"""
+  for c in VARIANTS+EDGES+ODD:
+   py=self.one(c);self.assertIn(py[0]['status'],(200,400),c)
 
- def test_import_goes_to_python_when_unsure(self):
-  """同じと言い切れない形は、何も書かずに答えない。Python は同じブックをそのまま読む。"""
-  self.seed('up_rs');self.seed('up_py')
-  cases=TO_PYTHON
-  reqs=[self.post('join-recipes' if c.startswith('r_') else 'text-layouts',c) for c in cases]
-  rs=self.rust('up_rs',reqs)
-  self.assertEqual([x['status'] for x in rs],[0]*len(cases),dict(zip(cases,[x['status'] for x in rs])))
-  py=self.py(ASK,'up_py',json.dumps(reqs),FIXED)
-  # 見本が空振りでないこと: Python は（小数・真偽・日付・見出しの重なりなど）どれも落ちずに答える
-  self.assertTrue(all(p['status'] in (200,400) for p in py))
-  self.assertGreaterEqual(sum(p['status']==200 for p in py),5)
+ def test_import_unreadable(self):
+  """読めないブックは理由を返す。桁の大きすぎる数は、検査で断るか端の値になる。"""
+  self.seed('dim');self.seed('nor');a,b=(json.loads(self.rust(n,[self.post('text-layouts',c)])[0]['body']) for n,c in (('dim','keys_dim'),('nor','keys')))
+  self.assertEqual(a,b,'使っている範囲の書き違いに惑わされず、書いてあるセルを全部読む（旧 Python は範囲の外を落とした）');self.assertTrue(a['added'])
+  self.seed('up_rs')
+  rs=self.rust('up_rs',[self.post('text-layouts',c) for c in ('notxlsx','bignum')])
+  self.assertEqual(rs[0]['status'],400);self.assertIn('EXCEL のブックとして読めません',rs[0]['body']);self.assertIn(rs[1]['status'],(200,400))
 
 
 if __name__=='__main__':unittest.main()

@@ -883,15 +883,6 @@ pub(crate) fn merge_items(core: &Core, items: Vec<Value>, how: &Import) -> R<(Ve
     Ok((added, replaced))
 }
 
-/// 名前を控え、すでにあれば true（重なり）。
-fn repeated<'a>(seen: &mut Vec<&'a str>, n: &'a str) -> bool {
-    if seen.contains(&n) {
-        return true;
-    }
-    seen.push(n);
-    false
-}
-
 /// 記録に書く str(list)（['a', 'b']）。
 pub(crate) fn py_list(v: &[String]) -> String {
     pyish::py_repr(&json!(v))
