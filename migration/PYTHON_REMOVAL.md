@@ -10,7 +10,7 @@
 | `lib/navi_version.py` | 版の目印。2.0.0 からの exe が、共有の版を見分けるときにこの名前を読む。中身は定数だけ |
 | 配る zip の `app.py`・`sidecar.py`（中身の無い目印。`.github/scripts/release.py` が足す） | 2.198.0 までの exe が、この 2 つの並ぶ所を「アプリのフォルダー」と見分ける。無いと、旧い exe から新しい版へ上がれない |
 | Rust の説明にある「app.py の X」「lib/navi_*.py の X」 | 移す前の関数の名前（由来）。原文は版 2.231.0 にある |
-| `tests/`・`.github/scripts/`・`desktop/selftest_runner.py`・`desktop/tools/gen_*.py` | 確かめる・配る・表を作る側の道具。配る zip には入らず、アプリの動きに関わらない |
+| `tests/`・`.github/scripts/`・`desktop/selftest_runner.py`・`desktop/tools/gen_casefold.py`・`gen_pychar.py` | 確かめる・配る・表を作る側の道具。配る zip には入らず、アプリの動きに関わらない |
 
 ## 2. 答えが変わっていないことの守り方
 

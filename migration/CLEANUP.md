@@ -21,7 +21,8 @@
 | Python だけを試していた検査 33 ファイルと、ほかの検査の中のその部分 | 試す相手が無い。画面側の決まりを見ていた分は `test_frontend.py`・`test_rust_core_only.py` へ移した |
 | `migration/route_plan.json`・`PYTHON_REMOVAL_STEP7.md`・`.github/scripts/golden_files.py` | どちらが答えるかの割り当て・段の記録・生の Python で流す試験の一覧。どれも済んだ |
 | Rust の、Python へ渡していた物（`run_state.json`・`alerts_spool.jsonl`） | 書く相手・読む相手がいない |
-| `tests/requirements.txt` の Flask・pywin32 | 試験が使わない（`config/requirements.txt` から移して、openpyxl だけにした） |
+| `desktop/tools/gen_mlib_names.py` | 消した `lib/navi_mlib.py` から表を作る道具。表（`libnames.rs`）は Rust の側が元になった |
+| 試験の部品の Flask | 使わない（要る物は `tests/requirements.txt` の 2 つ） |
 
 ## 3. 残した物と理由
 
@@ -30,5 +31,5 @@
 | `tests/ui-proposals/` | 画面の案と採点の記録（CLAUDE.md の 3 が定める） |
 | `tests/tools/fakedate.*` | 写しを録り直すとき、日付で答えが変わらないかを確かめる |
 | `desktop/tools/jikki_check.cmd` | 実機チェック |
-| `desktop/tools/gen_*.py`・`clippy-windows.sh` | Rust の表を作る道具・Windows 向けの確かめ |
+| `desktop/tools/gen_casefold.py`・`gen_pychar.py`・`clippy-windows.sh` | Rust の表を作る道具・Windows 向けの確かめ |
 | `config/NAVIAP/`・`assets/empty.accdb`・`config/app_settings.template.sqlite3`・`samples/` | 製品か試験が読む |
