@@ -116,9 +116,6 @@ fn walk_files(dir: &str, rel: &str, out: &mut Vec<(String, String)>) -> Option<(
 fn inspect_folder(core: &Core, folder: &str) -> Option<Value> {
     let bases = core.bases()?;
     let root = bases.resolve_path(Some(&paths::expand(folder)), None);
-    if !mlang::is_clean_path(&root) {
-        return None;
-    }
     if !std::path::Path::new(&root).is_dir() {
         return Some(
             json!({"ok": false, "folder": root, "files": [], "sheets": [], "total": 0, "error": format!("フォルダーが見つかりません: {root}")}),
@@ -288,9 +285,6 @@ fn sample_choices(core: &Core, code: &str, name: &str, query: Option<&str>) -> R
             };
             let (label, folder) = match &path {
                 Some(p) => {
-                    if !mlang::is_clean_path(p) {
-                        return Err(EvalErr::Unsupported);
-                    }
                     let pp = std::path::Path::new(p);
                     (
                         pp.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),

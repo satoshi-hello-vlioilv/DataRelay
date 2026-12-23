@@ -5,7 +5,7 @@ File.Contents・Folder.Files・Folder.Contents を、実ファイルの木（一
 リンク・隠しファイル・中身を読む関数（Binary.Length・Text.FromBinary・Csv.Document・Json.Document）・誤り（無いファイル・フォルダー・空の場所・型違い）。
 時刻は、現地の時差が違う TZ でも比べる（Linux。Windows の Python は TZ の指定を見ない）。
 中身を読むと、ファイルの最終アクセス時刻が動く。一覧の最終アクセス時刻を比べる試験と、中身を読む試験は、別にしてある。
-Python と同じに決められない物（場所の書き方が pathlib で整えられる・1971 年より前・2038 年以降の時刻・大文字小文字だけが違う名前）は、Rust が Unsupported と答える。
+場所の書き方が pathlib で整えられる物・1971 年より前・2038 年以降の時刻・大文字小文字だけが違う名前も、Rust が答える（2.230.0）。
 実行: python -m unittest tests.test_rust_mfiles -v
 """
 import calendar,os,shutil,sys,tempfile,time,unittest
@@ -159,17 +159,20 @@ class MFilesTest(unittest.TestCase):
   # リンクの先のフォルダー（link_dir → sub）の中のファイルは、sub の中の 1 回だけ（link_dir 経由では入らない）
   self.assertEqual(sum(1 for n in names if n=='inner.txt'),1)
 
- def test_python_only_cases(self):
-  """Python と同じに決められない場合は、Rust は Unsupported と答える（Python が答える）。"""
-  odd=self.m(self.odd);s=str(self.main)
-  cs=[f'Folder.Files({odd})',f'Folder.Contents({odd})',f'Table.RowCount(Folder.Files({odd}))']                                  # 1971 年より前・2038 年以降の時刻
-  if self.tie:cs+=[f'Folder.Files({self.m(self.ties)})',f'Folder.Contents({self.m(self.ties)})']                                 # 大文字小文字だけが違う名前
-  sep='\\' if os.name=='nt' else '/'
-  unclean=[s+sep,s+sep+sep+'a.txt',s+sep+'.'+sep+'a.txt',s+sep+'sub'+sep,'.'+sep+'x','a'+sep+sep+'b']
-  if os.name=='nt':unclean+=[s.replace('\\','/')+'/a.txt','\\a','C:rel','\\\\srv\\share']
-  cs+=[f'File.Contents({mt(u)})' for u in unclean]+[f'Folder.Files({mt(u)})' for u in unclean]
-  rs,_=self.both(cs)
-  self.assertEqual([c for c,r in zip(cs,rs) if not r.get('unsupported')],[],'どれも Rust は答えず Python へ回す')
+ def test_odd_places_and_dates_are_answered(self):
+  """場所の書き方が整えられる物（区切りの重なり・「.」・末尾の区切り・Windows の「/」）と、1971 年より前・2038 年以降の時刻のファイル。
+  以前は Rust が答えず Python へ回していた。Python を外した製品では、1 件あるだけで一覧ごと失敗していた。"""
+  odd=self.m(self.odd);s=str(self.main);sep='\\' if os.name=='nt' else '/'
+  odd_forms=[s+sep,s+sep+sep+'a.txt',s+sep+'.'+sep+'a.txt',s+sep+'sub'+sep,'.'+sep+'x','a'+sep+sep+'b']
+  if os.name=='nt':odd_forms+=[s.replace('\\','/')+'/a.txt']
+  cs=[f'Folder.Files({odd})',f'Folder.Contents({odd})',f'Table.RowCount(Folder.Files({odd}))']+[f'File.Contents({mt(u)})' for u in odd_forms]+[f'Folder.Files({mt(u)})' for u in odd_forms]
+  self.assertEqual(self.check(cs),len(cs))
+
+ def test_names_that_differ_only_in_case(self):
+  """大文字小文字だけが違う名前は、字の順に並べる（Python の並びは OS の返す順に依って決まらなかったので、Rust だけで見る）。"""
+  if not self.tie:self.skipTest('この OS のフォルダーは、大文字小文字だけが違う名前を並べて置けない')
+  rs,_=self.both([f'Folder.Files({self.m(self.ties)})[Name]',f'Folder.Contents({self.m(self.ties)})[Name]'])
+  self.assertEqual([r['ok'] for r in rs],[['Tie.txt','tie.txt']]*2,rs)
 
  def test_modified_times_match_python_in_other_zones(self):
   """更新日時を、時差の違う場所・夏時間の境目で、Python と同じ字にする（中身を読まない）。"""

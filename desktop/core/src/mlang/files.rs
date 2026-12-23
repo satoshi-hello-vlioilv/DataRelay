@@ -7,25 +7,23 @@
 //! それ以外では名前の先頭の「.」（隠し）と書き込めるか（読み取り専用）で決める。作成日時は Windows では作成された時刻、Linux では inode の変更時刻
 //! （Python 3.12 の st_birthtime が Windows にだけあるため）。
 //!
-//! Python と同じに決められない場合は Unsupported（Python へ回す）: パスの書き方が pathlib の整え方で変わる物（区切りの重なり・「.」の部分・末尾の区切り）、
-//! 名前が UTF-8 でないファイル、大文字小文字を除くと同じ名前が並ぶ物（Python は並びが決まらない）、1971 年より前・2038 年以降の時刻、
-//! 読めないファイル・フォルダー（Python の誤りの文は OS の言葉を含む）、macOS など Windows でも Linux でもない OS。
+//! 場所の書き方は pathlib と同じ形に整える（`C:/a//b/` → `C:\a\b`）。大文字小文字だけが違う名前は字の順、どの年の時刻も現地の時刻で返す
+//! （1 件の変わった物のために、一覧ごと失敗しない）。
+//!
+//! 読めないファイル・フォルダーは、理由（使用中・アクセス拒否など）つきの誤り。名前が UTF-8 でないファイルだけは Unsupported（この式は評価できない）。
 
 use super::clock::offset_at_utc;
 use super::host;
 use super::library::Reg;
 use super::parse::MType;
-use super::value::{force, merr, EvalErr, MBinary, MErr, MRecord, MTable, Thunk, Value, R};
+use super::value::{force, merr, unreadable, EvalErr, MBinary, MErr, MRecord, MTable, Thunk, Value, R};
 use crate::casefold::casefold;
+use crate::paths::py_path;
 use crate::pyish;
 use chrono::Duration as Cd;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
-
-fn unsupported<T>() -> R<T> {
-    Err(EvalErr::Unsupported)
-}
 
 /// Folder.Files で並べるファイルの上限（Python と同じ。ドライブ全体の指定で際限なく歩かないため）。
 const FOLDER_FILES_MAX: usize = 200_000;
@@ -36,65 +34,21 @@ const FILE_COLUMNS: [&str; 8] =
 
 // ==== 場所の書き方 =========================================================
 
-/// `str(Path(raw)) == raw` になる、きれいな場所だけを通す（pathlib の整え方を再現しない）。
-fn clean(raw: &str) -> bool {
-    if raw.is_empty() || raw.contains('\0') {
-        return false;
-    }
-    if cfg!(windows) {
-        if raw.contains('/') {
-            return false;
-        }
-        let (rest, rooted) = if let Some(unc) = raw.strip_prefix("\\\\") {
-            // \\server\share\… （server・share が空でない）
-            let mut it = unc.splitn(3, '\\');
-            match (it.next(), it.next(), it.next()) {
-                (Some(s), Some(h), tail)
-                    if !s.is_empty() && !h.is_empty() && !s.contains(':') && !h.contains(':') && !s.starts_with('?') =>
-                {
-                    (tail.unwrap_or(""), true)
-                }
-                _ => return false,
-            }
-        } else if let Some(r) = raw.strip_prefix(|c: char| c.is_ascii_alphabetic()).and_then(|r| r.strip_prefix(":\\")) {
-            (r, true)
-        } else {
-            (raw, false)
-        };
-        if raw.starts_with('\\') && !raw.starts_with("\\\\") {
-            return false; // 先頭が 1 つの区切り（ドライブの無いルート）
-        }
-        // ルートだけ（X:\ ・\\server\share\）は、末尾が区切りのときだけ pathlib の字と同じ（\\server\share は末尾に区切りが付く）
-        return if rest.is_empty() {
-            rooted && raw.ends_with('\\')
-        } else {
-            rest.split('\\').all(|c| !c.is_empty() && c != "." && !c.contains(':'))
-        };
-    }
-    if raw == "/" || raw == "." {
-        return true;
-    }
-    let body = raw.strip_prefix('/').unwrap_or(raw);
-    !body.is_empty() && body.split('/').all(|c| !c.is_empty() && c != ".")
-}
-
-/// 場所の引数（_resolve）。文字でない・空白だけは誤り。
+/// 場所の引数（_resolve）。文字でない・空白だけは誤り。字は pathlib と同じ形（`C:/a//b/` → `C:\a\b`）に整える。
 fn resolve_arg(v: &Value) -> R<String> {
     let s = match force(v)? {
         Value::Text(s) if !pyish::strip(&s).is_empty() => pyish::strip(&s).to_string(),
         _ => return merr("ファイル・フォルダーの場所（文字）を渡します。"),
     };
-    let got = host::resolve(&s);
-    if clean(&got) {
-        Ok(got)
-    } else {
-        unsupported()
+    if s.contains('\0') {
+        return merr("ファイル・フォルダーの場所に、使えない文字（NUL）が入っています。");
     }
+    Ok(py_path(&host::resolve(&s)))
 }
 
-/// os.path.join（区切りで終わっていればそのまま足す）。
+/// os.path.join（区切り・ドライブの「:」で終わっていればそのまま足す）。
 fn join(top: &str, name: &str) -> String {
-    if top.ends_with(['\\', '/']) {
+    if top.ends_with(['\\', '/']) || (cfg!(windows) && top.ends_with(':')) {
         format!("{top}{name}")
     } else {
         format!("{top}{SEP}{name}")
@@ -108,10 +62,6 @@ fn folder_path(d: &str) -> String {
     } else {
         format!("{d}{}", if d.contains('\\') || cfg!(windows) { '\\' } else { '/' })
     }
-}
-
-pub(super) fn is_clean(raw: &str) -> bool {
-    clean(raw)
 }
 
 pub(super) fn suffix_of(name: &str) -> &str {
@@ -161,40 +111,35 @@ fn kind(ext: &str) -> &'static str {
 
 // ==== 時刻・属性 ===========================================================
 
-/// `datetime.fromtimestamp(t).replace(microsecond=0)`。t は Python の float（秒 + ナノ秒×1e-9）。
-fn stamp(t: SystemTime) -> R<Value> {
-    let d = t.duration_since(UNIX_EPOCH).map_err(|_| EvalErr::Unsupported)?;
-    let f = d.as_secs() as f64 + f64::from(d.subsec_nanos()) * 1e-9;
+/// `datetime.fromtimestamp(t).replace(microsecond=0)`。t は Python の float（秒 + ナノ秒×1e-9。1970 年より前は負）。
+/// 共有には、日付の壊れたファイル（1601 年・2107 年など）が混ざることがある。1 件のために一覧ごと失敗しないよう、どの年でも現地の時刻にして返す
+/// （旧 Python の Windows 版は、1970 年より前の 1 件を一覧から黙って落としていた）。日時に書けない値だけ null。
+fn stamp(t: SystemTime) -> Value {
+    let secs = |d: std::time::Duration| d.as_secs() as f64 + f64::from(d.subsec_nanos()) * 1e-9;
+    let f = t.duration_since(UNIX_EPOCH).map_or_else(|e| -secs(e.duration()), secs);
     let (mut whole, frac) = (f.trunc() as i64, f - f.trunc());
-    // マイクロ秒に丸める（偶数丸め）。切り上がって 1 秒になれば、秒を進める
+    // マイクロ秒に丸める（偶数丸め）。切り上がって 1 秒になれば、秒を進める。負の端数は、前の秒に入る
     let us = (frac * 1e6).round_ties_even();
     if us >= 1e6 {
         whole += 1;
+    } else if us < 0.0 {
+        whole -= 1;
     }
-    let utc = chrono::DateTime::from_timestamp(whole, 0).ok_or(EvalErr::Unsupported)?.naive_utc();
-    if !(86_400 * 366..=2_145_916_800).contains(&whole) {
-        return unsupported(); // 1971 年より前・2038 年より後は、現地の時差の引き方が Python と同じと言えない
-    }
-    Ok(Value::DateTime(utc + Cd::seconds(i64::from(offset_at_utc(utc)))))
+    let Some(utc) = chrono::DateTime::from_timestamp(whole, 0) else { return Value::Null };
+    let utc = utc.naive_utc();
+    utc.checked_add_signed(Cd::seconds(i64::from(offset_at_utc(utc)))).map_or(Value::Null, Value::DateTime)
 }
 
-fn stamps(meta: &std::fs::Metadata) -> R<[Value; 3]> {
-    let accessed = meta.accessed().map_err(|_| EvalErr::Unsupported)?;
-    let modified = meta.modified().map_err(|_| EvalErr::Unsupported)?;
-    #[cfg(windows)]
-    let created = meta.created().map_err(|_| EvalErr::Unsupported)?;
+/// (最終アクセス, 更新, 作成)。取れない時刻は null。
+fn stamps(meta: &std::fs::Metadata) -> [Value; 3] {
     #[cfg(target_os = "linux")]
     let created = {
         use std::os::unix::fs::MetadataExt;
-        UNIX_EPOCH
-            + std::time::Duration::new(
-                u64::try_from(meta.ctime()).map_err(|_| EvalErr::Unsupported)?,
-                u32::try_from(meta.ctime_nsec()).map_err(|_| EvalErr::Unsupported)?,
-            )
+        u64::try_from(meta.ctime()).ok().map(|s| UNIX_EPOCH + std::time::Duration::new(s, meta.ctime_nsec() as u32))
     };
-    #[cfg(not(any(windows, target_os = "linux")))]
-    let created: SystemTime = return unsupported();
-    Ok([stamp(accessed)?, stamp(modified)?, stamp(created)?])
+    #[cfg(not(target_os = "linux"))]
+    let created = meta.created().ok();
+    [meta.accessed().ok(), meta.modified().ok(), created].map(|t| t.map_or(Value::Null, stamp))
 }
 
 /// (読み取り専用, 隠し, システム, アーカイブ)。
@@ -244,7 +189,7 @@ fn attributes(path: &Path, name: &str, meta: &std::fs::Metadata, directory: bool
 fn file_row(path: &str, name: &str, folder: &str) -> R<Option<Vec<Value>>> {
     let p = Path::new(path);
     let Ok(meta) = std::fs::metadata(p) else { return Ok(None) };
-    let [accessed, modified, created] = stamps(&meta)?;
+    let [accessed, modified, created] = stamps(&meta);
     Ok(Some(vec![
         Value::Binary(Rc::new(MBinary::from_path(path.to_string()))),
         Value::Text(name.to_string()),
@@ -271,14 +216,9 @@ fn name_of(entry: &std::fs::DirEntry) -> R<String> {
     entry.file_name().into_string().map_err(|_| EvalErr::Unsupported)
 }
 
-/// 大文字小文字を除くと同じ名前が並ぶと、Python の並びは OS の返す順に依る（決まらない）。
-fn no_fold_ties(names: &[String]) -> R<()> {
-    let mut seen = std::collections::HashSet::new();
-    if names.iter().all(|n| seen.insert(casefold(n))) {
-        Ok(())
-    } else {
-        unsupported()
-    }
+/// 名前の並び（大文字小文字を除いた順。除くと同じになる名前は、そのままの字の順。旧 Python では、OS の返す順に依って決まらなかった）。
+fn by_name(names: &mut [String]) {
+    names.sort_by_cached_key(|n| (casefold(n), n.clone()));
 }
 
 fn missing_folder(p: &str) -> R<Value> {
@@ -314,10 +254,8 @@ fn scan(top: &str) -> R<(Vec<String>, Vec<String>)> {
 
 fn walk(top: &str, root: &str, rows: &mut Vec<Vec<Value>>) -> R<()> {
     let (mut dirs, mut files) = scan(top)?;
-    no_fold_ties(&dirs)?;
-    no_fold_ties(&files)?;
-    dirs.sort_by_key(|n| casefold(n));
-    files.sort_by_key(|n| casefold(n));
+    by_name(&mut dirs);
+    by_name(&mut files);
     if rows.len() + files.len() > FOLDER_FILES_MAX {
         return Err(EvalErr::M(MErr::with_reason(
             format!("フォルダーの中のファイルが {} 件を超えました。もっと狭いフォルダーを指定してください: {root}", "200,000"),
@@ -356,20 +294,19 @@ fn folder_contents_of(root: &str) -> R<Value> {
     if !Path::new(root).is_dir() {
         return missing_folder(root);
     }
-    let rd = std::fs::read_dir(root).map_err(|_| EvalErr::Unsupported)?;
+    let bad = |e: std::io::Error| unreadable("フォルダー", root, &e);
     let mut names = Vec::new();
-    for entry in rd {
-        names.push(name_of(&entry.map_err(|_| EvalErr::Unsupported)?)?);
+    for entry in std::fs::read_dir(root).map_err(bad)? {
+        names.push(name_of(&entry.map_err(bad)?)?);
     }
-    no_fold_ties(&names)?;
-    names.sort_by_key(|n| casefold(n));
+    by_name(&mut names);
     let mut rows = Vec::new();
     for name in &names {
         let path = join(root, name);
         let p = Path::new(&path);
         if p.is_dir() {
             let Ok(meta) = std::fs::metadata(p) else { continue };
-            let [accessed, modified, created] = stamps(&meta)?;
+            let [accessed, modified, created] = stamps(&meta);
             let sub = path.clone();
             rows.push(vec![
                 Value::Lazy(Thunk::new(move || folder_contents_of(&resolve_text(&sub)?), None, None)),
@@ -436,24 +373,55 @@ mod tests {
     }
 
     #[test]
-    fn clean_paths_are_the_ones_pathlib_keeps() {
-        if cfg!(windows) {
-            for p in ["C:\\a", "C:\\a\\b", "C:\\", "\\\\srv\\share\\a", "\\\\srv\\share\\", "a", "a\\b"] {
-                assert!(clean(p), "{p}");
-            }
-            for p in
-                ["", "C:", "C:a", "C:\\a\\", "C:\\a\\\\b", "C:\\.\\a", "C:/a", "\\a", "\\\\srv\\share", "\\\\srv", "a\\", "a\\.\\b", "a:b"]
-            {
-                assert!(!clean(p), "{p}");
-            }
+    fn places_are_put_in_the_same_shape_as_pathlib() {
+        let got = |p: &str| resolve_arg(&Value::Text(p.into())).ok();
+        let table: &[(&str, &str)] = if cfg!(windows) {
+            &[
+                ("C:/a//b/", "C:\\a\\b"),
+                ("C:\\a\\.\\b\\", "C:\\a\\b"),
+                ("//srv/share/x/", "\\\\srv\\share\\x"),
+                ("\\\\srv\\share", "\\\\srv\\share\\"),
+                (" C:\\ ", "C:\\"),
+            ]
         } else {
-            for p in ["/", ".", "/a", "/a/b", "a", "a/b", "../a", "あ/い"] {
-                assert!(clean(p), "{p}");
-            }
-            for p in ["", "//", "/a/", "/a//b", "/./a", "a/./b", "a/", "a\0b"] {
-                assert!(!clean(p), "{p}");
-            }
+            &[("/a//b/", "/a/b"), ("/./a", "/a"), ("a/./b", "a/b"), ("../a", "../a"), (" /a ", "/a"), ("./", ".")]
+        };
+        for (p, want) in table {
+            assert_eq!(got(p).as_deref(), Some(*want), "{p}");
         }
+        for bad in ["", "  ", "a\0b"] {
+            assert!(matches!(resolve_arg(&Value::Text(bad.into())), Err(EvalErr::M(_))), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn broken_dates_are_shown_not_refused() {
+        let year = |secs: i64| {
+            let d = std::time::Duration::from_secs(secs.unsigned_abs());
+            match stamp(if secs < 0 { UNIX_EPOCH - d } else { UNIX_EPOCH + d }) {
+                Value::DateTime(t) => t.format("%Y").to_string(),
+                _ => "null".into(),
+            }
+        };
+        // 1601-01-02（Windows の時刻の 0 の翌日）・1960-07・2040-07・2107-12（zip の時刻の上限の年）
+        assert_eq!([-11_644_387_200, -299_000_000, 2_225_000_000, 4_354_000_000].map(year), ["1601", "1960", "2040", "2107"]);
+    }
+
+    /// 読めないときは、式のせいに見える「評価できません」ではなく、場所と理由を出す。
+    #[test]
+    fn unreadable_files_name_the_place_and_the_reason() {
+        let dir = std::env::temp_dir().to_string_lossy().into_owned(); // フォルダーは、ファイルとしては読めない
+        match MBinary::from_path(dir.clone()).data() {
+            Err(EvalErr::M(e)) => assert!(e.message().starts_with(&format!("ファイルを読めませんでした: {dir}（")), "{}", e.message()),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn names_that_differ_only_in_case_have_a_fixed_order() {
+        let mut v = ["b", "tie.txt", "Tie.txt", "A"].map(String::from);
+        by_name(&mut v);
+        assert_eq!(v, ["A", "b", "Tie.txt", "tie.txt"]);
     }
 
     #[test]

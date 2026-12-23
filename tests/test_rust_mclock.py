@@ -51,8 +51,13 @@ class MClockTest(unittest.TestCase):
   self.assertNotIn({'unsupported':True},rs)
 
  def test_unreproducible_goes_to_python(self):
-  rs,_=self.both(['DateTimeZone.From(#datetime(1969,12,31,23,59,59))','DateTimeZone.From(#datetime(2038,1,1,0,0,0))','DateTime.IsInPreviousNDays(#date(2026,3,1),1000000000)','Date.IsInCurrentMonth(#time(1,2,3))'],'2026-03-15T10:20:30')
+  rs,_=self.both(['DateTimeZone.From(#datetime(1,1,1,0,0,0))','DateTimeZone.From(#datetime(9999,12,31,23,59,59))','DateTime.IsInPreviousNDays(#date(2026,3,1),1000000000)','Date.IsInCurrentMonth(#time(1,2,3))'],'2026-03-15T10:20:30')
   self.assertEqual(rs,[{'unsupported':True}]*4)
+
+ def test_years_outside_1971_to_2037_are_answered(self):
+  """1970 年より前・2038 年より後も、現地の時差で答える（以前は、評価できないと返していた。Python との突き合わせは上の試験）。"""
+  rs,_=self.both(['DateTimeZone.From(#datetime(1969,12,31,23,59,59))','DateTimeZone.From(#datetime(2038,1,1,0,0,0))'],'2026-03-15T10:20:30')
+  self.assertTrue(all('ok' in r for r in rs),rs)
 
  def test_without_a_pinned_clock_it_is_the_pc_clock(self):
   import datetime

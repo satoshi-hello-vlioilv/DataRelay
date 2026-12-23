@@ -388,16 +388,22 @@ impl MBinary {
         MBinary { path: Some(path), data: RefCell::new(None) }
     }
 
-    /// 中身のバイト列。ファイルが読めなければ Unsupported（Python の誤りの文は OS の言葉〈strerror〉を含むので決まらない）。
+    /// 中身のバイト列。ファイルが読めなければ、理由（使用中・アクセス拒否など）つきの誤り。
     pub fn data(&self) -> R<Rc<Vec<u8>>> {
         if let Some(d) = self.data.borrow().as_ref() {
             return Ok(d.clone());
         }
         let path = self.path.as_ref().ok_or(EvalErr::Unsupported)?;
-        let d = Rc::new(std::fs::read(path).map_err(|_| EvalErr::Unsupported)?);
+        let d = Rc::new(std::fs::read(path).map_err(|e| unreadable("ファイル", path, &e))?);
         *self.data.borrow_mut() = Some(d.clone());
         Ok(d)
     }
+}
+
+/// 読めなかったファイル・フォルダーの誤り。理由の文は、公開先を差し替えられないときと同じ物を使う（使用中の WinError 32 など）。
+pub(super) fn unreadable(what: &str, path: &str, e: &std::io::Error) -> EvalErr {
+    let why = crate::publish::busy_reason(Some(e));
+    EvalErr::M(MErr::with_reason(format!("{what}を読めませんでした: {path}（{why}）"), "DataSource.Error", path))
 }
 
 /// テーブル（navi_m.MTable）。値は求めずにそのまま持つ（誤りのセルも持てる）。
