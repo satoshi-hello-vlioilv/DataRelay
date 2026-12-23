@@ -170,7 +170,7 @@ class LogEditParityTest(unittest.TestCase):
  def test_refused_while_running(self):
   """実行中は、付け替え・削除を断る（409）。ワーカーが同じファイルへ書いているため。空にするのは Python も断らない。"""
   d=self.t/'lgrun';d.mkdir(exist_ok=True)
-  root=d/'fake';(root/'lib').mkdir(parents=True,exist_ok=True);(root/'lib'/'api_worker.py').write_text(FAKE,encoding='utf-8')
+  root=self.t/'fake';(root/'lib').mkdir(parents=True,exist_ok=True);(root/'lib'/'api_worker.py').write_text(FAKE,encoding='utf-8')
   (d/'symnavim.conf').write_text(CONF,encoding='utf-8')
   cfg={'jobs':[job('A',sleep=6.0)],'default_output_folder':str(d/'out'),'symnavim_conf':str(d/'symnavim.conf'),
        'settings':{'api_parallel_lines':2,'api_worker_stagger_ms':0}}

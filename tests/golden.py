@@ -13,7 +13,7 @@
     rs=golden.rt(Rust 側の値)      # 写した答えと同じ形（タプル→配列・bytes→印つきの文字）にそろえて比べる
 `live` は写した答えを使うときは呼ばれない（Python を起こさない）。
 """
-import atexit,base64,gzip,hashlib,json,os,re,sys,time
+import atexit,base64,functools,gzip,hashlib,json,os,re,sys,time
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
@@ -307,9 +307,17 @@ def file_sha(p):
   return bytes_sha(p.read_bytes())
 
 
+@functools.lru_cache(maxsize=None)
+def _built_dlls():
+  """組み立てた偽の DLL（desktop/fakenavi）の中身の控え。中身は組み立てる場所・コンパイラーで変わるので、鍵には値でなく印を入れる。"""
+  names=('libfakenavi.so','fakenavi.dll')
+  return {hashlib.sha256(p.read_bytes()).hexdigest()[:16] for k in ('debug','release') for n in names for p in [ROOT/'desktop'/'target'/k/n] if p.is_file()}
+
+
 def bytes_sha(raw):
-  """中身の控え（SHA-256 の先頭 16 字）。Linux 以外では、改行を \\n にそろえた控えも持つ（_Sha）。"""
+  """中身の控え（SHA-256 の先頭 16 字）。Linux 以外では、改行を \\n にそろえた控えも持つ（_Sha）。組み立てた偽の DLL は、値でなく印にする。"""
   h=hashlib.sha256(raw).hexdigest()[:16]
+  if h in _built_dlls():return '<fakenavi>'
   return h if sys.platform.startswith('linux') else _Sha(h,[hashlib.sha256(raw).hexdigest()[:16],hashlib.sha256(raw.replace(b'\r\n',b'\n')).hexdigest()[:16]])
 
 

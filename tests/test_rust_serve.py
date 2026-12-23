@@ -194,7 +194,7 @@ r=app.app.test_client().post('/api/run',json={});print(json.dumps({'status':r.st
  def starts(self,tag,stagger,n=4,extra=None):
   """偽のワーカーが動き出した時刻（押してからの秒）を、起動の早い順に。ずらし（api_worker_stagger_ms）を変えて流す。"""
   import time
-  d=self.t/tag;d.mkdir(exist_ok=True);root=d/'fake';(root/'lib').mkdir(parents=True,exist_ok=True);(root/'lib'/'api_worker.py').write_text(FAKE,encoding='utf-8')
+  d=self.t/tag;d.mkdir(exist_ok=True);root=self.t/'fake';(root/'lib').mkdir(parents=True,exist_ok=True);(root/'lib'/'api_worker.py').write_text(FAKE,encoding='utf-8')
   (d/'symnavim.conf').write_text(CONF,encoding='utf-8');tr=d/'trace';ids=[chr(65+i) for i in range(n)]
   st=dict({'api_parallel_lines':n,'api_worker_stagger_ms':stagger},**(extra or {}))
   cfg={'jobs':[job(i,sleep=2.0,trace=str(tr)) for i in ids],'default_output_folder':str(d/'out'),'symnavim_conf':str(d/'symnavim.conf'),'settings':st}
@@ -221,7 +221,7 @@ r=app.app.test_client().post('/api/run',json={});print(json.dumps({'status':r.st
  def test_while_running(self):
   """走っているあいだの受け答え: 合流・待機・並べ替え・消す・中止・知らせの既読・取り直しの取り消し。"""
   d=self.t/'srv';d.mkdir(exist_ok=True)
-  root=d/'fake';(root/'lib').mkdir(parents=True,exist_ok=True);(root/'lib'/'api_worker.py').write_text(FAKE,encoding='utf-8')
+  root=self.t/'fake';(root/'lib').mkdir(parents=True,exist_ok=True);(root/'lib'/'api_worker.py').write_text(FAKE,encoding='utf-8')
   (d/'symnavim.conf').write_text(CONF,encoding='utf-8')
   cfg={'jobs':[job('A',sleep=6.0),job('B',sleep=6.0),job('C'),job('D')],'default_output_folder':str(d/'out'),'symnavim_conf':str(d/'symnavim.conf'),
        'settings':{'api_parallel_lines':2,'api_worker_stagger_ms':0}}
@@ -294,7 +294,7 @@ r=app.app.test_client().post('/api/run',json={});print(json.dumps({'status':r.st
   import sqlite3,time
   from contextlib import closing
   d=self.t/'srvexit';d.mkdir(exist_ok=True)
-  root=d/'fake';(root/'lib').mkdir(parents=True,exist_ok=True);(root/'lib'/'api_worker.py').write_text(FAKE,encoding='utf-8')
+  root=self.t/'fake';(root/'lib').mkdir(parents=True,exist_ok=True);(root/'lib'/'api_worker.py').write_text(FAKE,encoding='utf-8')
   (d/'symnavim.conf').write_text(CONF,encoding='utf-8')
   trace=str(d/'trace')
   cfg={'jobs':[job('A',sleep=20.0,trace=trace),job('B')],'default_output_folder':str(d/'out'),'symnavim_conf':str(d/'symnavim.conf'),

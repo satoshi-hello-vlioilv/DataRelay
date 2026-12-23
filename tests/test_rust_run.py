@@ -61,7 +61,7 @@ class RunTest(unittest.TestCase):
 
  def prepare(self,name,jobs,ops,login=True,settings=None,timeout=30,sql=None):
   d=self.t/name;d.mkdir(parents=True,exist_ok=True)
-  root=d/'fake';(root/'lib').mkdir(parents=True,exist_ok=True);(root/'lib'/'api_worker.py').write_text(FAKE,encoding='utf-8')
+  root=self.t/'fake';(root/'lib').mkdir(parents=True,exist_ok=True);(root/'lib'/'api_worker.py').write_text(FAKE,encoding='utf-8')
   cfg={'jobs':jobs,'default_output_folder':str(d/'out'),
        'settings':dict({'api_parallel_lines':4,'api_worker_stagger_ms':0,'retry_max':1,'retry_delay_minutes':5},**(settings or {}))}
   if login:(d/'symnavim.conf').write_text(CONF,encoding='utf-8');cfg['symnavim_conf']=str(d/'symnavim.conf')
