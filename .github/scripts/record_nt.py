@@ -12,7 +12,8 @@ PARITY=ROOT/'tests'/'parity';STORES=('expected','materials','golden_m')
 
 
 def run(mod,**env):
- r=subprocess.run([sys.executable,'-m','unittest','tests.'+mod],cwd=ROOT,env={**os.environ,'PYTHONUTF8':'1',**env},capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=1500)
+ try:r=subprocess.run([sys.executable,'-m','unittest','tests.'+mod],cwd=ROOT,env={**os.environ,**env},capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=1500)
+ except subprocess.TimeoutExpired:return 'timeout','時間切れ'
  return r.returncode,r.stderr
 
 
