@@ -38,10 +38,24 @@ def nt_path(mod,store=EXPECTED):
  return Path(str(store)+'_nt')/f'{mod}.json.gz'
 
 
+def is_nt_gold(mod,store=EXPECTED):
+ """Windows で、OS に依る試験（OS_BOUND）の Windows の写しを使うか（写し取るときは、これから作る物も）。"""
+ return NT and mod in OS_BOUND and (RECORD or nt_path(mod,store).exists())
+
+
+def same_os(mod,store=EXPECTED):
+ """この試験の写しは、いまの OS の Python の答えか（Linux の写しを Linux で・Windows の写しを Windows で）。"""
+ return sys.platform.startswith('linux') or is_nt_gold(mod,store)
+
+
 def path_of(mod,store=EXPECTED):
- """この OS で使う写し。Windows で、OS に依る試験（OS_BOUND）の Windows の写しがあれば（写し取るときは、これから作る物も）、それ。"""
- if NT and mod in OS_BOUND and (RECORD or nt_path(mod,store).exists()):return nt_path(mod,store)
- return Path(store)/f'{mod}.json.gz'
+ """この OS で使う写し。"""
+ return nt_path(mod,store) if is_nt_gold(mod,store) else Path(store)/f'{mod}.json.gz'
+
+
+def recordings(*dirs):
+ """写しのファイルの全部（Linux の写しと、OS に依る試験の Windows の写し）。"""
+ return [p for d in dirs or ('expected','golden_m','materials') for x in (d,d+'_nt') for p in sorted((ROOT/'tests'/'parity'/x).glob('*.json.gz'))]
 
 
 USE=os.environ.get('DATARELAY_GOLDEN_USE','')   # ''（既定）・'force'・'live'（段 9h）。下の use_gold
@@ -58,6 +72,7 @@ OS_BOUND={'test_rust_diagworker':None,
  'test_rust_releasestatus':frozenset({'test_status_full','test_variants','test_rel_root_follows_the_place_when_data_root_is_not_forced'}),
  'test_rust_config':frozenset({'test_functions'}),
  'test_rust_mfiles':None,   # ファイルの属性・リンク・作った時刻・時差は OS ごとの意味（Windows は隠し属性・作成時刻・リンクの作れるかが別）。Windows は生の Python と比べる
+ 'test_rust_jobrun':frozenset({'test_extra_formats_failure'}),   # 公開先をフォルダーにして断つ動き（OS の答えが違う）
  'test_rust_exit':frozenset({'test_dir_save'}),   # 配る入口のショートカットを作れるか（shortcut.available が Windows では True）
  'test_rust_usersroot':None,   # ホームの場所の示し方（%USERPROFILE%）・届くかの確かめ方が OS で違う
  'test_rust_naviscan':None,   # 候補の並び（Windows は x64 が先）・VC ランタイムの有無・根の無い道の扱い
@@ -77,7 +92,7 @@ def use_gold(mod,store=EXPECTED,force=False):
  Linux 以外では、浮動小数の最後の桁・errno の文言・パス区切りが写し（Linux）と違いうるので、写しを使った試験の assertEqual は
  tests/golden_cmp.py の「許し付きの比べ方」になる（Linux は厳密）。"""
  if RECORD or USE=='live' or not path_of(mod,store).exists():return False
- if mod in OS_BOUND and not force and not sys.platform.startswith('linux') and path_of(mod,store)!=nt_path(mod,store):
+ if mod in OS_BOUND and not force and not same_os(mod,store):
   only=OS_BOUND[mod]
   if only is None or golden_cmp.current_test() in only:return False
  golden_cmp.mark_gold()   # この試験は写しを使う（Linux 以外では、以後の assertEqual が許し付きになる）

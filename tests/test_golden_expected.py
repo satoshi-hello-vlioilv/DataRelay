@@ -7,7 +7,7 @@
   bytes とタプルを往復できる・一時フォルダーの名前を直して戻す・同じ頼みで答えが割れたら取り直しを断る
 実行: python -m unittest tests.test_golden_expected -v
 """
-import base64,getpass,gzip,io,json,re,socket,sys,tempfile,unittest,zipfile
+import base64,getpass,gzip,io,json,re,shutil,socket,sys,tempfile,unittest,zipfile
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -204,7 +204,7 @@ class ExpectedRecordingsTest(unittest.TestCase):
   for who in (getpass.getuser(),socket.gethostname()):
    if len(who)>4 and who not in ('parity','nobody'):literals.append(who)
   pat=re.compile('|'.join(patterns+[re.escape(x) for x in literals if x]))
-  files=sorted(EXPECTED.glob('*.json.gz'))+sorted((ROOT/'tests'/'parity'/'golden_m').glob('*.json.gz'))+sorted(MATERIALS.glob('*.json.gz'))   # 段 9f: 材料の写しも
+  files=golden.recordings()   # 段 9f: 材料の写しも
   self.assertGreater(len(files),30)
   for f in files:
    text=gzip.decompress(f.read_bytes()).decode('utf-8')
@@ -242,15 +242,15 @@ class ExpectedRecordingsTest(unittest.TestCase):
   """段 9g: 写しの大きさの上限は、1 本ごと・置き場ごと・全部の合計の 3 つ（以前は答えの置き場の合計 2 MB だけで、1.85 MB まで来ていた）。
   1 本の上限は、飛び抜けて大きい 1 本〈rowaxis。約 0.74 MB。同じ形の答えを 4000 件並べた掃引で、gzip 前は約 14 MB〉が、ほかの本の余地を食わないための物。
   置き場ごとの上限は、答えの置き場が 3 MB（いま 1.85 MB。段 9 の残り 25 本ほどで 1 本 30〜100 KB 足す見込み）、M 言語と材料は 1 MB（いま 0.63 MB と 0.11 MB）。
-  合計の上限 5 MB は、リポジトリが写しで肥えすぎないための最後の歯止め（tests/ は配る zip に入らない: test_zip_leaves_out_recordings）。"""
-  caps={'expected':3*1024*1024,'golden_m':2*1024*1024,'materials':1024*1024}   # 段 9k: M 言語は mxlsx（約 0.66 MB。ブック 1 冊ごとの表の答え）が入って 1 MB を超えるので 2 MB に
+  合計の上限 7 MB は、リポジトリが写しで肥えすぎないための最後の歯止め（tests/ は配る zip に入らない: test_zip_leaves_out_recordings）。"""
+  caps={'expected':3*1024*1024,'golden_m':2*1024*1024,'materials':1024*1024,'expected_nt':3*1024*1024,'materials_nt':1024*1024}   # 段 9k: M 言語は mxlsx（約 0.66 MB。ブック 1 冊ごとの表の答え）が入って 1 MB を超えるので 2 MB に
   every=0
   for d,cap in caps.items():
    files=list((ROOT/'tests'/'parity'/d).glob('*.json.gz'))
    for f in files:self.assertLess(f.stat().st_size,1024*1024,f'{f.name} が大きすぎます（1 本は gzip で 1 MB まで）')
    total=sum(f.stat().st_size for f in files);every+=total
    self.assertLess(total,cap,f'{d} の写しの合計が大きすぎます（gzip で {cap//1024//1024} MB まで）')
-  self.assertLess(every,5*1024*1024,'写しの合計が大きすぎます（gzip で 5 MB まで）')
+  self.assertLess(every,7*1024*1024,'写しの合計が大きすぎます（gzip で 7 MB まで。Windows の写しを含む）')
 
  def test_zip_leaves_out_recordings(self):
   """写しは配る zip（git archive）に入らない: tests/ 全体と tests/parity が export-ignore の下にある。"""
@@ -291,7 +291,7 @@ class ExpectedRecordingsTest(unittest.TestCase):
   import golden_dates  # noqa: F401
   v=golden.app_version()
   pat=re.compile(re.escape(v)+r'|(?<![0-9.])2\.[12]\d\d\.\d{1,2}(?![0-9.])|[Cc][Pp]ython[ /-]?3\.\d+|Python 3\.\d+\.\d+|python3\.\d+|glibc|GLIBC|manylinux|x86_64-linux|"win32"|"linux"|Windows-\d')
-  files=sorted(EXPECTED.glob('*.json.gz'))+sorted((ROOT/'tests'/'parity'/'golden_m').glob('*.json.gz'))+sorted(MATERIALS.glob('*.json.gz'))
+  files=golden.recordings()
   for f in files:
    text=gzip.decompress(f.read_bytes()).decode('utf-8')
    m=pat.search(text)
@@ -342,6 +342,18 @@ class GoldenToolTest(unittest.TestCase):
   self.assertEqual((got,calls),({'ans':1},[]),'写しがあれば live（Python）は流さない')
   with self.assertRaises(AssertionError) as cm:golden.answer('mod_x','tag',{'n':2},None,lambda:{},store=st)
   self.assertIn('写し取った Python の答えがありません',str(cm.exception))
+
+ def test_windows_recordings_are_used_only_for_the_os_bound_tests_on_windows(self):
+  """段 8: OS に依る試験（OS_BOUND）は、Windows に Windows の写しがあればそれを使う。ほかの試験と Linux は、Linux の写しのまま。"""
+  from unittest import mock
+  if golden.USE=='live' or golden.RECORD:self.skipTest('写しを使う道だけの確かめ')
+  st=self.store();mod='test_rust_mfiles';other='mod_free'
+  with mock.patch.object(golden,'NT',True):
+   self.assertEqual(golden.path_of(mod,st),st/f'{mod}.json.gz','Windows の写しがまだ無ければ、Linux の写しの場所');self.assertFalse(golden.is_nt_gold(mod,st))
+   nt=golden.nt_path(mod,st);nt.parent.mkdir();self.addCleanup(shutil.rmtree,nt.parent,True);nt.write_bytes(gzip.compress(b'{}'));golden.nt_path(other,st).write_bytes(gzip.compress(b'{}'))
+   self.assertEqual(golden.path_of(mod,st),nt);self.assertTrue(golden.same_os(mod,st));self.assertTrue(golden.use_gold(mod,st))
+   self.assertEqual(golden.path_of(other,st),st/f'{other}.json.gz','OS に依らない試験は、写しを 1 つだけ持つ')
+  with mock.patch.object(golden,'NT',False):self.assertEqual(golden.path_of(mod,st),st/f'{mod}.json.gz')
 
  def test_live_runs_when_there_is_no_recording(self):
   st=self.store();calls=[]

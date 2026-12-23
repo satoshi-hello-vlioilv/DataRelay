@@ -16,7 +16,7 @@ def main():
     # 写し（tests/parity の expected・golden_m・materials の <試験ファイル名>.json.gz）がある試験ファイル。
     # 試験の基底クラスの側で写しを使う物（test_rust_usersroot を継ぐ 13 本ほか）も、import の有無でなくこれで数える
     stems = {q.name[: -len(".json.gz")] for d in ("expected", "golden_m", "materials") for q in (ROOT / "tests" / "parity" / d).glob("*.json.gz")}
-    done = set() if sys.platform.startswith("linux") else {m for m, only in golden.OS_BOUND.items() if only is None}
+    done = set() if sys.platform.startswith("linux") else {m for m, only in golden.OS_BOUND.items() if only is None and not golden.nt_path(m).exists() and not golden.nt_path(m, ROOT / "tests" / "parity" / "materials").exists()}
     names = []
     for p in sorted((ROOT / "tests").glob("test_*.py")):
         if p.stem in done:

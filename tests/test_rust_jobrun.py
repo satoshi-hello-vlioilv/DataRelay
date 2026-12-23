@@ -182,7 +182,7 @@ class JobRunParityTest(unittest.TestCase):
        subprocess.run([str(core_exe()),'--navi-worker',str(payload)],capture_output=True,text=True,encoding='utf-8',timeout=300,env=e)
        results.append(json.loads(rf.read_text(encoding='utf-8')))
      return derive(side,b,results)
-    if side=='py' and not (os_native and not sys.platform.startswith('linux')):
+    if side=='py' and not (os_native and not golden.same_os(getattr(self,'gold_mod',__name__).split('.')[-1])):
      # Python 側の答えの頼み = 対象・設定・読ませる RNE と保存 CSV の中身・前もての置き場（ファイルの中身・バックアップの古さは「何日前」）・流す回数・偽の DLL の元・流す台本
      ask={'job':j,'cfg':cfg,'runs':runs,'parallel':parallel,'rne':golden.bytes_sha(rp.read_bytes()) if rp.is_file() else None,
           'save':golden.bytes_sha(save_csv) if save_csv is not None else None,'pre':golden.tree_state(b,mtime='age'),'fake':fake_source()}

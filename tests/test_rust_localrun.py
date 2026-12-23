@@ -87,7 +87,7 @@ class LocalRunParityTest(unittest.TestCase):
       return collect(r)
      # 段 9i: Python のワーカーの答え（結果の辞書・公開先と控えの中身）は、写し取った答えを使う（tests/parity/expected/test_rust_localrun.json.gz）。
      # 頼み = payload・材料（読取マスタ・結合・クエリ）・置いた入力（一時フォルダー直下の入力ファイルと、pre が置き場へ置いた物）
-     if os_native and not sys.platform.startswith('linux'):v=golden.rt(live())   # この OS の Python の答え（写しは Linux の動き）
+     if os_native and not golden.same_os(__name__.split('.')[-1]):v=golden.rt(live())   # この OS の Python の答え（写しは Linux の動き）
      else:v=golden.answer(__name__,'run',{'case':case,'layouts':layouts,'recipes':recipes,'queries':queries,'inputs':golden.tree_state(t,mtime=False,skip=('py','rs'),zipmode=True),'pre':pre_state},t,live,restore=False)   # 比べる形（n）は、自分で <T>・<B> に直してある。<T> を戻さない
     else:
      r=subprocess.run([str(core_exe()),'--navi-worker',str(payload)],capture_output=True,text=True,encoding='utf-8',env=e,timeout=300)
