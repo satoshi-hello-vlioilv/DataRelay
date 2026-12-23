@@ -12,6 +12,7 @@ ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'tests'))
 from test_rust_parity import core_exe,EXE  # noqa: E402
 from test_rust_paths import ref_python  # noqa: E402
+import test_rust_save  # noqa: E402
 from test_rust_config import MAKE,FIXED,full_cfg,layout_sql,canon  # noqa: E402
 
 ASK=r"""
@@ -63,10 +64,8 @@ class MastersParityTest(unittest.TestCase):
   return dict(os.environ,DATARELAY_NO_BOOT='1',PYTHONIOENCODING='utf-8',NAVI_LOCAL_ROOT=str(d/'local'),NAVI_DATA_ROOT=str(d/'data'),
               NAVI_CONFIG_DIR=str(d/'data'/'Config'),NAVI_SECRET_FILE=str(d/'s.json'))
 
- def run_py(self,code,name,stdin,*args):
-  r=subprocess.run([ref_python(),'-c',code,str(ROOT),*args],input=stdin,env=self.env(name),cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
-  if r.returncode:raise AssertionError(r.stderr[-3000:])
-  return json.loads(r.stdout.strip().split('\n')[-1])
+ gold_py=True
+ paths=test_rust_save.SaveParityTest.paths;run_py=test_rust_save.SaveParityTest.py
 
  def rust(self,name,paths):
   lines=''.join(json.dumps({'method':'GET','path':p.split('?')[0],'query':p.split('?',1)[1] if '?' in p else '','body':''})+'\n' for p in paths)

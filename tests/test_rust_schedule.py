@@ -14,6 +14,7 @@ ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'tests'))
 from test_rust_parity import core_exe,EXE  # noqa: E402
 from test_rust_paths import ref_python  # noqa: E402
+import golden,test_rust_save  # noqa: E402
 from test_rust_config import MAKE,FIXED,canon  # noqa: E402
 
 PY_FN=r"""
@@ -92,9 +93,11 @@ def run_fn(qs):
  with tempfile.TemporaryDirectory() as t:
   e=dict(os.environ,DATARELAY_NO_BOOT='1',PYTHONIOENCODING='utf-8',NAVI_LOCAL_ROOT=str(Path(t)/'l'),NAVI_DATA_ROOT=str(Path(t)/'d'),
          NAVI_CONFIG_DIR=str(Path(t)/'d'/'C'),NAVI_SECRET_FILE=str(Path(t)/'s.json'))
-  r=subprocess.run([ref_python(),'-c',PY_FN,str(ROOT)],input=json.dumps(qs),env=e,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=600)
-  if r.returncode:raise AssertionError(r.stderr[-3000:])
-  py=json.loads(r.stdout.strip().split('\n')[-1])
+  def live():
+   r=subprocess.run([ref_python(),'-c',PY_FN,str(ROOT)],input=json.dumps(qs),env=e,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=600)
+   if r.returncode:raise AssertionError(r.stderr[-3000:])
+   return json.loads(r.stdout.strip().split('\n')[-1])
+  py=golden.answer(__name__,'fn',{'calls':qs},None,live,salt=PY_FN)
   # seconds_in の detail は字でなければ str() にしてから渡す（Python の str(detail or '') と同じ）
   qs2=[dict(q,args=dict(q['args'],detail=(str(q['args']['detail']) if q['args']['detail'] else ''))) if q['fn']=='seconds_in' else q for q in qs]
   r=subprocess.run([str(exe),'call'],input='\n'.join(json.dumps(q) for q in qs2)+'\n',env=e,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=600)
@@ -188,10 +191,8 @@ class ScheduleRouteParityTest(unittest.TestCase):
   return dict(os.environ,DATARELAY_NO_BOOT='1',PYTHONIOENCODING='utf-8',NAVI_LOCAL_ROOT=str(d/'local'),NAVI_DATA_ROOT=str(d/'data'),
               NAVI_CONFIG_DIR=str(d/'data'/'Config'),NAVI_SECRET_FILE=str(d/'s.json'))
 
- def py(self,code,name,stdin,*args):
-  r=subprocess.run([ref_python(),'-c',code,str(ROOT),*args],input=stdin,env=self.env(name),cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
-  if r.returncode:raise AssertionError(r.stderr[-3000:])
-  return json.loads(r.stdout.strip().split('\n')[-1])
+ gold_py=True
+ paths=test_rust_save.SaveParityTest.paths;py=test_rust_save.SaveParityTest.py
 
  def rust(self,name,paths):
   lines=''.join(json.dumps({'method':'GET','path':p.split('?')[0],'query':p.split('?',1)[1] if '?' in p else '','body':''})+'\n' for p in paths)

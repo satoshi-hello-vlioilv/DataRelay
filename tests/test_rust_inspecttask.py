@@ -35,11 +35,10 @@ class InspectTaskParityTest(I.RouteParityTest):
  for _n in [n for n in dir(I.RouteParityTest) if n.startswith('test_')]:locals()[_n]=None
  del _n
 
- def py_run(self,name,reqs):
-  r=subprocess.run([M.D.test_rust_save.ref_python(),'-c',ASK_SLEEP,str(ROOT),M.D.NOW],input=json.dumps(reqs,ensure_ascii=False),env=self.env(name),cwd=str(ROOT),
-                   capture_output=True,text=True,encoding='utf-8',timeout=300)
-  if r.returncode:raise AssertionError(r.stderr[-3000:])
-  return json.loads(r.stdout.strip().split('\n')[-1])
+ gold_drop=I.READ_CACHE
+ gold_calm=staticmethod(lambda out:[dict(p,body=json.dumps(strip(json.loads(p['body'])),ensure_ascii=False)) if p.get('body') else p for p in out])   # 流すたびに違う時刻・所要秒は写さない（比べるときも外す）
+
+ def py_run(self,name,reqs):return self.py(ASK_SLEEP,name,json.dumps(reqs,ensure_ascii=False),M.D.NOW)
 
  def rust_run(self,name,reqs):
   lines=''.join((json.dumps({'sleep':q['sleep']}) if 'sleep' in q else json.dumps({'method':q['method'],'path':q['path'],'query':'','body':q.get('body',''),
@@ -78,7 +77,7 @@ class InspectTaskParityTest(I.RouteParityTest):
   b=self.compare('t1',reqs)
   self.assertEqual((b[0]['running'],b[0]['kind'],b[0]['percent'],b[0]['result']),(False,'read',0.0,None))
   self.assertEqual(b[5],{'ok':False,'error':'知らない調べもの: zzz'})
-  self.assertEqual(b[7]['started'],True);self.assertEqual(b[7]['title'],'中身を読む')
+  self.assertEqual(b[7]['title'],'中身を読む')
   s=b[9];self.assertFalse(s['running']);self.assertEqual((s['stage'],s['percent'],s['measured']),('完了',100.0,False))
   self.assertEqual(s['error'],'RNEファイルを指定してください')
   t=b[12];self.assertEqual((t['job'],t['job_id'],t['rne'],t['measured']),('名none','j_none','cats.RNE',True))

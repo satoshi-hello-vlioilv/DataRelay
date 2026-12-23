@@ -9,11 +9,12 @@ Python（lib/navi_web.py の period_control_points）と同じ答えを返すか
      XLSX の出力は、見出しが文字だけで読める形のときは Rust が答え（2.171.0）、読めない形は Python へ回ること（Rust は答えない）を確かめる。
 実行: python -m unittest tests.test_rust_inspectroutes -v
 """
-import contextlib,csv,io,json,os,random,sqlite3,subprocess,sys,tempfile,unittest
+import base64,contextlib,csv,io,json,os,random,sqlite3,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
+import golden,materials  # noqa: E402
 import test_rust_diag as D  # noqa: E402
 import test_rust_rnemaster as M  # noqa: E402
 from test_rust_config import MAKE  # noqa: E402
@@ -29,13 +30,20 @@ def rust_headers(path,job):
  a=json.loads(r.stdout.strip().splitlines()[-1]);assert a['ok'],a;return a['result']
 
 
+def file_mark(path):
+ """読ませるファイルの中身の控え（鍵用）。XLSX は、書いた時刻や OS の印を除いた、中の物ごとの控え。"""
+ return golden._zip_state(path) or golden.file_sha(path)
+
+
 class HeaderParityTest(unittest.TestCase):
  maxDiff=None
 
  def py_headers(self,path,job):
-  import app
-  try:return {'names':list(app.read_header_names(path,job))}
-  except Exception as e:return {'error':type(e).__name__}
+  def live():
+   import app
+   try:return {'names':[x if isinstance(x,(str,int,float,bool,type(None))) else repr(x) for x in app.read_header_names(path,job)]}   # 日付の見出しは写しに入らない形（Rust は答えず回す）
+   except Exception as e:return {'error':type(e).__name__}
+  return golden.answer(__name__,'header',{'name':Path(path).name,'job':job,'data':file_mark(path)},None,live)
 
  def check(self,path,job):
   py=self.py_headers(path,job);rs=rust_headers(path,job)
@@ -100,7 +108,7 @@ class HeaderParityTest(unittest.TestCase):
   from openpyxl import Workbook
   from openpyxl.cell.rich_text import CellRichText,TextBlock
   from openpyxl.cell.text import InlineFont
-  import datetime,navi_xlsx
+  import datetime
   with tempfile.TemporaryDirectory() as tmp:
    t=Path(tmp)
    def book(name,sheets,state=None):
@@ -136,22 +144,26 @@ class HeaderParityTest(unittest.TestCase):
    wb=Workbook();ws=wb.active;ws['A1']=CellRichText('赤',TextBlock(InlineFont(b=True),'太字'),'普通');ws['B1']='b'
    rich=t/'rich.xlsx';wb.save(rich);chk(rich,{},'same')
    # このアプリが書く XLSX（インラインの文字）
-   direct=t/'direct.xlsx';navi_xlsx.write_xlsx_direct(direct,'集計',['受注日','品番','数量','得意先'],[['2026-01-01','A','1','東京']])
+   def direct_book(p,*a):
+    def live():
+     import navi_xlsx
+     navi_xlsx.write_xlsx_direct(p,*a);return materials.calm_zip(base64.b64encode(p.read_bytes()).decode())
+    p.write_bytes(base64.b64decode(golden.answer(__name__,'book',{'name':p.name,'args':a},None,live)))
+   direct=t/'direct.xlsx';direct_book(direct,'集計',['受注日','品番','数量','得意先'],[['2026-01-01','A','1','東京']])
    chk(direct,{},'same')
-   direct2=t/'direct2.xlsx';navi_xlsx.write_xlsx_direct(direct2,'数',['n','d'],[[1,'2026-01-01']],{'n':'int','d':'date'})
+   direct2=t/'direct2.xlsx';direct_book(direct2,'数',['n','d'],[[1,'2026-01-01']],{'n':'int','d':'date'})
    chk(direct2,{},'same')
    big=t/'wide.xlsx';chk(book('wide.xlsx',[('w',{(1,i):f'列{i}' for i in range(1,301)})]),{},'same')
    self.assertGreaterEqual(same,16);self.assertGreaterEqual(pass_,7)
 
 
 class RouteParityTest(M.RneMasterParityTest):
- gold_py=False   # 段 9f の道具は、まだこの試験には使わない（基底の gold_py を打ち消す）
  for _n in [n for n in dir(M.RneMasterParityTest) if n.startswith('test_')]:locals()[_n]=None
  del _n
 
  def base(self,name,vault=True,with_dll=True):
   sh=self.t/'shared';(sh/'out').mkdir(parents=True,exist_ok=True);(sh/'dll').mkdir(exist_ok=True)
-  rne=sh/'cats.RNE';rne.write_text('x',encoding='utf-8')
+  rne=sh/'cats.RNE';rne.write_text('x',encoding='utf-8');materials.settime(rne)
   dll=sh/'dll'/'SymNaviA.dll'
   if not dll.exists():dll.write_bytes(fake_dll().read_bytes())
   out=sh/'out'
@@ -189,7 +201,7 @@ class RouteParityTest(M.RneMasterParityTest):
  def test_answers_before_the_dll(self):
   rne=self.base('b1',with_dll=False);self.twin('b1','b1py','b1rs')
   reqs=self.reqs({},{'rne_path':'  '},{'rne_path':str(self.t/'shared'/'無い.RNE')},{'job_id':'j_gone'},{'rne_path':str(rne)},{'job_id':'j_csv'})
-  py=self.py(M.D.DIAG_ASK,'b1py',json.dumps(reqs),M.D.NOW);rs=self.rust('b1rs',reqs)
+  py=self.py(M.D.DIAG_ASK,'b1py',json.dumps(reqs,ensure_ascii=False),M.D.NOW);rs=self.rust('b1rs',reqs)
   for i,(q,p,x) in enumerate(zip(reqs,py,rs)):
    self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {i} {q["body"]}')
    self.assertEqual((x['status'],json.loads(x['body'])),(p['status'],p['body'] if not isinstance(p['body'],str) else json.loads(p['body'])),f'{i}: {q["body"]}')
@@ -228,7 +240,7 @@ class RouteParityTest(M.RneMasterParityTest):
   rne=self.base('b3');self.vault('b3');self.twin('b3','b3py','b3rs')
   self.vault('b3py');self.vault('b3rs')
   reqs=self.reqs({'job_id':'j_none'},{'job_id':'j_csv'},{'job_id':'j_dup'},{'job_id':'j_sq'},{'rne_path':str(rne)},master=False)
-  py=self.py(M.D.DIAG_ASK,'b3py',json.dumps(reqs),M.D.NOW);rs=self.rust('b3rs',reqs)
+  py=self.py(M.D.DIAG_ASK,'b3py',json.dumps(reqs,ensure_ascii=False),M.D.NOW);rs=self.rust('b3rs',reqs)
   for i,(q,p,x) in enumerate(zip(reqs,py,rs)):
    self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {i} {q["body"]}')
    pb=p['body'] if not isinstance(p['body'],str) else json.loads(p['body'])
@@ -240,8 +252,12 @@ class RouteParityTest(M.RneMasterParityTest):
 
 
 
+READ_CACHE=('local/work/read-cache/',)   # 手元の写しは、名前が一時フォルダーの道から決まる（写しに入れない）
+
+
 class ColumnPlanParityTest(M.RneMasterParityTest):
- gold_py=False
+ gold_drop=READ_CACHE
+ gold_calm=staticmethod(lambda out:materials.calm_bodies(out,lambda b:b.update(elapsed=0) if isinstance(b,dict) and 'elapsed' in b else None))   # 所要秒は流すたびに違う（比べるときも外す）
  """POST /api/column-plan。控えに分類が在る場面（RNE を開かずに答えられる）は Python と丸ごと比べる。
  RNE を開く場面（控えが無い・分類が無い・取り直し・更新された）は、Python と同じ理由で止まること（接続情報が無い）を比べ、
  偽の DLL を通る場面は Rust だけで流す（Python と比べるのは Windows だけ）。"""
@@ -276,7 +292,8 @@ class ColumnPlanParityTest(M.RneMasterParityTest):
   def sig(p):
    st=Path(p).stat();return str(st.st_mtime_ns),st.st_size
   def rne_of(k):
-   p=sh/f'p_{k}.RNE';p.write_bytes(('x'*(10+len(k))).encode());return p
+   p=sh/f'p_{k}.RNE';p.write_bytes(('x'*(10+len(k))).encode());materials.settime(p);return p
+  materials.settle(out)
   specs={'cache':('a.csv','csv'),'dup':('dup.csv','csv'),'sq':('s.sqlite3','sqlite3'),'none':('無い.csv','csv'),'stale':('a.csv','csv'),
          'nocache':('a.csv','csv'),'noclass':('a.csv','csv'),'incompat':('a.csv','csv')}
   jobs=[];sql=[];files={}
@@ -326,7 +343,7 @@ class ColumnPlanParityTest(M.RneMasterParityTest):
   self.plan_base('c1');self.twin('c1','c1py','c1rs')
   reqs=[self.req(job_id=k) for k in ('cache','dup','sq','none')]+[self.req(job_id='j_cache',force=False),self.req(),self.req(job_id='j_gone'),self.req(job_id='j_無い')]
   reqs=[self.req(job_id=f'j_{k}') for k in ('cache','dup','sq','none')]+[self.req(),self.req(job_id='j_gone'),self.req(job_id='j_無い')]
-  py=self.py(M.D.DIAG_ASK,'c1py',json.dumps(reqs),M.D.NOW);rs=self.rust('c1rs',reqs)
+  py=self.py(M.D.DIAG_ASK,'c1py',json.dumps(reqs,ensure_ascii=False),M.D.NOW);rs=self.rust('c1rs',reqs)
   seen=[]
   for i,(q,p,x) in enumerate(zip(reqs,py,rs)):
    self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {i} {q["body"]}')
@@ -343,7 +360,7 @@ class ColumnPlanParityTest(M.RneMasterParityTest):
  def test_cases_that_open_the_rne_stop_for_the_same_reason(self):
   self.plan_base('c2');self.twin('c2','c2py','c2rs')
   reqs=[self.req(job_id='j_nocache'),self.req(job_id='j_stale'),self.req(job_id='j_noclass'),self.req(job_id='j_cache',force=True),self.req(job_id='j_none',allow_probe=True)]
-  py=self.py(M.D.DIAG_ASK,'c2py',json.dumps(reqs),M.D.NOW);rs=self.rust('c2rs',reqs)
+  py=self.py(M.D.DIAG_ASK,'c2py',json.dumps(reqs,ensure_ascii=False),M.D.NOW);rs=self.rust('c2rs',reqs)
   for i,(q,p,x) in enumerate(zip(reqs,py,rs)):
    self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {i} {q["body"]}')
    pb=p['body'] if not isinstance(p['body'],str) else json.loads(p['body']);xb=json.loads(x['body'])
@@ -378,7 +395,7 @@ class ColumnPlanParityTest(M.RneMasterParityTest):
   for n in ('c4py','c4rs'):
    (self.t/n/'s.json').write_text(json.dumps({'user':'ok','password':'pw','server':'','profiles':[],'origin':'form'},ensure_ascii=False),encoding='utf-8')
   reqs=[self.req(job_id='j_nocache'),self.req(job_id='j_stale'),self.req(job_id='j_noclass'),self.req(job_id='j_cache',force=True),self.req(job_id='j_none',allow_probe=True)]
-  py=self.py(M.D.DIAG_ASK,'c4py',json.dumps(reqs),M.D.NOW);rs=self.rust('c4rs',reqs)
+  py=self.py(M.D.DIAG_ASK,'c4py',json.dumps(reqs,ensure_ascii=False),M.D.NOW);rs=self.rust('c4rs',reqs)
   for i,(q,p,x) in enumerate(zip(reqs,py,rs)):
    self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {i} {q["body"]}')
    pb=p['body'] if not isinstance(p['body'],str) else json.loads(p['body']);xb=json.loads(x['body'])
@@ -393,7 +410,7 @@ class ColumnPlanParityTest(M.RneMasterParityTest):
         self.rsp(job_id='j_cache',parts=3),self.rsp(job_id='j_cache',parts='4'),self.rsp(job_id='j_cache',parts=99),self.rsp(job_id='j_cache',parts=0),
         self.rsp(job_id='j_cache',row_axis_mode='balanced'),self.rsp(job_id='j_cache',row_axis_mode='name',row_axis_name='得意先'),
         self.rsp(job_id='j_cache',row_column='数量'),self.rsp(),self.rsp(job_id='j_gone'),self.rsp(job_id='j_cache',probe=True)]
-  py=self.py(M.D.DIAG_ASK,'r1py',json.dumps(reqs),M.D.NOW);rs=self.rust('r1rs',reqs)
+  py=self.py(M.D.DIAG_ASK,'r1py',json.dumps(reqs,ensure_ascii=False),M.D.NOW);rs=self.rust('r1rs',reqs)
   seen=[]
   for i,(q,p,x) in enumerate(zip(reqs,py,rs)):
    if q['body'].find('"probe"')>=0:
@@ -428,7 +445,7 @@ class ColumnPlanParityTest(M.RneMasterParityTest):
   for n in ('r3py','r3rs'):
    (self.t/n/'s.json').write_text(json.dumps({'user':'ok','password':'pw','server':'','profiles':[],'origin':'form'},ensure_ascii=False),encoding='utf-8')
   reqs=[self.rsp(job_id='j_cache'),self.rsp(job_id='j_cache',row_axis_mode='balanced'),self.rsp(job_id='j_dup'),self.rsp(job_id='j_nocache')]
-  py=self.py(M.D.DIAG_ASK,'r3py',json.dumps(reqs),M.D.NOW);rs=self.rust('r3rs',reqs)
+  py=self.py(M.D.DIAG_ASK,'r3py',json.dumps(reqs,ensure_ascii=False),M.D.NOW);rs=self.rust('r3rs',reqs)
   for i,(q,p,x) in enumerate(zip(reqs,py,rs)):
    self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {i} {q["body"]}')
    try:pb=p['body'] if not isinstance(p['body'],str) else json.loads(p['body']);xb=json.loads(x['body'])

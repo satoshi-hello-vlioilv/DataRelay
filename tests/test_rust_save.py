@@ -78,6 +78,8 @@ def py_live(self):
 
 
 class SaveParityTest(unittest.TestCase):
+ gold_py=True   # Python の答えと材料は写しから置く（段 9l。写しの無い試験ファイル・使えない OS では、生の Python を流す）
+
  @classmethod
  def setUpClass(cls):
   cls.exe=core_exe()
@@ -161,9 +163,9 @@ class SaveParityTest(unittest.TestCase):
    self.assertEqual(mask_ids(dump(master),known),mask_ids(dump(local),known),f'{n}: マスターが写しと同じでない')
    # 更新時刻も写しと同じ（版が両側とも無いとき、取り込みは更新時刻で新旧を決めるため。shutil.copy2 と同じ）
    self.assertEqual(os.stat(master).st_mtime_ns,os.stat(local).st_mtime_ns,f'{n}: マスターの更新時刻が写しと違う')
-  # Python は Rust が書いた写しをそのまま読める（画面の読み出しが同じ）
+  # Rust が書いた写しを Rust が読んだ画面の中身は、Python が書いた写しを Python が読んだ物と同じ
   ga=self.py(PUT,'py',json.dumps([{'method':'GET','path':'/api/config'}]),NOW)[0]
-  gb=self.py(PUT,'rs',json.dumps([{'method':'GET','path':'/api/config'}]),NOW)[0]
+  gb=self.rust('rs',[{'method':'GET','path':'/api/config'}])[0]
   ja,jb=json.loads(ga['body']),json.loads(gb['body'])
   self.assertEqual(len(ja['jobs']),len(jb['jobs']));self.assertEqual(ja['settings'],jb['settings'])
 
@@ -198,7 +200,7 @@ class SaveParityTest(unittest.TestCase):
       with c:c.execute('INSERT INTO t VALUES(?)',(i,));c.execute('INSERT INTO u VALUES(?)',(i,))
    th=threading.Thread(target=writer);th.start()
    code="import sys;sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib'];import app;[app.snapshot_db(sys.argv[2],sys.argv[3]) for _ in range(30)];print('[]')"
-   try:self.py(code,'snap','',str(src),str(dst))
+   try:py_live(self)(code,'snap','',str(src),str(dst))   # Python の写し方だけの試験（Python のソースと一緒に消す）
    finally:stop.set();th.join()
    with closing(sqlite3.connect(str(dst))) as c:
     self.assertEqual(c.execute('PRAGMA quick_check').fetchone()[0],'ok')
