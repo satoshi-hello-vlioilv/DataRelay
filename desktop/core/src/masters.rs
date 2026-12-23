@@ -760,7 +760,10 @@ pub(crate) fn post_join_recipes_import(core: &Core, ask: &Ask, _: &[String]) -> 
 
 /// layouts_import・recipes_import（読めた物と、読めなかった理由）。
 pub(crate) fn read_import(text: &str, how: &Import) -> R<(Vec<Value>, Vec<String>)> {
-    read_import_value(parse_json(text)?, how)
+    match serde_json::from_str(text) {
+        Ok(v) => read_import_value(v, how),
+        Err(e) => Ok((vec![], vec![format!("JSONとして読めません: {}行{}文字目のあたりの書き方が違います", e.line(), e.column())])),
+    }
 }
 
 /// json.loads。JSON として読めない文は Python の json の例外の文を作れないので回す。16 桁を超える数も（Rust は小数で読む）。
@@ -789,7 +792,9 @@ pub(crate) fn read_import_value(payload: Value, how: &Import) -> R<(Vec<Value>, 
     }
     let items = match payload.get(how.list) {
         Some(Value::Array(a)) => a.clone(),
-        Some(v) if pyish::truthy(v) => return Err(Pass), // 並びでない物は Python が落ちる（文字の並びとして読む）
+        Some(v) if pyish::truthy(v) => {
+            return Ok((vec![], vec![format!("{}の持ち出しファイルの「{}」が、並びになっていません", how.what, how.list)]))
+        }
         _ => vec![],
     };
     let (mut out, mut bad) = (Vec::new(), Vec::new());
@@ -797,7 +802,10 @@ pub(crate) fn read_import_value(payload: Value, how: &Import) -> R<(Vec<Value>, 
         let x = match x {
             Value::Object(m) => m.clone(),
             v if !pyish::truthy(v) => Map::new(),
-            _ => return Err(Pass), // dict(x) が落ちる・並びを辞書にする書き方は Python へ
+            _ => {
+                bad.push(format!("{}件目: 登録の形になっていません", i + 1));
+                continue;
+            }
         };
         let mut l = (how.normalize)(&x)?;
         l["id"] = json!("");
@@ -856,26 +864,21 @@ pub(crate) fn merge_items(core: &Core, items: Vec<Value>, how: &Import) -> R<(Ve
             None => have.push((n, id)),
         }
     }
-    if how.unique_new {
-        let mut fresh: Vec<&str> = Vec::new();
-        for l in &items {
-            let n = s(&l["name"]);
-            if have.iter().all(|(k, _)| k != n) && repeated(&mut fresh, n) {
-                return Err(Pass); // 新しい名前が重なる → 2件目の保存で Python が落ちる（途中まで書く）。そのまま Python に任せる
-            }
-        }
-    }
     let (mut added, mut replaced) = (Vec::new(), Vec::new());
     for mut l in items {
         let name = s(&l["name"]).to_string();
         match have.iter().find(|(k, _)| *k == name) {
             Some((_, id)) => {
                 l["id"] = json!(id);
-                replaced.push(name);
+                replaced.push(name.clone());
             }
-            None => added.push(name),
+            None => added.push(name.clone()),
         }
-        (how.save)(core, &l)?;
+        let (id, _) = (how.save)(core, &l)?;
+        // 同じ名前を 2 つ持てない登録（クエリ）は、同じファイルの中の 2 件目を、いま足した物の置き換えにする
+        if how.unique_new && have.iter().all(|(k, _)| *k != name) {
+            have.push((name, id));
+        }
     }
     Ok((added, replaced))
 }

@@ -23,6 +23,7 @@ mod misc;
 mod numfmt;
 pub mod ops;
 pub mod parse;
+pub mod pqfile;
 mod record;
 mod table;
 mod temporal;
