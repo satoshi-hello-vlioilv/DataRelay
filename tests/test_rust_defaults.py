@@ -59,7 +59,7 @@ class DefaultsParityTest(U.UsersRootParityTest):
  def env(self,name):
   """実行役を載せる（開き直してよいかの判定は、実行役の状態を見る）。"""
   e=super().env(name)
-  e.update(DATARELAY_RUNNER='rust',DATARELAY_PYTHON=sys.executable,DATARELAY_WORKER_ROOT=str(U.ROOT))
+  e.update(DATARELAY_RUNNER='rust')
   return e
 
  def local_export(self,name,cfg=None,sql=()):

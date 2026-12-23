@@ -10,6 +10,7 @@ import json,os,sqlite3,subprocess,sys,time,unittest
 from contextlib import closing
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import fakeworker  # noqa: E402
 import test_rust_save  # noqa: E402
 from test_rust_config import MAKE  # noqa: E402
 from test_rust_parity import ROOT  # noqa: E402
@@ -18,12 +19,6 @@ from test_rust_parity import ROOT  # noqa: E402
 FAKE=r'''
 import json,os,sys,time
 p=json.loads(open(sys.argv[1],encoding='utf-8').read());j=p['job']
-if p.get('query_inputs'):
- # 材料の場所を聞く窓口は、本物の Python（lib/api_worker.py）へ渡す（M の式を読むのは Python の側だけ）
- d=os.environ.get('NAVI_SPAWN_DIR')
- if d:os.makedirs(d,exist_ok=True);open(os.path.join(d,'q.%d.json'%os.getpid()),'w').write('1')
- import runpy;root=os.environ['NAVI_REAL_ROOT'];sys.path[:0]=[root,root+'/lib'];os.chdir(root)
- sys.argv=[root+'/lib/api_worker.py',sys.argv[1]];runpy.run_path(root+'/lib/api_worker.py',run_name='__main__')
 f=json.loads(j.get('comment') or '{}')
 def trace(kind):
  if f.get('trace'):
@@ -57,17 +52,15 @@ class RunTest(unittest.TestCase):
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py'))
 
- extra={}   # 試験ごとに足す環境変数
-
  def prepare(self,name,jobs,ops,login=True,settings=None,timeout=30,sql=None):
   d=self.t/name;d.mkdir(parents=True,exist_ok=True)
-  root=d/'fake';(root/'lib').mkdir(parents=True,exist_ok=True);(root/'lib'/'api_worker.py').write_text(FAKE,encoding='utf-8')
+  worker=fakeworker.make(self.t/'fake',FAKE,self.exe)
   cfg={'jobs':jobs,'default_output_folder':str(d/'out'),
        'settings':dict({'api_parallel_lines':4,'api_worker_stagger_ms':0,'retry_max':1,'retry_delay_minutes':5},**(settings or {}))}
   if login:(d/'symnavim.conf').write_text(CONF,encoding='utf-8');cfg['symnavim_conf']=str(d/'symnavim.conf')
   self.py(MAKE,name,json.dumps({'cfg':cfg,'sql':sql or []},ensure_ascii=False))
-  args={'base':str(ROOT),'python':sys.executable,'program_root':str(root),'work':str(d/'work'),'ops':ops,'timeout':timeout}
-  return dict(self.env(name),NAVI_REAL_ROOT=str(ROOT),NAVI_SPAWN_DIR=str(d/'spawns'),**self.extra),json.dumps({'fn':'run_commands','args':args},ensure_ascii=False)+'\n'
+  args={'base':str(ROOT),'worker':str(worker),'program_root':str(ROOT),'work':str(d/'work'),'ops':ops,'timeout':timeout}
+  return dict(self.env(name),NAVI_SPAWN_DIR=str(d/'spawns')),json.dumps({'fn':'run_commands','args':args},ensure_ascii=False)+'\n'
 
  def finish(self,name,out):
   out=json.loads(out.strip().split('\n')[-1])
@@ -143,8 +136,7 @@ class RunTest(unittest.TestCase):
   return [["INSERT INTO m_queries(id,display_order,name,description,code,output_query,updated_at) VALUES('q1',0,'材料を読む','',?,'','t')",[code]]]
 
  def test_power_query_waits_for_its_material(self):
-  """クエリが読むファイルを別の対象が作るなら、その対象のあとに流す。材料の場所は、製品の既定と同じ Rust のワーカー（M の式）に聞く。"""
-  self.extra={'DATARELAY_QUERY_WORKER':'rust'}
+  """クエリが読むファイルを別の対象が作るなら、その対象のあとに流す。材料の場所は、本物のワーカー（M の式を読む）に聞く。"""
   d=self.t/'rmq2';out=d/'out'
   code='let\n    ソース = Csv.Document(File.Contents("'+str(out/'A.csv').replace('\\','\\\\')+'"),[Delimiter=","])\nin\n    ソース'
   tr=str(self.t/'trace_mq')
@@ -158,8 +150,8 @@ class RunTest(unittest.TestCase):
   self.assertGreaterEqual(t('start','Q'),t('end','A'),'材料を作る A ができてから、クエリを流す')
 
  def test_no_worker_is_started_while_nothing_can_join(self):
-  """走っている実行に空きが無いあいだは、待っている Power Query の対象のために、材料を聞くワーカー（Python の起動）を起こさない。
-  毎回起こすと、待っているあいだじゅう Python を起動し続けてしまう（結果は同じなので、起こした数で見る）。"""
+  """走っている実行に空きが無いあいだは、待っている Power Query の対象のために、材料を聞くワーカーを起こさない。
+  毎回起こすと、待っているあいだじゅうワーカーを起こし続けてしまう（結果は同じなので、起こした数で見る）。"""
   d=self.t/'rnoworker'
   code='let\n    ソース = Csv.Document(File.Contents("'+str(d/'in.csv').replace('\\','\\\\')+'"),[Delimiter=","])\nin\n    ソース'
   q={'id':'Q','name':'名Q','enabled':True,'source':'mquery','query_id':'q1','output_file':'Q.csv','output_format':'csv'}

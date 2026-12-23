@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
+import fakeworker  # noqa: E402
 import golden  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 
@@ -56,7 +57,7 @@ class VariantsRunParityTest(unittest.TestCase):
 
  def both(self,values,budget=2,cancel=False,cfg_extra=None):
   with tempfile.TemporaryDirectory() as td:
-   t=Path(td).resolve();(t/'lib').mkdir();(t/'lib'/'api_worker.py').write_text(MOCK,encoding='utf-8');(t/'backup').mkdir()
+   t=Path(td).resolve();worker=fakeworker.make(t/'fake',MOCK);(t/'backup').mkdir()
    job={'id':'j1','name':'値ごと','output_format':'csv','output_file':'a.csv','_split_budget':budget}
    parts=[dict(job,_variant_value=v) for v in values]
    ov={'item':'拠点','values':list(values),'all':False,'rne_keys':[],'side_index':0}
@@ -73,7 +74,7 @@ class VariantsRunParityTest(unittest.TestCase):
    work=t/'rs'/'work';work.mkdir(parents=True)
    c=dict(job=job,parts=parts,ov=ov,cfg=cfg,work=str(work),backup=str(t/'backup'),line='ライン 1',rne='/r/x.RNE')
    # Python は dde_work の下に variants_<時刻> を作る。Rust は渡した場所を作業場所にそのまま使う
-   a=dict(c,python=sys.executable,base=str(t),user='ok',server='',cancel=cancel,job_index=0,total_jobs=1,work=str(work/'variants_x'))
+   a=dict(c,worker=str(worker),base=str(t),user='ok',server='',cancel=cancel,job_index=0,total_jobs=1,work=str(work/'variants_x'))
    r=subprocess.run([str(core_exe()),'call'],input=json.dumps({'fn':'variants_parallel','args':a},ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=300)
    if r.returncode:raise AssertionError(r.stderr[-2500:])
    o=json.loads(r.stdout.strip().split('\n')[-1]);self.assertTrue(o['ok'],o);self.assertNotIn('unsure',o['result'],o)

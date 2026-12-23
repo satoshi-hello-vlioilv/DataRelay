@@ -84,7 +84,7 @@ class SplitTrialRunParityTest(AxisNowParityTest):
     res=json.loads(r.stdout.strip().splitlines()[-1])
    else:
     q={'fn':'split_trial','args':dict(case,base=str(ROOT),python=sys.executable)}
-    r=subprocess.run([str(core_exe()),'call'],input=json.dumps(q,ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=900,env=dict(self.env(t,side),DATARELAY_SPLIT_WORKER='rust'),cwd=str(ROOT))   # 片のワーカーは製品の既定（Rust）
+    r=subprocess.run([str(core_exe()),'call'],input=json.dumps(q,ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=900,env=self.env(t,side),cwd=str(ROOT))   # 片のワーカーは製品の既定（Rust）
     self.assertEqual(r.returncode,0,r.stderr[-2000:])
     o=json.loads(r.stdout.strip().splitlines()[-1]);self.assertTrue(o['ok'],o);self.assertFalse(o['result'].get('unsure'),o)
     res=o['result']

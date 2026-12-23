@@ -12,6 +12,7 @@ import json,os,re,sys,tempfile,unittest
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import fakeworker  # noqa: E402
 import materials  # noqa: E402
 import test_rust_save  # noqa: E402
 import test_rust_writes as W  # noqa: E402
@@ -66,11 +67,11 @@ class NaviStatusRouteTest(unittest.TestCase):
 
  def env(self,name):
   e=test_rust_save.SaveParityTest.env(self,name)
-  e.update(DATARELAY_RUNNER='rust',DATARELAY_PYTHON=sys.executable,DATARELAY_WORKER_ROOT=str(self.worker_root),**self.extra)
+  e.update(DATARELAY_RUNNER='rust',**self.extra)
+  if self.worker:e['DATARELAY_WORKER']=str(self.worker)
   return e
 
- @property
- def worker_root(self):return getattr(self,'_wr',ROOT)
+ worker=None   # 偽のワーカー（無ければ本物）
 
  def make(self,name):
   self.py(MAKE,name,json.dumps({'cfg':full_cfg(''),'sql':[]},ensure_ascii=False))
@@ -105,13 +106,12 @@ class NaviStatusRouteTest(unittest.TestCase):
      m=line[line.index('API_DIAG'):];m=re.sub(r'(elapsed|age)=[0-9.]+s','\\1=<t>s',m);out.append(self.mask(m,name,side))
   return out
 
- def run_both(self,reqs,name,canned=None,ask=ASK,rust_worker=False):
+ def run_both(self,reqs,name,canned=None,ask=ASK):
   self.make(name);self.twin(name,name+'py',name+'rs')
   self.extra={'CANNED':str(canned)} if canned else {}
   if canned:os.environ['CANNED']=str(canned)
   try:
    py=self.py(ask,name+'py',json.dumps(reqs,ensure_ascii=False),NOW)
-   if rust_worker:self.extra=dict(self.extra,DATARELAY_DIAG_WORKER='rust')   # 製品の既定（Rust のワーカー）で、Python のワーカーの答えと比べる
    rs=self.rust(name+'rs',reqs)
   finally:os.environ.pop('CANNED',None);self.extra={}
   return py,rs
@@ -147,7 +147,7 @@ class NaviStatusRouteTest(unittest.TestCase):
   reqs=[get('/api/navigator-api-status'),get('/api/navigator-api-status'),get('/api/navigator-api-status?full=1'),get('/api/navigator-api-status?full=0'),
         post('/api/navigator-api/search-roots',{'roots':[str(t)],'depth':2}),get('/api/navigator-api-status'),get('/api/navigator-api-status'),
         post('/api/navigator-api/select',{'path':str(t/'x'/'SymNaviA.dll')}),get('/api/navigator-api-status')]
-  py,rs=self.run_both(reqs,'sf',rust_worker=True)
+  py,rs=self.run_both(reqs,'sf')
   # 失敗の文は、Linux では Python と Rust のワーカーで違う（Python は Windows でだけ使えると断る）。文そのものは tests/test_rust_diagworker.py が比べる
   self.compare(reqs,py,rs,'sf',skip=('error',))
   r=[json.loads(x['body']) for x in py]
@@ -158,7 +158,7 @@ class NaviStatusRouteTest(unittest.TestCase):
   self.assertIn('issues',r[1]);self.assertIn('readiness',r[1])
 
  def prepare_worker(self,canned):
-  d=Path(tempfile.mkdtemp(dir=self.t));(d/'lib').mkdir();(d/'lib'/'api_worker.py').write_text(FAKE_WORKER,encoding='utf-8');self._wr=d
+  self.worker=fakeworker.make(tempfile.mkdtemp(dir=self.t),FAKE_WORKER)
   c=self.t/'canned.json';c.write_text(json.dumps(canned,ensure_ascii=False),encoding='utf-8');return c
 
  def test_success_path_and_signature(self):

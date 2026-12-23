@@ -11,6 +11,7 @@ execution-queue・status・alerts・retries）と同じ答えを返すか。
 import json,os,re,subprocess,sys,unittest
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import fakeworker  # noqa: E402
 import test_rust_save  # noqa: E402
 from test_rust_config import MAKE  # noqa: E402
 from test_rust_parity import ROOT  # noqa: E402
@@ -89,11 +90,11 @@ class ServeTest(unittest.TestCase):
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py','twin'))
 
- def serve(self,name,reqs,worker_root=None,base=None,extra=None):
+ def serve(self,name,reqs,worker=None,base=None):
   """実行役を載せた窓なしの口へ、1行ずつ問い合わせる。答えの並び（status・body・headers）。"""
   lines=''.join(json.dumps(q,ensure_ascii=False)+'\n' for q in reqs)
-  env=dict(self.env(name),DATARELAY_RUNNER='rust',DATARELAY_PYTHON=sys.executable,NAVI_REAL_ROOT=str(ROOT),**(extra or {}))
-  if worker_root:env['DATARELAY_WORKER_ROOT']=str(worker_root)
+  env=dict(self.env(name),DATARELAY_RUNNER='rust')
+  if worker:env['DATARELAY_WORKER']=str(worker)
   r=subprocess.run([str(self.exe),'answer','--base',str(base or ROOT)],input=lines,env=env,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
   if r.returncode:raise AssertionError(r.stderr[-3000:])
   out=[]
@@ -142,20 +143,6 @@ class ServeTest(unittest.TestCase):
   r=subprocess.run([str(self.exe),'answer','--base',str(ROOT)],input=lines,env=env,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=60)
   self.assertEqual([json.loads(x)['status'] for x in r.stdout.splitlines()],[0,0,0,0])
 
- def test_python_refuses_to_queue_in_rust_mode(self):
-  """実行役が Rust のとき、Python へ回ってきた実行は、黙って積まず理由を返す（流す係がいないので消えてしまう）。"""
-  self.py(MAKE,'refuse',json.dumps({'cfg':{'jobs':[{'id':'A','name':'A','enabled':True}]}}))
-  code=r"""
-import json,sys
-sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib']
-import app
-r=app.app.test_client().post('/api/run',json={});print(json.dumps({'status':r.status_code,'body':r.get_json(),'queue':len(app.command_queue)},ensure_ascii=False))
-"""
-  os.environ['DATARELAY_RUNNER']='rust'
-  try:o=test_rust_save.py_live(self)(code,'refuse','')   # Python 自身の動き（Rust との突き合わせではない。段 8 で app.py と一緒に消す）
-  finally:os.environ.pop('DATARELAY_RUNNER',None)
-  self.assertEqual((o['status'],o['queue']),(400,0));self.assertIn('Python の待機キューには積めません',o['body']['error'])
-
  def test_real_local_run_leaves_the_same_state(self):
   """本物の手元の対象を1件流す。Python の実行役と Rust の実行役で、画面が読む状態（status・待機キュー・知らせ）が同じ。"""
   d=self.t/'realrun';d.mkdir(exist_ok=True);src=d/'受注.csv';src.write_bytes('番号,品名\r\nA1,ボルト\r\nA2,ナット\r\n'.encode('cp932'))
@@ -165,8 +152,7 @@ r=app.app.test_client().post('/api/run',json={});print(json.dumps({'status':r.st
   self.twin('rr','rrpy','rrrs')
   spec={'job_ids':['L1'],'parallel_lines':2}
   py=self.py(PY_RUN,'rrpy',json.dumps({'run':spec}),)
-  rs=self.serve('rrrs',[ask('POST','/api/run',spec),{'sleep':9},ask('GET','/api/status'),ask('GET','/api/execution-queue'),ask('GET','/api/alerts')],
-                extra={'DATARELAY_LOCAL_WORKER':'rust'})   # 製品の既定（Rust のワーカー）
+  rs=self.serve('rrrs',[ask('POST','/api/run',spec),{'sleep':9},ask('GET','/api/status'),ask('GET','/api/execution-queue'),ask('GET','/api/alerts')])
   self.assertEqual((rs[0]['status'],rs[0]['body']['ok'],rs[0]['body']['job_names']),(200,True,['受注']))
   self.assertEqual({k:v for k,v in rs[0]['body'].items() if k not in ('queue_id',)},{k:v for k,v in py['reply'].items() if k not in ('queue_id',)})
   self.assertEqual((d/'out'/'受注.csv').read_text(encoding='utf-8-sig').splitlines(),['番号,品名','A1,ボルト','A2,ナット'])
@@ -179,10 +165,10 @@ r=app.app.test_client().post('/api/run',json={});print(json.dumps({'status':r.st
   self.assertTrue(b['last_result'].startswith('正常終了 | '),b['last_result'])
   self.assertEqual((drop(rs[3]['body'])['items'],drop(rs[4]['body'])['alerts']),(drop(py['queue'])['items'],drop(py['alerts'])['alerts']))
 
- def session(self,name,worker_root=None):
+ def session(self,name,worker=None):
   """窓なしの口を起こして、1行ずつ問い合わせる（答えを読んでから次を決められる）。"""
-  env=dict(self.env(name),DATARELAY_RUNNER='rust',DATARELAY_PYTHON=sys.executable,NAVI_REAL_ROOT=str(ROOT))
-  if worker_root:env['DATARELAY_WORKER_ROOT']=str(worker_root)
+  env=dict(self.env(name),DATARELAY_RUNNER='rust')
+  if worker:env['DATARELAY_WORKER']=str(worker)
   p=subprocess.Popen([str(self.exe),'answer','--base',str(ROOT)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,
                      cwd=str(ROOT),text=True,encoding='utf-8')
   def one(q):
@@ -194,12 +180,12 @@ r=app.app.test_client().post('/api/run',json={});print(json.dumps({'status':r.st
  def starts(self,tag,stagger,n=4,extra=None):
   """偽のワーカーが動き出した時刻（押してからの秒）を、起動の早い順に。ずらし（api_worker_stagger_ms）を変えて流す。"""
   import time
-  d=self.t/tag;d.mkdir(exist_ok=True);root=d/'fake';(root/'lib').mkdir(parents=True,exist_ok=True);(root/'lib'/'api_worker.py').write_text(FAKE,encoding='utf-8')
+  d=self.t/tag;d.mkdir(exist_ok=True);worker=fakeworker.make(self.t/'fake',FAKE,self.exe)
   (d/'symnavim.conf').write_text(CONF,encoding='utf-8');tr=d/'trace';ids=[chr(65+i) for i in range(n)]
   st=dict({'api_parallel_lines':n,'api_worker_stagger_ms':stagger},**(extra or {}))
   cfg={'jobs':[job(i,sleep=2.0,trace=str(tr)) for i in ids],'default_output_folder':str(d/'out'),'symnavim_conf':str(d/'symnavim.conf'),'settings':st}
   self.py(MAKE,tag,json.dumps({'cfg':cfg},ensure_ascii=False))
-  p,one=self.session(tag,root)
+  p,one=self.session(tag,worker)
   try:
    t0=time.time();one(ask('POST','/api/run',{'job_ids':ids,'parallel_lines':n}))
    end=time.time()+25
@@ -221,12 +207,12 @@ r=app.app.test_client().post('/api/run',json={});print(json.dumps({'status':r.st
  def test_while_running(self):
   """走っているあいだの受け答え: 合流・待機・並べ替え・消す・中止・知らせの既読・取り直しの取り消し。"""
   d=self.t/'srv';d.mkdir(exist_ok=True)
-  root=d/'fake';(root/'lib').mkdir(parents=True,exist_ok=True);(root/'lib'/'api_worker.py').write_text(FAKE,encoding='utf-8')
+  worker=fakeworker.make(self.t/'fake',FAKE,self.exe)
   (d/'symnavim.conf').write_text(CONF,encoding='utf-8')
   cfg={'jobs':[job('A',sleep=6.0),job('B',sleep=6.0),job('C'),job('D')],'default_output_folder':str(d/'out'),'symnavim_conf':str(d/'symnavim.conf'),
        'settings':{'api_parallel_lines':2,'api_worker_stagger_ms':0}}
   self.py(MAKE,'srv',json.dumps({'cfg':cfg},ensure_ascii=False))
-  p,one=self.session('srv',root)
+  p,one=self.session('srv',worker)
   try:
    a=one(ask('POST','/api/run/A'))
    self.assertEqual((a['status'],a['body']['position'],a['body']['joined'],a['body']['queued']),(200,1,False,True))
@@ -294,13 +280,13 @@ r=app.app.test_client().post('/api/run',json={});print(json.dumps({'status':r.st
   import sqlite3,time
   from contextlib import closing
   d=self.t/'srvexit';d.mkdir(exist_ok=True)
-  root=d/'fake';(root/'lib').mkdir(parents=True,exist_ok=True);(root/'lib'/'api_worker.py').write_text(FAKE,encoding='utf-8')
+  worker=fakeworker.make(self.t/'fake',FAKE,self.exe)
   (d/'symnavim.conf').write_text(CONF,encoding='utf-8')
   trace=str(d/'trace')
   cfg={'jobs':[job('A',sleep=20.0,trace=trace),job('B')],'default_output_folder':str(d/'out'),'symnavim_conf':str(d/'symnavim.conf'),
        'settings':{'api_parallel_lines':2,'api_worker_stagger_ms':0}}
   self.py(MAKE,'srvexit',json.dumps(cfg and {'cfg':cfg},ensure_ascii=False))
-  p,one=self.session('srvexit',root)
+  p,one=self.session('srvexit',worker)
   try:
    one(ask('POST','/api/run/A'));one({'sleep':1.5})
    one(ask('POST','/api/run/B'))     # 合流（まだ起こしていない RNE も、中断として残る）

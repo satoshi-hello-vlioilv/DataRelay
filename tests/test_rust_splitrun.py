@@ -87,7 +87,7 @@ class SplitRunParityTest(AxisNowParityTest):
   pyv=golden.answer(__name__,'split_run',{'case':case,'timing_rows':timing_rows,'files':golden.fs_state(t,skip=('dll','py','rs'))},t,py_side,salt=PY_RUN+SHIM,restore=False)
   side='rs'
   (t/side/'local').mkdir(parents=True,exist_ok=True);(t/side/'data'/'Config').mkdir(parents=True,exist_ok=True);(t/side/'work').mkdir(exist_ok=True)
-  e=dict(self.env(t,side),DATARELAY_SPLIT_WORKER='rust')   # 片のワーカーは製品の既定（Rust）
+  e=self.env(t,side)
   self.seed_timing(t,side,rp,timing_rows)
   c=dict(case,work=str(t/side/'work'),dest=str(t/side/'out.csv'))
   q={'fn':'split_run','args':dict(c,base=str(ROOT),python=sys.executable,user='ok',server='')}
@@ -101,7 +101,7 @@ class SplitRunParityTest(AxisNowParityTest):
 
  def race(self,t,cfg,job,rp,chosen,timing_rows=100):
   """競争。先に取れた方は実測の速さで決まるので、どちらが勝つかは揃えられない。勝った側ごとに、結果が決まった形かを確かめる"""
-  side='rs';e=dict(self.env(t,side),DATARELAY_SPLIT_WORKER='rust')
+  side='rs';e=self.env(t,side)
   self.seed_timing(t,side,rp,timing_rows)
   c=dict(job=job,cfg=cfg,chosen=chosen,line='ライン 1',work=str(t/side/'work'),dest=str(t/side/'out.csv'))
   q={'fn':'split_run','args':dict(c,race=True,base=str(ROOT),python=sys.executable,user='ok',server='')}

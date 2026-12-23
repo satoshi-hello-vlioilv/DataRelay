@@ -11,6 +11,7 @@ from datetime import datetime,timedelta
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import fakeworker  # noqa: E402
 import golden  # noqa: E402
 import test_rust_save  # noqa: E402
 from test_rust_config import MAKE  # noqa: E402
@@ -170,14 +171,14 @@ class LogEditParityTest(unittest.TestCase):
  def test_refused_while_running(self):
   """実行中は、付け替え・削除を断る（409）。ワーカーが同じファイルへ書いているため。空にするのは Python も断らない。"""
   d=self.t/'lgrun';d.mkdir(exist_ok=True)
-  root=d/'fake';(root/'lib').mkdir(parents=True,exist_ok=True);(root/'lib'/'api_worker.py').write_text(FAKE,encoding='utf-8')
+  worker=fakeworker.make(self.t/'fake',FAKE,self.exe)
   (d/'symnavim.conf').write_text(CONF,encoding='utf-8')
   cfg={'jobs':[job('A',sleep=6.0)],'default_output_folder':str(d/'out'),'symnavim_conf':str(d/'symnavim.conf'),
        'settings':{'api_parallel_lines':2,'api_worker_stagger_ms':0}}
   self.py(MAKE,'lgrun',json.dumps({'cfg':cfg},ensure_ascii=False))
   logs=self.t/'lgrun'/'local'/'logs';logs.mkdir(parents=True,exist_ok=True);log=logs/'app.log'
   log.write_text('\n'.join(fixture_lines())+'\n',encoding='utf-8');before=log.read_text(encoding='utf-8')
-  p,one=self.session('lgrun',root)
+  p,one=self.session('lgrun',worker)
   try:
    self.assertEqual(one(ask('POST','/api/run/A'))['status'],200)
    one({'sleep':1.5})
