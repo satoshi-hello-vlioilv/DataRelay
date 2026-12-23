@@ -1309,8 +1309,13 @@ mod com {
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
     };
+    use windows::Win32::System::Ole::{
+        SafeArrayAccessData, SafeArrayGetDim, SafeArrayGetLBound, SafeArrayGetUBound, SafeArrayUnaccessData,
+    };
     use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
-    use windows::Win32::System::Variant::{VARIANT, VT_NULL};
+    use windows::Win32::System::Variant::{
+        VariantChangeTypeEx, VARIANT, VARIANT_ALPHABOOL, VT_ARRAY, VT_BSTR, VT_DATE, VT_EMPTY, VT_NULL, VT_VARIANT,
+    };
     use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 
     /// DISPID_PROPERTYPUT。プロパティの設定は、この名前付き引数 1 つに値を載せて呼ぶ。
@@ -1318,6 +1323,9 @@ mod com {
 
     /// 既定の言語（LOCALE_USER_DEFAULT）。
     const LOCALE_USER: u32 = 0x0400;
+
+    /// どの PC でも同じ書き方の言語（LOCALE_INVARIANT。小数点は「.」）。
+    const LOCALE_FIXED: u32 = 0x007F;
 
     struct Obj(IDispatch);
 
@@ -1629,25 +1637,73 @@ mod com {
         Err(super::open_failure_message(&last, env, 0))
     }
 
+    /// GetRows の 1 つの値を、この PC の表示の設定（日付の並び・小数点の字）によらない字にする。
+    /// 字にできない値（添付・画像など）があっても、その値だけを断り書きにして、ほかの値は出す。
+    fn value_text(v: &VARIANT) -> String {
+        // SAFETY: 型の欄を読み、日付のときだけ日付の欄を読む
+        let vt = unsafe { v.Anonymous.Anonymous.vt };
+        if vt == VT_NULL || vt == VT_EMPTY {
+            return String::new();
+        }
+        if vt == VT_DATE {
+            return super::date_text(unsafe { v.Anonymous.Anonymous.Anonymous.date });
+        }
+        let mut out = VARIANT::default();
+        // SAFETY: out は自分の置き場。v は読むだけ
+        unsafe { VariantChangeTypeEx(&mut out, v, LOCALE_FIXED, VARIANT_ALPHABOOL, VT_BSTR) }
+            .and_then(|()| BSTR::try_from(&out))
+            .map_or_else(|_| "（表示できない値）".into(), |t| t.to_string())
+    }
+
+    /// GetRows の戻り（[列, 行] の 2 次元の配列。列の側が先に進む）を、行の並びにする。
+    fn rows_of(v: &VARIANT) -> Result<Vec<Vec<String>>, AdoError> {
+        let bad = || AdoError { method: "GetRows（表に読めない）".into(), ..AdoError::default() };
+        let os = |e: windows::core::Error| AdoError {
+            hresult: e.code().0,
+            method: "GetRows（配列を読めない）".into(),
+            hresult_text: e.message(),
+            ..AdoError::default()
+        };
+        // SAFETY: 型が「VARIANT の配列」のときだけ配列の欄を読む。配列は v が持ち主で、この関数の間は生きる。
+        // 読む数は配列の両方の次元の大きさの積で、読み終えたら必ず UnaccessData を呼ぶ
+        unsafe {
+            let inner = &v.Anonymous.Anonymous;
+            let array = inner.Anonymous.parray;
+            if inner.vt.0 != VT_ARRAY.0 | VT_VARIANT.0 || array.is_null() || SafeArrayGetDim(array) != 2 {
+                return Err(bad());
+            }
+            let size = |d: u32| -> Result<usize, AdoError> {
+                let n = SafeArrayGetUBound(array, d).map_err(os)? - SafeArrayGetLBound(array, d).map_err(os)? + 1;
+                usize::try_from(n).map_err(|_| bad())
+            };
+            let (cols, rows) = (size(1)?, size(2)?);
+            if cols == 0 || rows == 0 {
+                return Ok(Vec::new());
+            }
+            let mut data = std::ptr::null_mut();
+            SafeArrayAccessData(array, &mut data).map_err(os)?;
+            let cells = std::slice::from_raw_parts(data as *const VARIANT, cols * rows);
+            let got = cells.chunks(cols).map(|row| row.iter().map(value_text).collect()).collect();
+            let _ = SafeArrayUnaccessData(array);
+            Ok(got)
+        }
+    }
+
     /// Recordset の見出しと、残りの行の全部を読む。
     fn recordset(rs: &Obj) -> Result<(Vec<String>, Vec<Vec<String>>), AdoError> {
         let bad = |what: &str| AdoError { method: what.to_string(), ..AdoError::default() };
         let fields = rs.child(&super::call("Fields", vec![]))?;
         let count = number(&fields.invoke(&super::call("Count", vec![]))?).ok_or_else(|| bad("Fields.Count（数に読めない）"))?;
-        let (mut headers, mut dates) = (Vec::new(), Vec::new());
+        let mut headers = Vec::new();
         for i in 0..count as i32 {
-            let f = fields.child(&super::call("Item", vec![Arg::Int(i)]))?;
-            headers.push(f.invoke(&super::call("Name", vec![]))?.to_string());
-            dates.push(number(&f.invoke(&super::call("Type", vec![]))?).is_some_and(super::is_date_type));
+            headers.push(fields.child(&super::call("Item", vec![Arg::Int(i)]))?.invoke(&super::call("Name", vec![]))?.to_string());
         }
-        // 行が無いと、GetString は失敗する
+        // 行が無いと、GetRows は失敗する
         let end = rs.invoke(&super::call("EOF", vec![]))?;
         if bool::try_from(&end).unwrap_or(false) {
             return Ok((headers, Vec::new()));
         }
-        let text = rs.invoke(&super::get_string_call())?;
-        let text = BSTR::try_from(&text).map_err(|_| bad("GetString（字に読めない）"))?.to_string();
-        Ok((headers, super::split_recordset(&text, &dates)))
+        Ok((headers, rows_of(&rs.invoke(&super::call("GetRows", vec![]))?)?))
     }
 
     fn read_in_com(dst: &str, table: &str, limit: usize) -> Result<super::Read, String> {
@@ -1698,7 +1754,7 @@ mod com {
         r
     }
 
-    /// 作りたての Recordset（ACE は要らない）で、読み方（見出し・型・GetString）を確かめる。
+    /// 作りたての Recordset（ACE は要らない）で、読み方（見出し・型・GetRows）を確かめる。
     #[cfg(test)]
     pub(super) fn recordset_round_trip(rows: &[[&str; 3]]) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
         use super::{call, put_call};
@@ -1761,57 +1817,22 @@ pub fn com_probe() -> Result<(), String> {
 /// 読み出した表（見出し・行・件数）。
 pub type Read = (Vec<String>, Vec<Vec<String>>, usize);
 
-/// Recordset.GetString に渡す区切り（値の中に出てこない制御文字）。
+/// OLE の日付（1899-12-30 からの日数。小数は時刻）を、2026-01-02 09:05:07 の形にする。
+/// 0 時ちょうどは日付だけ、日付の無い値（0 日目）は時刻だけ（Windows の見せ方と同じ）。
 #[cfg_attr(not(windows), allow(dead_code))]
-const COLUMN_END: char = '\u{1f}';
-#[cfg_attr(not(windows), allow(dead_code))]
-const ROW_END: char = '\u{1e}';
-
-/// Recordset.GetString(adClipString=2, 行数=-1, 列の区切り, 行の区切り, 空の値)。残りの行の全部を、1 つの字で返す。
-#[cfg_attr(not(windows), allow(dead_code))]
-fn get_string_call() -> Call {
-    let text = |c: char| Arg::Text(c.to_string());
-    call("GetString", vec![Arg::Int(2), Arg::Int(-1), text(COLUMN_END), text(ROW_END), Arg::Text(String::new())])
-}
-
-/// ADO の列の型が日付・日時か（adDate・adDBDate・adDBTime・adDBTimeStamp）。
-#[cfg_attr(not(windows), allow(dead_code))]
-fn is_date_type(ado_type: i64) -> bool {
-    matches!(ado_type, 7 | 133..=135)
-}
-
-/// Windows の書き方の日付（2026/01/02 9:05:07）を、この PC の設定によらない形（2026-01-02 09:05:07）に直す。読めなければそのまま。
-/// 時刻が 0 時ちょうどの値は、Windows が日付だけで返すので、日付だけになる。
-#[cfg_attr(not(windows), allow(dead_code))]
-fn plain_date(v: &str) -> String {
-    let numbers = |t: &str, sep: &[char]| -> Option<[u32; 3]> {
-        let parts: Vec<u32> = t.split(sep).map(|x| x.parse().ok()).collect::<Option<_>>()?;
-        parts.try_into().ok()
-    };
-    let (date, time) = v.split_once(' ').map_or((v, None), |(d, t)| (d, Some(t)));
-    let Some([y, m, d]) = numbers(date, &['/', '-', '.']).filter(|d| d[0] >= 100 && d[1] <= 12 && d[2] <= 31) else { return v.into() };
-    match time.map(|t| numbers(t, &[':'])) {
-        None => format!("{y:04}-{m:02}-{d:02}"),
-        Some(Some([h, mi, s])) => format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}"),
-        Some(None) => v.into(),
+fn date_text(v: f64) -> String {
+    let day = v.trunc();
+    let seconds = ((v - day).abs() * 86400.0).round() as i64; // 負の日付でも、小数は 0 時からの進み
+    let base = chrono::NaiveDate::from_ymd_opt(1899, 12, 30).and_then(|d| d.and_hms_opt(0, 0, 0));
+    let at = base
+        .filter(|_| day.abs() < 4_000_000.0)
+        .and_then(|b| b.checked_add_signed(chrono::Duration::days(day as i64) + chrono::Duration::seconds(seconds)));
+    match at {
+        Some(t) if day == 0.0 => t.format("%H:%M:%S").to_string(),
+        Some(t) if seconds % 86400 == 0 => t.format("%Y-%m-%d").to_string(),
+        Some(t) => t.format("%Y-%m-%d %H:%M:%S").to_string(),
+        None => v.to_string(),
     }
-}
-
-/// GetString の字を、行と列に分ける。dates は、列ごとに日付か。
-#[cfg_attr(not(windows), allow(dead_code))]
-fn split_recordset(text: &str, dates: &[bool]) -> Vec<Vec<String>> {
-    let body = text.strip_suffix(ROW_END).unwrap_or(text);
-    if text.is_empty() {
-        return Vec::new();
-    }
-    body.split(ROW_END)
-        .map(|row| {
-            row.split(COLUMN_END)
-                .enumerate()
-                .map(|(i, v)| if dates.get(i) == Some(&true) { plain_date(v) } else { v.to_string() })
-                .collect()
-        })
-        .collect()
 }
 
 /// 表の先頭の行を選ぶ SQL。
@@ -2869,18 +2890,19 @@ mod tests {
     }
 
     #[test]
-    fn recordset_text_becomes_rows() {
-        let t = "A\u{1f}2026/01/02 9:05:07\u{1f}1.5\u{1e}改行\r\nあり\u{1f}\u{1f}\u{1e}";
-        assert_eq!(split_recordset(t, &[false, true, false]), vec![vec!["A", "2026-01-02 09:05:07", "1.5"], vec!["改行\r\nあり", "", ""]]);
-        assert!(split_recordset("", &[false]).is_empty());
-        assert_eq!(split_recordset("\u{1e}", &[false]), vec![vec![""]]); // 1 列の空の値
-        for (v, want) in
-            [("2026/1/2", "2026-01-02"), ("2026/01/02 23:59:00", "2026-01-02 23:59:00"), ("9:05:07", "9:05:07"), ("1/2/2026", "1/2/2026")]
-        {
-            assert_eq!(plain_date(v), want);
+    fn ole_dates_become_plain_text() {
+        for (v, want) in [
+            (46024.0, "2026-01-02"),
+            (46024.0 + 32707.0 / 86400.0, "2026-01-02 09:05:07"),
+            (46_024.999_999, "2026-01-03"),
+            (0.0, "00:00:00"),
+            (0.5, "12:00:00"),
+            (-1.25, "1899-12-29 06:00:00"),
+            (2_958_465.0, "9999-12-31"),
+        ] {
+            assert_eq!(date_text(v), want, "{v}");
         }
         assert_eq!(select_top_sql("在庫]表", 5), "SELECT TOP 5 * FROM [在庫]]表]");
-        assert!(is_date_type(7) && is_date_type(135) && !is_date_type(202));
     }
 
     #[cfg(windows)]
