@@ -388,8 +388,23 @@ pub fn build_runs(entries: &[Entry]) -> Vec<Run> {
                 }
             }
         }
+        // 自分の結果を残せずに落ちたワーカー（DLL の異常終了など）は、親が残す終わりの行で失敗と分かる
+        if starts_with_word(&e.msg, &["WORKER_END"]) && kv(&e.msg, "ok").as_deref() == Some("False") {
+            if let Some(job) = kv(&e.msg, "job") {
+                match r.jobs.iter_mut().find(|j| j.name == job) {
+                    Some(j) if j.state == "running" => j.state = "ng".into(),
+                    Some(_) => {}
+                    None => r.jobs.push(Job { name: job, state: "ng".into(), rows: None, elapsed: None, error: String::new() }),
+                }
+            }
+        }
         if e.msg.starts_with("正常終了") {
             r.state = "ok".into();
+            cur = None;
+        } else if let Some(rest) = e.msg.strip_prefix("RUN_CANCELLED ") {
+            r.state = "cancelled".into();
+            let rest = rest.strip_prefix("中断されました:").map_or(rest, str::trim_start);
+            r.reason = Some(rest.split('\n').next().unwrap_or("").to_string());
             cur = None;
         } else if e.msg.starts_with("異常終了") {
             r.state = if e.msg.contains("中断") { "cancelled".into() } else { "ng".into() };

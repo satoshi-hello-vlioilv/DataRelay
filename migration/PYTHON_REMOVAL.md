@@ -1,6 +1,6 @@
 # Python を外した記録
 
-2.232.0 で、Python のソース（`app.py`・`sidecar.py`・`lib/*.py`）と、それだけを試していた検査を消した。アプリは Rust だけで動く。
+2.233.0 で、Python のソース（`app.py`・`sidecar.py`・`lib/*.py`）と、それだけを試していた検査を消した。アプリは Rust だけで動く。
 外すまでの棚卸し・段ごとの記録（以前のこのファイルと `PYTHON_REMOVAL_STEP7.md`）は、版 2.231.0 の履歴で読める（`git show v2.231.0:migration/PYTHON_REMOVAL.md`）。
 
 ## 1. Python の名前が残っている所と、その理由

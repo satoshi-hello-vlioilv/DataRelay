@@ -35,6 +35,17 @@ CASES=[
   '2026-11-02 11:00:03 [INFO] JOB_RESULT job=C rows=1234567 elapsed=2.25s',
   '2026-11-02 11:00:04 [INFO] 正常終了',
   ''])),
+ ('cancelled-and-crashed-worker','\n'.join([
+  '2026-12-23 09:00:00,001 [INFO] [pid 1] 処理開始 trigger=manual jobs=2 対象=[\'A\', \'B\']',
+  '2026-12-23 09:00:01,000 [INFO] [pid 1] WORKER_START line=ライン 1 pid=2 job=A queue_index=1/2',
+  '2026-12-23 09:00:02,000 [INFO] [pid 1] WORKER_END line=ライン 1 pid=2 job=A returncode=3221225477 ok=False elapsed=1.00s',
+  '2026-12-23 09:00:03,000 [INFO] [pid 1] WORKER_END line=ライン 1 pid=3 job=B returncode=1 ok=False elapsed=1.00s',
+  '2026-12-23 09:00:04,000 [ERROR] [pid 1] 異常終了: 2件失敗しました\n・A: 落ちた\n・B: 落ちた',
+  '2026-12-23 09:10:00,001 [INFO] [pid 1] 処理開始 trigger=schedule-batch:1 jobs=1 対象=[\'A\']',
+  '2026-12-23 09:10:01,000 [INFO] [pid 1] WORKER_START line=ライン 1 pid=4 job=A queue_index=1/1',
+  '2026-12-23 09:10:02,000 [INFO] [pid 1] RUN_CANCELLED 中断されました: 0/1件完了後に中断されました',
+  '2026-12-23 09:20:00,000 [INFO] [pid 1] 設定保存 job=A',
+  ''])),
 ]
 PARTS=[
  ({'summary':True,'env':True,'issues':True,'full':False},{'版':'2.1.3','同時実行ライン':6,'PC':''},1),

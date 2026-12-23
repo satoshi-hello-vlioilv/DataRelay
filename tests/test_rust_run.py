@@ -6,8 +6,9 @@ Python の process・command_dispatcher・join_running・absorb_waiting・finish
 取り直しの予約・接続情報が無いとき・中止（失敗として知らせない）・Power Query の対象があるときは引き受けない。
 実行: python -m unittest tests.test_rust_run -v
 """
-import json,os,sqlite3,subprocess,sys,unittest
+import json,os,shutil,sqlite3,subprocess,sys,unittest
 from contextlib import closing
+from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import fakeworker  # noqa: E402
@@ -75,6 +76,18 @@ class RunTest(unittest.TestCase):
   if r.returncode:raise AssertionError(r.stderr[-3000:])
   return self.finish(name,r.stdout)
 
+ def history(self,name):
+  """Rust が書いた記録（app.log）を、画面の読み解き（app.js の logparse）にそのまま通した「実行の記録」。古い順。"""
+  node=shutil.which('node')
+  if not node:self.skipTest('node がありません')
+  js=(ROOT/'static'/'app.js').read_text(encoding='utf-8');block=js[js.index('/* ---- logparse begin ---- */'):js.index('/* ---- logparse end ---- */')]
+  log=(Path(self.env(name)['NAVI_LOCAL_ROOT'])/'logs'/'app.log').read_text(encoding='utf-8')
+  code=block+'''
+let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.stringify(buildLogRuns(parseLogEntries(s)).reverse().filter(r=>r.kind==='run')
+ .map(r=>({trigger:r.trigger,count:r.jobCount,state:logRunState(r),reason:r.reason||'',jobs:Object.fromEntries(r.jobs.map(j=>[j.name,[j.state,j.rows]]))})))))'''
+  r=subprocess.run([node,'-e',code],input=log,capture_output=True,text=True,encoding='utf-8',timeout=60)
+  self.assertEqual(r.returncode,0,r.stderr);return json.loads(r.stdout)
+
  def test_complete(self):
   """材料を作る RNE を先に、結合はそのあと。1回で締まり、正常終了の言い方は Python と同じ。"""
   o=self.run_ops('rok',[job('A'),job('B'),job('T','text')],[{'at':0,'op':'enqueue','ids':[],'trigger':'manual','lines':4}])
@@ -83,6 +96,9 @@ class RunTest(unittest.TestCase):
   self.assertTrue(st['last_result'].startswith('正常終了 | 全件3ファイル / '),st['last_result'])
   self.assertEqual(o['runs'],{'A':('ok','manual'),'B':('ok','manual'),'T':('ok','manual')})
   self.assertEqual((o['dispatched'],o['alerts']['count']),(1,0))
+  got=self.history('rok');self.assertEqual(len(got),1,'画面の「実行の記録」に 1 回の実行として出る')
+  self.assertEqual((got[0]['trigger'],got[0]['count'],got[0]['state']),('manual',3,['ok','成功']))
+  self.assertEqual((got[0]['jobs']['名A'],got[0]['jobs']['名B']),(['ok',1],['ok',1]),'RNE の対象は、結果と行数が出る')
 
  def test_one_by_one_joins(self):
   """1件ずつ入れた手動の実行は、黒板ができる前に入れた物も含めて、走っている実行へ合流する（2.40.1 と同じ）。"""
@@ -106,12 +122,15 @@ class RunTest(unittest.TestCase):
   self.assertEqual([x['title'] for x in o['alerts']['alerts']],['1件の実行が失敗しました','5分後に取り直します'])
   self.assertEqual(o['alerts']['retries'][0]['jobs'],['名A'])
   self.assertEqual(o['runs'],{'A':('failed','schedule:朝'),'B':('ok','schedule:朝')})
+  got=self.history('rfail')
+  self.assertEqual([(g['trigger'],g['state'],g['reason'],g['jobs']['名A'][0],g['jobs']['名B'][0]) for g in got],[('schedule:朝',['ng','失敗 1'],'1件失敗しました','ng','ok')])
 
  def test_no_login(self):
   o=self.run_ops('rnologin',[job('A')],[{'at':0,'op':'enqueue','ids':[],'trigger':'manual','lines':1}],login=False)
   self.assertEqual(o['status']['step'],'error')
   self.assertIn('接続情報が登録されていません',o['status']['last_result'])
   self.assertEqual(o['alerts']['alerts'][0]['title'],'1件の実行が失敗しました')
+  got=self.history('rnologin');self.assertEqual([g['state'] for g in got],[['ng','失敗']]);self.assertIn('接続情報が登録されていません',got[0]['reason'])
 
  def test_cancel(self):
   """中止は待機キューも空にし、走っている対象を止める。失敗として知らせない。"""
@@ -124,6 +143,7 @@ class RunTest(unittest.TestCase):
   self.assertEqual(o['status']['last_result'],'中断されました: 0/1件完了後に中断されました')
   self.assertEqual((o['alerts']['count'],o['alerts']['retries']),(0,[]))
   self.assertEqual(o['runs'],{'A':('cancelled','schedule:朝')})
+  self.assertEqual([(g['state'],g['reason']) for g in self.history('rcancel')],[(['warn','中断'],'0/1件完了後に中断されました')])
 
  def test_unselected_power_query_does_not_matter(self):
   """流さない Power Query の対象は、材料の関係に入れない（Python は流す対象だけを見る）。"""

@@ -201,6 +201,8 @@ class ScheduleRouteParityTest(unittest.TestCase):
   if r.returncode:raise AssertionError(r.stderr[-3000:])
   return [json.loads(x) for x in r.stdout.split('\n') if x.strip()]
 
+ mixed=False
+
  def compare(self,name,cfg,sql,paths=PATHS):
   self.py(MAKE,name,json.dumps({'cfg':cfg,'sql':sql},ensure_ascii=False))
   rs=self.rust(name,paths);py=self.py(ASK,name,json.dumps(paths),NOW)
@@ -209,6 +211,9 @@ class ScheduleRouteParityTest(unittest.TestCase):
    if x['status']==0:bad.append(f'{path}: Rust が答えなかった');continue
    if x['status']!=p['status']:bad.append(f'{path}: 番号 Python={p["status"]} Rust={x["status"]}');continue
    a,b=json.loads(p['body']),json.loads(x['body'])
+   # カレンダーの予定は時刻の順（2.232.0）。旧 Python は対象の登録順に返していたので、写しの側を並べ直して比べる
+   if 'scheduled' in a:
+    was=[s['datetime'] for s in a['scheduled']];a['scheduled'].sort(key=lambda s:s['datetime']);self.mixed=self.mixed or was!=sorted(was)
    if canon(a)!=canon(b):bad.append(f'{path}: '+'; '.join(f'{k}: PY={canon(a.get(k))[:500]} RS={canon(b.get(k))[:500]}' for k in sorted(set(a)|set(b)) if canon(a.get(k))!=canon(b.get(k))))
   self.assertEqual(bad,[],'\n'.join(bad))
   return [json.loads(p['body']) for p in py]
@@ -220,6 +225,7 @@ class ScheduleRouteParityTest(unittest.TestCase):
   self.assertTrue(prev['pause']['paused']);self.assertEqual(prev['pause']['rules'],6)
   self.assertTrue(any(i.get('next_run') for i in prev['items']))
   cal=out[2]
+  self.assertTrue(self.mixed,'見本は、登録順と時刻の順が違う（時刻の順に並べたことが比べられる）')
   self.assertTrue(cal['scheduled'] and cal['interval'] and cal['executed'],'見本が予定・一定間隔・実施の記録を持っている')
   self.assertTrue(out[11]['rows_spread'] and out[11]['seconds_spread'])
 
