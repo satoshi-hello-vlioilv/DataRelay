@@ -3,8 +3,9 @@
   python .github/scripts/release.py package --exe DataRelay.exe --out out [--ref HEAD]
     out/DataRelay_v（版）.zip … アプリのフォルダー一式（DataRelay/ の下）＋ DataRelay.exe。展開すればそのまま動く
     out/DataRelay.exe … exe だけを差し替えたいとき用
-    out/notes.md      … Release の本文（更新履歴のいまの版）
+    out/notes.md      … Release の本文（更新履歴のいまの版と、ファイルの指紋）
     標準出力の終わりに zip=（zip の名前）と version=（版）を出す（GITHUB_OUTPUT へ足す）
+  python .github/scripts/release.py is-latest --tag v（版）  … 標準入力のタグ（1 行に 1 つ）より新しいか、同じ版なら true
 
 zip の中身は git archive に任せる。入れないものは .gitattributes にだけ書く（ここで別に並べると、片方だけ直して食い違う）。
 export-ignore は GitHub の「Download ZIP」とこの zip の両方から、release-ignore はこの zip からだけ外す（ソースの desktop/ など）。
@@ -12,7 +13,7 @@ export-ignore は GitHub の「Download ZIP」とこの zip の両方から、re
 「アプリのフォルダー」と見分けるので、**中身の無い目印**（STUB_MARK の 1 行）だけをこの zip へ足す。版は lib/navi_version.py が持つ。
 zip の名前には版を必ず入れる（zip_name）。exe は差し替え用なので、置き換える相手と同じ DataRelay.exe のまま。
 """
-import argparse,html,re,shutil,subprocess,sys,tomllib,zipfile
+import argparse,hashlib,html,re,shutil,subprocess,sys,tomllib,zipfile
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -45,11 +46,15 @@ def to_markdown(text):
  return '`'.join(x if i%2 else x.replace('<','&lt;').replace('>','&gt;') for i,x in enumerate(parts)).strip()
 
 
-def notes(version,title,released,entry,sha):
+def notes(version,title,released,entry,sha,files=()):
+ """Release の本文。files: 配るファイル。落とした物が、作った物と同じかを確かめられるように、指紋（SHA-256）を載せる。"""
  lines=[f'## {version} {title}','',f'リリース日: {released or "（記録なし）"}　／　作ったコミット: {sha[:12]}','',
         f'**配り方**: `{zip_name(version)}` を展開したフォルダーごと置き、`DataRelay.exe` をダブルクリックします。Python は要りません。'
         'exe だけを差し替えるときは、窓を閉じて（通知領域の「終了」まで）から `DataRelay.exe` を置き換えます。','']
  for n in (entry or {}).get('notes',[]):lines+=[f'- {to_markdown(n)}']
+ if files:
+  lines+=['','### ファイルの指紋（SHA-256）','','PowerShell の `Get-FileHash ファイル名` の答えが下と同じなら、ここで作った物そのままです。','']
+  lines+=[f'- `{f.name}`: `{hashlib.sha256(f.read_bytes()).hexdigest()}`' for f in files]
  return '\n'.join(lines)+'\n'
 
 
@@ -70,6 +75,16 @@ def zip_name(version):
  return f'DataRelay_v{version}.zip'
 
 
+def is_latest(tag,tags):
+ """tag が、もう置いてある tags のどれよりも古くないか。v{数}.{数}.{数} でないタグは数えない。
+
+ >>> is_latest('v2.100.0',['v2.99.0','v2.100.0','exe-latest']),is_latest('v2.99.0',['v2.100.0']),is_latest('v2.1.0',[])
+ (True, False, True)
+ """
+ key=lambda t:tuple(map(int,t[1:].split('.')))
+ return all(key(t)<=key(tag) for t in tags if re.fullmatch(r'v\d+(\.\d+){2}',t))
+
+
 def package(exe,out,ref='HEAD'):
  out.mkdir(parents=True,exist_ok=True)
  version,title,released,entry=version_info()
@@ -81,14 +96,16 @@ def package(exe,out,ref='HEAD'):
   for name in STUB_FILES:f.writestr(PREFIX+name,STUB_MARK+'\n')
  shutil.copyfile(exe,out/'DataRelay.exe')
  sha=git('rev-parse',ref).strip()
- (out/'notes.md').write_text(notes(version,title,released,entry,sha),encoding='utf-8')
+ (out/'notes.md').write_text(notes(version,title,released,entry,sha,(z,out/'DataRelay.exe')),encoding='utf-8')
  return version,title
 
 
 def main():
  ap=argparse.ArgumentParser();sub=ap.add_subparsers(dest='cmd',required=True)
  p=sub.add_parser('package');p.add_argument('--exe',required=True,type=Path);p.add_argument('--out',required=True,type=Path);p.add_argument('--ref',default='HEAD')
+ q=sub.add_parser('is-latest');q.add_argument('--tag',required=True)
  a=ap.parse_args()
+ if a.cmd=='is-latest':print(str(is_latest(a.tag,sys.stdin.read().split())).lower());return 0
  version,title=package(a.exe,a.out,a.ref)
  print(f'title=v{version} {title}')
  print(f'zip={zip_name(version)}')

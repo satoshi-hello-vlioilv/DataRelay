@@ -687,7 +687,7 @@ fn to_sql(v: &Value) -> rusqlite::types::Value {
 
 pub(crate) fn rows(c: &Connection, sql: &str, params: &[rusqlite::types::Value]) -> R<Vec<Row>> {
     let mut st = c.prepare(sql).map_err(|_| Pass)?;
-    let names: Vec<String> = st.column_names().iter().map(|s| s.to_string()).collect();
+    let names: Vec<String> = st.column_names().map(|s| s.to_string()).collect();
     let mut q = st.query(rusqlite::params_from_iter(params.iter())).map_err(|_| Pass)?;
     let mut out = Vec::new();
     while let Some(r) = q.next().map_err(|_| Pass)? {

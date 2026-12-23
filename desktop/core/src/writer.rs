@@ -425,7 +425,7 @@ fn snapshot(src: &Path, dst: &Path) -> rusqlite::Result<()> {
     let _ = std::fs::remove_file(dst);
     let s = Connection::open_with_flags(src, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     s.busy_timeout(Duration::from_secs(30))?;
-    s.backup(rusqlite::MAIN_DB, dst, None)?;
+    s.backup(rusqlite::MAIN_DB, dst, None::<fn(rusqlite::backup::Progress)>)?;
     keep_mtime(src, dst);
     Ok(())
 }
