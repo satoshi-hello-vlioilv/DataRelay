@@ -3,7 +3,7 @@
   python .github/scripts/release.py package --exe DataRelay.exe --out out [--ref HEAD]
     out/DataRelay_v（版）.zip … アプリのフォルダー一式（DataRelay/ の下）＋ DataRelay.exe。展開すればそのまま動く
     out/DataRelay.exe … exe だけを差し替えたいとき用
-    out/notes.md      … Release の本文（更新履歴のいまの版）
+    out/notes.md      … Release の本文（更新履歴のいまの版と、ファイルの指紋）
     標準出力の終わりに zip=（zip の名前）と version=（版）を出す（GITHUB_OUTPUT へ足す）
 
 zip の中身は git archive に任せる。入れないものは .gitattributes にだけ書く（ここで別に並べると、片方だけ直して食い違う）。
@@ -12,7 +12,7 @@ export-ignore は GitHub の「Download ZIP」とこの zip の両方から、re
 「アプリのフォルダー」と見分けるので、**中身の無い目印**（STUB_MARK の 1 行）だけをこの zip へ足す。版は lib/navi_version.py が持つ。
 zip の名前には版を必ず入れる（zip_name）。exe は差し替え用なので、置き換える相手と同じ DataRelay.exe のまま。
 """
-import argparse,html,re,shutil,subprocess,sys,tomllib,zipfile
+import argparse,hashlib,html,re,shutil,subprocess,sys,tomllib,zipfile
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -45,11 +45,15 @@ def to_markdown(text):
  return '`'.join(x if i%2 else x.replace('<','&lt;').replace('>','&gt;') for i,x in enumerate(parts)).strip()
 
 
-def notes(version,title,released,entry,sha):
+def notes(version,title,released,entry,sha,files=()):
+ """Release の本文。files: 配るファイル。落とした物が、作った物と同じかを確かめられるように、指紋（SHA-256）を載せる。"""
  lines=[f'## {version} {title}','',f'リリース日: {released or "（記録なし）"}　／　作ったコミット: {sha[:12]}','',
         f'**配り方**: `{zip_name(version)}` を展開したフォルダーごと置き、`DataRelay.exe` をダブルクリックします。Python は要りません。'
         'exe だけを差し替えるときは、窓を閉じて（通知領域の「終了」まで）から `DataRelay.exe` を置き換えます。','']
  for n in (entry or {}).get('notes',[]):lines+=[f'- {to_markdown(n)}']
+ if files:
+  lines+=['','### ファイルの指紋（SHA-256）','','PowerShell の `Get-FileHash ファイル名` の答えが下と同じなら、ここで作った物そのままです。','']
+  lines+=[f'- `{f.name}`: `{hashlib.sha256(f.read_bytes()).hexdigest()}`' for f in files]
  return '\n'.join(lines)+'\n'
 
 
@@ -81,7 +85,7 @@ def package(exe,out,ref='HEAD'):
   for name in STUB_FILES:f.writestr(PREFIX+name,STUB_MARK+'\n')
  shutil.copyfile(exe,out/'DataRelay.exe')
  sha=git('rev-parse',ref).strip()
- (out/'notes.md').write_text(notes(version,title,released,entry,sha),encoding='utf-8')
+ (out/'notes.md').write_text(notes(version,title,released,entry,sha,(z,out/'DataRelay.exe')),encoding='utf-8')
  return version,title
 
 

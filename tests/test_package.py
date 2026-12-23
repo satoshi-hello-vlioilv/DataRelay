@@ -4,7 +4,7 @@ zip は .github/scripts/release.py が git archive で作る（いまのコミ�
 GitHub の「Download ZIP」（git archive そのもの）には、作れるだけのソースが入っているかも確かめる。
 実行: python -m unittest tests.test_package -v
 """
-import io,json,posixpath,re,subprocess,sys,tempfile,unittest,zipfile
+import hashlib,io,json,posixpath,re,subprocess,sys,tempfile,unittest,zipfile
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -74,6 +74,17 @@ class PackageTest(unittest.TestCase):
   self.assertNotRegex(self.notes,r'<(b|code)>','画面用のタグは Markdown に直す')
   outside='\n'.join(x for i,x in enumerate(self.notes.split('`')) if i%2==0)
   self.assertNotIn('<',outside,'コードの外の < は &lt; のまま（GitHub がタグとして消さないように）')
+
+ def test_notes_carry_the_fingerprints(self):
+  """落とした物が、CI で作った物と同じかを確かめられる（本文の SHA-256 が、配るファイルの物と同じ）。"""
+  for name,data in ((self.zpath.name,self.zpath.read_bytes()),('DataRelay.exe',self.exe)):
+   self.assertIn(f'`{name}`: `{hashlib.sha256(data).hexdigest()}`',self.notes)
+
+ def test_ci_actions_are_pinned(self):
+  """CI が使う外の部品は、中身が変わらない番号（コミット）で指す（タグや枝は、後から別の中身に変えられる）。版は後ろの注に書く。"""
+  for f in (ROOT/'.github'/'workflows').glob('*.yml'):
+   for line in f.read_text(encoding='utf-8').splitlines():
+    if re.match(r'\s*(- )?uses:',line):self.assertRegex(line,r'uses: [\w./-]+@[0-9a-f]{40}\s+# \S+',f'{f.name}: {line.strip()}')
 
  def test_markdown_conversion(self):
   sys.path.insert(0,str(ROOT/'.github'/'scripts'))

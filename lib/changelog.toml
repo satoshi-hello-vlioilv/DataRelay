@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.235.0"
+date = "2026-12-23"
+title = "使っている部品を新しくし、配るファイルの指紋を Release に載せた"
+notes = [
+  "【部品の更新】設定と記録を読み書きする SQLite と、データの受け渡しに使う部品を新しい版にした。使い方と保存の形は変わらない。",
+  "【ファイルの指紋】GitHub の Release の本文に、ZIP と exe の SHA-256 を載せた。落とした物が、作った物そのままかを確かめられる。",
+]
+
+[[release]]
 version = "2.234.0"
 date = "2026-12-23"
 title = "配布の置き場が知らないうちに変わらないようにし、取り込む前に中身を確かめられるようにした"
