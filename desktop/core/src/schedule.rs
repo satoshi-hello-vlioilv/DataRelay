@@ -587,6 +587,8 @@ fn answer_calendar(core: &Core, ask: &Ask) -> R<Reply> {
             }
         }
     }
+    // 対象の登録順ではなく、時刻の順に並べる（同じ時刻は登録順のまま）
+    scheduled.sort_by(|a: &Value, b: &Value| a["datetime"].as_str().cmp(&b["datetime"].as_str()));
     let interval: Vec<Value> = interval
         .into_iter()
         .map(|(date, total, items)| json!({"date": date, "total": total, "items": items.into_iter().map(|(_, v)| v).collect::<Vec<_>>()}))

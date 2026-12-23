@@ -334,6 +334,19 @@ impl Board {
             if ok { "True" } else { "False" },
             a.worker.elapsed()
         ));
+        // 手元の処理（テキスト・結合など）の結果はワーカーが JOB_RESULT で残す。RNE は値ごと・分割の子も含めて、ここで 1 対象 1 行にする
+        if ok && a.kind == "rne" {
+            let num = |k: &str| end.result.get(k).and_then(Value::as_i64).unwrap_or(0);
+            core.log(&format!(
+                "PARALLEL_JOB_RESULT line={line} job={} rows={} columns={} elapsed={:.2}s target={} published={}",
+                name_of(&job),
+                num("rows"),
+                num("columns"),
+                a.worker.elapsed(),
+                text("target"),
+                if end.result.get("published").is_some_and(pyish::truthy) { "True" } else { "False" }
+            ));
+        }
         let mut card = Map::new();
         card.insert("job".into(), json!(name_of(&job)));
         card.insert("job_id".into(), json!(a.id));

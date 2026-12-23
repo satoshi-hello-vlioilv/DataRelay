@@ -2083,7 +2083,7 @@ function parseLogEntries(text){
 const logKV=(msg,key)=>{let m=String(msg).match(new RegExp('(?:^|\\s)'+key+'=([^\\s]+)'));return m?m[1]:null};
 const logIsIssue=e=>e.level==='ERROR'||e.level==='WARNING'||/^異常終了/.test(e.msg);
 function logTriggerName(t){let k=String(t||'').split(':')[0];return LOG_TRIGGER[k]||t||'不明'}
-/* 実行のまとまりにする。「処理開始」から「正常終了／異常終了」まで。その外の行（起動・設定の保存など）は「その他」へ */
+/* 実行のまとまりにする。「処理開始」から「正常終了／異常終了／RUN_CANCELLED（中断）」まで。その外の行（起動・設定の保存など）は「その他」へ */
 function buildLogRuns(entries){
  let runs=[],cur=null,other=null,n=0;
  const close=()=>{cur=null};
@@ -2104,7 +2104,10 @@ function buildLogRuns(entries){
     let m=e.msg.match(/error=([^\n]*)/);j.error=m?m[1]:e.msg.split('\n')[0]}
    else if(/^VARIANTS_START /.test(e.msg)){let vs=logKV(e.msg,'values')||'';cur.variants=vs==='all'?'すべて':vs.split(',').filter(Boolean).length+'値'}   // all = 出てきた値すべて（2.5.0）
   }
+  // 自分の結果を残せずに落ちたワーカー（DLL の異常終了など）は、親が残す終わりの行で失敗と分かる
+  if(job&&/^WORKER_END /.test(e.msg)&&logKV(e.msg,'ok')==='False'){let j=find(job);if(j.state==='running')j.state='ng'}
   if(/^正常終了/.test(e.msg)){cur.state='ok';close()}
+  else if(/^RUN_CANCELLED /.test(e.msg)){cur.state='cancelled';cur.reason=e.msg.replace(/^RUN_CANCELLED (中断されました:\s*)?/,'').split('\n')[0];close()}
   else if(/^異常終了/.test(e.msg)){cur.state=/中断/.test(e.msg)?'cancelled':'ng';cur.reason=e.msg.replace(/^異常終了:\s*/,'').split('\n')[0];close()}
  }
  let lastRun=[...runs].reverse().find(r=>r.kind==='run');
@@ -2802,7 +2805,7 @@ let calYM=null,calView='both',calData=null,calJobFilter='all',calBound=false;
 function openCalendar(){
  if(!calYM){let n=new Date();calYM={y:n.getFullYear(),m:n.getMonth()+1}}
  if(!calBound){
-  calBound=true;
+  calBound=true;let wait=0;addEventListener('resize',()=>{clearTimeout(wait);wait=setTimeout(()=>{if($('#calendar').classList.contains('on'))renderCalendar()},120)});
   if($('#cal-prev'))$('#cal-prev').onclick=()=>{calYM.m--;if(calYM.m<1){calYM.m=12;calYM.y--}loadCalendar()};
   if($('#cal-next'))$('#cal-next').onclick=()=>{calYM.m++;if(calYM.m>12){calYM.m=1;calYM.y++}loadCalendar()};
   if($('#cal-today'))$('#cal-today').onclick=()=>{let n=new Date();calYM={y:n.getFullYear(),m:n.getMonth()+1};loadCalendar()};
@@ -2826,6 +2829,22 @@ function calPaused(iso,tm){
  let end=new Date(day);end.setDate(day.getDate()+1);
  return end>now&&pauseSkips(day<now?now:day);
 }
+/* マスに並べる札の配分。cap は高さに入る札の数。入りきらない日は「ほか」の行の分を 1 つ空け、予定と実績で分け合う。
+   → {s:予定の札, i:定期の札, e:実績の札（元の並びの番号）}。実績は失敗を先に選び、並びは元のまま */
+function calFit(nS,nI,bad,cap){
+ let nE=bad.length,all=nS+nI+nE<=cap,room=all?cap:Math.max(1,cap-1);
+ let plan=nS+nI,e=Math.min(nE,all?nE:Math.max(plan?Math.max(1,Math.floor(room/2)):room,room-plan)),left=Math.max(0,room-e);
+ let i=nI&&(left>=2||!nS)?Math.min(1,left):0,s=Math.min(nS,left-i);
+ let pick=bad.map((b,k)=>[b?0:1,-k,k]).sort((a,b)=>a[0]-b[0]||a[1]-b[1]).slice(0,e).map(x=>x[2]).sort((a,b)=>a-b);
+ return {s,i,e:pick};
+}
+/* 1 マスに入る札の数。見本の札を 1 つ置いて、マスの高さ（画面の大きさ・週の数で変わる）と札の高さから割り出す */
+function calCapacity(weeks){
+ let grid=$('#cal-grid');
+ grid.innerHTML=Array.from({length:weeks*7},()=>'<div class="cal-cell"><div class="cal-date"><span>1</span></div><div class="cal-events"><span class="cal-ev">0</span><span class="cal-ev">0</span></div></div>').join('');
+ let box=grid.querySelector('.cal-events'),[a,b]=box.children,step=b.offsetTop-a.offsetTop;
+ return step>0?Math.max(2,Math.floor((box.clientHeight+step-a.offsetHeight)/step)):4;
+}
 function renderCalendar(){
  if(!calData)return;let {y,m}=calYM;
  if($('#cal-title'))$('#cal-title').textContent=`${y}年 ${m}月`;
@@ -2838,21 +2857,21 @@ function renderCalendar(){
  exec.forEach(x=>{(byE[x.date]=byE[x.date]||[]).push(x)});
  intFilt.forEach(d=>{byI[d.date]=d.items});
  let start=new Date(y,m-1,1).getDay(),days=new Date(y,m,0).getDate(),today=calData.today;
- // 1日に並べる予定の数。高さの足りない画面（フル HD）で4件並べると、札が縦に押しつぶされて文字の下が切れる
- let calShow=innerHeight<900?3:4;
+ let cap=calCapacity(Math.ceil((start+days)/7));
  let cells='';
  for(let i=0;i<start;i++)cells+='<div class="cal-cell cal-empty"></div>';
  for(let dn=1;dn<=days;dn++){
   let iso=`${y}-${String(m).padStart(2,'0')}-${String(dn).padStart(2,'0')}`,dow=new Date(y,m-1,dn).getDay(),ev='';
-  if(calView!=='executed'){
-   (byS[iso]||[]).slice(0,calShow).forEach(x=>{let off=calPaused(iso,x.time);ev+=`<button type="button" class="cal-ev ev-sched${off?' is-paused':''}" data-jobid="${E(x.job_id)}" title="${E(x.job_name)} ${E(x.time)}（${E(x.rule_name)}）${off?'\n自動実行を止めているため、実行しません':''}">${off?PAUSE_IC:''}${x.time} ${E(x.job_name)}</button>`});
-   if(byI[iso]){let off=calPaused(iso,'');ev+=`<span class="cal-ev ev-interval${off?' is-paused':''}" title="一定間隔の定期実行${off?'（止めている間は実行しません）':''}">${off?PAUSE_IC:''}定期 ${byI[iso].length}件</span>`}
-   let ms=(byS[iso]||[]).length-calShow;if(ms>0){let mp=(byS[iso]||[]).slice(calShow).filter(x=>calPaused(iso,x.time)).length;ev+=`<span class="cal-more">予定＋${ms}件${mp?`<span class="pc-n" title="このうち ${mp}件は、自動実行を止めているため実行しません">${PAUSE_IC}${mp}</span>`:''}</span>`}
-  }
-  if(calView!=='scheduled'){
-   (byE[iso]||[]).slice(0,3).forEach(x=>{ev+=`<span class="cal-ev ev-exec ${calStatusClass(x.status)}" title="${E(x.job_name)} ${E(x.time)} ${x.status}">${x.time} ${E(x.job_name)}</span>`});
-   let me=(byE[iso]||[]).length-3;if(me>0)ev+=`<span class="cal-more">実績＋${me}件</span>`;
-  }
+  let plan=calView==='executed'?[]:byS[iso]||[],every=calView==='executed'?null:byI[iso],done=calView==='scheduled'?[]:byE[iso]||[];
+  let fit=calFit(plan.length,every?1:0,done.map(x=>calStatusClass(x.status)==='ng'),cap),more='';
+  plan.slice(0,fit.s).forEach(x=>{let off=calPaused(iso,x.time);ev+=`<button type="button" class="cal-ev ev-sched${off?' is-paused':''}" data-jobid="${E(x.job_id)}" title="${E(x.job_name)} ${E(x.time)}（${E(x.rule_name)}）${off?'\n自動実行を止めているため、実行しません':''}">${off?PAUSE_IC:''}${x.time} ${E(x.job_name)}</button>`});
+  if(fit.i){let off=calPaused(iso,'');ev+=`<span class="cal-ev ev-interval${off?' is-paused':''}" title="一定間隔の定期実行${off?'（止めている間は実行しません）':''}">${off?PAUSE_IC:''}定期 ${every.length}件</span>`}
+  fit.e.forEach(k=>{let x=done[k];ev+=`<span class="cal-ev ev-exec ${calStatusClass(x.status)}" title="${E(x.job_name)} ${E(x.time)} ${x.status}">${x.time} ${E(x.job_name)}</span>`});
+  let rest=plan.slice(fit.s),mp=rest.filter(x=>calPaused(iso,x.time)).length,left=done.filter((x,k)=>!fit.e.includes(k)),bad=left.filter(x=>calStatusClass(x.status)==='ng').length;
+  if(rest.length)more+=`<span>予定＋${rest.length}件${mp?`<span class="pc-n" title="このうち ${mp}件は、自動実行を止めているため実行しません">${PAUSE_IC}${mp}</span>`:''}</span>`;
+  if(every&&!fit.i)more+=`<span>定期 ${every.length}件</span>`;
+  if(left.length)more+=`<span>実績＋${left.length}件${bad?`<b class="ng">（失敗 ${bad}）</b>`:''}</span>`;
+  if(more)ev+=`<span class="cal-more">${more}</span>`;
   let cls=['cal-cell'];if(iso===today)cls.push('cal-today');if(dow===0)cls.push('sun');if(dow===6)cls.push('sat');
   cells+=`<div class="${cls.join(' ')}" data-iso="${iso}"><div class="cal-date"><span>${dn}</span></div><div class="cal-events">${ev}</div></div>`;
  }
