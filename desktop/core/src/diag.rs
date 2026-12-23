@@ -526,7 +526,7 @@ fn answer_machine_paths(core: &Core) -> R<Reply> {
         {"label": "データの基準", "path": b.data_root, "note": data_root_note(&b.data_source)},
         {"label": "相対パスの基準", "path": b.rel_root(), "note": "相対パス（.\\rne\\… など）を先に見る場所＝配布の置き場（入口の DataRelay.exe があるフォルダー。版が変わっても動きません）。ここに無い物は、データの基準・アプリの場所にあればそちらを使います"},
         {"label": "このPCのローカル領域", "path": local, "note": "<PC> が指す先。作業・控え・ログ・キャッシュの親"},
-        {"label": "作業フォルダー", "path": paths::join(&local, "work"), "note": "抽出の途中ファイル。起動時に空にします"},
+        {"label": "作業フォルダー", "path": paths::join(&local, "work"), "note": "抽出の途中ファイル。終わると消し、途中で終わった分は次に開いたときに片づけます"},
         {"label": "ログ", "path": paths::join(&local, "logs"), "note": "実行ログの実体"},
         {"label": "設定の控え（このPC）", "path": local_db, "note": "マスターから写した作業用"},
         {"label": "設定のマスター", "path": master, "note": "BOX上の正本。全PCで共有"},

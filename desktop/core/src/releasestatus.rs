@@ -180,8 +180,7 @@ fn status(core: &Core) -> R<Reply> {
     let bases = core.bases().ok_or(Pass)?;
     let cfg = config::read(core)?;
     let shared = pyish::strip(&pyish::text_or_empty(cfg.get("update_dir"))).to_string();
-    let (base, source) = paths::update_dir_with(prog, Some(&shared));
-    let note = paths::release_root_note(&paths::raw_update_dir_with(prog, Some(&shared)).0);
+    let paths::Place { dir: base, source, note, asked } = paths::place(prog, &shared);
     let base_s = paths::py_path(&base.to_string_lossy());
     let (ok, why) = release::reachable(&base_s, REACH_SEC);
     if ok {
@@ -200,7 +199,7 @@ fn status(core: &Core) -> R<Reply> {
     let prog_s = paths::py_path(&prog.to_string_lossy());
     let prog_json = progress();
     let publishing = is_running(&prog_json);
-    let out = json!({
+    let mut out = json!({
         "ok": true,
         "dir": base_s, "dirSource": source, "dirNote": note,
         "versionsDir": paths::py_path(&base.join(VERSIONS).to_string_lossy()),
@@ -220,6 +219,9 @@ fn status(core: &Core) -> R<Reply> {
         "shortcut": shortcut::offer(core)?,
         "progress": prog_json,
     });
+    if let Some(asked) = asked {
+        out["dirAsked"] = json!(paths::py_path(&asked.to_string_lossy()));
+    }
     Ok(Reply::json(200, &out))
 }
 

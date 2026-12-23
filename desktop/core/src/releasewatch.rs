@@ -43,6 +43,8 @@ impl Default for Last {
 pub(crate) struct Watch {
     last: Last,
     told: String,
+    /// 確かめてもらった「設定が指す別の置き場」（同じ場所で何度も知らせない）
+    asked: String,
     /// 新しい版の「変わること」・推奨・裏の取り込み（releaseupdate.rs）
     pub(crate) update: releaseupdate::Update,
 }
@@ -123,8 +125,11 @@ pub(crate) fn check(core: &Core) -> R<Map<String, Value>> {
     let bases = core.bases().ok_or(Pass)?;
     let cfg = config::read(core)?;
     let shared = pyish::strip(&defaults::text_of(cfg.get("update_dir"))?).to_string();
-    let (base, _) = paths::update_dir_with(program, Some(&shared));
-    remember(program, &shared);
+    let paths::Place { dir: base, asked, .. } = paths::place(program, &shared);
+    let asked = asked.map_or(String::new(), |p| paths::py_path(&p.to_string_lossy()));
+    if asked.is_empty() {
+        remember(program, &shared);
+    }
     let base_s = paths::py_path(&base.to_string_lossy());
     let (ok, why) = release::reachable(&base_s, REACH_SEC);
     let rel = if ok { releasestatus::release_of(&base) } else { None };
@@ -138,8 +143,11 @@ pub(crate) fn check(core: &Core) -> R<Map<String, Value>> {
     if ok && !want.is_empty() && place != "dev" {
         announce(core, &base, &version, place, program, &bases.data_root);
     }
+    let ask;
     let fresh = {
         let mut w = core.watch.lock().unwrap_or_else(|e| e.into_inner());
+        ask = !asked.is_empty() && asked != w.asked;
+        w.asked = asked;
         w.last = Last { checked: epoch(), want: want.clone(), dir: base_s.clone(), reachable: Some(ok), why };
         let fresh = !want.is_empty() && want != version && want != w.told;
         if fresh {
@@ -149,6 +157,11 @@ pub(crate) fn check(core: &Core) -> R<Map<String, Value>> {
     };
     if ok {
         releaseupdate::follow(core, &base, rel.as_ref(), &want, &version);
+    }
+    if ask {
+        core.log("RELEASE_DIR_HELD 設定が、この PC で確かめていない別の置き場を指しています。いまの置き場のまま使います");
+        let detail = "共通設定の「配布と更新」で、新しい置き場を確かめてください。心当たりが無ければ、そのままで大丈夫です（いまの置き場のまま使います）。";
+        runner.lock_cmds(|c| c.add_alert("update", "配布の置き場の変更が届いています", detail, &[], core.now()));
     }
     if fresh {
         let how = if place == "installed" {

@@ -798,6 +798,66 @@ struct Plan {
     schedules: Got<SchedulePart>,
 }
 
+/// 取り込む前の下見。書かずに、写しの上で同じ突き合わせをして、何が変わるかを返す: 足す物・置き換える物の名前、
+/// 出力先が変わる対象、入って動き出す予定の数。
+fn preview(cfg: &Map<String, Value>, plan: Plan) -> R<Map<String, Value>> {
+    let mut parts = Map::new();
+    for (key, list, got) in
+        [("layouts", "text_layouts", &plan.layouts), ("recipes", "join_recipes", &plan.recipes), ("queries", "m_queries", &plan.queries)]
+    {
+        if let Some((items, skipped)) = got {
+            let here = id_of_name(cfg, list);
+            let names = items.iter().map(|x| pyish::text_or_empty(x.get("name")));
+            let (replaced, added): (Vec<_>, Vec<_>) = names.partition(|n| here.contains_key(n));
+            parts.insert(key.into(), json!({"added": added, "replaced": replaced, "skipped": skipped}));
+        }
+    }
+    let mut after = cfg.clone();
+    if let Some((items, skipped)) = plan.jobs {
+        // 覚書（マスタが無い）は、同じ束の中の物をまだ足していないので、ここでは出さない
+        let (added, replaced, _) = merge_jobs(&mut after, items)?;
+        parts.insert("jobs".into(), json!({"added": added, "replaced": replaced, "skipped": skipped}));
+    }
+    let mut rules = 0usize;
+    if let Some((items, skipped)) = plan.schedules {
+        let on = |j: &Value| {
+            j.get("schedules")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|r| r.get("enabled").is_none_or(pyish::truthy))
+                .count()
+        };
+        let names: std::collections::HashSet<String> = items.iter().map(|(n, _)| n.clone()).collect();
+        let (applied, missing) = merge_schedules(&mut after, items)?;
+        rules =
+            masters::list(&after, "jobs").iter().filter(|j| names.contains(&pyish::text_or_empty(j.get("name")))).map(on).sum::<usize>();
+        let skipped = [missing, skipped].concat();
+        parts.insert("schedules".into(), json!({"added": [], "replaced": applied, "skipped": skipped}));
+    }
+    let folder = |j: &Value| pyish::strip(&pyish::text_or_empty(j.get("output_folder"))).to_string();
+    let before: std::collections::HashMap<String, String> =
+        masters::list(cfg, "jobs").iter().map(|j| (pyish::text_or_empty(j.get("id")), folder(j))).collect();
+    let mut outputs = Vec::new();
+    for j in masters::list(&after, "jobs") {
+        let (to, from) = (folder(j), before.get(&pyish::text_or_empty(j.get("id"))));
+        if from.map_or(!to.is_empty(), |f| *f != to) {
+            outputs.push(json!({"name": j.get("name"), "from": from, "to": to}));
+        }
+    }
+    let mut out = Map::new();
+    for (k, v) in [
+        ("ok", json!(true)),
+        ("preview", json!(true)),
+        ("result", Value::Object(parts)),
+        ("outputs", json!(outputs)),
+        ("rules", json!(rules)),
+    ] {
+        out.insert(k.into(), v);
+    }
+    Ok(out)
+}
+
 fn answer_import(core: &Core, ask: &Ask) -> R<Reply> {
     let (blob, _) = masters::upload(ask);
     if blob.is_empty() {
@@ -833,6 +893,13 @@ fn answer_import(core: &Core, ask: &Ask) -> R<Reply> {
         jobs: body("jobs").map(jobs_import).transpose()?,
         schedules: body("schedules").map(schedules_import).transpose()?,
     };
+    let pick = |k: &str| manifest.get(k).cloned().unwrap_or(json!(""));
+    if applog::query_arg(ask.query, "preview").as_deref() == Some("1") {
+        let mut out = preview(&config::read(core)?, plan)?;
+        out.insert("exported_at".into(), pick("exported_at"));
+        out.insert("app_version".into(), pick("app_version"));
+        return Ok(Reply::json(200, &Value::Object(out)));
+    }
     let mut notes = bad;
     let mut result = Map::new();
     // 順番が要る。対象は読取マスタ・結合マスタ・クエリを名前で引き、予定は対象を名前で引く
@@ -888,7 +955,6 @@ fn answer_import(core: &Core, ask: &Ask) -> R<Reply> {
         notes.len()
     ));
     let summary = summary_text(&result);
-    let pick = |k: &str| manifest.get(k).cloned().unwrap_or(json!(""));
     Ok(Reply::json(
         200,
         &json!({"ok": true, "parts": parts, "result": result, "notes": notes, "summary": summary,

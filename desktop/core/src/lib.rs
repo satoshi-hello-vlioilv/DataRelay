@@ -116,6 +116,7 @@ pub mod splitrun;
 mod splittrial;
 pub mod splittrialrun;
 pub mod stage;
+pub mod sweep;
 pub mod textread;
 mod usersroot;
 mod validate;

@@ -5496,6 +5496,7 @@ bindMasterIO('layout',{export:'lay-export',import:'lay-import',file:'lay-file',f
    時間がかかるうえに必ず取りこぼす。どれを入れるかは選べる ―― 1つだけ選べば、それが
    個別の書き出しになる。取り込む側では形式を選ばせない（中身を見れば分かる）。 */
 const BUNDLE_PARTS=['jobs','schedules','layouts','recipes','queries'];
+const BUNDLE_LABEL={jobs:'対象の登録',schedules:'自動実行の予定',layouts:'読取マスタ',recipes:'結合マスタ',queries:'クエリ'};
 let bundleInfo=null;
 async function loadBundleInfo(){
  try{bundleInfo=await fetch('/api/bundle/info',{cache:'no-store'}).then(r=>r.json())}catch{bundleInfo=null}
@@ -5533,10 +5534,9 @@ function updateBundleNote(){
 }
 function bundleResult(d){
  let box=$('#bundle-result');if(!box)return;
- const LABEL={jobs:'対象の登録',schedules:'自動実行の予定',layouts:'読取マスタ',recipes:'結合マスタ'};
  let rows=BUNDLE_PARTS.filter(p=>d.result&&d.result[p]).map(p=>{
   let r=d.result[p],add=(r.added||[]).length,rep=(r.replaced||[]).length,skip=(r.skipped||[]).length;
-  return `<tr><th>${E(LABEL[p])}</th><td>追加 ${add}</td><td>置き換え ${rep}</td>`
+  return `<tr><th>${E(BUNDLE_LABEL[p])}</th><td>追加 ${add}</td><td>置き換え ${rep}</td>`
    +`<td class="${skip?'bundle-warn':''}">${skip?'読めなかったもの '+skip:'—'}</td></tr>`;
  }).join('');
  let notes=[...(d.notes||[]),...BUNDLE_PARTS.flatMap(p=>((d.result||{})[p]||{}).skipped||[])];
@@ -5545,17 +5545,41 @@ function bundleResult(d){
   +(notes.length?`<details class="bundle-notes"><summary>気をつけること ${notes.length}件</summary><ul>${notes.map(x=>`<li>${E(x)}</li>`).join('')}</ul></details>`:'');
  box.hidden=false;
 }
+/* 取り込む前の下見。登録の置き換え・出力先の変更・動き出す予定は、取り込んだあとでは元に戻しにくいので、
+   落としただけでは書かず、何が変わるかを見せてから押してもらう。 */
+const bundleSend=(body,q='')=>fetch('/api/bundle/import'+q,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body}).then(r=>r.json()).catch(()=>null);
+function bundlePreviewHtml(d){
+ const names=(label,a)=>a.length?`<details class="bundle-notes"><summary>${label} ${a.length}件</summary><ul>${a.map(x=>`<li>${x}</li>`).join('')}</ul></details>`:'';
+ let of=k=>BUNDLE_PARTS.flatMap(p=>((d.result||{})[p]?.[k]||[]).map(n=>`${E(BUNDLE_LABEL[p])}: ${E(n)}`));
+ let rows=BUNDLE_PARTS.filter(p=>d.result?.[p]).map(p=>{
+  let r=d.result[p],rep=r.replaced.length;
+  return `<tr><th>${E(BUNDLE_LABEL[p])}</th><td>追加 ${r.added.length}</td><td class="${rep?'bundle-warn':''}">置き換え ${rep}</td></tr>`}).join('');
+ let where=v=>v?`<code>${E(v)}</code>`:'共通の出力先',outs=(d.outputs||[]).map(o=>`${E(o.name)}: ${o.from==null?'':where(o.from)+' → '}${where(o.to)}`);
+ return `<p class="bundle-sum"><b>まだ取り込んでいません。変わる所を確かめてください</b>${d.exported_at?`<small>書き出し ${E(d.exported_at)}${d.app_version?' / 版 '+E(d.app_version):''}</small>`:''}</p>`
+  +`<table class="bundle-table">${rows}</table>`
+  +(d.rules?`<p class="bundle-say">取り込むと、自動実行の予定 <b>${d.rules}件</b> が、このPCで動き出します。</p>`:'')
+  +names('置き換わる登録',of('replaced'))+names('出力先が決まる・変わる対象',outs)+names('読めなかったもの',BUNDLE_PARTS.flatMap(p=>((d.result||{})[p]?.skipped||[]).map(E)))
+  +'<div class="bundle-actions"><button type="button" id="bundle-go">この内容で取り込む</button><button type="button" class="secondary" id="bundle-stop">やめる</button></div>';
+}
 async function importBundle(file){
  if(!file)return;
- let body=await file.arrayBuffer();
- let d=null;
- try{d=await fetch('/api/bundle/import',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body}).then(r=>r.json())}catch{}
- if(!d||!d.ok)return toast(d?.error||'取り込めませんでした');
+ let body=await file.arrayBuffer(),box=$('#bundle-result'),see=await bundleSend(body,'?preview=1');
+ if(!see||!see.ok){if(box)box.hidden=true;return toast(see?.error||'読み込めませんでした')}
+ box.innerHTML=bundlePreviewHtml(see);box.classList.add('is-ask');box.hidden=false;box.scrollIntoView({block:'nearest'});
+ const close=()=>{box.hidden=true;box.innerHTML='';box.classList.remove('is-ask')};
+ $('#bundle-stop').onclick=()=>{close();toast('取り込みをやめました（何も変えていません）')};
+ $('#bundle-go').onclick=async()=>{$('#bundle-go').disabled=true;if(await applyBundle(body))box.classList.remove('is-ask');else if($('#bundle-go'))$('#bundle-go').disabled=false};
+ $('#bundle-go').focus();
+}
+async function applyBundle(body){
+ let d=await bundleSend(body);
+ if(!d||!d.ok){toast(d?.error||'取り込めませんでした');return false}
  /* 取り込んだものは、画面のどこからでもすぐ見えるようにする。 */
  layoutCache=[];joinCache=[];
  await init();await loadBundleInfo();
  bundleResult(d);
  toast('取り込みました: '+(d.summary||''));
+ return true;
 }
 function bindBundleIO(){
  let ex=$('#bundle-export'),im=$('#bundle-import'),fi=$('#bundle-file'),drop=$('#bundle-drop');
@@ -6390,8 +6414,10 @@ function renderRelease(){
  $('#rel-place').innerHTML=`<b>配布の置き場</b><code title="${E(REL_SOURCE[st.dirSource]||st.dirSource)}で決まりました">${E(st.dir)}</code>`
   +(st.reachable?`${relTag('ok','届いています')}<small>${hm} に確かめました</small>`:`${relTag('bad','届きません')}<small>${E(st.why)}。いまの版のまま使えます</small>`)
   +(st.dirNote?`<small class="is-warn">${E(st.dirNote)}</small>`:'')
+  +(st.dirAsked?`<div class="rel-asked"><b>設定に、別の置き場が入っています</b><code>${E(st.dirAsked)}</code><small>心当たりのある場所のときだけ移してください。移すと、その場所にある版のアプリをこのPCに入れて動かします。</small><span class="sp"></span><button type="button" class="secondary" id="rel-asked-no">いまの置き場のまま使う</button><button type="button" class="secondary" id="rel-asked-yes">この置き場に移す</button></div>`:'')
   +'<span class="sp"></span><button type="button" class="secondary" id="rel-check">確かめ直す</button><button type="button" class="secondary" id="rel-dir-open">置き場を変える…</button>';
  $('#rel-check').onclick=relCheck;
+ if(st.dirAsked){$('#rel-asked-yes').onclick=()=>relSaveDir(st.dirAsked);$('#rel-asked-no').onclick=()=>relSaveDir(st.dirSource==='shared'?st.dir:'')}
  $('#rel-dir-open').onclick=()=>{let d=$('#rel-dir');d.hidden=!d.hidden;if(!d.hidden){$('#rel-dir-input').focus();relDirPreview()}};
  let ns=$('#rel-nested'),nested=st.nested||[];
  ns.hidden=!nested.length;
@@ -6565,7 +6591,7 @@ async function relSaveDir(value){
  if(!r.ok){$('#rel-dir-note').textContent=d.error||'変えられませんでした';return}
  // 共有の設定（マスター）が変わったので、画面の写しの版も合わせる（あとの自動保存が「ほかの画面で変わった」と断られない）
  if(cfg){cfg.update_dir=d.value;if(d.settings_revision!=null)cfg.settings_revision=d.settings_revision}
- $('#rel-dir-note').textContent=(d.changed?(d.value?`置き場を ${d.value} にしました。各PCは次の起動から見ます。`:'既定の置き場に戻しました。'):'変わっていません。')+(d.note?` ${d.note}`:'');
+ $('#rel-dir-note').textContent=(d.changed?(d.value?`置き場を ${d.value} にしました。このPCは次の起動から見ます。同じ設定を使うほかのPCでは、「配布と更新」で確かめてから移ります。`:'既定の置き場に戻しました。'):'変わっていません。')+(d.note?` ${d.note}`:'');
  if(d.value&&$('#rel-dir-input'))$('#rel-dir-input').value=d.value;
  loadRelease();relDirPreview();
 }
@@ -6608,7 +6634,7 @@ async function loadUsersRoot(){
  let st=x.inUse?'<span class="ud-state">このデータで動いています</span>'
   :`<span class="ud-state is-warn">${x.source==='install'?'共有の設定を使っています（下の「既定の設定」で移せます）':'置き場が届かないため、このPCの写しの data を使っています'}</span>`;
  box.innerHTML=`<div class="ud-two">
-  <div class="ud-card"><h4>あなたのデータ</h4><div class="ud-name">${E(x.name||'（ログオン名が分かりません）')}</div><code>${E(x.inUse?x.mine:x.dataRoot)}</code>${st}</div>
+  <div class="ud-card"><h4>あなたのデータ</h4><div class="ud-name">${E(x.name||'（ログオン名が分かりません）')}</div><code>${E(x.inUse?x.mine:x.dataRoot)}</code>${st}${x.otherOwner?'<small class="is-warn">このフォルダーは、あなたのアカウントが作った物ではありません。管理者が用意した物なら問題ありません。心当たりが無ければ、対象の出力先と配布の置き場を確かめてください。</small>':''}</div>
   <div class="ud-card"><h4>ユーザーの置き場（全員共通）</h4><code>${E(x.root)}</code><small>${x.users.length}人分のデータ・PCが変わっても、共有からインストールすればそのまま使えます</small></div></div>
   <details class="ud-change"><summary>ユーザーの置き場を変える</summary><div class="ud-form">
    <div class="browse"><input id="ud-root-input" value="${E(x.configured)}" placeholder="空なら既定（${E(x.defaultRoot)}）"><div class="path-actions"><button id="ud-root-pick" type="button" class="browse-btn">参照</button></div></div>

@@ -83,14 +83,15 @@ pub(crate) fn get_users_root(core: &Core, _: &Ask, _: &[String]) -> Reply {
         .unwrap_or_default();
     users.sort();
     let installed = core.program_root().is_some_and(paths::installed);
-    Reply::json(
-        200,
-        &json!({
+    let mut out = json!({
             "ok": true, "root": root, "defaultRoot": paths::join(&place, paths::USERS_DIR),
             "configured": pyish::text_or_empty(conf.get(paths::USERS_KEY)),
             "name": name, "mine": if name.is_empty() { String::new() } else { paths::join(&root, &name) },
             "inUse": b.data_source == "user", "dataRoot": b.data_root, "source": b.data_source,
             "users": users, "installed": installed,
-        }),
-    )
+    });
+    if b.data_source == "user" && crate::privatedir::owned_by_other(Path::new(&b.data_root)) {
+        out["otherOwner"] = json!(true);
+    }
+    Reply::json(200, &out)
 }
