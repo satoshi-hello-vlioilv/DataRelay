@@ -47,13 +47,12 @@ fn min_speedup(s: &Map<String, Value>) -> R<f64> {
 }
 
 /// crosstab_split_reason（集計表なら、分割を使えない理由）。
-pub(crate) fn crosstab_reason(rp: &str) -> R<String> {
-    match rnelayout::read_layout(rp)? {
-        Some(lay) if lay.crosstab => Ok(format!(
-            "集計表（表頭: {}）は見出しが段になり、表頭のカテゴリも片ごとに揃う保証が無いため、分割しません",
-            lay.head.join("／")
-        )),
-        _ => Ok(String::new()),
+pub(crate) fn crosstab_reason(rp: &str) -> String {
+    match rnelayout::read_layout(rp) {
+        Some(lay) if lay.crosstab => {
+            format!("集計表（表頭: {}）は見出しが段になり、表頭のカテゴリも片ごとに揃う保証が無いため、分割しません", lay.head.join("／"))
+        }
+        _ => String::new(),
     }
 }
 
@@ -149,7 +148,7 @@ pub(crate) fn plan_run_split(
 ) -> R<(Option<Map<String, Value>>, String)> {
     let mode = normalize_mode(job.get("split_mode"));
     let mut shape = normalize_shape(job.get("split_shape").unwrap_or(&Value::Null));
-    let why = crosstab_reason(rp)?;
+    let why = crosstab_reason(rp);
     if !why.is_empty() {
         return Ok((None, why));
     }

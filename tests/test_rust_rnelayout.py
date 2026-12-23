@@ -86,8 +86,8 @@ class RneLayoutParityTest(unittest.TestCase):
   passed=0
   for q,p,x in zip(reqs,py,rs):
    what=f'{q["path"]} {q["body"][:120]}'
-   if x['status']==0:
-    self.assertTrue(allow_pass,f'Rust が答えなかった: {what}');passed+=1;continue
+   if allow_pass and p['status']==500 and x['status']==200:   # 旧 Python が落ちた壊れ方（番号の行が無い・`--5`）は、Rust は「読み取れない」と答えるか、その 1 件だけ飛ばす
+    b=json.loads(x['body']);self.assertTrue(b['ok'] or b['error'],what);passed+=1;continue
    self.assertEqual(self.norm(x,name,'rs'),self.norm(p,name,'py'),what)
   return passed
 
@@ -181,7 +181,7 @@ class RneLayoutParityTest(unittest.TestCase):
   for p in paths:reqs+=[post('/api/rne-shape',{'rne_path':p}),post('/api/period-targets',{'rne_path':p})]
   py,rs=self.run_both(reqs,'rm')
   passed=self.compare(reqs,py,rs,'rm',allow_pass=True)
-  self.assertLess(passed,len(reqs)*0.25,f'Python へ回した件数が多すぎる: {passed}/{len(reqs)}')
+  self.assertLess(passed,len(reqs)*0.25,f'旧 Python が落ちた件数が多すぎる: {passed}/{len(reqs)}')
   ok=[json.loads(x['body']).get('ok') for x in py if x['status']==200]
   self.assertTrue(sum(1 for v in ok if v)>50 and sum(1 for v in ok if not v)>50,'見本の変異に、読めた物と読めない物の両方があること')
 

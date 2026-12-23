@@ -3,8 +3,7 @@
 //!   POST /api/period-targets … 条件欄の日付の項目と、いま入っている日付・範囲（read_conditions）
 //!
 //! RNE は行の並びで物を書いていく形式で、値の区切りは NUL。Python と同じ字（cp932）で読み、同じ順で拾う。
-//! Python の `str.isdigit()`・`int()` は Unicode の数字（全角・上付き・丸数字）も受けるので、Rust で同じに決められない字が
-//! 数の欄に入っていたときは、書かずに Python へ回す（Pass）。
+//! 数の欄が数として読めない物は、その 1 件だけを無い物として扱う（配置の表そのものが読めなければ None）。
 
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
@@ -48,56 +47,27 @@ pub struct Cond {
     pub date: bool,
 }
 
-/// `str.isdigit()`。全部が数字のときだけ真。Rust で同じに決められない数字（ASCII 以外で数に当たる字だけの並び）は Pass。
-fn is_digit(s: &str) -> R<bool> {
-    let mut unsure = false;
-    for c in s.chars() {
-        if c.is_ascii_digit() {
-            continue;
-        }
-        if c.is_numeric() {
-            unsure = true;
-            continue;
-        }
-        return Ok(false);
-    }
-    if unsure {
-        return Err(Pass);
-    }
-    Ok(!s.is_empty())
+/// `str.isdigit()`。全部が数字（全角・上付きも含む）のときだけ真。
+fn is_digit(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(crate::pychar::isdigit)
 }
 
 /// `_is_number`: `s.lstrip('-').isdigit()`。
-fn is_number(s: &str) -> R<bool> {
+fn is_number(s: &str) -> bool {
     is_digit(s.trim_start_matches('-'))
 }
 
-/// `int(s)`（is_number が真の字）。`--5` のように Python が ValueError にする字や、大きすぎる数は Pass。
-fn to_int(s: &str) -> R<i64> {
-    let body = s.strip_prefix('-').unwrap_or(s);
-    if body.starts_with('-') || !body.chars().all(|c| c.is_ascii_digit()) {
-        return Err(Pass);
-    }
-    s.parse::<i64>().map_err(|_| Pass)
+/// 数として読む。読めない並び（`--5`・`²`・大きすぎる数）は None で、呼ぶ側はその 1 件だけを無い物として扱う。
+fn to_int(s: &str) -> Option<i64> {
+    pyish::ascii_number(s).parse().ok()
 }
 
 /// `_ids`: '3|10|11|12' → [10, 11, 12]。先頭は個数。個数と合わないものは壊れているとみなす（None）。
-fn ids(text: &str) -> R<Option<Vec<i64>>> {
-    let parts: Vec<&str> = text.split('|').filter(|x| !x.is_empty()).collect();
-    if parts.is_empty() || !is_digit(parts[0])? {
-        return Ok(None);
-    }
-    let n = to_int(parts[0])?;
-    let rest = &parts[1..];
-    if rest.len() as i64 != n {
-        return Ok(None);
-    }
-    for x in rest {
-        if !is_digit(x)? {
-            return Ok(None);
-        }
-    }
-    rest.iter().map(|x| to_int(x)).collect::<R<Vec<_>>>().map(Some)
+fn ids(text: &str) -> Option<Vec<i64>> {
+    let mut all = text.split('|').filter(|x| !x.is_empty()).map(|x| if is_digit(x) { to_int(x) } else { None });
+    let n = all.next()??;
+    let rest: Vec<i64> = all.collect::<Option<_>>()?;
+    (rest.len() as i64 == n).then_some(rest)
 }
 
 /// RNE を行に分ける（値の区切りの NUL は '|' に置き換え、行の前後の空白と区切りは落とす）。読めなければ None。
@@ -116,13 +86,13 @@ fn lines_of(path: &str) -> Option<Vec<String>> {
 }
 
 /// 物の名前: 種類の行から 3〜9 行先までの、数字だけでない最初の空でない行。
-fn first_name(lines: &[String], i: usize) -> R<String> {
+fn first_name(lines: &[String], i: usize) -> String {
     for x in lines.iter().skip(i + 3).take(7) {
-        if !x.is_empty() && !is_number(x)? {
-            return Ok(x.clone());
+        if !x.is_empty() && !is_number(x) {
+            return x.clone();
         }
     }
-    Ok(String::new())
+    String::new()
 }
 
 struct Obj {
@@ -131,48 +101,41 @@ struct Obj {
 }
 
 /// read_rne_layout。読めなければ None。
-pub fn read_layout(path: &str) -> R<Option<Layout>> {
-    let Some(lines) = lines_of(path) else { return Ok(None) };
+pub fn read_layout(path: &str) -> Option<Layout> {
+    let Some(lines) = lines_of(path) else { return None };
     if lines.first().map(String::as_str) != Some("NAVI>") {
-        return Ok(None);
+        return None;
     }
     let mut objs: HashMap<i64, Obj> = HashMap::new();
     for i in 0..lines.len().saturating_sub(2) {
         let cls = &lines[i];
-        if !cls.starts_with(OBJ_PREFIX) || !is_number(&lines[i + 1])? {
+        if !cls.starts_with(OBJ_PREFIX) || !is_number(&lines[i + 1]) {
             continue;
         }
-        let name = first_name(&lines, i)?;
-        objs.insert(to_int(&lines[i + 1])?, Obj { cls: cls.clone(), name });
+        let name = first_name(&lines, i);
+        if let Some(id) = to_int(&lines[i + 1]) {
+            objs.insert(id, Obj { cls: cls.clone(), name });
+        }
     }
     // 配置表は定義の最後にある。同じ目印が途中に現れても、最後のものを使う
     let pos: Vec<Option<usize>> = TABLE_TAGS.iter().map(|t| lines.iter().rposition(|x| x == t)).collect();
     if pos.iter().any(Option::is_none) {
-        return Ok(None);
+        return None;
     }
-    let lists = |idx: usize, count: usize| -> R<Option<Vec<Vec<i64>>>> {
-        // 目印の次は版番号（32）。その次から count 行が番号の並び
-        let i = pos[idx].unwrap_or(0) + 2;
-        let mut got = Vec::new();
-        for x in lines.iter().skip(i).take(count) {
-            got.push(ids(x)?);
-        }
-        Ok(if got.iter().any(Option::is_none) { None } else { Some(got.into_iter().flatten().collect()) })
+    // 目印の次は版番号（32）。その次から count 行が番号の並び（使うのは 1 行目だけ）。並びとして読めない行があるか、1 行も無ければ、配置を読めない
+    let lists = |idx: usize, count: usize| -> Option<Vec<Vec<i64>>> {
+        let got: Vec<_> = lines.iter().skip(pos[idx]? + 2).take(count).map(|x| ids(x)).collect::<Option<_>>()?;
+        (!got.is_empty()).then_some(got)
     };
     let (ldt, lrt, lct, lwt) = (lists(0, 1)?, lists(1, 2)?, lists(2, 2)?, lists(3, 2)?);
-    let (Some(ldt), Some(lrt), Some(lct), Some(lwt)) = (ldt, lrt, lct, lwt) else { return Ok(None) };
-    // 行が足りないときは Python は IndexError（500）になる
-    if [&ldt, &lrt, &lct, &lwt].iter().any(|g| g.is_empty()) {
-        return Err(Pass);
-    }
     let names = |ids: &[i64]| -> Option<Vec<String>> {
         let got: Vec<String> = ids.iter().map(|k| objs.get(k).map(|o| o.name.clone()).unwrap_or_default()).collect();
         got.iter().all(|n| !n.is_empty()).then_some(got)
     };
     let (side, head, data, cond) = (names(&lrt[0]), names(&lct[0]), names(&ldt[0]), names(&lwt[0]));
-    let (Some(side), Some(head), Some(data), Some(_)) = (side, head, data, cond) else { return Ok(None) };
+    let (Some(side), Some(head), Some(data), Some(_)) = (side, head, data, cond) else { return None };
     let detail_only = ldt[0].iter().all(|k| objs.get(k).is_some_and(|o| o.cls.contains(DETAIL_CLASS)));
-    Ok(Some(Layout { crosstab: !head.is_empty(), side, head, data, detail_only }))
+    Some(Layout { crosstab: !head.is_empty(), side, head, data, detail_only })
 }
 
 /// 条件の名前が日付の項目らしいか（`(日|日付|年月日|日時|date)$` を大文字小文字なしで）。
@@ -181,17 +144,19 @@ fn date_name(name: &str) -> bool {
 }
 
 /// read_conditions。読めなければ None。
-pub fn read_conditions(path: &str) -> R<Option<Vec<Cond>>> {
-    let Some(lines) = lines_of(path) else { return Ok(None) };
+pub fn read_conditions(path: &str) -> Option<Vec<Cond>> {
+    let Some(lines) = lines_of(path) else { return None };
     if lines.first().map(String::as_str) != Some("NAVI>") {
-        return Ok(None);
+        return None;
     }
-    let Some(pos) = lines.iter().rposition(|x| x == "LWT") else { return Ok(None) };
-    let Some(ids_) = (if pos + 3 < lines.len() { ids(&lines[pos + 3])? } else { None }) else { return Ok(None) };
+    let Some(pos) = lines.iter().rposition(|x| x == "LWT") else { return None };
+    let ids_ = ids(lines.get(pos + 3)?)?;
     let mut starts: HashMap<i64, usize> = HashMap::new();
     for i in 0..lines.len().saturating_sub(2) {
-        if lines[i].starts_with(OBJ_PREFIX) && is_number(&lines[i + 1])? {
-            starts.entry(to_int(&lines[i + 1])?).or_insert(i);
+        if lines[i].starts_with(OBJ_PREFIX) && is_number(&lines[i + 1]) {
+            if let Some(id) = to_int(&lines[i + 1]) {
+                starts.entry(id).or_insert(i);
+            }
         }
     }
     let mut out = Vec::new();
@@ -200,26 +165,26 @@ pub fn read_conditions(path: &str) -> R<Option<Vec<Cond>>> {
         if lines[i + 2] != COND_ITEM_TAG {
             continue;
         }
-        let name = first_name(&lines, i)?;
+        let name = first_name(&lines, i);
         let cap = lines.len().min(i + 80);
         let end = (i + 3..cap).find(|&j| lines[j].starts_with(OBJ_PREFIX) || TABLE_TAGS.contains(&lines[j].as_str())).unwrap_or(cap);
         let Some(mark) = (i + 3..end).find(|&j| lines[j] == COND_MARK) else { continue };
-        if mark + 2 >= end || !is_number(&lines[mark + 1])? {
+        if mark + 2 >= end || !is_number(&lines[mark + 1]) {
             continue;
         }
         let parts: Vec<&str> = lines[mark + 2].split('|').filter(|x| !pyish::strip(x).is_empty()).collect();
-        if parts.is_empty() || !is_digit(parts[0])? || (parts.len() - 1) as i64 != to_int(parts[0])? {
+        if parts.first().filter(|p| is_digit(p)).and_then(|p| to_int(p)) != Some(parts.len() as i64 - 1) {
             continue;
         }
-        let code = to_int(&lines[mark + 1])?; // int(...)。Python が ValueError にする字はここで Pass
+        let Some(code) = to_int(&lines[mark + 1]) else { continue };
         let keys: Vec<String> = parts.iter().skip(1).map(|x| pyish::strip(x).to_string()).collect();
         // 範囲の条件: 印の 2 つ前が値（例: 2026/1/1）、1 つ前が範囲の形
         let value = if mark > i + 2 { pyish::strip(&lines[mark - 2]).to_string() } else { String::new() };
-        let range = if is_number(&lines[mark - 1])? { to_int(&lines[mark - 1])? } else { 0 };
+        let range = Some(&lines[mark - 1]).filter(|x| is_number(x)).and_then(|x| to_int(x)).unwrap_or(0);
         let date = period::parse_date(&value).is_some() || date_name(&name);
         out.push(Cond { name, keys, code, id: k, value, range, date });
     }
-    Ok(Some(out))
+    Some(out)
 }
 
 /// 画面とログに出す一言（describe）。
@@ -279,7 +244,7 @@ fn answer_shape(core: &Core, ask: &Ask) -> R<Reply> {
         Ok(p) => p,
         Err(m) => return Ok(say(false, m)),
     };
-    let Some(lay) = read_layout(&rp)? else {
+    let Some(lay) = read_layout(&rp) else {
         return Ok(say(false, "RNEの配置を読み取れませんでした（明細として読みます）".into()));
     };
     // 表頭の値は実行するまで分からないので、例は「名前#〈表頭名〉」の形で見せる
@@ -305,17 +270,8 @@ fn answer_period_targets(core: &Core, ask: &Ask) -> R<Reply> {
     let job: Option<&Map<String, Value>> = match job_id {
         None => None,
         Some(Value::String(id)) => {
-            let jobs = cfg.get("jobs").and_then(Value::as_array).ok_or(Pass)?;
-            let mut found = None;
-            for j in jobs {
-                let m = j.as_object().ok_or(Pass)?;
-                // Python は x['id'] を引くので、id の無い対象があると KeyError（500）
-                if m.get("id").ok_or(Pass)?.as_str() == Some(id.as_str()) {
-                    found = Some(m);
-                    break;
-                }
-            }
-            found
+            let jobs = cfg.get("jobs").and_then(Value::as_array).into_iter().flatten();
+            jobs.filter_map(Value::as_object).find(|m| m.get("id").and_then(Value::as_str) == Some(id))
         }
         Some(_) => None,
     };
@@ -330,7 +286,7 @@ fn answer_period_targets(core: &Core, ask: &Ask) -> R<Reply> {
         Ok(p) => p,
         Err(m) => return Ok(say(false, m)),
     };
-    let Some(conds) = read_conditions(&rp)? else {
+    let Some(conds) = read_conditions(&rp) else {
         return Ok(say(false, "RNEの条件欄を読めませんでした".into()));
     };
     let list: Vec<Value> = conds.iter().map(|c| json!({"name": c.name, "value": c.value, "range": c.range, "date": c.date})).collect();

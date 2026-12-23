@@ -137,73 +137,80 @@ fn decode_chunk(buf: &[u8], enc: &str) -> Option<(String, bool)> {
     }
 }
 
-/// 先頭の 1 回分（8192 バイト）から、どの符号化で読むかを決める（Python は BOM 付き UTF-8・CP932・UTF-8 の順に、見出しの 1 件が読めた符号化を使う）。
-/// 1 件が 1 回分に収まらないときは Err（続きを読まないと決まらない。Python へ回す）。どれでも読めなければ Ok(None)。
-/// → (符号化, 読めた先頭の字, 見出しの 1 件)
-pub(crate) fn pick_encoding(buf: &[u8], delim: char) -> R<Option<(&'static str, String, Vec<String>)>> {
-    let head = &buf[..buf.len().min(CHUNK)];
-    let at_eof = buf.len() <= CHUNK;
+/// どの符号化で読むかを決める（BOM 付き UTF-8・CP932・UTF-8 の順に、見出しの 1 件が読めた符号化を使う）。
+/// 先頭の 8192 バイトから見て、1 件が収まらなければ倍ずつ延ばす。`whole` は、buf がファイルの終わりまであるか。
+/// → (符号化, 読めた先頭の字, 見出しの 1 件)。どれでも読めなければ Ok(None)。buf では足りなければ Err(続きが要る)。
+pub(crate) fn pick_encoding(buf: &[u8], delim: char, whole: bool) -> Result<Option<(&'static str, String, Vec<String>)>, NeedMore> {
     for enc in ["utf-8-sig", "cp932", "utf-8"] {
-        let Some((s, cut)) = decode_chunk(head, enc) else { continue };
-        let (rec, done) = first_record(&s, delim);
-        if done {
-            return Ok(Some((enc, s, rec))); // 1 件が読み終わった。末尾の切れは、続きを読まないので誤りにならない
-        }
-        if !at_eof {
-            return Err(Pass);
-        }
-        // 入力の終わりまで読む。字の途中で終わっていれば、その符号化では読めない
-        if !cut {
-            return Ok(Some((enc, s, rec)));
+        let mut take = CHUNK;
+        loop {
+            let head = &buf[..buf.len().min(take)];
+            let at_end = whole && head.len() == buf.len();
+            let Some((s, cut)) = decode_chunk(head, enc) else { break };
+            let (rec, done) = first_record(&s, delim);
+            if done {
+                return Ok(Some((enc, s, rec))); // 1 件が読み終わった。末尾の切れは、続きを読まないので誤りにならない
+            }
+            if at_end {
+                // 入力の終わりまで読む。字の途中で終わっていれば、その符号化では読めない
+                if !cut {
+                    return Ok(Some((enc, s, rec)));
+                }
+                break;
+            }
+            if head.len() == buf.len() {
+                return Err(NeedMore);
+            }
+            take *= 2;
         }
     }
     Ok(None)
 }
 
-/// 出力ファイルの見出し行だけを読む（read_header_names）。XLSX は、文字のセルだけの 1 行目を読める形のときだけ（それ以外は Pass）。ACCESS は読まない（空）。
-pub fn read_header_names(path: &str, job: &Map<String, Value>) -> R<Vec<String>> {
-    let fmt = naming::normalize_output_format(job.get("output_format"), Some(&json!(paths::py_name(path))));
-    match fmt {
-        "sqlite3" => {
-            let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|_| Pass)?;
-            let mut st = conn
-                .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '_更新情報' ORDER BY name")
-                .map_err(|_| Pass)?;
-            let names: Vec<String> = st.query_map([], |r| r.get::<_, String>(0)).map_err(|_| Pass)?.filter_map(Result::ok).collect();
-            let want = text(job.get("table"));
-            let table = if names.contains(&want) { want } else { names.first().cloned().unwrap_or_default() };
-            if table.is_empty() {
-                return Ok(vec![]);
-            }
-            let q = format!("PRAGMA table_info(\"{}\")", table.replace('"', "\"\""));
-            let mut st = conn.prepare(&q).map_err(|_| Pass)?;
-            let cols = st.query_map([], |r| r.get::<_, String>(1)).map_err(|_| Pass)?.filter_map(Result::ok).collect();
-            Ok(cols)
+/// 符号化を決めるのに、もっと先まで読む必要がある。
+#[derive(Debug)]
+pub(crate) struct NeedMore;
+
+/// CSV・TXT の見出しの 1 件。どの符号化でも読めなければ空。
+fn text_header(path: &str, delim: char) -> std::io::Result<Vec<String>> {
+    let mut f = std::fs::File::open(path)?;
+    let (mut buf, mut want) = (Vec::new(), CHUNK as u64);
+    loop {
+        let got = f.by_ref().take(want).read_to_end(&mut buf)? as u64;
+        match pick_encoding(&buf, delim, got < want) {
+            Ok(found) => return Ok(found.map(|(_, _, rec)| rec).unwrap_or_default()),
+            Err(NeedMore) => want = buf.len() as u64,
         }
-        "csv" | "txt" => {
-            let delim = if fmt == "csv" { ',' } else { '\t' };
-            let mut f = std::fs::File::open(path).map_err(|_| Pass)?;
-            let mut buf = vec![0u8; CHUNK + 1];
-            let mut n = 0;
-            while n < buf.len() {
-                match f.read(&mut buf[n..]) {
-                    Ok(0) => break,
-                    Ok(k) => n += k,
-                    Err(_) => return Err(Pass),
-                }
-            }
-            buf.truncate(n);
-            Ok(pick_encoding(&buf, delim)?.map(|(_, _, rec)| rec).unwrap_or_default())
-        }
+    }
+}
+
+/// SQLite の出力の列名（対象のテーブル。無ければ先頭のテーブル）。
+fn table_header(path: &str, wanted: &str) -> rusqlite::Result<Vec<String>> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut st = conn.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '_更新情報' ORDER BY name")?;
+    let names: Vec<String> = st.query_map([], |r| r.get::<_, String>(0))?.filter_map(Result::ok).collect();
+    let Some(table) = names.iter().find(|n| *n == wanted).or(names.first()) else { return Ok(vec![]) };
+    let mut st = conn.prepare(&format!("PRAGMA table_info(\"{}\")", table.replace('"', "\"\"")))?;
+    let cols = st.query_map([], |r| r.get::<_, String>(1))?.filter_map(Result::ok).collect();
+    Ok(cols)
+}
+
+/// 出力ファイルの見出し行だけを読む（read_header_names）。ACCESS は読まない（空）。読めなければ理由。
+pub fn read_header_names(path: &str, job: &Map<String, Value>) -> Result<Vec<String>, String> {
+    let fail = |e: &dyn std::fmt::Display| format!("見出しを読めませんでした: {e}");
+    match naming::normalize_output_format(job.get("output_format"), Some(&json!(paths::py_name(path)))) {
+        "sqlite3" => table_header(path, &text(job.get("table"))).map_err(|e| fail(&e)),
+        "csv" => text_header(path, ',').map_err(|e| fail(&e)),
+        "txt" => text_header(path, '\t').map_err(|e| fail(&e)),
         "xlsx" => {
-            // 大きなブックを丸ごとは読まない（Python は読み取り専用で先頭の行だけ流れ読みする）。上限を超えたら Python へ回す
+            // ブックは丸ごと読むので、大きすぎる物は読まない
             const XLSX_LIMIT: u64 = 256 << 20;
-            if std::fs::metadata(path).map_err(|_| Pass)?.len() > XLSX_LIMIT {
-                return Err(Pass);
+            if std::fs::metadata(path).map_err(|e| fail(&e))?.len() > XLSX_LIMIT {
+                return Err("EXCEL のファイルが大きすぎる（256MB を超える）ため、見出しを読みませんでした".into());
             }
-            let bytes = std::fs::read(path).map_err(|_| Pass)?;
-            let wanted = job.get("sheet").and_then(Value::as_str);
-            crate::mlang::header_names(std::rc::Rc::new(bytes), wanted).ok_or(Pass)
+            let bytes = std::fs::read(path).map_err(|e| fail(&e))?;
+            crate::mlang::header_names(std::rc::Rc::new(bytes), job.get("sheet").and_then(Value::as_str))
+                .ok_or_else(|| "見出しを読めませんでした: EXCEL のブックとして読めません".into())
         }
         _ => Ok(vec![]),
     }
@@ -219,6 +226,12 @@ pub(crate) fn duplicate_columns(cols: &[String]) -> Vec<Value> {
         }
     }
     seen.into_iter().filter(|(_, k)| *k > 1).map(|(n, k)| json!({"name": n, "count": k})).collect()
+}
+
+/// 公開先の出力の見出し（手元へ写してから読む）。
+fn output_header(core: &Core, output: &str, job: &Map<String, Value>) -> Result<Vec<String>, String> {
+    let copy = localcopy::read_copy(output, &|m: &str| core.log(m)).map_err(|e| e.reason(output))?;
+    read_header_names(&copy, job)
 }
 
 fn warn(core: &Core, level: &str, line: &str) {
@@ -262,13 +275,7 @@ fn period_control_points(core: &Core, ask: &Ask) -> R<Reply> {
         let folder = naming::text_or(cfg.get("rne_folder"), r".\rne");
         return Ok(Reply::json(200, &ok_false(&bases.missing_message("RNE", &rne_value, Some(&folder)))));
     }
-    // 直近の出力が XLSX なら、見出しは Python が読む（子を起こす前に決める。起こしたあとで回すと、同じ読み取りを 2 回することになる）
     let output = job.as_ref().map(|j| joinplan::viewer_output_path(core, &bases, j, &cfg, &runs));
-    if let (Some(op), Some(j)) = (&output, &job) {
-        if is_file(op) && naming::normalize_output_format(j.get("output_format"), Some(&json!(paths::py_name(op)))) == "xlsx" {
-            return Err(Pass);
-        }
-    }
     if let Err(e) = inspectrun::navi_login(core, &cfg) {
         warn(core, "ERROR", &format!("PERIOD_CP_DETECT_FAILED rne={rp} error={e}"));
         return Ok(Reply::json(200, &ok_false(&e)));
@@ -312,16 +319,15 @@ fn period_control_points(core: &Core, ask: &Ask) -> R<Reply> {
     match (&job, &output) {
         (Some(j), Some(op)) => {
             if is_file(op) {
-                match localcopy::read_copy(op, &|m: &str| core.log(m)) {
-                    Ok(copy) => {
-                        out_cols = read_header_names(&copy, j)?;
+                match output_header(core, op, j) {
+                    Ok(cols) => {
+                        out_cols = cols;
                         out_from = op.clone();
                         if !out_cols.is_empty() {
                             runs::save_column_cache(core, &rp, &json!(out_cols), &Value::Null, "output", j)?;
                         }
                     }
-                    Err(localcopy::CopyError::NotCopied(n)) => out_error = n.0,
-                    Err(localcopy::CopyError::Other) => return Err(Pass),
+                    Err(e) => out_error = e,
                 }
             } else {
                 out_error = "まだ出力ファイルがありません（1回実行すると列名が読めます）".into();
@@ -413,16 +419,15 @@ fn column_plan(core: &Core, ask: &Ask) -> R<Reply> {
             notes.push(json!("RNEが更新されていたため取り直しました"));
         }
         if is_file(&output) {
-            match localcopy::read_copy(&output, &|m: &str| core.log(m)) {
-                Ok(copy) => {
-                    columns = read_header_names(&copy, &job)?;
+            match output_header(core, &output, &job) {
+                Ok(cols) => {
+                    columns = cols;
                     if !columns.is_empty() {
                         source = "output".into();
                         notes.push(json!(format!("直近の出力ファイルから読み取りました（{}）", paths::py_name(&output))));
                     }
                 }
-                Err(localcopy::CopyError::NotCopied(n)) => notes.push(json!(format!("出力ファイルから読めませんでした: {}", n.0))),
-                Err(localcopy::CopyError::Other) => return Err(Pass),
+                Err(e) => notes.push(json!(format!("出力ファイルから読めませんでした: {e}"))),
             }
         }
     }
@@ -496,14 +501,13 @@ fn column_plan(core: &Core, ask: &Ask) -> R<Reply> {
     if is_file(&output) && !columns.is_empty() {
         match localcopy::read_copy(&output, &|m: &str| core.log(m)) {
             Ok(copy) => {
-                pw = splitdata::column_weights(&copy, &job, &columns)?;
+                pw = splitdata::column_weights(&copy, &job, &columns).unwrap_or_default(); // 数えられない出力は、重みなしで見積もる
                 if pw.is_some() {
                     (anchors, pcov) =
                         splitmodel::pick_anchor_columns(&removable, pw.as_ref(), int_setting(&settings, "split_anchor_limit", 3)?);
                 }
             }
-            Err(localcopy::CopyError::NotCopied(n)) => warn(core, "WARNING", &format!("COLUMN_PLAN_WEIGHTS_FAILED rne={rp} error={}", n.0)),
-            Err(localcopy::CopyError::Other) => return Err(Pass),
+            Err(e) => warn(core, "WARNING", &format!("COLUMN_PLAN_WEIGHTS_FAILED rne={rp} error={}", e.reason(&output))),
         }
     }
     let dupes = duplicate_columns(&columns);
@@ -601,12 +605,9 @@ fn save_axis_survey(core: &Core, rp: &str, axes: &[Value], parts: i64) -> R<()> 
 }
 
 /// 行分割の下調べ。分割できる列を探し、実行と転送の内訳を測る（lib/navi_web.py の row_split_plan）。出力ファイルには一切触れない。
-/// 転送なしの実行で内訳を測る probe は、Rust ではまだ測れないので Python へ回す。
+/// probe が真なら、転送なしの実行で所要時間の内訳も測る（ここだけサーバーへ行く）。
 fn row_split_plan(core: &Core, ask: &Ask) -> R<Reply> {
     let data = crate::writer::body_object(ask, false)?;
-    if truthy(data.get("probe")) {
-        return Err(Pass);
-    }
     let (cfg, runs_) = config::read_with(core, |_, conn| schedule::job_runs(conn))?;
     let jobs = cfg.get("jobs").and_then(Value::as_array).cloned().ok_or(Pass)?;
     let job: Option<Map<String, Value>> = match data.get("job_id").filter(|v| pyish::truthy(v)) {
@@ -661,7 +662,7 @@ fn row_split_plan(core: &Core, ask: &Ask) -> R<Reply> {
     let output = joinplan::viewer_output_path(core, &bases, &job, &cfg, &runs_);
     let names: Vec<String> = axes.iter().map(|a| a.get("name").map_or("None".to_string(), pyish::py_str)).collect();
     // 軸の散らばりは、出力ファイルを直接読む（Python の axis_balance_scores は写しを作らない）
-    let scores = rowplan::axis_balance_scores(&output, &job, &names)?;
+    let scores = rowplan::axis_balance_scores(&output, &job, &names).unwrap_or_default(); // 数えられない出力は、散らばりなしで選ぶ
     let (_, (blocked_rows, cached)) = config::read_with(core, |_, conn| {
         let key = runs::rne_key(&rp);
         let sig = runs::rne_signature(&rp);
@@ -733,12 +734,14 @@ fn row_split_plan(core: &Core, ask: &Ask) -> R<Reply> {
     let (mut cand, mut cand_error) = (None::<Value>, String::new());
     if is_file(&output) {
         match localcopy::read_copy(&output, &|m: &str| core.log(m)) {
-            Ok(copy) => cand = rowplan::row_split_candidates(&copy, &job, &columns, &removable, parts)?,
-            Err(localcopy::CopyError::NotCopied(n)) => {
-                cand_error = n.0.clone();
-                warn(core, "WARNING", &format!("ROW_SPLIT_CANDIDATES_FAILED rne={rp} error={}", n.0));
-            }
-            Err(localcopy::CopyError::Other) => return Err(Pass),
+            Ok(copy) => match rowplan::row_split_candidates(&copy, &job, &columns, &removable, parts) {
+                Ok(found) => cand = found,
+                Err(Pass) => cand_error = "直近の出力ファイルに数えられない値があり、候補を探せませんでした".into(),
+            },
+            Err(e) => cand_error = e.reason(&output),
+        }
+        if !cand_error.is_empty() {
+            warn(core, "WARNING", &format!("ROW_SPLIT_CANDIDATES_FAILED rne={rp} error={cand_error}"));
         }
     } else {
         cand_error = "直近の出力ファイルがありません。1回実行すると候補を探せます".into();
@@ -752,7 +755,17 @@ fn row_split_plan(core: &Core, ask: &Ask) -> R<Reply> {
             list.first().map_or("(なし)".to_string(), |f| format!("{} 偏り{}", text(f.get("column")), pyish::py_str(&f["balance"])))
         ));
     }
-    // 2) 所要時間の内訳（転送なしの実行は Rust では測らない）。前回の実行で運んだバイト数を足す
+    // 2) 所要時間の内訳。ここだけサーバーへ行く（転送はしない）。前回の実行で運んだバイト数を足す
+    let (mut deferred, mut probe_error) = (Value::Null, String::new());
+    if truthy(data.get("probe")) {
+        match measure_server_time(core, &job, &cfg, &settings) {
+            Ok(v) => deferred = v,
+            Err(e) => {
+                warn(core, "WARNING", &format!("ROW_SPLIT_PROBE_FAILED rne={rp} error={e}"));
+                probe_error = e;
+            }
+        }
+    }
     let (_, (timing, link)) = config::read_with(core, |_, conn| {
         let key = runs::rne_key(&rp);
         Ok((load_rne_timing(conn, &key)?, splitdata::split_link_profile(conn, Some(&key))?))
@@ -775,7 +788,15 @@ fn row_split_plan(core: &Core, ask: &Ask) -> R<Reply> {
             t.insert("bytes".into(), json!(b));
         }
     }
-    let breakdown = rowplan::row_split_breakdown(timing.as_ref());
+    let breakdown = rowplan::row_split_breakdown(timing.as_ref(), Some(&deferred));
+    if !deferred.is_null() {
+        // 転送なしの実行は行数を返さないことがある（受信して初めて分かる）。行数は前回の実行の実績を使う
+        core.log(&format!(
+            "ROW_SPLIT_PROBE rne={rp} 転送なしの実行={}s 内訳={}",
+            pyish::py_str(&deferred["execute_seconds"]),
+            pyish::py_str(&breakdown)
+        ));
+    }
     let candidates: Vec<Value> = cand
         .as_ref()
         .and_then(|c| c["candidates"].as_array())
@@ -797,14 +818,29 @@ fn row_split_plan(core: &Core, ask: &Ask) -> R<Reply> {
             "removable_count": removable.len(), "axes": ranked_json, "axis": axis_json, "axes_error": axes_error, "axis_mode": choice.mode, "axis_why": axis_why,
             "axis_modes": modes, "condition_items": cond_items, "candidates": candidates,
             "examined": cand.as_ref().map_or(json!(0), |c| c["examined"].clone()), "sample_rows": cand.as_ref().map_or(json!(0), |c| c["rows"].clone()),
-            "candidate_error": cand_error, "timing": timing.map_or(Value::Null, Value::Object), "deferred": null_v(), "probe_error": "",
+            "candidate_error": cand_error, "timing": timing.map_or(Value::Null, Value::Object), "deferred": deferred, "probe_error": probe_error,
             "breakdown": breakdown, "link": link, "elapsed": splitmodel::round_n(started.elapsed().as_secs_f64(), 2),
         }),
     ))
 }
 
-fn null_v() -> Value {
-    Value::Null
+/// 転送なしの実行の実測（子のプロセスで測る）。
+fn measure_server_time(
+    core: &Core,
+    job: &Map<String, Value>,
+    cfg: &Map<String, Value>,
+    settings: &Map<String, Value>,
+) -> Result<Value, String> {
+    inspectrun::navi_login(core, cfg)?;
+    let mut wjob = job.clone();
+    wjob.insert("_read_names".into(), json!(false));
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let secs = int_setting(settings, "split_trial_timeout_seconds", 1800).unwrap_or(1800).max(0) as u64;
+    let ins = inspectrun::run_inspect_worker(core, &exe, &wjob, cfg, &["timing".to_string()], Duration::from_secs(secs));
+    match ins.get("deferred").filter(|v| truthy(ins.get("ok")) && pyish::truthy(v)) {
+        Some(v) => Ok(v.clone()),
+        None => Err(naming::text_or(ins.get("error"), "内訳を測れませんでした")),
+    }
 }
 
 #[cfg(test)]

@@ -74,6 +74,9 @@ def dump(db):
           'revision':c.execute("SELECT value FROM schema_info WHERE key='settings_revision'").fetchone()[0]}
 
 
+IMPORT={'text-layouts':'/api/text-layouts/import','join-recipes':'/api/join-recipes/import'}   # 取り込みの受け口
+
+
 def post(path,body,**k):return {'method':'POST','path':path,'body':body if isinstance(body,str) else json.dumps(body,ensure_ascii=False),**k}
 def delete(path):return {'method':'DELETE','path':path,'body':''}
 
@@ -206,9 +209,10 @@ class WritesParityTest(unittest.TestCase):
   a,b=dump(self.paths('hpy')[0]),dump(self.paths('hrs')[0])
   for k in a:self.assertEqual(a[k],b[k],f'写しの {k} が違う')
   self.assertEqual([r['id'] for r in a['run_history']],[4])
-  # Python でしか同じに決められない物は回す（全角・上付きの数字は isdigit が真で int が落ちる）
-  for body in ({'ids':['²']},{'ids':['１']}):
-   self.assertEqual(self.rust('hrs',[post('/api/run-history/delete',body)])[0]['status'],0,body)
+  # 番号として読めない物は、無い記録として数えない
+  for body,gone in (({'ids':['²']},0),({'ids':['99999999999999999999']},0)):
+   x=self.rust('hrs',[post('/api/run-history/delete',body)])[0]
+   self.assertIn(x['status'],(200,400),x);self.assertNotIn('"removed":1',x['body'].replace(' ',''))
   # 数は並びでない（for で落ちる）→ 決めた失敗の答え（tests/test_rust_fieldshape.py）
   self.assertEqual(self.rust('hrs',[post('/api/run-history/delete',{'ids':5})])[0]['status'],500)
 
@@ -226,7 +230,7 @@ class WritesParityTest(unittest.TestCase):
   """読取マスタ・結合マスタの取り込み（JSON の持ち出しファイル）。同じ名前は置き換え、読めない物は理由を返す。"""
   self.make('ibase');self.twin('ibase','ipy','irs')
   LK,RK='symfonavi-text-layouts','symfonavi-join-recipes'
-  imp=lambda kind,body,**k:post(f'/api/{kind}/import'+k.pop('q',''),body if isinstance(body,str) else json.dumps(body,ensure_ascii=False),type='application/octet-stream',**k)
+  imp=lambda kind,body,**k:post(IMPORT[kind]+k.pop('q',''),body if isinstance(body,str) else json.dumps(body,ensure_ascii=False),type='application/octet-stream',**k)
   reqs=[imp('text-layouts',{'kind':LK,'layouts':[dict(LAYOUT,name='固定'),BAD_LAYOUT,DELIM,dict(DELIM,id='X',name='新しい区切り'),None,{}]}),
         imp('text-layouts',[dict(DELIM,name='壊れた JSON'),dict(DELIM,name='壊れた JSON')],q='?filename=a.JSON'),
         imp('text-layouts','\ufeff'+json.dumps({'kind':LK,'layouts':[dict(LAYOUT,name='BOM 付き')]},ensure_ascii=False)),
@@ -251,18 +255,14 @@ class WritesParityTest(unittest.TestCase):
   for k in a:self.assertEqual(a[k],c[k],f'写しの {k} が違う')
   self.assertEqual(len(a['text_layouts']),5)   # 元の2件（1件は置き換え）＋区切り・新しい区切り・BOM 付き
 
- def test_python_only_cases(self):
-  """Python でしか同じに決められない場合は、Rust は書かずに Python へ回す。マスターが無い場合は Rust が作り直して答える。"""
+ def test_refusals_with_reasons(self):
+  """読めない物は、何も書かずに理由を返す（旧 Python は落ちるか、別の読み方をしていた）。全角の日付は読む。マスターが無い場合は Rust が作り直して答える。"""
   self.make('obase');self.twin('obase','opy','ors')
   before=dump(self.paths('ors')[0])
-  reqs=[post('/api/schedule/quick-add',{'job_id':'j1','date':'２０２６-12-01'}),
-        post('/api/schedule-pause',{'paused':True,'until':'2026-12-01T08:00+09:00'}),
-        post('/api/schedule-pause',{'paused':True,'until':'2026-12-01T08'}),
-        post('/api/text-layouts','{bad'),
-        post('/api/schedule/quick-add',{'job_id':'j1','date':'2026-12-01','name':{'x':1}})]
-  self.assertEqual([x['status'] for x in self.rust('ors',reqs)],[0]*len(reqs))
+  rs=self.rust('ors',[post('/api/schedule-pause',{'paused':True,'until':'2026-12-01T08:00+09:00'}),post('/api/schedule-pause',{'paused':True,'until':'2026-12-01T08'})])
+  self.assertEqual([(x['status'],json.loads(x['body'])['error']) for x in rs],[(400,'再開する時刻を読めません')]*2)
   # 取り込み: 読めない物は理由を返す。桁の大きすぎる数は端の値にして読む
-  up=lambda k,body:post(f'/api/{k}/import',body,type='application/octet-stream')
+  up=lambda k,body:post(IMPORT[k],body,type='application/octet-stream')
   rs=self.rust('ors',[up('text-layouts','PK\x03\x04'),up('text-layouts','{bad'),up('join-recipes',json.dumps({'kind':'symfonavi-join-recipes','recipes':'abc'}))])
   self.assertEqual([x['status'] for x in rs],[400]*3)
   for x,want in zip(rs,('EXCEL のブックとして読めません','JSONとして読めません','並びになっていません')):self.assertIn(want,json.loads(x['body'])['error'])

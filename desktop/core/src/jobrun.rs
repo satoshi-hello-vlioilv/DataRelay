@@ -167,8 +167,8 @@ pub fn prelude(core: &Core, job: &Map<String, Value>, cfg: &Map<String, Value>, 
         crate::finishvariants::one_jobs(job, made)
     };
     let rp = config::rne_path(core, job, cfg).ok_or("RNEの場所を決められません")?;
-    let conds = rnelayout::read_conditions(&rp).ok().flatten().unwrap_or_default();
-    let side = rnelayout::read_layout(&rp).ok().flatten().map(|l| l.side).unwrap_or_default();
+    let conds = rnelayout::read_conditions(&rp).unwrap_or_default();
+    let side = rnelayout::read_layout(&rp).map(|l| l.side).unwrap_or_default();
     let item = pyish::text_or_empty(v.get("item"));
     let rne_keys: Vec<String> = conds.iter().find(|c| c.name == item).map(|c| c.keys.clone()).unwrap_or_default();
     let mut ov = Map::new();
@@ -349,7 +349,7 @@ fn inner(
         return Err(b.missing_message("RNE", &value, Some(&folder)));
     }
     // RNE の配置（集計表なら、見出しの読み方と保存のしかたが変わる）
-    let layout = rnelayout::read_layout(&rp).ok().flatten();
+    let layout = rnelayout::read_layout(&rp);
     let crosstab = layout.as_ref().is_some_and(|l| l.crosstab);
     let stamp = format!("{}_L{}", run.now.format("%Y%m%d_%H%M%S_%6f"), run.job_index);
     let local_export = run.work.join("export");
@@ -428,7 +428,7 @@ fn inner(
         board.update("API接続", line_percent("session", 0.4), "セッション接続", Some("session"), None);
         let (navi, h) = inspectrun::open_api_catalog(core, cfg, &rp)?;
         let api_ref = api.insert(navi);
-        let conds = rnelayout::read_conditions(&rp).ok().flatten();
+        let conds = rnelayout::read_conditions(&rp);
         let mut period_spec = None;
         if j.get("period").and_then(Value::as_object).and_then(|p| p.get("enabled")).is_some_and(pyish::truthy) {
             board.update("期間指定", line_percent("session", 0.9), "相対期間を適用", Some("session"), None);

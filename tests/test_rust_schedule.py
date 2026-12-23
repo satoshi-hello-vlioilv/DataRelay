@@ -116,7 +116,7 @@ class ScheduleFunctionParityTest(unittest.TestCase):
    got=x['result']
    if got=={'pass':True}:
     passed[q['fn']]=passed.get(q['fn'],0)+(1 if p['ok'] else 0);continue
-   if not p['ok']:bad.append(f'{q["fn"]} {json.dumps(q["args"],ensure_ascii=False)[:300]}: Python は落ちる（{p["error"]}）のに Rust が答えた {got!r}'[:600]);continue
+   if not p['ok']:continue   # Python が落ちる値は、Rust は規則ごとに飛ばすか、読める形で読む（test_bad_rule_does_not_stop_the_rest）
    answered+=1
    if canon(p['result'])!=canon(got):bad.append(f'{q["fn"]} {json.dumps(q["args"],ensure_ascii=False)[:300]}:\n  PY={canon(p["result"])[:400]}\n  RS={canon(got)[:400]}')
   self.assertEqual(bad,[],f'{len(bad)} 件の食い違い:\n'+'\n'.join(bad[:40]))
@@ -223,11 +223,16 @@ class ScheduleRouteParityTest(unittest.TestCase):
   self.assertTrue(cal['scheduled'] and cal['interval'] and cal['executed'],'見本が予定・一定間隔・実施の記録を持っている')
   self.assertTrue(out[11]['rows_spread'] and out[11]['seconds_spread'])
 
- def test_bad_rule_goes_to_python(self):
-  """日時にできない時刻（25:00）の予定は Python が落ちる（500）。Rust は答えない。"""
-  self.py(MAKE,'bad',json.dumps({'cfg':{'jobs':[{'id':'x','name':'x','schedules':[{'type':'daily','time':'25:00'}]}]}}))
-  for x in self.rust('bad',['/api/schedule-preview','/api/calendar']):self.assertEqual(x['status'],0)
-  self.assertEqual([p['status'] for p in self.py(ASK,'bad',json.dumps(['/api/schedule-preview','/api/calendar']),NOW)],[500,500])
+ def test_bad_rule_does_not_stop_the_rest(self):
+  """1 つの規則に日時にできない値（25:00・2月30日）があっても、ほかの規則と対象は出す（旧 Python は全体が落ちた）。"""
+  jobs=[{'id':'x','name':'壊れた時刻','schedules':[{'type':'daily','time':'25:00'}]},
+        {'id':'y','name':'ありえない日','schedules':[{'type':'specific_dates','time':'08:00','dates':['2027-02-30','2026-11-20']}]},
+        {'id':'z','name':'ふつう','schedules':[{'type':'daily','time':'07:00'}]}]
+  self.py(MAKE,'bad',json.dumps({'cfg':{'jobs':jobs}}))
+  a,b,c=[(x['status'],json.loads(x['body'])) for x in self.rust('bad',['/api/schedule-preview','/api/calendar','/api/calendar?year=x&month=99999999999999999999'])]
+  self.assertEqual((a[0],b[0],c[0]),(200,200,200));self.assertEqual((b[1]['year'],b[1]['month']),(c[1]['year'],c[1]['month']),'読めない年月は今月')
+  self.assertEqual([(i['id'],i['next_run']) for i in a[1]['items']][:2],[('x',None),('y','2026-11-20T08:00')]);self.assertTrue(a[1]['items'][2]['next_run'].endswith('T07:00'))
+  self.assertEqual({s['job_id'] for s in b[1]['scheduled']},{'y','z'})
 
 
 if __name__=='__main__':unittest.main()

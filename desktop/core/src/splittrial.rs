@@ -391,7 +391,7 @@ fn options(core: &Core, ask: &Ask) -> R<Reply> {
         let folder = naming::text_or(cfg.get("rne_folder"), r".\rne");
         return Ok(refuse(out, bases.missing_message("RNE", &value, Some(&folder))));
     }
-    let why = runsplit::crosstab_reason(&f.rp)?;
+    let why = runsplit::crosstab_reason(&f.rp);
     if !why.is_empty() {
         return Ok(refuse(out, why));
     }

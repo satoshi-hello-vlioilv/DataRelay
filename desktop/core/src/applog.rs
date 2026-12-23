@@ -337,6 +337,13 @@ pub(crate) fn post_rotate(core: &Core, _: &Ask, _: &[String]) -> Reply {
     Reply::json(200, &json!({"ok": true, "rotated": size > 0, "size_mb": mb(size)}))
 }
 
+fn unreadable(what: &str) -> Reply {
+    Reply::json(
+        200,
+        &json!({"ok": false, "error": format!("app.log を{what}。ほかのソフトで開いていれば閉じてから、もう一度お試しください")}),
+    )
+}
+
 /// POST /api/log/delete-lines … 同じ内容の行を消す。
 pub(crate) fn post_delete_lines(core: &Core, ask: &Ask, _: &[String]) -> Reply {
     if core.runner().is_none() {
@@ -356,12 +363,12 @@ pub(crate) fn post_delete_lines(core: &Core, ask: &Ask, _: &[String]) -> Reply {
     if !path.exists() {
         return Reply::json(200, &json!({"ok": true, "removed": 0}));
     }
-    let Ok(raw) = std::fs::read(&path) else { return Reply::pass() };
+    let Ok(raw) = std::fs::read(&path) else { return unreadable("読めません") };
     let text = String::from_utf8_lossy(&raw);
     let lines = splitlines(&text);
     let kept: Vec<&str> = lines.iter().copied().filter(|x| !remove.contains(x)).collect();
     if rewrite(&path, &kept).is_err() {
-        return Reply::pass();
+        return unreadable("書き換えられません");
     }
     Reply::json(200, &json!({"ok": true, "removed": lines.len() - kept.len()}))
 }
@@ -408,12 +415,12 @@ pub(crate) fn post_delete_old(core: &Core, ask: &Ask, _: &[String]) -> Reply {
     // 夏時間などで決まらない時刻は、いまの時刻で数える
     let now = core.now().and_local_timezone(chrono::Local).earliest().unwrap_or_else(chrono::Local::now);
     let cutoff = now.timestamp() as f64 - (days as f64 * 86400.0);
-    let Ok(raw) = std::fs::read(&path) else { return Reply::pass() };
+    let Ok(raw) = std::fs::read(&path) else { return unreadable("読めません") };
     let text = String::from_utf8_lossy(&raw);
     let lines = splitlines(&text);
     let kept: Vec<&str> = lines.iter().copied().filter(|l| !line_timestamp(l).is_some_and(|ts| ts < cutoff)).collect();
     if rewrite(&path, &kept).is_err() {
-        return Reply::pass();
+        return unreadable("書き換えられません");
     }
     let removed = lines.len() - kept.len();
     write(&local_now(), "INFO", &format!("LOG_RETENTION_DELETE days={days} removed={removed} kept={}", kept.len()));

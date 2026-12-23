@@ -33,6 +33,16 @@ pub enum CopyError {
     Other,
 }
 
+impl CopyError {
+    /// 画面に出す理由。
+    pub fn reason(&self, src: &str) -> String {
+        match self {
+            CopyError::NotCopied(n) => n.0.clone(),
+            CopyError::Other => format!("手元へ写せませんでした: {src}"),
+        }
+    }
+}
+
 // ==== SHA-1（写しの名前を Python の hashlib.sha1 と同じにするため） =========
 
 pub fn sha1_hex(data: &[u8]) -> String {

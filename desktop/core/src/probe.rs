@@ -622,7 +622,7 @@ fn navi_run(a: &Value) -> Result<Value, String> {
                 let conds = if s(&step, "rne_path").is_empty() {
                     None
                 } else {
-                    crate::rnelayout::read_conditions(s(&step, "rne_path")).map_err(|_| "RNE の条件欄を読めません".to_string())?
+                    crate::rnelayout::read_conditions(s(&step, "rne_path"))
                 };
                 let now = crate::period::parse_date(s(&step, "today"))
                     .and_then(|d| chrono::NaiveDate::from_ymd_opt(d.year as i32, d.month, d.day))
@@ -718,12 +718,12 @@ fn inspect_worker(a: &Value) -> Result<Value, String> {
     Ok(Value::Object(crate::inspectrun::run_inspect_worker(&core, &exe, &obj("job"), &obj("cfg"), &want, Duration::from_secs(secs))))
 }
 
-/// 出力ファイルの見出し（inspectroutes::read_header_names）。Rust で読めない形は {"pass": true}。
+/// 出力ファイルの見出し（inspectroutes::read_header_names）。読めなければ {"error": 理由}。
 fn header_names(a: &Value) -> Value {
     let job = a.get("job").and_then(Value::as_object).cloned().unwrap_or_default();
     match crate::inspectroutes::read_header_names(s(a, "path"), &job) {
         Ok(v) => json!({"names": v}),
-        Err(_) => json!({"pass": true}),
+        Err(e) => json!({"error": e}),
     }
 }
 
@@ -757,7 +757,7 @@ fn row_plan(a: &Value) -> Value {
             Ok(None) => Value::Null,
             Err(_) => pass(),
         },
-        "breakdown" => r::row_split_breakdown(a.get("timing").and_then(Value::as_object)),
+        "breakdown" => r::row_split_breakdown(a.get("timing").and_then(Value::as_object), a.get("deferred")),
         _ => pass(),
     }
 }
@@ -2280,11 +2280,11 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 Err(_) => json!({"pass": true}),
             }
         }
-        "job_schedule_preview" => passed(crate::schedule::job_schedule_preview(&a["job"], when(a)?).map(Value::Object)),
-        "schedule_pause" => passed(
-            crate::schedule::schedule_pause(a["state"].as_object().ok_or("state が辞書ではありません")?, when(a)?).map(Value::Object),
-        ),
-        // datetime.fromisoformat(v).isoformat()。Python も断る形は null、Python へ回す形は "pass"
+        "job_schedule_preview" => Value::Object(crate::schedule::job_schedule_preview(&a["job"], when(a)?)),
+        "schedule_pause" => {
+            Value::Object(crate::schedule::schedule_pause(a["state"].as_object().ok_or("state が辞書ではありません")?, when(a)?))
+        }
+        // datetime.fromisoformat(v).isoformat()。Python も断る形は null、担当しない形は "pass"
         "from_iso" => match crate::schedule::from_iso(s(a, "value")) {
             Some(Ok(t)) => json!(t
                 .format(if t.and_utc().timestamp_subsec_nanos() == 0 { "%Y-%m-%dT%H:%M:%S" } else { "%Y-%m-%dT%H:%M:%S%.6f" })
@@ -2303,7 +2303,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
         }
         // list(csv.reader(io.StringIO(text, newline=''), delimiter=d))
         "csv" => json!(crate::viewer::read_csv(s(a, "text"), s(a, "delimiter").chars().next().unwrap_or(','))),
-        "last_run_info" => passed(crate::schedule::last_run_info(a["run"].as_object()).map(Value::Object)),
+        "last_run_info" => Value::Object(crate::schedule::last_run_info(a["run"].as_object())),
         "seconds_in" => json!(crate::schedule::seconds_in(s(a, "detail"))),
         _ => return Err(format!("知らない問い: {name}")),
     })

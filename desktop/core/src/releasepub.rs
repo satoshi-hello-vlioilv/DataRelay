@@ -177,14 +177,15 @@ struct Opened<'a> {
     warns: Vec<String>,
 }
 
-/// ZIP を検める。→ Ok(Err(断る理由)) か Ok(Ok(中身))。読めない形は Pass。
-fn open_zip(blob: &[u8]) -> R<Result<Opened<'_>, String>> {
-    let zip = ZipView::open(blob).map_err(|_| Pass)?;
+/// ZIP を検める。→ 中身か、断る理由。
+fn open_zip(blob: &[u8]) -> Result<Opened<'_>, String> {
+    const BROKEN: &str = "ZIP として読めません（壊れているか、ZIP ではないファイルです）";
+    let zip = ZipView::open(blob).map_err(|_| BROKEN)?;
     let names: Vec<String> = zip.names().iter().map(|s| s.to_string()).collect();
     let names_ref: Vec<&str> = names.iter().map(String::as_str).collect();
     let heads = zip_heads(&names_ref);
     let Some(head) = heads.first().cloned() else {
-        return Ok(Err("DataRelay の ZIP ではありません（lib/navi_version.py が入っていません）。".into()));
+        return Err("DataRelay の ZIP ではありません（lib/navi_version.py が入っていません）。".into());
     };
     let mut rel: BTreeMap<String, String> =
         names.iter().filter(|n| n.starts_with(&head) && !n.ends_with('/')).map(|n| (n[head.len()..].to_string(), n.clone())).collect();
@@ -194,23 +195,23 @@ fn open_zip(blob: &[u8]) -> R<Result<Opened<'_>, String>> {
     }
     let lack: Vec<&str> = REQUIRED.iter().copied().filter(|r| !rel.contains_key(*r)).collect();
     let version = if lack.is_empty() {
-        let bytes = zip.read(&rel[MARKER], PART_MAX).map_err(|_| Pass)?.ok_or(Pass)?;
+        let bytes = zip.read(&rel[MARKER], PART_MAX).ok().flatten().ok_or(BROKEN)?;
         version_in(&String::from_utf8_lossy(&bytes))
     } else {
         String::new()
     };
     if !lack.is_empty() {
-        return Ok(Err(format!("欠かせない物が入っていません: {}", lack.join("・"))));
+        return Err(format!("欠かせない物が入っていません: {}", lack.join("・")));
     }
     if !crate::paths::safe_version(&version) {
-        return Ok(Err(format!("版を読めません（APP_VERSION）: {}", pyish::repr_str(&version))));
+        return Err(format!("版を読めません（APP_VERSION）: {}", pyish::repr_str(&version)));
     }
     rel.retain(|r, _| payload_name(r));
-    Ok(Ok(Opened { zip, rel, version, warns }))
+    Ok(Opened { zip, rel, version, warns })
 }
 
-fn read_blob(path: &str) -> R<Vec<u8>> {
-    std::fs::read(path).map_err(|_| Pass)
+fn read_blob(path: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|e| format!("ZIP を読めません: {path}（{e}）"))
 }
 
 pub(crate) fn base_dir(core: &Core) -> R<String> {
@@ -235,8 +236,11 @@ fn inspect(core: &Core, ask: &Ask) -> R<Reply> {
         return Ok(Reply::error(400, "ZIP が選ばれていません"));
     }
     let base = base_dir(core)?;
-    let blob = read_blob(&path)?;
-    let out = match open_zip(&blob)? {
+    let blob = match read_blob(&path) {
+        Ok(b) => b,
+        Err(why) => return Ok(Reply::json(200, &json!({"ok": false, "error": why}))),
+    };
+    let out = match open_zip(&blob) {
         Err(why) => json!({"ok": false, "error": why}),
         Ok(o) => {
             let size: usize = o.rel.values().map(|n| o.zip.size(n).unwrap_or(0)).sum();
@@ -280,11 +284,11 @@ pub(crate) fn sweep_partial(base: &str) {
     }
 }
 
-/// 版を置く（publish_zip）。→ 答え（ok・error など）。読めない形は Pass（始める前に決める）。
+/// 版を置く（publish_zip）。→ 答え（ok・error など）。ZIP として読めない物は、断る理由を返す。
 fn publish_zip(blob: &[u8], source: &str, base: &str, uid: &str, placed_at: &str) -> R<Value> {
     set_progress(&[("stage", json!("check"))]);
     sweep_partial(base);
-    let opened = match open_zip(blob)? {
+    let opened = match open_zip(blob) {
         Err(why) => return Ok(json!({"ok": false, "error": why})),
         Ok(o) => o,
     };
@@ -372,9 +376,11 @@ fn publish(core: &Core, ask: &Ask) -> R<Reply> {
         return Ok(Reply::json(400, &json!({"ok": false, "error": format!("ZIP が見つかりません: {path}")})));
     }
     let base = base_dir(core)?;
-    // 読めない形・壊れた ZIP は、始める前に Pass（始めたあとで回すと二重に置く）。断る理由が付く ZIP は、そのまま始めて失敗として締める（Python と同じ）
-    let blob = read_blob(&path)?;
-    let _ = open_zip(&blob)?;
+    // 断る理由が付く ZIP は、そのまま始めて失敗として締める
+    let blob = match read_blob(&path) {
+        Ok(b) => b,
+        Err(why) => return Ok(Reply::json(400, &json!({"ok": false, "error": why}))),
+    };
     let uid = defaultswrite::who().0;
     let placed_at = core.now().format("%Y-%m-%d %H:%M").to_string();
     {

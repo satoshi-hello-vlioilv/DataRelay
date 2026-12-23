@@ -159,13 +159,15 @@ class DiagParityTest(unittest.TestCase):
   self.assertFalse(b[0]['ok']);self.assertEqual((b[1]['ok'],b[1]['needs_reselect'],[c for c in b[1]['candidates'] if 'もう1段' in c]!=[]),(False,False,True))
   self.assertEqual((b[2]['ok'],b[2]['candidates'],b[2]['needs_reselect']),(False,[],True));self.assertTrue(b[2]['tried'])
   self.assertTrue(sh.is_dir())
-  # 実行の時刻が Rust で同じに読めない形（小数の秒が1桁）なら、新しさは Python へ回す
+  # 実行の時刻が読めない形（小数の秒が1桁）でも、新しさの一覧は出す（その対象の経過だけが分からない）
   self.make('dfrac')
   self.py(MAKE,'dfrac',json.dumps({'sql':[["UPDATE job_runs SET finished_at='2026-10-01T06:00:00.5' WHERE job_id='f8'",[]]]}))
-  self.assertEqual(self.rust('dfrac',[get('/api/freshness')])[0]['status'],0)
-  # symnavim.conf の書き方の誤り（configparser の例外の文は Rust で同じにできない）なら、このPCでの場所は Python へ回す
+  x=self.rust('dfrac',[get('/api/freshness')])[0];f8=[i for i in json.loads(x['body'])['items'] if i['id']=='f8']
+  self.assertEqual((x['status'],f8[0]['last_run'],f8[0]['age_minutes']),(200,'2026-10-01T06:00:00.5',None))
+  # symnavim.conf の書き方の誤りは、その行に理由を出す（ほかの場所の一覧は出す）
   self.machine('mdup','[A]\nSymNaviServer=s\n[A]\n',False)
-  self.assertEqual(self.rust('mdup',[get('/api/machine-paths')])[0]['status'],0)
+  x=self.rust('mdup',[get('/api/machine-paths')])[0];self.assertEqual(x['status'],200)
+  self.assertIn('書き方に誤りがあります',x['body'])
 
 
 if __name__=='__main__':unittest.main()

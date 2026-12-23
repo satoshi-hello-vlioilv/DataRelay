@@ -5,7 +5,6 @@
 //! 期間指定が有効な対象は、問い合わせの前に相対期間を当て（`periodrun::apply_dynamic_period`。2.185.0〜）、条件欄の絞り込みを外したあとで、
 //! 実行の直前に読み戻して確かめ直す（`ensure_period_before_execute`）。Python の count_variant_values と同じ順序。
 use crate::config::{self, Pass};
-use crate::export::ExportErr;
 use crate::http::{Ask, Reply};
 use crate::navi::{self, Navi};
 use crate::routes::Core;
@@ -80,14 +79,6 @@ pub fn count_csv(path: &Path, item: &str) -> Result<Value, String> {
 /// ログ・失敗の文に出す行の名前（Python の `line='数える'`）。
 const LINE: &str = "数える";
 
-/// 期間を当てる・確かめ直す失敗を、ワーカーの失敗の文にする（splitpart・jobrun と同じ文）。
-fn period_error(e: ExportErr) -> String {
-    match e {
-        ExportErr::Fail(m) => m,
-        ExportErr::Unsure => "期間を当てられません".to_string(),
-    }
-}
-
 /// app.count_variant_values（ワーカーの中で呼ばれる。DLL を触る）。→ count_csv の形に relax・relax_unsure・rne_keys を足したもの。
 pub fn count_variant_values(
     core: &Core,
@@ -103,14 +94,15 @@ pub fn count_variant_values(
         return Err("分ける項目を決めてください".into());
     }
     let rp = config::rne_path(core, job, cfg).ok_or("RNEの場所を決められません")?;
-    let layout = rnelayout::read_layout(&rp).map_err(|_| "RNEの配置を読めません".to_string())?;
+    let layout = rnelayout::read_layout(&rp);
     if layout.as_ref().is_some_and(|l| l.crosstab) {
         return Err("集計表（表頭のある RNE）は、値ごとに分けて出せません".into());
     }
-    let read_conds = rnelayout::read_conditions(&rp).map_err(|_| "RNEの条件欄を読めません".to_string())?;
+    let read_conds = rnelayout::read_conditions(&rp);
     let rne_keys: Vec<String> = read_conds.iter().flatten().find(|c| c.name == item).map(|c| c.keys.clone()).unwrap_or_default();
     // 期間指定が有効なら、いまの日で相対期間を当てる（Python は datetime.now()。当てられなければ、誤った期間で数えないよう失敗にする）。条件の付け替えより先
-    let mut spec = periodrun::apply_dynamic_period(api, h, job, core.now(), read_conds.as_deref(), LINE, log).map_err(period_error)?;
+    let mut spec =
+        periodrun::apply_dynamic_period(api, h, job, core.now(), read_conds.as_deref(), LINE, log).map_err(periodrun::error_text)?;
     // RNE がキーで絞っていれば外す（絞っていなければ、外さなくても全部の値が返る）
     let relax = if rne_keys.is_empty() {
         String::new()
@@ -119,7 +111,7 @@ pub fn count_variant_values(
         got["form"].as_str().unwrap_or("").to_string()
     };
     // 条件欄のキーを外したあとで期間が元に戻っていたら、もう一度当てて読み直す（それでも違えば注意を残して続ける）
-    periodrun::ensure_period_before_execute(api, spec.as_mut(), LINE, log).map_err(period_error)?;
+    periodrun::ensure_period_before_execute(api, spec.as_mut(), LINE, log).map_err(periodrun::error_text)?;
     api.execute(h).map_err(|e| e.to_string())?;
     let dir = paths::local_root().join("runtime");
     let _ = std::fs::create_dir_all(&dir);
@@ -204,8 +196,6 @@ fn answer_count(core: &Core, ask: &Ask) -> R<Reply> {
     }
     // 期間の決まりを読めない物は Python（読み方が決まらない）。有効な期間は、ワーカーの中で当てる
     period::normalize(&as_map(job.get("period"))).map_err(|_| Pass)?;
-    rnelayout::read_layout(&rp)?;
-    rnelayout::read_conditions(&rp)?;
     if let Err(e) = inspectrun::navi_login(core, &cfg) {
         core.log(&format!("VARIANT_COUNT_FAILED job={} error={e}", pyish::text_or_empty(job.get("name"))));
         return Ok(ok_false(&e));

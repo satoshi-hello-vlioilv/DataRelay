@@ -136,7 +136,7 @@ fn inner(env: &Env, data: &M, cfg: &M, job: &M) -> Result<M, String> {
         }
         m
     };
-    let why = p(runsplit::crosstab_reason(&rp))?;
+    let why = runsplit::crosstab_reason(&rp);
     if !why.is_empty() {
         return Ok(stop(&why, vec![]));
     }

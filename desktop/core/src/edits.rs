@@ -147,22 +147,20 @@ fn walk(s: &[u8], pos: usize, step: usize, got: &mut Vec<(usize, usize)>) -> Opt
 }
 
 /// datetime.strptime(s, '%Y-%m-%d %H:%M')。Ok(None) は Python の ValueError（形が違う・暦に無い・余りがある）。
-/// ASCII でない字があれば Pass（Python の \d・\s は全角の数字や空白にも当たり、同じに読めると言えない）。
-pub fn strptime_date_time(s: &str) -> R<Option<NaiveDateTime>> {
-    if !s.is_ascii() {
-        return Err(Pass);
-    }
+/// 全角の数字と空白は、半角と同じに読む。
+pub fn strptime_date_time(s: &str) -> Option<NaiveDateTime> {
+    let s = &*pyish::ascii_number(s);
     let b = s.as_bytes();
     let mut got = Vec::new();
     if walk(b, 0, 0, &mut got) != Some(b.len()) {
-        return Ok(None);
+        return None;
     }
     let n: Vec<u32> = got.iter().map(|&(a, z)| pyish::strip(&s[a..z]).parse().unwrap_or(0)).collect();
-    let [y, mo, d, hh, mm] = n[..] else { return Ok(None) };
+    let [y, mo, d, hh, mm] = n[..] else { return None };
     if y < 1 {
-        return Ok(None); // 0 年は datetime が作れない
+        return None; // 0 年は datetime が作れない
     }
-    Ok(NaiveDate::from_ymd_opt(y as i32, mo, d).and_then(|x| x.and_hms_opt(hh, mm, 0)))
+    NaiveDate::from_ymd_opt(y as i32, mo, d).and_then(|x| x.and_hms_opt(hh, mm, 0))
 }
 
 /// POST /api/schedule/quick-add … カレンダーから、ある日の1回実行ルール（specific_dates）を対象へ1件足す。
@@ -187,7 +185,7 @@ fn answer_quick_add(core: &Core, ask: &Ask) -> R<Reply> {
         return Ok(bad("対象と日付を指定してください"));
     }
     let when = format!("{date} {}", if tm.is_empty() { "06:00" } else { &tm });
-    let Some(when) = strptime_date_time(&when)? else {
+    let Some(when) = strptime_date_time(&when) else {
         return Ok(bad("日付は YYYY-MM-DD、時刻は HH:MM で指定してください"));
     };
     if when <= core.now() {
@@ -237,8 +235,7 @@ fn answer_pause(core: &Core, ask: &Ask) -> R<Reply> {
     if paused && !until.is_empty() {
         let at = match schedule::from_iso(&until) {
             Some(Ok(t)) => t,
-            Some(Err(())) => return Ok(bad("再開する時刻を読めません")),
-            None => return Err(Pass),
+            _ => return Ok(bad("再開する時刻を読めません")),
         };
         if at <= now {
             return Ok(bad("再開する時刻が過ぎています"));
@@ -247,13 +244,9 @@ fn answer_pause(core: &Core, ask: &Ask) -> R<Reply> {
     }
     let view = writer::transact(core, |tx, lines| {
         let value = if paused {
-            let cur = schedule::schedule_pause(&schedule::scheduler_state(tx)?, now)?;
+            let cur = schedule::schedule_pause(&schedule::scheduler_state(tx)?, now);
             let since =
                 if cur["paused"] == json!(true) { pyish::py_str(&cur["since"]) } else { now.format("%Y-%m-%dT%H:%M:%S").to_string() };
-            // json.dumps（ensure_ascii=True）。ASCII でない字は \uXXXX になるので、同じに書けると言えない
-            if !since.is_ascii() {
-                return Err(Pass);
-            }
             writer::py_dumps(&json!({"since": since, "until": until}))
         } else {
             "{}".to_string()
@@ -261,8 +254,8 @@ fn answer_pause(core: &Core, ask: &Ask) -> R<Reply> {
         tx.execute("INSERT OR REPLACE INTO scheduler_state VALUES(?,?,?)", [schedule::PAUSE_KEY, &value, &writer::stamp(core)])
             .map_err(|_| Pass)?;
         let state = schedule::scheduler_state(tx)?;
-        let p = schedule::schedule_pause(&state, now)?;
-        let view = schedule::pause_view(&config::load(core, tx)?, &state, now)?;
+        let p = schedule::schedule_pause(&state, now);
+        let view = schedule::pause_view(&config::load(core, tx)?, &state, now);
         lines.push(format!(
             "SCHEDULE_PAUSE {} until={}",
             if p["paused"] == json!(true) { format!("ON since={}", pyish::py_str(&p["since"])) } else { "OFF".into() },
@@ -293,11 +286,8 @@ fn answer_history_delete(core: &Core, ask: &Ask) -> R<Reply> {
     for x in pyish::py_iter(d.get("ids")).ok_or(Pass)? {
         let t = pyish::py_str(&x);
         let t = pyish::strip(&t);
-        if !t.is_ascii() {
-            return Err(Pass); // 全角・上付きの数字は isdigit が真で int が落ちる（Python は 500）
-        }
-        if !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()) {
-            ids.push(t.parse().map_err(|_| Pass)?);
+        if t.bytes().all(|b| b.is_ascii_digit()) {
+            ids.extend(t.parse::<i64>()); // 番号として読めない物は、無い記録なので数えない
         }
     }
     if ids.len() > 30_000 {
@@ -335,7 +325,7 @@ mod tests {
     use super::*;
 
     fn at(s: &str) -> Option<String> {
-        strptime_date_time(s).ok().flatten().map(|t| t.format("%Y-%m-%d %H:%M").to_string())
+        strptime_date_time(s).map(|t| t.format("%Y-%m-%d %H:%M").to_string())
     }
 
     #[test]
@@ -350,7 +340,7 @@ mod tests {
         assert_eq!(at("2026-01-05 06:00x"), None, "余り");
         assert_eq!(at("2026-01-0506:00"), None, "空白が無い");
         assert_eq!(at("26-01-05 06:00"), None);
-        assert!(strptime_date_time("２０２６-01-05 06:00").is_err(), "全角の数字は Python へ回す");
+        assert!(strptime_date_time("２０２６-01-05 06:00").is_some(), "全角の数字も読む");
     }
 
     #[test]

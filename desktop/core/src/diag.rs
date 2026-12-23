@@ -23,71 +23,26 @@ fn jobs(cfg: &Map<String, Value>) -> &[Value] {
     cfg.get("jobs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
 }
 
-/// int(v)（読めなければ Python が落ちるので Pass）。
-fn int(v: &Value) -> R<i64> {
-    pyish::int_opt(v).ok().flatten().ok_or(Pass)
-}
-
-/// len(v)（数・真偽・None は Python が落ちるので Pass）。
-fn py_len(v: &Value) -> R<usize> {
-    match v {
-        Value::String(s) => Ok(s.chars().count()),
-        Value::Array(a) => Ok(a.len()),
-        Value::Object(m) => Ok(m.len()),
-        _ => Err(Pass),
-    }
-}
-
 /// schedule_gap_minutes（この対象が新しくなる間隔の目安。予定が無ければ None）。
-fn schedule_gap_minutes(job: &Map<String, Value>) -> R<Option<i64>> {
-    let rules = match job.get("schedules") {
-        None => return Ok(None),
-        Some(Value::Array(a)) => a,
-        Some(_) => return Err(Pass),
+fn schedule_gap_minutes(job: &Map<String, Value>) -> Option<i64> {
+    let rules = job.get("schedules").and_then(Value::as_array)?;
+    let gap = |r: &Value| match r.get("type").and_then(Value::as_str).unwrap_or("daily") {
+        "interval" => {
+            r.get("interval_minutes").filter(|v| pyish::truthy(v)).and_then(|v| pyish::int_opt(v).ok().flatten()).unwrap_or(60).max(1)
+        }
+        "weekdays" => {
+            let days = r.get("weekdays").and_then(Value::as_array).map_or(1, Vec::len).max(1);
+            1440 * (7 / days as i64).max(1)
+        }
+        "monthly" | "specific_dates" => 1440 * 30,
+        _ => 1440,
     };
-    let mut best: Option<i64> = None;
-    for r in rules {
-        let Value::Object(r) = r else { return Err(Pass) };
-        if !r.get("enabled").is_some_and(pyish::truthy) {
-            continue;
-        }
-        // 辞書の式は全部の種類のぶんを先に数える（読めない値は種類に関わらず Python が落ちる）
-        let interval = match r.get("interval_minutes").unwrap_or(&json!(60)) {
-            v if !pyish::truthy(v) => 60,
-            v => int(v)?,
-        }
-        .max(1);
-        let wd = match r.get("weekdays") {
-            Some(v) if pyish::truthy(v) => py_len(v)?,
-            _ => 1,
-        };
-        let weekdays = 1440 * (7 / wd.max(1) as i64).max(1);
-        let m = match r.get("type").unwrap_or(&json!("daily")) {
-            Value::String(k) => match k.as_str() {
-                "interval" => interval,
-                "daily" => 1440,
-                "weekdays" => weekdays,
-                "monthly" | "specific_dates" => 1440 * 30,
-                _ => 1440,
-            },
-            Value::Array(_) | Value::Object(_) => return Err(Pass), // 辞書の鍵にできない（Python は落ちる）
-            _ => 1440,
-        };
-        best = Some(best.map_or(m, |b| b.min(m)));
-    }
-    Ok(best)
+    rules.iter().filter(|r| r.get("enabled").is_some_and(pyish::truthy)).map(gap).min()
 }
 
-/// datetime.fromisoformat（Rust で同じに読めない形は Pass。暦に無い値と、年の4桁で始まらない字は None ―― Python も ValueError）。
-fn iso(s: &str) -> R<Option<NaiveDateTime>> {
-    if !s.as_bytes().get(..4).is_some_and(|b| b.iter().all(u8::is_ascii_digit)) {
-        return Ok(None);
-    }
-    match schedule::from_iso(s) {
-        Some(Ok(t)) => Ok(Some(t)),
-        Some(Err(())) => Ok(None),
-        None => Err(Pass),
-    }
+/// 記録の時刻（読めなければ None）。
+fn iso(s: &str) -> Option<NaiveDateTime> {
+    schedule::from_iso(s)?.ok()
 }
 
 /// (後 − 先) の分（int(td.total_seconds()//60)。小数の秒の切り捨ては負の側へ）。
@@ -101,13 +56,13 @@ fn observed_gap_minutes(c: &rusqlite::Connection, job_id: &Value) -> R<Option<i6
     let id = match job_id {
         Value::String(s) => rusqlite::types::Value::Text(s.clone()),
         Value::Number(n) if n.is_i64() => rusqlite::types::Value::Integer(n.as_i64().unwrap_or(0)),
-        _ => return Err(Pass),
+        _ => return Ok(None),
     };
     let rows = config::rows(c, "SELECT finished_at FROM run_history WHERE job_id=? ORDER BY id DESC LIMIT 12", &[id])?;
     let mut ts = Vec::new();
     for r in rows {
         let v = r.get("finished_at").cloned().unwrap_or(Value::Null);
-        if let Some(t) = iso(&pyish::py_str(&v))? {
+        if let Some(t) = iso(&pyish::py_str(&v)) {
             ts.push(t);
         }
     }
@@ -124,18 +79,6 @@ fn observed_gap_minutes(c: &rusqlite::Connection, job_id: &Value) -> R<Option<i6
     Ok(Some(gaps[gaps.len() / 2]))
 }
 
-/// list(v)（字は1字ずつ、辞書は鍵。数・真偽は Python が落ちる）。
-fn py_list(v: Option<&Value>) -> R<Vec<Value>> {
-    match v {
-        None => Ok(vec![]),
-        Some(v) if !pyish::truthy(v) => Ok(vec![]),
-        Some(Value::Array(a)) => Ok(a.clone()),
-        Some(Value::String(s)) => Ok(s.chars().map(|c| json!(c.to_string())).collect()),
-        Some(Value::Object(m)) => Ok(m.keys().map(|k| json!(k)).collect()),
-        Some(_) => Err(Pass),
-    }
-}
-
 // ==== 受け口 ================================================================
 
 /// GET /api/freshness
@@ -149,23 +92,20 @@ fn answer_freshness(core: &Core) -> R<Reply> {
         let runs = schedule::job_runs(conn)?;
         let mut items: Vec<(Value, i64, i64)> = Vec::new();
         for j in jobs(c) {
-            let Value::Object(job) = j else { return Err(Pass) };
+            let Value::Object(job) = j else { continue };
             if !job.get("enabled").is_some_and(pyish::truthy) {
                 continue;
             }
-            let (Some(id), Some(name)) = (job.get("id"), job.get("name")) else { return Err(Pass) };
-            if matches!(id, Value::Array(_) | Value::Object(_)) {
-                return Err(Pass); // 辞書の鍵にできない
-            }
+            let (Some(id), Some(name)) = (job.get("id"), job.get("name")) else { continue };
             let run = runs.iter().find(|(k, _)| k == id).map(|(_, r)| r).filter(|r| !r.is_empty());
-            let info = schedule::last_run_info(run)?;
+            let info = schedule::last_run_info(run);
             let last = info.get("last_run").filter(|v| pyish::truthy(v)).cloned().unwrap_or(json!(""));
             let age = match &last {
-                Value::String(s) if !s.is_empty() => iso(s)?.map(|t| minutes_between(now, t)),
+                Value::String(s) if !s.is_empty() => iso(s).map(|t| minutes_between(now, t)),
                 _ => None, // 字でない値は fromisoformat が落ち、Python は None にする
             };
-            let prev = schedule::job_schedule_preview(j, now)?;
-            let (gap, from) = match schedule_gap_minutes(job)? {
+            let prev = schedule::job_schedule_preview(j, now);
+            let (gap, from) = match schedule_gap_minutes(job) {
                 Some(g) => (g, "schedule"),
                 None => match observed_gap_minutes(conn, id)? {
                     Some(g) => (g, "observed"),
@@ -173,11 +113,7 @@ fn answer_freshness(core: &Core) -> R<Reply> {
                 },
             };
             let overdue = gap != 0 && age.is_some_and(|a| a > gap * 2);
-            let metrics = match run.and_then(|r| r.get("metrics")) {
-                Some(Value::Object(m)) => m.clone(),
-                Some(v) if pyish::truthy(v) => return Err(Pass),
-                _ => Map::new(),
-            };
+            let metrics = run.and_then(|r| r.get("metrics")).and_then(Value::as_object).cloned().unwrap_or_default();
             let held = metrics.get("published") == Some(&json!(false));
             let status = info.get("last_status").cloned().unwrap_or(json!(""));
             let state = if status == json!("failed") {
@@ -200,7 +136,7 @@ fn answer_freshness(core: &Core) -> R<Reply> {
                               "pending": text("pending"), "hold_reason": text("hold_reason"),
                               "hold_waited": metrics.get("hold_waited").cloned().unwrap_or(Value::Null),
                               "hold_attempts": metrics.get("hold_attempts").cloned().unwrap_or(Value::Null),
-                              "hold_advice": py_list(metrics.get("hold_advice"))?});
+                              "hold_advice": pyish::py_iter(metrics.get("hold_advice")).unwrap_or_default()});
             let rank = match state {
                 "failed" => 0,
                 "held" => 1,
@@ -542,17 +478,11 @@ fn answer_machine_paths(core: &Core) -> R<Reply> {
                     note =
                         "接続情報はこのPCに登録済みです。このファイルには平文のパスワードが入っているので、共有から消してください".into();
                 } else {
-                    // 値そのものは出さない ―― どのセクションを使うかだけを言う。読めない理由の文（OS の例外）は Python へ
-                    let bytes = std::fs::read(&real).map_err(|_| Pass)?;
-                    // 書き方の誤り（configparser の例外の文）は Python と同じ文を作れないので Python へ回す
-                    let read = crate::secret::read_conf_text(&bytes).and_then(|t| match crate::secret::parse_conf(&t) {
-                        Ok(m) => Ok(m),
-                        Err(Err(m)) => Err(m),
-                        Err(Ok(_)) => Err(String::new()),
-                    });
-                    if read.as_ref().is_err_and(String::is_empty) {
-                        return Err(Pass);
-                    }
+                    // 値そのものは出さない ―― どのセクションを使うかだけを言う
+                    let read =
+                        std::fs::read(&real).map_err(|e| e.to_string()).and_then(|bytes| crate::secret::read_conf_text(&bytes)).and_then(
+                            |t| crate::secret::parse_conf(&t).map_err(|e| e.err().unwrap_or_else(|| "書き方に誤りがあります".into())),
+                        );
                     match read {
                         Ok(m) => {
                             note = format!(

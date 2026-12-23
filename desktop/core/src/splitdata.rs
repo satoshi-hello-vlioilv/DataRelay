@@ -291,7 +291,7 @@ pub fn column_weights(path: &str, job: &Map<String, Value>, columns: &[String]) 
             let delim = if fmt == "csv" { ',' } else { '\t' };
             let buf = std::fs::read(path).map_err(|_| Pass)?;
             // 符号化は、見出しの 1 件が先頭の 1 回分で読めるかで決める（見出し読みと同じ決め方）。全体は決めた符号化で読み、読めなければ Python へ
-            let Some((enc, _, _)) = crate::inspectroutes::pick_encoding(&buf, delim)? else { return Ok(None) };
+            let Some((enc, _, _)) = crate::inspectroutes::pick_encoding(&buf, delim, true).unwrap_or_default() else { return Ok(None) };
             let Some(text) = decode_all(&buf, enc) else { return Err(Pass) };
             let Ok(recs) = csv_records(&text, delim) else { return Err(Pass) };
             let mut it = recs.into_iter();
