@@ -345,6 +345,11 @@ impl Core {
         applog::write(&paths::local_root(), "INFO", line);
     }
 
+    /// 失敗の 1 行（画面の「ログ」で「エラー」に数える）。
+    pub(crate) fn log_error(&self, line: &str) {
+        applog::write(&paths::local_root(), "ERROR", line);
+    }
+
     pub fn program_root(&self) -> Option<&Path> {
         self.program_root.as_deref()
     }

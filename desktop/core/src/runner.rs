@@ -706,6 +706,12 @@ impl Runner {
             v.insert(k.into(), x);
         }
         self.set_status(v);
+        // 画面の「実行の記録」は、この行から「正常終了」「異常終了」「RUN_CANCELLED」までを 1 回の実行に数える（app.js の buildLogRuns）
+        core.log(&format!(
+            "処理開始 trigger={trigger} jobs={} 対象={}",
+            jobs.len(),
+            pyish::py_str(&json!(jobs.iter().map(|j| pyish::text_or_empty(j.get("name"))).collect::<Vec<_>>()))
+        ));
         // 流す順（材料を作る側を先に）と、接続情報（RNE があるときだけ）
         let order: Vec<String> = lane::order_jobs(&jobs.iter().map(id_of).collect::<Vec<_>>(), &deps).0;
         let by: HashMap<String, Map<String, Value>> = jobs.iter().map(|j| (id_of(j), j.clone())).collect();
@@ -807,6 +813,7 @@ impl Runner {
             ] {
                 v.insert(k.into(), x);
             }
+            core.log(&format!("RUN_CANCELLED {msg}"));
             Ok(())
         } else if !failures.is_empty() {
             let lines: Vec<String> = failures
@@ -831,6 +838,7 @@ impl Runner {
             ] {
                 v.insert(k.into(), x);
             }
+            core.log_error(&format!("異常終了: {msg}"));
             Err(msg)
         } else {
             let msg = if results.len() == 1 {
@@ -885,6 +893,7 @@ impl Runner {
         let name = self.status().get("current_job_name").cloned().unwrap_or(json!("実行対象"));
         v.insert("job_errors".into(), json!([{"job": name, "error": msg}]));
         self.set_status(v);
+        core.log_error(&format!("異常終了: {msg}"));
         Err(msg)
     }
 }
