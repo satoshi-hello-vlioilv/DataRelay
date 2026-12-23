@@ -8,7 +8,7 @@
 
 zip の中身は git archive に任せる。入れないものは .gitattributes にだけ書く（ここで別に並べると、片方だけ直して食い違う）。
 export-ignore は GitHub の「Download ZIP」とこの zip の両方から、release-ignore はこの zip からだけ外す（ソースの desktop/ など）。
-アプリは Rust だけで動く（Python のアプリは 2.232.0 で消した）。旧い exe（2.198.0 まで）は app.py・sidecar.py が並ぶ所を
+アプリは Rust だけで動く（Python のアプリは 2.233.0 で消した）。旧い exe（2.198.0 まで）は app.py・sidecar.py が並ぶ所を
 「アプリのフォルダー」と見分けるので、**中身の無い目印**（STUB_MARK の 1 行）だけをこの zip へ足す。版は lib/navi_version.py が持つ。
 zip の名前には版を必ず入れる（zip_name）。exe は差し替え用なので、置き換える相手と同じ DataRelay.exe のまま。
 """
