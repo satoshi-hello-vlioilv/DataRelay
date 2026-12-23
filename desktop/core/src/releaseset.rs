@@ -254,6 +254,8 @@ fn dir_answer(core: &Core, ask: &Ask) -> R<Reply> {
     };
     out.insert("ok".into(), json!(true));
     if current == view.value {
+        // 設定に入っていた置き場を、この PC で確かめた（paths::place の asked）。控えへ写して、ここから使う
+        crate::releasewatch::remember(program, &view.value);
         out.insert("changed".into(), json!(false));
         out.extend(view.json());
         return Ok(Reply::json(200, &Value::Object(out)));

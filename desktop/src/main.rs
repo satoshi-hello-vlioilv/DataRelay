@@ -219,6 +219,8 @@ fn show_main(app: &AppHandle, shell: &Shell) {
 /// 実行役を載せて、裏の係（実行を流す・予定の巡回）を起こす。
 fn start_runner(core: &Arc<datarelay_core::Core>, program: &Path) -> Result<(), String> {
     let work = datarelay_core::runner::staging_folder().ok_or("作業用の一時フォルダーを作れません")?;
+    // 前の回が途中で終わって残した物を片づける（実行を受け付ける前に）
+    datarelay_core::sweep::start(&work);
     let env =
         datarelay_core::runner::Env { worker: locate::exe()?, program_root: program.to_path_buf(), work, tick: Duration::from_millis(100) };
     let runner = datarelay_core::runner::Runner::new(&format!("{}-web", datarelay_core::version::version()), env);

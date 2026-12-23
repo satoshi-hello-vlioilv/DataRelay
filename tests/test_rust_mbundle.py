@@ -246,6 +246,25 @@ class MBundleImportTest(unittest.TestCase):
    self.assertEqual(m(stable(dump(master))),m(stable(dump(local))),f'{n}: マスターが写しと同じでない')
   return py,a
 
+ def test_preview_tells_what_changes_and_writes_nothing(self):
+  """取り込む前の下見（preview=1。2.234.0）。足す物・置き換える物・出力先の変わる対象・動き出す予定の数を返し、何も書かない。"""
+  self.make('mpv');before=dump(self.paths('mpv')[0])
+  blob=zip_of({'jobs.json':J([job(name='日次 仕掛',output_folder='D:\\よそ'),job(name='新しい対象',output_folder='D:\\よそ'),job(name='共通へ出す')]),
+               'schedules.json':S([{'job_name':'新しい対象','schedules':[{'type':'daily','time':'07:00'},{'type':'daily','time':'08:00','enabled':False}]},{'job_name':'無い対象','schedules':[{'type':'daily'}]}]),
+               'm-queries.json':Q([q(name='後処理'),q(name='新しいクエリ')])})
+  see,=[json.loads(x['body']) for x in self.rust_q('mpv',[imp(blob,'?preview=1')])]
+  self.assertEqual((see['ok'],see['preview'],see['rules']),(True,True,1),'止めてある予定は数えない')
+  r=see['result']
+  self.assertEqual((r['jobs']['replaced'],r['jobs']['added']),(['日次 仕掛'],['新しい対象','共通へ出す']))
+  self.assertEqual((r['queries']['replaced'],r['queries']['added']),(['後処理'],['新しいクエリ']))
+  self.assertEqual(r['schedules']['replaced'],['新しい対象']);self.assertIn('無い対象',r['schedules']['skipped'][0])
+  self.assertEqual([(o['name'],o['to']) for o in see['outputs']],[('日次 仕掛','D:\\よそ'),('新しい対象','D:\\よそ')],'共通の出力先へ出す新しい対象は、並べない')
+  self.assertIsNone(see['outputs'][1]['from']);self.assertIsNotNone(see['outputs'][0]['from'])
+  self.assertEqual(dump(self.paths('mpv')[0]),before,'下見では書かない')
+  bad,=self.rust_q('mpv',[imp(b'xx','?preview=1')]);self.assertEqual(bad['status'],400,'読めない物は、下見の時点で断る')
+  done,=[json.loads(x['body']) for x in self.rust_q('mpv',[imp(blob)])]
+  self.assertEqual({k:[v['added'],v['replaced']] for k,v in done['result'].items()},{k:[v['added'],v['replaced']] for k,v in r.items()},'下見で言ったとおりに入る')
+
  def test_full_bundle(self):
   reqs=[imp(zip_of(full())),
         imp(zip_of(full()),q='?parts=jobs'),imp(zip_of(full()),q='?parts=schedules,jobs'),imp(zip_of(full()),q='?parts=queries,layouts,recipes'),

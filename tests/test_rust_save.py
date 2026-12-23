@@ -103,10 +103,11 @@ class SaveParityTest(unittest.TestCase):
   if getattr(self,'gold_py',False):return materials.gold_py(self,code,name,stdin,args,code is MAKE,py_live(self))
   return py_live(self)(code,name,stdin,*args)
 
- def rust(self,name,reqs):
+ def rust(self,name,reqs,base=ROOT):
+  """Rust の答え。base: アプリの場所（省くと、この作業フォルダー）。"""
   lines=''.join(json.dumps({'method':q['method'],'path':q['path'].partition('?')[0],'query':q['path'].partition('?')[2],'body':q.get('body',''),
                             'headers':{'Content-Type':q.get('type','application/json')}},ensure_ascii=False)+'\n' for q in reqs)
-  r=subprocess.run([str(self.exe),'answer','--base',str(ROOT)],input=lines,env=dict(self.env(name),DATARELAY_FIXED_NOW=NOW),cwd=str(ROOT),
+  r=subprocess.run([str(self.exe),'answer','--base',str(base)],input=lines,env=dict(self.env(name),DATARELAY_FIXED_NOW=NOW),cwd=str(ROOT),
                    capture_output=True,text=True,encoding='utf-8',timeout=120)
   self.rust_stderr=r.stderr
   if r.returncode:raise AssertionError(r.stderr[-3000:])

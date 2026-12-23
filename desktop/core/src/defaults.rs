@@ -134,8 +134,8 @@ pub(crate) fn summary(d: Option<&Defaults>) -> R<Value> {
 pub(crate) fn where_of(core: &Core, cfg: &Map<String, Value>) -> R<(String, &'static str)> {
     let program = core.program_root().ok_or(Pass)?;
     let shared = pyish::strip(&text_of(cfg.get("update_dir"))?).to_string();
-    let (dir, source) = paths::update_dir_with(program, Some(&shared));
-    Ok((paths::py_path(&dir.to_string_lossy()), source))
+    let at = paths::place(program, &shared);
+    Ok((paths::py_path(&at.dir.to_string_lossy()), at.source))
 }
 
 /// 既定を書いてはいけない理由（無ければ空）。作る途中の木で置き場を変えていなければ書かない。

@@ -731,6 +731,47 @@ pub fn raw_update_dir_with(app_root: &Path, shared: Option<&str>) -> (PathBuf, &
     (app_root.to_path_buf(), "app")
 }
 
+/// この PC が使う配布の置き場。
+pub struct Place {
+    pub dir: PathBuf,
+    pub source: &'static str,
+    /// 指していた場所を置き場の根へ直したときの説明（直していなければ空）
+    pub note: String,
+    /// 設定が、この PC で確かめていない別の置き場を指しているときの、その場所
+    pub asked: Option<PathBuf>,
+}
+
+/// 同じ場所か（Windows は大文字小文字・区切りの向きを問わない）。
+fn same_place(a: &Path, b: &Path) -> bool {
+    let key = |p: &Path| {
+        let s = py_path(&p.to_string_lossy());
+        if cfg!(windows) {
+            s.to_lowercase()
+        } else {
+            s
+        }
+    };
+    key(a) == key(b)
+}
+
+/// 配布の置き場を決める。置き場からは exe を写して動かすので、設定（共有のフォルダーにあり、ほかの人が書けることがある）だけを
+/// 根拠に置き場を移さない。設定がこの PC の控え（`config\update.json`。「置き場を変える」を押したときに書く）や入れた元と違う場所を
+/// 指していたら、いまの置き場のまま、`asked` に入れて利用者に確かめる。設定が空なら、入れた元へ戻るだけなので確かめない。
+pub fn place(app_root: &Path, setting: &str) -> Place {
+    let of = |shared: Option<&str>| {
+        let (raw, source) = raw_update_dir_with(app_root, shared);
+        (release_root(&raw), source, release_root_note(&raw))
+    };
+    let (dir, source, note) = of(Some(setting));
+    if source == "shared" {
+        let known = of(None);
+        if !same_place(&dir, &known.0) {
+            return Place { dir: known.0, source: known.1, note: known.2, asked: Some(dir) };
+        }
+    }
+    Place { dir, source, note, asked: None }
+}
+
 /// 置き場と出どころ（共有の設定は控えの `config\update.json` から）。窓が Python を起こす前にも使う。
 pub fn update_dir(app_root: &Path) -> (PathBuf, &'static str) {
     update_dir_with(app_root, None)
@@ -1141,6 +1182,30 @@ pub fn home_dir() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_setting_alone_does_not_move_the_release_place() {
+        let t = std::env::temp_dir().join(format!("datarelay-place-{}", uuid::Uuid::new_v4().simple()));
+        let conf = t.join("app/config");
+        std::fs::create_dir_all(&conf).unwrap();
+        let app = t.join("app");
+        let write = |f: &str, k: &str, v: &str| std::fs::write(conf.join(f), json!({ k: v }).to_string()).unwrap();
+        let ask = |setting: &str| {
+            let p = place(&app, setting);
+            (p.dir.to_string_lossy().replace('\\', "/"), p.source, p.asked.map(|a| a.to_string_lossy().replace('\\', "/")))
+        };
+        write(SEED, FROM_KEY, "/origin");
+        assert_eq!(ask(""), ("/origin".into(), "install", None));
+        assert_eq!(ask("/origin/versions"), ("/origin".into(), "shared", None), "入れた元と同じ場所なら、確かめなくてよい");
+        assert_eq!(ask("/elsewhere"), ("/origin".into(), "install", Some("/elsewhere".into())), "設定だけでは移らない");
+        write(MIRROR, CONFIG_KEY, "/chosen");
+        assert_eq!(ask("/chosen"), ("/chosen".into(), "shared", None), "この PC で選んだ置き場");
+        assert_eq!(ask("/elsewhere"), ("/chosen".into(), "shared", Some("/elsewhere".into())));
+        assert_eq!(ask(""), ("/origin".into(), "install", None), "空に戻したら、入れた元へ");
+        write(LOCAL, CONFIG_KEY, "/mine");
+        assert_eq!(ask("/elsewhere"), ("/mine".into(), "local", None), "この PC の上書きがいちばん先");
+        std::fs::remove_dir_all(&t).unwrap();
+    }
 
     #[test]
     fn python_path_text() {

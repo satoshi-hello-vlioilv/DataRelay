@@ -84,12 +84,14 @@ fn make_private(_: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn owned_by_other(_: &Path) -> bool {
+pub fn owned_by_other(_: &Path) -> bool {
     false
 }
 
 #[cfg(windows)]
-use win::{make_private, owned_by_other};
+use win::make_private;
+#[cfg(windows)]
+pub use win::owned_by_other;
 
 #[cfg(windows)]
 mod win {
@@ -102,8 +104,8 @@ mod win {
         SE_FILE_OBJECT,
     };
     use windows_sys::Win32::Security::{
-        EqualSid, GetTokenInformation, TokenUser, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY,
-        TOKEN_USER,
+        EqualSid, GetTokenInformation, IsWellKnownSid, TokenUser, WinBuiltinAdministratorsSid, WinLocalSystemSid,
+        OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
     };
     use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -195,7 +197,8 @@ mod win {
         Ok(())
     }
 
-    /// 持ち主が本人ではないと分かったか（調べられなければ false）。
+    /// 持ち主が、ほかの利用者だと分かったか（調べられなければ false）。管理者の権限で作った物の持ち主は「Administrators」になるので、
+    /// 管理者と SYSTEM は、ほかの利用者に数えない。
     pub fn owned_by_other(path: &Path) -> bool {
         let Ok(me) = Me::get() else { return false };
         let mut owner: PSID = std::ptr::null_mut();
@@ -213,7 +216,10 @@ mod win {
                 &mut sd,
             );
             let _own = Local(sd);
-            rc == 0 && !owner.is_null() && EqualSid(owner, me.sid()) == 0
+            rc == 0
+                && !owner.is_null()
+                && EqualSid(owner, me.sid()) == 0
+                && [WinBuiltinAdministratorsSid, WinLocalSystemSid].iter().all(|k| IsWellKnownSid(owner, *k) == 0)
         }
     }
 

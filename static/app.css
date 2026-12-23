@@ -2373,6 +2373,8 @@ body>main{width:var(--app-shell);max-width:var(--app-shell);
 .bundle-drop b{font-size:12.5px;color:#2b4250}
 .bundle-drop small{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
 .bundle-result{margin-top:12px;padding:12px 14px;border:1px solid #bfe0d8;border-radius:9px;background:#f1f9f6}
+.bundle-result.is-ask{border-color:#e8c98f;background:#fff8ec}.is-ask .bundle-sum b{color:#8a5200}.is-ask .bundle-actions{margin-top:10px;display:flex;gap:8px}
+.bundle-say{margin:8px 0 0;font-size:12.5px;color:#8a5200}
 .bundle-sum{margin:0 0 8px;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
 .bundle-sum b{font-size:13px;color:#0a6b4d}
 .bundle-sum small{font-size:11px;color:var(--muted)}
@@ -2412,6 +2414,12 @@ body>main{width:var(--app-shell);max-width:var(--app-shell);
 .rel-page button{white-space:nowrap}
 .rel-place{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;padding:9px 14px;border:1px solid #dfe7eb;border-radius:11px;background:#fbfcfd;font-size:12.5px}
 .rel-place b{color:#17384e}.rel-place small{font-size:12px;color:#5f737d}.rel-place small.is-warn{color:#8a5200}.rel-place .sp{flex:1}
+.rel-perm table{width:auto;border-collapse:collapse;font-size:12.5px;color:#2b4250}
+.rel-perm th{padding:6px 32px 6px 0;text-align:left;font-weight:700;color:#5b6f79;border-bottom:1px solid #dfe7eb;white-space:nowrap}
+.rel-perm td{padding:8px 32px 8px 0;border-bottom:1px solid #edf2f4;vertical-align:top;white-space:nowrap}.rel-perm td:first-child{white-space:normal;line-height:1.9}
+.rel-perm td small{margin-left:8px;color:#5b6f79}.rel-perm td b{color:#8a5200}
+.rel-asked{order:1;flex-basis:100%;display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;padding:9px 12px;border:1px solid #e8c98f;border-radius:9px;background:#fff8ec}
+.rel-asked b{color:#8a5200}.rel-asked small{flex-basis:100%;color:#6b5636}
 .rel-place button{height:30px;padding:0 12px;font-size:12px}.rel-bad{color:#a5372c;font-weight:700}
 .rel-flow{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr 1.15fr;gap:26px}
 .rel-step{position:relative;display:flex;flex-direction:column;gap:4px;min-width:0;padding:13px 16px;border:1px solid #dfe7eb;border-radius:12px;background:#fff}

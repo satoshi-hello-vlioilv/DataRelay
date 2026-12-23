@@ -86,15 +86,34 @@ class ReleaseWatchParityTest(RS.ReleaseStatusParityTest):
   self.assertEqual(list((self.t/'wfrs'/'place'/'fleet').glob('*-tester*.json')),[],'作る途中の木は名乗らない')
 
  def test_shared_setting_is_mirrored(self):
-  """共有の設定の update_dir を、窓の読む控え（config\\update.json）へ写す。残る控えの字（区切りの空白まで）を Python と比べる。"""
+  """この PC で確かめた置き場（控え config\\update.json と同じ）なら、設定の値を控えへ写す。残る控えの字（区切りの空白まで）を Python と比べる。"""
   def pre(shell,app,top):
    self.fill(top/'place');(app/'config'/'local.json').unlink(missing_ok=True)
+   (app/'config'/'update.json').write_text(json.dumps({'update_dir':str(top/'place')+os.sep}),encoding='utf-8')
   self.shared_setting=True
   try:r=self.duel('wg',[post('/api/release/check',{}),post('/api/release/check',{})],pre=pre)
   finally:self.shared_setting=False
   self.assertTrue(r[0]['reachable'])
   mirror=json.loads(self.tree_of('wg','rs')['update.json'])   # 控えの字の Python との一致は、上の duel が比べている（残った物の突き合わせ）
   self.assertTrue(mirror['update_dir'].endswith('place'))
+
+ def test_a_setting_alone_does_not_move_the_place(self):
+  """設定だけが別の置き場を指しても移らず、1 回だけ知らせる。利用者が確かめたら、控えへ写して移る（2.234.0。exe をそこから写して動かすため）。"""
+  (self.t/'wk').mkdir();app,place=self.app_tree('wk',installed=True);self.fill(place);(app/'config'/'local.json').unlink(missing_ok=True)
+  other=self.t/'wk'/'よそ';self.fill(other);(other/'release.json').write_text(json.dumps({'version':'66.6.6'}),encoding='utf-8')
+  (app/'config'/'install.json').write_text(json.dumps({'from':str(place)}),encoding='utf-8')
+  self.py_make('wk');mirror=app/'config'/'update.json'
+  self.rust('wk',[post('/api/release/dir',{'value':str(other)})],app);mirror.unlink()   # 設定だけが「よそ」を指している形
+  check,status=post('/api/release/check',{}),get('/api/release/status')
+  r=[json.loads(x['body']) for x in self.rust('wk',[check,check,status,get('/api/alerts')],app)]
+  self.assertEqual((r[0]['want'],Path(r[0]['dir']),Path(r[2]['dir']),Path(r[2]['dirAsked'])),('2.0.0',place,place,other))
+  self.assertEqual([a['title'] for a in r[3]['alerts']],['配布の置き場の変更が届いています','新しい版 2.0.0 が配られました'],'知らせは 1 回')
+  self.assertFalse(mirror.exists(),'確かめるまで、窓の読む控えへ写さない')
+  r=[json.loads(x['body']) for x in self.rust('wk',[post('/api/release/dir',{'value':str(other)}),status],app)]
+  self.assertEqual((r[0]['ok'],Path(r[1]['dir'])),(True,other));self.assertNotIn('dirAsked',r[1])
+  # 控えは、自分のプロファイルの下なら %USERPROFILE%\\… と書く（読む側が展開する）。Windows の一時フォルダーはプロファイルの下にある
+  home=os.environ.get('USERPROFILE') or os.path.expanduser('~');kept=json.loads(mirror.read_text(encoding='utf-8'))['update_dir']
+  self.assertEqual(Path(kept.replace('%USERPROFILE%',home).replace('\\','/')),other)
 
  def test_without_the_rust_runner_goes_to_python(self):
   (self.t/'wh').mkdir();app,place=self.app_tree('wh',installed=True);self.py_make('wh');self.fill(place)
