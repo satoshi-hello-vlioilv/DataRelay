@@ -112,7 +112,7 @@ fn answer_save(core: &Core, ask: &Ask) -> R<Reply> {
     if !bad.is_empty() {
         return Ok(refused(bad.join("／")));
     }
-    // 使っている対象は、書く前の設定から（保存は対象を変えない。新しい id は誰も使っていない）。書いたあとに読み損ねて Python へ回さないため
+    // 使っている対象は、書く前の設定から（保存は対象を変えない。新しい id は誰も使っていない）。書いたあとに読み損ねないため
     let id = text(&q["id"]);
     let used_by = masters::query_usage(&config::read(core)?, id)?;
     match save(core, &q, count)? {

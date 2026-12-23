@@ -35,7 +35,7 @@ class SplitMergeParityTest(unittest.TestCase):
 
  @classmethod
  def setUpClass(cls):
-  cls.app=None   # 段 9c: Python の答えは写し取った固定の値（tests/parity/expected）で比べる。生の Python は、写しが使えないとき（Windows・取り直し）だけ読む
+  cls.app=None   # 段 9c: Python の答えは写し取った固定の値（tests/parity/expected）で比べる。生の Python は、写しが使えないとき（取り直すとき）だけ読む
 
  def pyapp(self):
   if self.app is None:

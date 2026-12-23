@@ -457,7 +457,7 @@ fn migrations(core: &Core, local: &Path) {
 }
 
 /// 古い config.json（設定をまだ SQLite へ移す前の版）があり、設定が空なら、取り込んで app_settings へ移す（app.migrate_legacy_settings）。
-/// 取り込めない（辞書でない・読めない・Rust が Python と同じに保存できない）ときは触らず、Python に任せる。
+/// 取り込めない（辞書でない・読めない・保存できない）ときは触らない。
 fn migrate_legacy(core: &Core) {
     let (Some(p), Some(b)) = (places(core), core.bases()) else { return };
     let legacy = PathBuf::from(paths::join(&b.data_root, "config.json"));

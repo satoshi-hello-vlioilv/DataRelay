@@ -337,7 +337,6 @@ class GoldenToolTest(unittest.TestCase):
   st=self.store();p=golden.path_of('mod_x',st)
   p.write_bytes(gzip.compress(json.dumps({golden.key_of('tag',{'n':1},''):{'ans':1}}).encode('utf-8')))
   calls=[]
-  if golden.USE=='live':self.skipTest('生の Python の道（DATARELAY_GOLDEN_USE=live）では写しを使わない')
   got=golden.answer('mod_x','tag',{'n':1},None,lambda:calls.append(1) or {'ans':2},store=st)
   self.assertEqual((got,calls),({'ans':1},[]),'写しがあれば live（Python）は流さない')
   with self.assertRaises(AssertionError) as cm:golden.answer('mod_x','tag',{'n':2},None,lambda:{},store=st)
@@ -346,7 +345,7 @@ class GoldenToolTest(unittest.TestCase):
  def test_windows_recordings_are_used_only_for_the_os_bound_tests_on_windows(self):
   """段 8: OS に依る試験（OS_BOUND）は、Windows に Windows の写しがあればそれを使う。ほかの試験と Linux は、Linux の写しのまま。"""
   from unittest import mock
-  if golden.USE=='live' or golden.RECORD:self.skipTest('写しを使う道だけの確かめ')
+  if golden.RECORD:self.skipTest('写しを使う道だけの確かめ')
   st=self.store();mod='test_rust_mfiles';other='mod_free'
   with mock.patch.object(golden,'NT',True):
    self.assertEqual(golden.path_of(mod,st),st/f'{mod}.json.gz','Windows の写しがまだ無ければ、Linux の写しの場所');self.assertFalse(golden.is_nt_gold(mod,st))
@@ -361,7 +360,6 @@ class GoldenToolTest(unittest.TestCase):
   self.assertEqual((got,calls),({'ans':2},[1]),'写しの無い試験は、これまでどおり Python を流す')
 
  def test_directories_python_left_are_made_again(self):
-  if golden.USE=='live':self.skipTest('生の Python の道（DATARELAY_GOLDEN_USE=live）では写しを使わない')
   st=self.store();t=self.store()
   key=golden.key_of('tag',golden.tok({'n':1},t),'')
   golden.path_of('mod_d',st).write_bytes(gzip.compress(json.dumps({key:{'v':{'ok':True},'dirs':['local/backup']}}).encode('utf-8')))
@@ -377,12 +375,10 @@ class GoldenToolTest(unittest.TestCase):
   self.assertEqual(golden.tok({'a':v},env=[('R','/x')]),{'a':v})
 
  def test_fixed_now_is_for_the_recorded_road_only(self):
-  """段 9g: 「いま」を決めた日時は、写しを使う道（段 9h から OS を問わない）と写し取る道だけ。写しの無い試験・生の Python の道は本物の今日のまま。"""
+  """段 9g: 「いま」を決めた日時は、写しを使う道と写し取る道だけ。写しの無い試験は本物の今日のまま。"""
   st=self.store();golden.path_of('mod_n',st).write_bytes(gzip.compress(b'{}'))
-  if golden.USE!='live':
-   self.assertEqual(golden.now_env('mod_n',st),{'DATARELAY_FIXED_NOW':golden.FIXED_NOW})
-   self.assertEqual(golden.now_env('tests.mod_n',st),{'DATARELAY_FIXED_NOW':golden.FIXED_NOW},'名前に tests. が付いていても同じ')
-  else:self.assertEqual(golden.now_env('mod_n',st),{},'生の Python の道では写しを使わない')
+  self.assertEqual(golden.now_env('mod_n',st),{'DATARELAY_FIXED_NOW':golden.FIXED_NOW})
+  self.assertEqual(golden.now_env('tests.mod_n',st),{'DATARELAY_FIXED_NOW':golden.FIXED_NOW},'名前に tests. が付いていても同じ')
   self.assertEqual(golden.now_env('mod_none',st),{},'写しの無い試験は本物の今日')
   if not golden.RECORD:self.assertEqual(golden.py_env('mod_n',st),{},'写しを使うとき Python は起こさないので足さない')
   self.assertRegex(golden.FIXED_NOW,r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$')

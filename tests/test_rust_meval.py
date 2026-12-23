@@ -182,16 +182,6 @@ def gen(rnd,d):
  return f'({g()})({g()})'
 
 
-def compare(tc,sources,rs,py):
- """1 式ずつ比べる。比べた数を返す（どちらかが受け持たない式は数えない）。"""
- tc.assertEqual((len(rs),len(py)),(len(sources),)*2);used=0
- for src,r,p in zip(sources,rs,py):
-  if r.get('unsupported') or p.get('unsupported'):continue
-  if 'raises' in p:tc.fail(f'Python が落ちるのに Rust は答えた: {src!r} → {r} / {p}')
-  tc.assertEqual(canon(r),canon(p),f'式 {src!r}');used+=1
- return used
-
-
 class MEvalTest(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
@@ -238,7 +228,12 @@ class MEvalTest(unittest.TestCase):
   return a['result'],g[key]
 
  def check(self,sources,now=None,tz=None,row_cap=None):
-  return compare(self,sources,*self.both(sources,now,tz,row_cap))
+  rs,py=self.both(sources,now,tz,row_cap);self.assertEqual(len(rs),len(py));used=0
+  for src,r,p in zip(sources,rs,py):
+   if r.get('unsupported') or p.get('unsupported'):continue
+   if 'raises' in p:self.fail(f'Python が落ちるのに Rust は答えた: {src!r} → {r} / {p}')
+   self.assertEqual(canon(r),canon(p),f'式 {src!r}');used+=1
+  return used
 
  def test_handwritten_sources(self):
   self.assertGreater(self.check(CASES),len(CASES)*0.93)

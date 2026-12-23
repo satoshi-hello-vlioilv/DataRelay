@@ -12,7 +12,7 @@
 | | `static/viewer-model.js` | 332 行 | データ表示の計算（絞り込み・集計） |
 | | `static/app.css` | 3,605 行 | 見た目（色は `:root` の 10 色が土台） |
 | 窓（Rust・Tauri） | `desktop/src/*.rs` | 約 3,300 行（main.rs 1,086・release 562・locate 420・router 402・sidecar 374・install 322・shadow 185・update 116・frame 88） | 窓・通知領域の常駐・1 つだけ起動・起動画面・配る版へそろえる・自己更新・ファイル選択・中身の起動と監督 |
-| 中身（Rust） | `desktop/core` | 全 141 ルートを受け持つ（`migration/route_plan.json`。Python が答えるのは 0 本） | 業務の処理 |
+| 中身（Rust） | `desktop/core` | 全 141 ルートを受け持つ（表は `desktop/core/src/routes.rs`） | 業務の処理 |
 | 自己診断 | `desktop/src/selftest.js` 501 行・`desktop/selftest_runner.py` 292 行 | | 本物の WebView の中から主な操作を流す |
 
 ### 面とダイアログ（`templates/index.html`）
@@ -62,7 +62,7 @@ GPUI は Rust 1.100 以上が要り（手引き）、窓（`desktop/`）は `rus
 | 3 | 中規模の面（`logs`・`calendar`・`paths`） | PNG・自己診断（GPUI 版） |
 | 4 | 大きな面（`jobs`・`viewer`・`layouts`・`mqueries`・`joins`）と、跨る物（実行キュー・進み具合・速さを測る・RNE の調査・配布の帯） | PNG・自己診断 |
 | 5 | 窓: GPUI の窓（通知領域・1 つだけ起動・常駐・ファイル選択・保存・エクスプローラーで開く）と、起動画面（CLAUDE.md §3 の手順で作り直す） | 自己診断（Xvfb）・**実機** |
-| 6 | Tauri・WebView・`static/`・`templates/`・Python の撤去、配る zip・更新・`install_local.cmd`・自己診断の作り替え | CI（Windows）・**実機** |
+| 6 | Tauri・WebView・`static/`・`templates/` の撤去（Python は 2.232.0 で済）、配る zip・更新・`install_local.cmd`・自己診断の作り替え | CI（Windows）・**実機** |
 
 ## 4. 今の窓が持つ物の置き換え先
 

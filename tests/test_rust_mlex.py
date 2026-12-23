@@ -103,7 +103,7 @@ class MLexTest(unittest.TestCase):
    r=subprocess.run([self.py,'-c',code,str(ROOT),*args],input=stdin,capture_output=True,text=True,encoding='utf-8',timeout=600)
    self.assertEqual(r.returncode,0,r.stderr[-2000:])
    return json.loads(r.stdout.strip().splitlines()[-1])
-  # 段 9d: Python の答えは、写し取った固定の値（tests/parity/expected）で比べる（Windows・取り直しのときだけ生の Python）。台本の文字は鍵に入る
+  # 段 9d: Python の答えは、写し取った固定の値（tests/parity/expected）で比べる（取り直すときだけ生の Python）。台本の文字は鍵に入る
   return golden.answer(__name__,'python',{'stdin':stdin,'args':list(args)},None,live,salt=code)
 
  def test_char_tables_match_python(self):

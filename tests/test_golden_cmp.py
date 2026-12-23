@@ -130,7 +130,6 @@ class DiffTest(unittest.TestCase):
   self.assertTrue(C.same('{"t": "C:\\\\Users\\\\x\\\\out"}','{"t": "C:\\Users\\x/out"}'),'入れ子の JSON の中の \\\\')
 
 
-@unittest.skipIf(golden.USE=='live','生の Python の道では写しを使わない')
 class WindowsLikeKeysTest(unittest.TestCase):
  """Windows の頼みが、Linux で取った写しの鍵と合うようにする工夫（実測: PR #255 の Windows CI で鍵が見つからない試験が多かった）を、Linux で再現して確かめる。"""
  def store(self):
@@ -277,10 +276,8 @@ unittest.main()
    (d/'t.py').write_text(self.TEST.format(tests=str(Path(__file__).parent),store=str(store)),encoding='utf-8')
    env=dict(os.environ,**env_extra)
    for k in ('DATARELAY_GOLDEN','DATARELAY_GOLDEN_COLLECT','DATARELAY_GOLDEN_REPORT','DATARELAY_GOLDEN_ECHO','DATARELAY_GOLDEN_KEYDEBUG'):env.pop(k,None)
-   env['DATARELAY_GOLDEN_USE']='force'
    return subprocess.run([sys.executable,str(d/'t.py')],capture_output=True,text=True,encoding='utf-8',env=env,cwd=str(d),timeout=120).returncode
  def test_one_broken_entry_is_red_even_with_windows_comparison(self):
-  if golden.USE=='live':self.skipTest('生の Python の道では写しを使わない')
   good={'v':[0.30000000000000004*(1+2*2.2e-16),'x',{'k':1.0}],'p':'D:/a/x'}   # 最後の桁と区切りだけ違う（Windows で起きうる差）
   win={'DATARELAY_GOLDEN_COMPARE':'tolerant'}
   self.assertEqual(self.run_with(good,win),0,'壊す前: Windows 風の比べ方で緑')

@@ -72,7 +72,7 @@ class PrepareParityTest(unittest.TestCase):
   cases=[self.case(rnd) for _ in range(300)]
   out=rust_prepare([{'headers':h,'body':b,'kinds':k,'table':t,'dir':'C:\\tmp\\x_bulk','dst':'C:\\out\\a.accdb'} for h,b,k,t in cases])
   seen_err=seen_ok=0
-  # 段 9d: Python（app.py の accdb の枝と同じ式・lib/navi_output.py）の答えは、写し取った固定の値（tests/parity/expected）で比べる（Windows・取り直しのときだけ生の Python）
+  # 段 9d: Python（app.py の accdb の枝と同じ式・lib/navi_output.py）の答えは、写し取った固定の値（tests/parity/expected）で比べる（取り直すときだけ生の Python）
   wants=golden.answer(__name__,'prepare',{'cases':cases},None,lambda:[py_prepare(h,b,dict(zip(h,k)),t) for h,b,k,t in cases])
   for (h,b,k,t),got,want in zip(cases,out,wants):
    if want is None:

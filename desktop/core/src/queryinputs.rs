@@ -1,8 +1,8 @@
 //! クエリ（Power Query）の対象が読む材料の場所を答えるワーカー（lib/api_worker.py の `query_inputs` の道。navi_mrun.job_inputs に当たる）。
 //!
 //! 式に書いてある `File.Contents("…")`・`Folder.Files("…")`・`Folder.Contents("…")` の文字を集め、設定の道の決まりで絶対の道にする。
-//! 窓の exe を `--navi-worker payload.json` で起こすと、ここへ来る。既定の担当（2.176.0〜）。環境変数 `DATARELAY_QUERY_WORKER=python` を申し出た PC だけ Python のワーカー（逃げ道）。
-//! Rust の読み取りが担当しない書き方の式（`DocErr::Unsupported`）は、`unsupported` を立てて返し、親は Python のワーカーへ回す。
+//! 窓の exe を `--navi-worker payload.json` で起こすと、ここへ来る。
+//! 読み取りが担当しない書き方の式（`DocErr::Unsupported`）は、`unsupported` を立てて返す。
 use crate::inspectrun::write_atomic;
 use crate::mlang::document::{read_queries, DocErr};
 use crate::routes::Core;

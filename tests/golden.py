@@ -1,17 +1,18 @@
-"""段 9a・9b: 突き合わせ試験の「Python の答え」を、写し取った固定の答えで置き換える共通の道具。
+"""突き合わせ試験の「正しい答え」（写し）を読む共通の道具。
 
-考え方（migration/PYTHON_REMOVAL.md の 11 節）:
-- Python が居る PC で `DATARELAY_GOLDEN=record` を付けて試験ファイルを丸ごと流すと、Python 側の答え（試験が比べる形に直したあとの値）を
-  `<置き場>/<試験ファイル名>.json.gz` へ書く。鍵は「頼み」（入力。一時フォルダーの名前は `<T>` に直す）の SHA-256。
-- 普段は、写した答えがあれば Python を起こさずにそれと比べる。写しが無い・取り直すときは、これまでどおり生の Python を流す。
-  段 9h から、Windows でも写しを使う（写しは Linux〈glibc〉の Python 3.12 の答えのまま。sin の最後の 1 ビット・errno の文言・パス区切りの OS の差は、
-  tests/golden_cmp.py の比べ方で吸収する）。`DATARELAY_GOLDEN_USE=live` で生の Python に戻せる。
-- 写しの置き場: M 言語（9a）は tests/parity/golden_m、ルート・ワーカー（9b）は tests/parity/expected。
+写しは、アプリが Python だったときの答え（版 2.231.0 までの app.py・lib）を、試験が比べる形に直して書き取った物。Rust の答えが変わっていないことを、これと比べて確かめる。
+- 置き場: M 言語は tests/parity/golden_m、ルート・ワーカーは tests/parity/expected、試験の材料（設定の写し）は tests/parity/materials。
+  鍵は「頼み」（入力。一時フォルダーの名前は `<T>` に直す）の SHA-256。Linux（glibc）の Python 3.12 の答えで、Windows でも同じ写しを使う
+  （sin の最後の 1 ビット・errno の文言・パス区切りの差は、tests/golden_cmp.py の比べ方で吸収する）。
+- OS で答えが正しく違う試験（下の OS_BOUND）だけは、Windows の答えの写し（<置き場>_nt）を別に持つ。
+- 取り直すとき（試験の頼みを変えたとき）: 版 2.231.0 の Python を作業の木へ一時的に置き（`git checkout v2.231.0 -- app.py lib`）、
+  `DATARELAY_GOLDEN=record` を付けて、その試験ファイルを丸ごと 2 回流す（2 回とも同じになることを見る）。済んだら Python を消し、
+  `python tests/golden_dates.py --write` で日付の控えを直す。アプリの答えをわざと変えたときは、写しの中の同じ所を直す。
 
 使い方（試験の側）:
     py=golden.answer(__name__,'タグ',{頼みの JSON},t,lambda:{Python を流して、一時フォルダーを <T> に直した値})
     rs=golden.rt(Rust 側の値)      # 写した答えと同じ形（タプル→配列・bytes→印つきの文字）にそろえて比べる
-`live` は写した答えを使うときは呼ばれない（Python を起こさない）。
+`live` は、取り直すときだけ呼ばれる。
 """
 import atexit,base64,functools,gzip,hashlib,json,os,re,sys,time
 from pathlib import Path
@@ -58,9 +59,6 @@ def recordings(*dirs):
  return [p for d in dirs or ('expected','golden_m','materials') for x in (d,d+'_nt') for p in sorted((ROOT/'tests'/'parity'/x).glob('*.json.gz'))]
 
 
-USE=os.environ.get('DATARELAY_GOLDEN_USE','')   # ''（既定）・'force'・'live'（段 9h）。下の use_gold
-
-
 # 写し（Linux の答え）が、その OS でしか決まらない事情に依る試験。Linux 以外では写しを使わず、生の Python と比べる（Python を外すときは、別の守りが要る）
 # 値が None なら試験ファイルまるごと、名前の集合ならその試験だけ。理由は、写しが Linux の振る舞いを写していて、Windows の答えが正しく違うため
 # （PR #255 の Windows CI の実測）。
@@ -85,13 +83,10 @@ OS_BOUND={'test_rust_diagworker':None,
 
 
 def use_gold(mod,store=EXPECTED,force=False):
- """写した答えで比べるか（段 9h から OS を問わない）。
- - 既定・`DATARELAY_GOLDEN_USE=force`: 写しがあれば、Linux でも Windows でも写しを使う（`force` は CI が「写しの道」を名指しで流すための印で、既定と同じ）。
- - `DATARELAY_GOLDEN_USE=live`: 写しがあっても使わず、生の Python と比べる（移行の間、Windows で写しと生の Python が一致することを CI で確かめる並走用）。
- - 写し取るとき（RECORD）・写しが無い試験は、生の Python。
+ """写した答えで比べるか（取り直すとき〈RECORD〉と、写しの無い試験ファイルは False）。
  Linux 以外では、浮動小数の最後の桁・errno の文言・パス区切りが写し（Linux）と違いうるので、写しを使った試験の assertEqual は
  tests/golden_cmp.py の「許し付きの比べ方」になる（Linux は厳密）。"""
- if RECORD or USE=='live' or not path_of(mod,store).exists():return False
+ if RECORD or not path_of(mod,store).exists():return False
  if mod in OS_BOUND and not force and not same_os(mod,store):
   only=OS_BOUND[mod]
   if only is None or golden_cmp.current_test() in only:return False

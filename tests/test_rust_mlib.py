@@ -42,7 +42,7 @@ class MLibTest(unittest.TestCase):
   def live():
    p=subprocess.run([self.py,'-c',PY_NAMES,str(ROOT)],capture_output=True,text=True,encoding='utf-8',timeout=60)
    self.assertEqual(p.returncode,0,p.stderr[-1500:]);return json.loads(p.stdout.strip().splitlines()[-1])
-  # 段 9d: 名前の一覧は、写し取った固定の値（Python 3.12）で比べる（Windows・取り直しのときだけ生の Python）
+  # 段 9d: 名前の一覧は、写し取った固定の値（Python 3.12）で比べる（取り直すときだけ生の Python）
   py=golden.answer(__name__,'names',{},None,live,salt=PY_NAMES)
   self.assertEqual(a['names'],py['names'],'名前の一覧が古い。python3.12 desktop/tools/gen_mlib_names.py で作り直す')
   self.assertEqual(a['namespaces'],py['namespaces'],'名前空間の一覧が古い。python3.12 desktop/tools/gen_mlib_names.py で作り直す')

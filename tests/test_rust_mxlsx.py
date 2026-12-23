@@ -632,25 +632,6 @@ class MXlsxTest(unittest.TestCase):
   cs=[f'{b}{{[Item="売上"]}}[Data]',f'{b}{{[Item="売上表"]}}[Data]',f'{b}{{[Item="Rng"]}}[Data]',f'{b}{{[Item="Two"]}}[Data]',f'{b}{{[Item="hidden"]}}[Data]',f'Table.Schema({b}{{[Item="売上"]}}[Data])[Name]']
   self.assertEqual(self.check(cs),len(cs))
 
- def test_libreoffice_round_trip(self):
-  """LibreOffice が書き直したブック（Excel とは別の書き方の XML）も、同じに読む。"""
-  import subprocess
-  exe=shutil.which('soffice') or shutil.which('libreoffice')
-  if not exe:self.skipTest('LibreOffice が無い')
-  if golden.RECORD or golden.use_gold('test_rust_mxlsx',me.GOLDEN_DIR):self.skipTest('LibreOffice が書くブックは流すたびに中身が変わる（写しの鍵に入らない）。生の Python の道（DATARELAY_GOLDEN_USE=live）で流す')
-  out=[]
-  work=self.sub/'lo';work.mkdir(exist_ok=True)
-  try:import xlsxwriter  # noqa: F401
-  except ImportError:extra=[]
-  else:extra=self.realistic_books()
-  for p in extra+self.rich_books(False)[:2]:
-   src=work/f'in_{p.name}';shutil.copy(p,src);dst=work/'out';dst.mkdir(exist_ok=True)
-   r=subprocess.run([exe,'--headless','--convert-to','xlsx','--outdir',str(dst),str(src)],capture_output=True,text=True,timeout=180,env=dict(os.environ,HOME=str(work)))
-   got=dst/src.name
-   if r.returncode==0 and got.is_file():out.append(got)
-  if not out:self.skipTest('LibreOffice で書き直せなかった')
-  self.compare(out,need=0.0)
-
  def test_random_serial_numbers(self):
   """乱数のシリアル値を、日付・時間の長さ・ふつうの書式で、2 つの起点から読む（丸め・負の数・桁の端）。"""
   rnd=random.Random(20261208)

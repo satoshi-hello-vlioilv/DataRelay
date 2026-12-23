@@ -24,14 +24,7 @@ FROMS=['#datetime(2026,7,1,12,0,0)','#datetime(2026,1,1,0,0,0)','#datetime(2026,
 class MClockTest(unittest.TestCase):
  setUpClass=classmethod(me.MEvalTest.setUpClass.__func__)
  both=me.MEvalTest.both
- def check(self,cs,now=None,tz=None,row_cap=None):
-  """Windows の Python は、1970 年の前後・3001 年より後の時刻を現地の時差へ直せずに落ちる（C の localtime の制限。OSError）。Rust は答える。
-  そこで、Windows で生の Python と比べるときだけ、その式を比べる物から外す（その式の答えが正しいことは、Linux の Python の答えの写しと比べて確かめている）。"""
-  rs,py=self.both(cs,now,tz,row_cap)
-  if sys.platform=='win32':
-   keep=[i for i,(s,p) in enumerate(zip(cs,py)) if not (p.get('raises')=='OSError' and s.startswith('DateTimeZone.From('))]
-   cs,rs,py=([v[i] for i in keep] for v in (cs,rs,py))
-  return me.compare(self,cs,rs,py)
+ check=me.MEvalTest.check
 
  def now_calls(self):
   out=['DateTime.LocalNow()','DateTime.FixedLocalNow()','DateTimeZone.LocalNow()','DateTimeZone.FixedLocalNow()','DateTimeZone.UtcNow()','DateTimeZone.FixedUtcNow()','DateTime.LocalNow(1)','DateTime.LocalNow()=DateTime.LocalNow()']

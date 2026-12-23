@@ -1,8 +1,6 @@
-"""このアプリの版。
+"""このアプリの版。窓（desktop/build.rs・desktop/src/locate.rs）と、配る道具（.github/scripts/release.py）が、字として読む。
 
-ここは処理からも画面からも見られる小さな定数だけ。更新履歴と同梱仕様書は
-changelog.toml（navi_changelog.py が読む）にある ―― 3000行余りの読みものなので、それを必要としない経路
-（抽出ワーカー）が読み込まずに済むように分けてある。
+置き場の版を見分ける決まり（2.0.0 から）がこのファイルを読むので、名前と 1 行目の書き方は変えない。更新履歴は changelog.toml。
 """
-APP_VERSION='2.231.0'; APP_VERSION_TITLE='1 か所の変わった値で一覧や予定が止まらないようにし、役目の終わったファイルとコードを消した'; APP_RELEASED_AT='2026-12-23'
+APP_VERSION='2.232.0'; APP_VERSION_TITLE='Python のソースをすべて消し、Rust だけのアプリにした'; APP_RELEASED_AT='2026-12-23'
 BUILD_VERSION=f'{APP_VERSION}-web'

@@ -2,7 +2,7 @@
 //!
 //! DLL は外部のネイティブコードで、読み取り中の異常は例外にならずプロセスごと落ちる。本体と同じプロセスで動かすと画面まで巻き添えになるため、
 //! 親（`run_inspect_worker`）は自分と同じ実行ファイルを `--navi-worker <payload.json>` で起こし、結果をファイルで受け取る。
-//! 渡す中身（payload.json）にパスワードは書かない。子が自分で置き場から読む（Python のワーカーと同じ）。
+//! 渡す中身（payload.json）にパスワードは書かない。子が自分で置き場から読む。
 use crate::inspect::{self, Ask};
 use crate::navi::{Codec, Navi};
 use crate::periodrun;

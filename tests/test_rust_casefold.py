@@ -31,7 +31,7 @@ class CasefoldTest(unittest.TestCase):
   texts=[chr(c) for c in cps]
   got=self.rust(texts)
   # 段 9d: Python の str.casefold() の答えは、写し取った固定の値（Python 3.12）で比べる。写すのは、畳むと字が変わる字だけ（約 1,500 字。ほかは同じ字のまま）。
-  # 写しが使えないとき（Windows・取り直し）だけ、生の Python で畳む
+  # 写しが使えないとき（取り直すとき）だけ、生の Python で畳む
   changed=golden.answer(__name__,'every_character',{'range':'0..0x110000 から サロゲートを除く'},None,lambda:{str(c):chr(c).casefold() for c in cps if chr(c).casefold()!=chr(c)})
   bad=[(hex(c),changed.get(str(c),chr(c)),g) for c,g in zip(cps,got) if g!=changed.get(str(c),chr(c))]
   self.assertEqual(bad[:10],[],f'{len(bad)} 字が違う')

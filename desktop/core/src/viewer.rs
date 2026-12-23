@@ -273,7 +273,7 @@ fn read_sqlite(path: &str, want: &str, limit: usize) -> Result<Data, String> {
 }
 
 /// Parquet を先頭から読む（行は VIEWER_MAX_ROWS と、列数ごとの上限の手前まで。大きなファイルを丸ごとは読まない）。
-/// 開けない・壊れているときは、Python へ回さず画面へ理由を返す（Python は Parquet を読めない）。
+/// 開けない・壊れているときは、画面へ理由を返す。
 fn read_parquet(path: &str, limit: usize) -> Result<Data, String> {
     let want = |columns: usize| limit.min(row_budget(columns).saturating_add(1));
     crate::parquetout::read_table(std::path::Path::new(path), &want).map(|t| Data {

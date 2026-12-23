@@ -2,7 +2,7 @@
 //! save_split_baseline・plan_column_split・axis_skew・split_how_label・split_expected_share と、app.py の split_shape_label・split_expected_bytes）。
 //!
 //! どれも Python の関数と同じ答え・同じ書き方にする。値を作る部品は純粋な関数で、控えと実績の書き込みだけが設定の写し（writer）を使う。
-//! 読めない・書けないなどで Python と同じ答えにならないとき（Pass）は、呼ぶ側が失敗として扱う（影実行は途中から Python へ回せない）。
+//! 読めない・書けないなどで Python と同じ答えにならないとき（Pass）は、呼ぶ側が失敗として扱う。
 
 use crate::config::Pass;
 use crate::routes::Core;

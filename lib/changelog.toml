@@ -1,6 +1,6 @@
 # 更新履歴と、画面から開ける同梱の仕様書の一覧。
 # 画面の「バージョン情報」と仕様書ビューアだけが使う読みもので、処理には関わらない。
-# 2.15.0 で lib/navi_changelog.py から、言語に依らないこの形へ移した（Rust の中身〈desktop/core〉と Python の両方が同じものを読む）。
+# desktop/core が exe に組み込んで読む（GitHub の Release の本文は .github/scripts/release.py が読む）。
 #
 # 決まり:
 # - [[release]] は新しい順。先頭の version・date・title は lib/navi_version.py の APP_VERSION・APP_RELEASED_AT・APP_VERSION_TITLE と同じにする（tests/test_changelog.py が見張る）
@@ -11,8 +11,21 @@
 id = "navigator-api"
 file = "Navigator_API.md"
 title = "Navigator API リファレンス"
-summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の一次資料。このアプリの抽出処理（navigator_api.py）と、列分割・行分割の条件指定はこの仕様に沿っています。"
+summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の一次資料。このアプリの抽出処理と、列分割・行分割の条件指定はこの仕様に沿っています。"
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
+
+[[release]]
+version = "2.232.0"
+date = "2026-12-23"
+title = "Python のソースをすべて消し、Rust だけのアプリにした"
+notes = [
+  "【片づけ】役目を終えた Python の一式（本体・部品・それだけを試していた検査）を消した。アプリは前の版から Rust だけで動いていて、使い方は変わらない。",
+  "【アプリ監視】窓と中身が 1 つになったので、項目を「版・往復・起動した時刻・プロセス ID・置き場」に替えた。応答が無いときは「応答なし」と出す。",
+  "【直したこと】むかしの版から使っていて設定がまだ共有にある PC で、「既定の設定」の 3 択を選ぶと断られていた所を、設定を手元へ移せるようにした。",
+  "【言葉】Navigator の DLL の診断などに出ていた「Python」を、「このアプリ」に直した。",
+  "【軽くした所】待っているあいだ、Python へ渡すために数秒おきに書いていたファイル（run_state.json）を書かなくした。",
+  "【確かめ方】答えが前と変わっていないことは、Python が答えた値の写し（Linux と Windows）と突き合わせて確かめる。",
+]
 
 [[release]]
 version = "2.231.0"

@@ -37,7 +37,7 @@ pub enum Json {
 
 /// 字（"…"）の外に、19 桁以上の数字の並びがあるか（64 ビットに収まらない数かもしれない）。
 /// 字の中は数ではなく文字なので数えない（乱数の 16 進の id が、たまたま 19 桁以上の数字だけで並ぶことがある。Windows の CI で、
-/// 既定を書いた直後の読み直しがこれで Python へ回り、試験が落ちた）。
+/// 既定を書いた直後の読み直しがこれで決められなくなり、試験が落ちた）。
 fn has_long_digits(text: &str) -> bool {
     let (mut in_str, mut esc, mut run) = (false, false, 0usize);
     for &b in text.as_bytes() {

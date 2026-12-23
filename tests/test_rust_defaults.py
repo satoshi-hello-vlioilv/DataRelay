@@ -65,7 +65,7 @@ class DefaultsParityTest(U.UsersRootParityTest):
  def local_export(self,name,cfg=None,sql=()):
   """この設定を持ち出しの形にしたもの（部分ごとの JSON の字）。既定を「手元と同じ」にするための材料。
   段 9i: Python（app の /api/bundle/export）の答えは、写し取った答え（tests/parity/expected/<試験ファイル名>.json.gz の 'export'）を使う。
-  写しが使えない（Windows で DATARELAY_GOLDEN_USE=live・写し取るとき・写しが無いとき）だけ、生の Python を流す。"""
+  取り直すときだけ、Python を流す。"""
   import subprocess
   (self.t/name).mkdir(exist_ok=True)
   def live():

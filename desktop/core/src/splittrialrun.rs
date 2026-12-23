@@ -7,7 +7,7 @@
 //!   3) 1 本に結合する（splitmerge）                   4) 基準と突き合わせる（splitfiles::compare_csv_content）
 //!
 //! 進み具合は splitbatch.rs の状態へ書く。Python と同じ答えの辞書を返し、ファイルの置き場・記録の文・数の丸めも Python に合わせる。
-//! Python と違うのは、途中で Rust では決められない形に出会ったとき: 影実行は途中から Python へ回せないので、その場で失敗の答えにする。
+//! 途中で決められない形に出会ったときは、その場で失敗の答えにする。
 
 use crate::config::{self, Pass};
 use crate::racers::{RacerSpec, Run, Tick};

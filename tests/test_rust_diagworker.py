@@ -82,7 +82,7 @@ class DiagWorkerTest(unittest.TestCase):
      r=subprocess.run([sys.executable,'-c',DIAG_PY,str(ROOT)],input=json.dumps(cfg,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=180,env=e)
      if r.returncode:raise AssertionError(r.stderr[-2500:])
      return json.loads(r.stdout.strip().splitlines()[-1])
-    # 段 9d: Python の答えは、写し取った固定の値（tests/parity/expected）で比べる（Windows・取り直しのときだけ生の Python。偽の DLL の中身は頼みに入れない）
+    # 段 9d: Python の答えは、写し取った固定の値（tests/parity/expected）で比べる（取り直すときだけ生の Python。偽の DLL の中身は頼みに入れない）
     py=golden.answer(__name__,'diag',{'cfg':cfg},t,live,salt=DIAG_PY)
     code,rs=self.run_rust(t,{'diag':True,'cfg':cfg,'program':str(ROOT)})
     self.assertEqual(code,0);self.assertIsInstance(rs.pop('elapsed'),float)

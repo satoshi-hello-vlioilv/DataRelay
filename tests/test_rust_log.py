@@ -64,7 +64,7 @@ class LogReadParityTest(unittest.TestCase):
                     cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
    if r.returncode:raise AssertionError(r.stderr[-3000:])
    return json.loads(r.stdout.strip().splitlines()[-1])
-  # 段 9d: Python の答えは、写し取った固定の値（tests/parity/expected）で比べる（Windows・取り直しのときだけ生の Python）。頼み＝問いと、置いた記録の中身の控え
+  # 段 9d: Python の答えは、写し取った固定の値（tests/parity/expected）で比べる（取り直すときだけ生の Python）。頼み＝問いと、置いた記録の中身の控え
   py=golden.answer(__name__,name,{'queries':queries,'files':golden.fs_state(local)},self.t,live,salt=PY)
   lines='\n'.join(json.dumps({'method':'GET','path':'/api/log','query':q,'body':''}) for q in queries)+'\n'
   r=subprocess.run([str(self.exe),'answer','--base',str(ROOT)],input=lines,env=dict(base,NAVI_LOCAL_ROOT=str(local)),cwd=str(ROOT),

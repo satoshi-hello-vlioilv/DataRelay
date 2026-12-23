@@ -1,7 +1,7 @@
 //! DLL の診断ワーカー（lib/api_worker.py の `diag` の道。app.process_api_diag と NavigatorApi.info に当たる）。
 //!
 //! SymNaviA.dll を読み込むこと自体が落ちることがあるので、診断は本体と別のプロセスで行う（親は navidiag の run_worker）。
-//! 窓の exe を `--navi-worker payload.json` で起こすと、ここへ来る。既定の担当（2.176.0〜）。環境変数 `DATARELAY_DIAG_WORKER=python` を申し出た PC だけ Python のワーカー（逃げ道）。
+//! 窓の exe を `--navi-worker payload.json` で起こすと、ここへ来る。
 use crate::inspectrun::{open_navi_traced, write_atomic};
 use crate::naviscan as ns;
 use crate::routes::Core;

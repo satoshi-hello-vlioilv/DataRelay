@@ -230,7 +230,7 @@ class ConfReadTest(unittest.TestCase):
     except UnicodeEncodeError:pass
   calls+=[{'fn':'read_conf_text','args':{'bytes':list(b'\xef\xbb\xbf'+UTF8_CONF.encode('utf-8'))}},{'fn':'read_conf_text','args':{'bytes':[0x82]}},{'fn':'read_conf_text','args':{'bytes':[0xff,0xfe,0x41]}}]
   env=dict(os.environ,PYTHONIOENCODING='utf-8')
-  # 段 9d: Python（navi_secret.parse_conf）の答えは、写し取った固定の値（tests/parity/expected・Python 3.12）で比べる（Windows・取り直しのときだけ生の Python）。
+  # 段 9d: Python（navi_secret.parse_conf）の答えは、写し取った固定の値（tests/parity/expected・Python 3.12）で比べる（取り直すときだけ生の Python）。
   py=golden.answer(__name__,'conf',{'calls':calls},None,lambda:json.loads(run([sys.executable,'-c',PROBE,str(ROOT)],env,json.dumps(calls,ensure_ascii=False)).strip().splitlines()[-1]),salt=PROBE)
   rs=[json.loads(x) for x in run([str(exe),'call'],env,'\n'.join(json.dumps(c,ensure_ascii=False) for c in calls)+'\n').splitlines() if x.strip()]
   bad=[f"{json.dumps(c['args'],ensure_ascii=False)[:120]}\n  PY={p}\n  RS={r}" for c,p,r in zip(calls,py,rs) if p!=r]

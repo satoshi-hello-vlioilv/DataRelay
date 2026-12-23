@@ -2,7 +2,7 @@
 
 見張るもの:
 - 設定の写しの中身の控え（表・索引・行〈型つき〉・sqlite_sequence・user_version）は、置き直すと同じ中身に戻る（標準の sqlite3 だけで組み立てる）
-- 写しがあれば Python を起こさずに材料・Python の答え・Python が動いたあとの写しを置く／写しが無ければ（Windows・記録時を含む）これまでどおり生の Python を流す
+- 写しがあれば Python を起こさずに材料・Python の答え・Python が動いたあとの写しを置く／写しが無ければ（記録時を含む）これまでどおり生の Python を流す
 - 置いた設定の写しは、手元の写しの持ち主の記録（app_settings.master.txt）と、手元・マスターの更新時刻が Python の書き戻しと同じ形
 - 写し取った材料は、いまの Python（app.py）が同じ頼みで作る物と同じ中身（Linux。古くなった写しの見張り）
 - 写し取った材料の表の形は、Rust（datarelay-core init-settings）が作る表の形と同じ（Python を介さずに作れる土台が同じこと）
@@ -19,7 +19,6 @@ from test_rust_config import MAKE,full_cfg  # noqa: E402
 from test_rust_paths import ref_python  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 
-LINUX=golden.USE!='live'   # 段 9h: 写しを使う道（OS を問わない）。生の Python の道（DATARELAY_GOLDEN_USE=live）では写しを使わないので飛ばす
 
 
 class FakeCase:
@@ -81,7 +80,6 @@ class MaterialsToolTest(unittest.TestCase):
   return tc,live
 
  def test_gold_is_used_without_python_and_live_runs_without_gold(self):
-  if not LINUX:self.skipTest('生の Python の道では写した材料を使わない')
   mats=self.store();exp=self.store();calls=[]
   tc,live=self.case(mats,calls)
   tc.__class__.__module__='test_rust_fake_x'
@@ -104,7 +102,6 @@ class MaterialsToolTest(unittest.TestCase):
   self.assertIn('写し取った Python の答えがありません',str(cm.exception))
 
  def test_python_answers_and_post_state_come_from_the_recording(self):
-  if not LINUX:self.skipTest('生の Python の道では写した答えを使わない')
   mats=self.store();exp=self.store();calls=[]
   tc,live=self.case(mats,calls)
   tc.__class__.__module__='test_rust_fake_y'
@@ -140,7 +137,6 @@ class MaterialsToolTest(unittest.TestCase):
   self.assertEqual(inputs[0][1],inputs[1][1],'zip の中の時刻は流すたびに変わるので数えない')
 
 
-@unittest.skipUnless(LINUX,'生の Python の道では写した材料を使わない')
 class RecordedMaterialsTest(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
