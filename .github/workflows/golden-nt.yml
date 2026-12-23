@@ -26,4 +26,7 @@ jobs:
           workspaces: desktop
       - working-directory: desktop
         run: cargo build --locked -p datarelay-core -p datarelay-fakenavi
-      - run: python .github/scripts/record_nt.py
+      - name: 写しと比べた差の全文
+        env:
+          DATARELAY_GOLDEN_ECHO: "1"
+        run: python -m unittest -v tests.test_rust_validate tests.test_rust_mqueries

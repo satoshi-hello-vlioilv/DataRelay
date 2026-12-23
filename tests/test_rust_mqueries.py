@@ -38,7 +38,9 @@ def zipped(files):
  """決めた時刻の ZIP（流すたびに同じバイト）。"""
  buf=io.BytesIO()
  with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
-  for n,b in files.items():z.writestr(zipfile.ZipInfo(n,(2026,1,1,0,0,0)),b)
+  for n,b in files.items():
+   i=zipfile.ZipInfo(n,(2026,1,1,0,0,0));i.create_system=3   # 「作った OS」の印も決める（Windows で作っても同じバイト。写しの鍵が合う）
+   z.writestr(i,b)
  return buf.getvalue()
 
 
