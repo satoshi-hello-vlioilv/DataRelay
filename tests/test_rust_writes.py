@@ -11,6 +11,7 @@ Python でしか同じに決められない場合（正規表現の区切り・F
 DELETE /api/text-layouts/<layout_id>・POST /api/join-recipes・DELETE /api/join-recipes/<recipe_id>・DELETE /api/m-queries/<query_id>
 実行: python -m unittest tests.test_rust_writes -v
 """
+from datetime import datetime
 import json,os,re,sqlite3,subprocess,sys,unittest
 from contextlib import closing
 
@@ -18,7 +19,7 @@ sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_save  # noqa: E402
 from test_rust_parity import ROOT  # noqa: E402
 from test_rust_config import MAKE,full_cfg,layout_sql  # noqa: E402
-import golden  # noqa: E402
+import golden,materials  # noqa: E402
 
 NOW='2026-11-02T09:05:07.123456'
 
@@ -93,6 +94,7 @@ BAD_RECIPE={'name':'','sources':[{'path':''},{'format':'fixed'}],'joins':[{'keys
 
 class WritesParityTest(unittest.TestCase):
  # 写しの用意と、両方への問い合わせは test_rust_save の道具を借りる（保存の試験そのものは借りない）
+ gold_calm=staticmethod(lambda out:materials.calm_bodies(out,lambda b:b.update(rne_ctime='') if isinstance(b,dict) and b.get('rne_ctime') else None))   # 作成日時は決められないので、試験がファイルから読んだ値と比べる
  gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
@@ -190,10 +192,13 @@ class WritesParityTest(unittest.TestCase):
         post('/api/preview-filename','""')]
   py=self.py(ASK,'hpy',json.dumps(reqs,ensure_ascii=False),NOW)
   rs=self.rust('hrs',reqs)
+  made=datetime.fromtimestamp(os.stat(rne).st_ctime).strftime('%Y-%m-%d %H:%M')
   for q,p,x in zip(reqs,py,rs):
    what=f'{q["path"]} {q.get("body","")[:100]}'
    self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {what}')
-   self.assertEqual((x['status'],json.loads(x['body'])),(p['status'],json.loads(p['body'])),what)
+   a,b=json.loads(x['body']),json.loads(p['body'])
+   if a.get('rne_ctime'):self.assertEqual(a['rne_ctime'],made,what);a['rne_ctime']=b['rne_ctime']='<作成日時>'
+   self.assertEqual((x['status'],a),(p['status'],b),what)
   self.assertEqual([p['status'] for p in py],[200,200,200,200,200,400,400,400,200,200,200,200,200,200])
   self.assertEqual([json.loads(p['body']).get('removed') for p in py[:5]],[3,2,1,1,0])
   first=json.loads(py[8]['body'])

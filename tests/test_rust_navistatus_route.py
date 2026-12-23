@@ -37,6 +37,12 @@ open(os.environ['NAVI_WORKER_RESULT'],'w',encoding='utf-8').write(open(os.enviro
 def get(path):return {'method':'GET','path':path,'body':''}
 
 
+def here(b):
+ """DLL が決まっていないときの署名は、いまいるフォルダー（.）を見る。その大きさと更新時刻は作業フォルダーの状態なので、比べない。"""
+ s=b.get('signature')
+ if isinstance(s,dict) and s.get('path')=='.':s.update(size=0,mtime_ns=0)
+
+
 class NaviStatusRouteTest(unittest.TestCase):
  gold_files=('local/runtime/','local/logs/')   # 覚えの中身と記録の行も、Python の答え
  gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
@@ -48,14 +54,14 @@ class NaviStatusRouteTest(unittest.TestCase):
  @staticmethod
  def gold_calm(out):
   def f(b):
-   if isinstance(b,dict):b.update({k:0 for k in ('elapsed','cache_age_seconds','cached_at') if k in b})
+   if isinstance(b,dict):b.update({k:0 for k in ('elapsed','cache_age_seconds','cached_at') if k in b});here(b)
   return materials.calm_bodies(out,f)
 
  @staticmethod
  def gold_calm_file(rel,text):
   """覚えの日時・秒と、記録の比べない行・時刻を落とす。"""
   if rel.startswith('local/logs/'):return ''.join(re.sub(r'(elapsed|age)=[0-9.]+s','\\1=0s',x[x.index('API_DIAG'):]) for x in text.splitlines(keepends=True) if 'API_DIAG' in x and 'API_DIAG_WORKER' not in x)
-  if rel.endswith('api_diagnostic_cache.json'):d=json.loads(text);d.update({k:0 for k in ('elapsed','cached_at') if k in d});return json.dumps(d,ensure_ascii=False)
+  if rel.endswith('api_diagnostic_cache.json'):d=json.loads(text);d.update({k:0 for k in ('elapsed','cached_at') if k in d});here(d);return json.dumps(d,ensure_ascii=False)
   return text
 
  def env(self,name):
@@ -80,12 +86,13 @@ class NaviStatusRouteTest(unittest.TestCase):
   b=json.loads(x['body'])
   if isinstance(b,dict):
    for k in ('elapsed','cache_age_seconds','cached_at'):b.pop(k,None)
+   here(b)
   return self.mask((x['status'],b),name,side)
 
  def cache(self,name,side):
   f=self.t/(name+side)/'local'/'runtime'/'api_diagnostic_cache.json'
   if not f.exists():return None
-  d=json.loads(f.read_text(encoding='utf-8'));d.pop('elapsed',None);d.pop('cached_at',None)
+  d=json.loads(f.read_text(encoding='utf-8'));d.pop('elapsed',None);d.pop('cached_at',None);here(d)
   return self.mask(d,name,side)
 
  def diag_log(self,name,side):
@@ -98,12 +105,14 @@ class NaviStatusRouteTest(unittest.TestCase):
      m=line[line.index('API_DIAG'):];m=re.sub(r'(elapsed|age)=[0-9.]+s','\\1=<t>s',m);out.append(self.mask(m,name,side))
   return out
 
- def run_both(self,reqs,name,canned=None,ask=ASK):
+ def run_both(self,reqs,name,canned=None,ask=ASK,rust_worker=False):
   self.make(name);self.twin(name,name+'py',name+'rs')
   self.extra={'CANNED':str(canned)} if canned else {}
   if canned:os.environ['CANNED']=str(canned)
   try:
-   py=self.py(ask,name+'py',json.dumps(reqs,ensure_ascii=False),NOW);rs=self.rust(name+'rs',reqs)
+   py=self.py(ask,name+'py',json.dumps(reqs,ensure_ascii=False),NOW)
+   if rust_worker:self.extra=dict(self.extra,DATARELAY_DIAG_WORKER='rust')   # 製品の既定（Rust のワーカー）で、Python のワーカーの答えと比べる
+   rs=self.rust(name+'rs',reqs)
   finally:os.environ.pop('CANNED',None);self.extra={}
   return py,rs
 
@@ -119,15 +128,18 @@ class NaviStatusRouteTest(unittest.TestCase):
   try:return self.py(ask,name+'py',json.dumps(reqs,ensure_ascii=False),NOW),self.rust(name+'rs',reqs)
   finally:os.environ.pop('CANNED',None);self.extra={}
 
- def compare(self,reqs,py,rs,name):
+ def compare(self,reqs,py,rs,name,skip=()):
   for q,p,x in zip(reqs,py,rs):
    what=f'{q["method"]} {q["path"]} {q.get("body","")[:100]}'
    self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {what}')
    a,b=self.norm(x,name,'rs'),self.norm(p,name,'py')
    self.assertEqual(a[0],b[0],what)
-   self.assertEqual(self.keydiff(a[1],b[1]),{},what)
-  self.assertEqual(self.keydiff(self.cache(name,'rs'),self.cache(name,'py')),{},'覚えの中身が違う')
-  self.assertEqual(self.diag_log(name,'rs'),self.diag_log(name,'py'),'記録の API_DIAG の行が違う')
+   for k in skip:self.assertEqual((bool(a[1].get(k)),bool(b[1].get(k))),(True,True) if k in b[1] else (False,False),f'{what}: {k}')
+   self.assertEqual(self.keydiff(*({k:v for k,v in x.items() if k not in skip} for x in (a[1],b[1]))),{},what)
+  self.assertEqual({k:v for k,v in self.keydiff(self.cache(name,'rs'),self.cache(name,'py')).items() if k not in skip},{},'覚えの中身が違う')
+  logs=[self.diag_log(name,s) for s in ('rs','py')]
+  if 'error' in skip:logs=[[re.sub(r'(error=).*','\\1<失敗の文>',x) for x in g] for g in logs]
+  self.assertEqual(logs[0],logs[1],'記録の API_DIAG の行が違う')
   self.assertTrue(self.diag_log(name,'py'),'見本が記録を持っていること')
 
  def test_failure_path_with_real_worker(self):
@@ -135,8 +147,9 @@ class NaviStatusRouteTest(unittest.TestCase):
   reqs=[get('/api/navigator-api-status'),get('/api/navigator-api-status'),get('/api/navigator-api-status?full=1'),get('/api/navigator-api-status?full=0'),
         post('/api/navigator-api/search-roots',{'roots':[str(t)],'depth':2}),get('/api/navigator-api-status'),get('/api/navigator-api-status'),
         post('/api/navigator-api/select',{'path':str(t/'x'/'SymNaviA.dll')}),get('/api/navigator-api-status')]
-  py,rs=self.run_both(reqs,'sf')
-  self.compare(reqs,py,rs,'sf')
+  py,rs=self.run_both(reqs,'sf',rust_worker=True)
+  # 失敗の文は、Linux では Python と Rust のワーカーで違う（Python は Windows でだけ使えると断る）。文そのものは tests/test_rust_diagworker.py が比べる
+  self.compare(reqs,py,rs,'sf',skip=('error',))
   r=[json.loads(x['body']) for x in py]
   # 見本が中身を持っていること
   self.assertFalse(r[0]['ok']);self.assertFalse(r[0]['cached']);self.assertTrue(r[0]['error']);self.assertEqual(r[0]['mode'],'Navigator API')

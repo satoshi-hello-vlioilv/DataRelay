@@ -5,7 +5,7 @@ Rust（desktop/core の folderquery.rs）で同じ結果になるか（2.79.0）
 フォルダー・シート・絞り込みの文字には、引用符・区切り・全角・空白・長い文字を入れ、旗は JSON の false と、false に似た値（0・null・"false"・空）を入れる。
 実行: python -m unittest tests.test_rust_mfolder -v
 """
-import itertools,json,os,sys,unittest
+import itertools,json,os,re,sys,unittest
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
@@ -20,7 +20,13 @@ PATTERNS=['','202','~$','a"b','受注_','  ']
 FLAGS=[True,False,0,None,'false','',1,'x']
 
 
+def one_slash(stdin):
+ """鍵だけ: 本文の区切りの続きを / 1 つにそろえる（場所の末尾や 2 つ続けた区切りが、Windows では \\\\ になり、Linux の写しの鍵と形が違うため）。"""
+ return json.dumps([dict(q,body=re.sub(r'[\\/]+','/',q.get('body',''))) for q in json.loads(stdin)],ensure_ascii=False)
+
+
 class MFolderParityTest(unittest.TestCase):
+ gold_stdin=staticmethod(one_slash)
  gold_dirs=('mfolderq',)   # 調べるフォルダーの中身も、Python の答えを決める頼み
  gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)

@@ -57,6 +57,8 @@ class RunTest(unittest.TestCase):
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py'))
 
+ extra={}   # 試験ごとに足す環境変数
+
  def prepare(self,name,jobs,ops,login=True,settings=None,timeout=30,sql=None):
   d=self.t/name;d.mkdir(parents=True,exist_ok=True)
   root=d/'fake';(root/'lib').mkdir(parents=True,exist_ok=True);(root/'lib'/'api_worker.py').write_text(FAKE,encoding='utf-8')
@@ -65,7 +67,7 @@ class RunTest(unittest.TestCase):
   if login:(d/'symnavim.conf').write_text(CONF,encoding='utf-8');cfg['symnavim_conf']=str(d/'symnavim.conf')
   self.py(MAKE,name,json.dumps({'cfg':cfg,'sql':sql or []},ensure_ascii=False))
   args={'base':str(ROOT),'python':sys.executable,'program_root':str(root),'work':str(d/'work'),'ops':ops,'timeout':timeout}
-  return dict(self.env(name),NAVI_REAL_ROOT=str(ROOT),NAVI_SPAWN_DIR=str(d/'spawns')),json.dumps({'fn':'run_commands','args':args},ensure_ascii=False)+'\n'
+  return dict(self.env(name),NAVI_REAL_ROOT=str(ROOT),NAVI_SPAWN_DIR=str(d/'spawns'),**self.extra),json.dumps({'fn':'run_commands','args':args},ensure_ascii=False)+'\n'
 
  def finish(self,name,out):
   out=json.loads(out.strip().split('\n')[-1])
@@ -141,7 +143,8 @@ class RunTest(unittest.TestCase):
   return [["INSERT INTO m_queries(id,display_order,name,description,code,output_query,updated_at) VALUES('q1',0,'材料を読む','',?,'','t')",[code]]]
 
  def test_power_query_waits_for_its_material(self):
-  """クエリが読むファイルを別の対象が作るなら、その対象のあとに流す。材料の場所は、本物の Python（M の式）に聞く。"""
+  """クエリが読むファイルを別の対象が作るなら、その対象のあとに流す。材料の場所は、製品の既定と同じ Rust のワーカー（M の式）に聞く。"""
+  self.extra={'DATARELAY_QUERY_WORKER':'rust'}
   d=self.t/'rmq2';out=d/'out'
   code='let\n    ソース = Csv.Document(File.Contents("'+str(out/'A.csv').replace('\\','\\\\')+'"),[Delimiter=","])\nin\n    ソース'
   tr=str(self.t/'trace_mq')

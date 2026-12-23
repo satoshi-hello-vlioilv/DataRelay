@@ -92,6 +92,7 @@ class DiagParityTest(unittest.TestCase):
 
  def machine(self,name,conf,saved,backup=True):
   sh=self.t/name/'share';sh.mkdir(parents=True,exist_ok=True)
+  (self.t/name/'local'/'backup').mkdir(parents=True,exist_ok=True)   # アプリが起動のときに作る、このPCの控えの置き場（<PC>\\backup）。写しの材料はフォルダーを持たないので、ここで作る
   (sh/'symnavim.conf').write_text(conf,encoding='utf-8')
   jobs=[{'id':'m1','name':'名前だけ','rne':'在庫.RNE','output_format':'csv','extra_formats':['accdb']},
         {'id':'m2','name':'個別','rne_path':str(sh/'x.RNE'),'output_folder':str(sh),'source':'text','text_path':'t.txt'}]
