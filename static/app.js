@@ -1835,7 +1835,7 @@ async function init(){cfg=await fetch('/api/config').then(r=>r.json());cfg.jobs.
 // 参照ボタンは .pathpick で名指しする。data-k だけで拾うと、確認ボタンが先に居る4件で
 // 参照の代わりに確認へ結びついてしまい、参照が何も起きなくなる。
 Object.entries(paths).forEach(([k,a])=>{$('#'+k).onchange=e=>{cfg[k]=e.target.value;dirty();refreshMachinePaths()};document.querySelector(`.pathpick[data-k="${k}"]`).onclick=async()=>{let p=await browse(a[1],cfg[k],a[2]);if(p){cfg[k]=p;$('#'+k).value=p;$('#'+k)._refreshPathControl?.();dirty();refreshMachinePaths()}}});
-renderSettingFields();Object.keys(paths).forEach(k=>enhancePathInput($('#'+k),paths[k][1]));let dllInput=$('#navigator-api-dll');if(dllInput){dllInput.value=cfg.navigator_api_dll||'';dllInput.oninput=()=>{cfg.navigator_api_dll=dllInput.value;dirty();
+renderSettingFields();Object.keys(paths).forEach(k=>enhancePathInput($('#'+k),paths[k][1]));let dllInput=$('#navigator-api-dll');if(dllInput){dllInput.value=cfg.navigator_api_dll===OLD_BUNDLED_DLL?'':cfg.navigator_api_dll||'';dllInput.oninput=()=>{cfg.navigator_api_dll=dllInput.value;dirty();
    let v=$('#api-readiness');if(v)v.className='api-readiness is-stale';};}let dllPick=$('#api-dll-pick');if(dllPick)dllPick.onclick=async()=>{let q=await browse('file',dllInput.value,paths.navigator_api_dll[2]);if(q){dllInput.value=q;cfg.navigator_api_dll=q;dirty();await testNavigatorApi()}};let dllCheck=$('#api-dll-check');if(dllCheck)dllCheck.onclick=()=>testNavigatorApi();if(!Array.isArray(cfg.navigator_api_search_roots))cfg.navigator_api_search_roots=DLL_DEFAULT_ROOTS.slice();renderDllRoots();loadDllRequirement();fillSuggestions();loadColumns();render();loadMachinePaths();loadFreshness();saveState('設定を読み込みました／変更はすべて自動で保存されます','');$$('.pathcheck').forEach(b=>b.onclick=()=>checkConfiguredPath(b.dataset.k))}
 ['search','filter-schedule'].forEach(k=>$('#'+k).addEventListener(k==='search'?'input':'change',render));
 $('#sort').onchange=()=>{sortDir=1;try{localStorage.setItem('datarelay-jobs-sort',$('#sort').value)}catch{}render()};
@@ -2016,6 +2016,8 @@ async function poll(){if(appExiting)return;let g=gateSend('status');try{let s=aw
    別のPCで環境を作るとき、いちばん詰まるのがこのDLL。必要な条件（bit数）、探す範囲、
    見つからないときの手動指定を、この順番で1か所にまとめる。 */
 const DLL_DEFAULT_ROOTS=['C:\\NAVIAP','.\\Config\\NAVIAP','.\\NAVIAP'];
+/* 2.236 まで同梱していた DLL の場所。前の既定として設定に残っているだけで、利用者の指定ではないので、手動の指定の欄には出さない（空＝自動で選ぶ） */
+const OLD_BUNDLED_DLL='.\\Config\\NAVIAP\\debugdllVC14x64\\SymNaviA.dll';
 function dllRoots(){let v=cfg&&cfg.navigator_api_search_roots;return Array.isArray(v)?v:[]}
 function setDllRoots(list){if(cfg)cfg.navigator_api_search_roots=list;renderDllRoots()}
 /* ==== Navigator API が使えるか ==============================================

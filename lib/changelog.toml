@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.237.0"
+date = "2026-12-23"
+title = "SymNaviA.dll を配る物から外し、各PCに入っている物を使うようにした"
+notes = [
+  "【使う DLL】アプリに同梱していた SymNaviA.dll をやめた。同梱の物を使っていたPCは、これからは C:\\NAVIAP にある物を自動で選んで使う。設定の変更は要らない。別の DLL を指定しているPCは、その指定のまま動く。",
+  "【C:\\NAVIAP に無いとき】RNE を読めない。「共通設定」→「接続」の診断が、足りない物と、置き場所の足し方を出す。RNE 以外の入力には関係しない。",
+  "【接続の画面】同梱の DLL の場所が手動の指定として入っていたPCでは、欄を空にして見せる。空のときは、探す範囲から自動で選ぶ。",
+]
+
+[[release]]
 version = "2.236.0"
 date = "2026-12-23"
 title = "対象ファイルの一覧を状態ごとに区切り、失敗の原因と次にすることを出した"

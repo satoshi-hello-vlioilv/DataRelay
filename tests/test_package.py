@@ -55,6 +55,11 @@ class PackageTest(unittest.TestCase):
   for s in STUBS:
    self.assertEqual(self.stubs[s],STUB_MARK)
 
+ def test_no_dll_of_others_is_shipped(self):
+  """製品の DLL（SymNaviA.dll）は、権利が製品の側にあるので、リポジトリにも配る zip にも入れない。各 PC の C:\\NAVIAP の物を使う。"""
+  tracked=subprocess.run(['git','ls-files'],cwd=ROOT,capture_output=True,text=True,encoding='utf-8',check=True).stdout.splitlines()
+  self.assertTrue(tracked);self.assertEqual([n for n in [*self.names,*tracked] if n.lower().endswith('.dll')],[])
+
  def test_build_and_test_files_are_not_shipped(self):
   shipped=[x for x in NOT_SHIPPED if any(n.startswith('DataRelay/'+x) for n in self.names)]
   self.assertEqual(shipped,[])
