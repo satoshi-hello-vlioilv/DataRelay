@@ -35,7 +35,7 @@ class InspectTaskParityTest(I.RouteParityTest):
  for _n in [n for n in dir(I.RouteParityTest) if n.startswith('test_')]:locals()[_n]=None
  del _n
 
- gold_drop=I.READ_CACHE
+ gold_drop=I.TEMP_NAMED
  gold_calm=staticmethod(lambda out:[dict(p,body=json.dumps(strip(json.loads(p['body'])),ensure_ascii=False)) if p.get('body') else p for p in out])   # 流すたびに違う時刻・所要秒は写さない（比べるときも外す）
 
  def py_run(self,name,reqs):return self.py(ASK_SLEEP,name,json.dumps(reqs,ensure_ascii=False),M.D.NOW)

@@ -141,6 +141,7 @@ class JobRunParityTest(unittest.TestCase):
       parts=r['result'].split(' / ')   # 名前・秒数・（更新保留: 場所）・同時出力のまとめ。秒数と場所は比べない
       r['result']=' / '.join([parts[0]]+[x for x in parts[1:] if x.startswith(('同時出力','失敗 ','更新保留 ','後処理 ','行','列','競争'))])+(' / 保留' if any(x.startswith('更新保留: ') for x in parts) else '')
      for x in r.get('extra_formats') or []:x.pop('elapsed',None);x['error']=bool(x.get('error'))   # OS の失敗の文（[Errno 21] …）は、Rust と言い方が違うので、あるかないかだけ比べる
+     if r.get('merge_seconds') is not None:r['merge_seconds']=True   # つなぐのが 0.5 ミリ秒より速いと 0 になる（流すたびに変わる）ので、測ったことだけを比べる
      for k in ('hold_waited','hold_attempts','merge_seconds','axis_seconds'):r[k]=bool(r.get(k)) if k in r else None   # 秒そのものは比べず、あるかないかだけ
     tree={};raw={}
     for sub in ('out','backup'):

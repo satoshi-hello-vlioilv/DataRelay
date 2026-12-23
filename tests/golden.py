@@ -91,6 +91,7 @@ def use_gold(mod,store=EXPECTED,force=False):
  - 写し取るとき（RECORD）・写しが無い試験は、生の Python。
  Linux 以外では、浮動小数の最後の桁・errno の文言・パス区切りが写し（Linux）と違いうるので、写しを使った試験の assertEqual は
  tests/golden_cmp.py の「許し付きの比べ方」になる（Linux は厳密）。"""
+ if RECORD:golden_cmp.mark_gold()   # 写し取る値は記号を経て区切りが混ざるので、写しを使うときと同じ比べ方にする
  if RECORD or USE=='live' or not path_of(mod,store).exists():return False
  if mod in OS_BOUND and not force and not same_os(mod,store):
   only=OS_BOUND[mod]
@@ -113,8 +114,8 @@ def load(mod,store=EXPECTED):
 def flush():
  for (store,mod),g in _STORES.items():
   if g and (store,mod) in _DIRTY:
-   Path(store).mkdir(parents=True,exist_ok=True)
-   path_of(mod,store).write_bytes(gzip.compress(json.dumps(g,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode('utf-8'),9,mtime=0))
+   p=path_of(mod,store);p.parent.mkdir(parents=True,exist_ok=True)
+   p.write_bytes(gzip.compress(json.dumps(g,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode('utf-8'),9,mtime=0))
 
 
 golden_cmp.install_if_needed()
@@ -259,6 +260,7 @@ def tok(v,*roots,env=None):
  for r in roots:
   for form in _root_forms(r):
    s=re.sub(re.escape(form),'<T>',s,flags=re.I) if os.name=='nt' else s.replace(form,'<T>')   # Windows は大小文字を区別しない
+ if NT and (h:=os.environ.get('COMPUTERNAME')):s=re.sub(re.escape(h),'vm',s,flags=re.I)   # Windows の CI は PC の名前が毎回変わる
  for mark,form in _env_pairs(env):
   s=s.replace(form,mark)
  return json.loads(s)

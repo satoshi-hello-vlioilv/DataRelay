@@ -43,6 +43,7 @@ def main():
  t=base64.b64encode(buf.getvalue()).decode();print('NTZIP begin',len(t))
  for i in range(0,len(t),4000):print('NTZIP '+t[i:i+4000])
  print('NTZIP end')
+ sys.exit(any(a or b or rc or not same or not size for _,a,b,same,rc,size,_ in rs))
 
 
 if __name__=='__main__':main()

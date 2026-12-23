@@ -26,4 +26,4 @@ jobs:
           workspaces: desktop
       - working-directory: desktop
         run: cargo build --locked -p datarelay-core -p datarelay-fakenavi
-      - run: python .github/scripts/record_nt.py test_rust_variantscount test_rust_inspectroutes test_rust_inspecttask test_rust_splitbatch
+      - run: python .github/scripts/record_nt.py
