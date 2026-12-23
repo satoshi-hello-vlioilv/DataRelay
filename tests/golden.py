@@ -224,7 +224,7 @@ def _jesc(x):return json.dumps(str(x),ensure_ascii=False)[1:-1]
 def _root_forms(r):
  """一時フォルダー r の書き方。r・実体の名前（Windows の短い名前 RUNNER~1 と長い名前）・それぞれ \\ の二重・四重・/ の形。"""
  out=[]
- for base in (str(r),os.path.realpath(str(r))):
+ for base in dict.fromkeys(spellings(r) if NT else (str(r),os.path.realpath(str(r)))):   # Windows は、ホームを略した形（%USERPROFILE%\\…）も
   for form in [base]+[base.replace('\\','\\'*n) for n in (2,4,8,16)]+[base.replace('\\','/')]:   # 入れ子 1 段ごとに \ は 2 倍になる（本文の中の本文は 8 重・16 重）
    # 入れ子の JSON（本文・ファイルの中身）の中では \\ が 2 重・4 重になる（実測: Windows の CI で、ファイルの中身や本文の中の置き場が <T> に直らなかった）
    if form and form not in out:out.append(form)
@@ -236,11 +236,52 @@ def tok(v,*roots,env=None):
  s=json.dumps(v,ensure_ascii=False,sort_keys=True,default=str)
  for r in roots:
   for form in _root_forms(r):
-   s=re.sub(re.escape(form),'<T>',s,flags=re.I) if os.name=='nt' else s.replace(form,'<T>')   # Windows は大小文字を区別しない
+   s=re.sub(re.escape(form),'<T>',s,flags=re.I) if NT else s.replace(form,'<T>')   # Windows は大小文字を区別しない
  if NT and (h:=os.environ.get('COMPUTERNAME')):s=re.sub(re.escape(h),'vm',s,flags=re.I)   # Windows の CI は PC の名前が毎回変わる。Linux の写しと同じ名前にそろえる（比べるときは golden_cmp の host の規則）
  for mark,form in _env_pairs(env):
-  s=s.replace(form,mark)
+  s=re.sub(re.escape(form),mark,s,flags=re.I) if NT else s.replace(form,mark)
  return json.loads(s)
+
+
+# ---- Windows の写しの、置き場の書き方（段 8）----
+# Windows では、同じ置き場が答えの中にいろいろな書き方で出る: そのまま・全部小文字（os.path.normcase を通した RNE の鍵）・`%USERPROFILE%\\…` の略・
+# / 区切り・入れ子の JSON の中で \\ が 2 倍・4 倍。どれも <T> に直すと、戻すときに元の書き方が分からず、設定の写しの RNE の鍵が合わなくなる
+# （実測: 写しで流すと「覚えが無い」答えになった）。写しへ入れる値では、書き方を記号に残す: <T~番号・大小・区切り>
+#   番号: spellings の何番目の道か ／ 大小: N＝そのまま・L＝小文字 ／ 区切り: JSON の字での \\ の数か /
+_SPELL=re.compile(r'<([TRP])~(\d)([NL])(\d+|/)>')
+
+
+def spellings(r,real=None,home=None):
+ """置き場 r の道の書き方の並び（番号は写しに残るので、並びを変えない）: そのまま・実体の名前（Windows の短い名前と長い名前）・ホームを略した形・試験の印 <HOME> の形。"""
+ r=str(r);real=real if real is not None else os.path.realpath(r);home=(home if home is not None else os.environ.get('USERPROFILE') or os.path.expanduser('~')).rstrip('\\/')
+ short=lambda m:next((m+x[len(home):] for x in (r,real) if home and x.lower().startswith(home.lower()) and x[len(home):][:1] in ('\\','/')),r)
+ return [r,real,short('%USERPROFILE%'),short('<HOME>')]
+
+
+def spell_tok(s,roots):
+ """JSON の字 s の中の置き場を、書き方つきの記号に直す。roots: [(名前, spellings の並び)]。区切りが混ざった道など、決まった書き方でない物は残す（あとで tok が直す）。"""
+ for mark,forms in sorted(roots,key=lambda x:-len(x[1][0])):
+  for i,form in enumerate(forms):
+   parts=[re.escape(json.dumps(x,ensure_ascii=False)[1:-1]) for x in re.split(r'[\\/]',form)]
+   if len(parts)<2 or not parts[0]:continue   # 区切りの無い物・/ で始まる物（Linux の道）は、ここでは扱わない
+   plain=re.sub(r'[\\/]','/',form)
+   def sub(m):
+    x=re.sub(r'\\+','/',m.group(0));k='N' if x==plain else 'L' if x==plain.lower() else ''
+    return f'<{mark}~{i}{k}{"/" if m.group(1)=="/" else len(m.group(1))}>' if k else m.group(0)
+   s=re.sub(parts[0]+r'(\\+|/)'+r'\1'.join(parts[1:]),sub,s,flags=re.I)
+ return s
+
+
+def spell_back(s,roots):
+ """spell_tok で直した記号を、いまの置き場の、同じ書き方に戻す。"""
+ by=dict(roots)
+ def sub(m):
+  mark,i,k,sep=m.groups();form=json.dumps(re.sub(r'[\\/]','/',by[mark][int(i)]),ensure_ascii=False)[1:-1]
+  return (form.lower() if k=='L' else form).replace('/','/' if sep=='/' else '\\'*int(sep))
+ return _SPELL.sub(lambda m:sub(m) if m.group(1) in by else m.group(0),s)
+
+
+def _spell_roots(t):return ([('T',spellings(t))] if t is not None else [])+[(m,spellings(r)) for m,r in env_roots()]
 
 
 def key_sources(sources,*roots):
@@ -251,6 +292,7 @@ def key_sources(sources,*roots):
 def untok(v,t,env=None):
  """<T> を、いまの一時フォルダー t に、<R>・<P> を、いまの作業フォルダーとその親に戻す（写すとき tok で直した物）。t が None なら <T> はそのまま。"""
  s=json.dumps(v,ensure_ascii=False,sort_keys=True)
+ if NT and '~' in s:s=spell_back(s,_spell_roots(t))
  # Windows の書き方（\\ 区切り）を差し込むと、写しの中の入れ子の JSON（本文など）で \\ の数が合わず壊れる（実測: Invalid \\escape）。/ 区切りの形で戻す
  # （Windows もこの形を受け付ける。Rust の答えの \\ 区切りとの違いは、比べ方〈golden_cmp〉が区切りの違いとして吸収する）
  if t is not None:s=s.replace('<T>',_jesc(str(t).replace('\\','/')))
@@ -412,7 +454,9 @@ def answer(mod,tag,case,t,live,store=EXPECTED,salt='',dirs=False,restore=True):
  v=rt(live())
  if RECORD:
   assert not NT or mod in OS_BOUND,f'{mod} の写しは Linux で取る（Windows で取るのは OS_BOUND の試験だけ）'
-  e=tok(_enc(v),*([t] if t is not None else []))
+  e=_enc(v)
+  if NT and restore:e=json.loads(spell_tok(json.dumps(e,ensure_ascii=False),_spell_roots(t)))   # Windows は、置き場の書き方を記号に残す
+  e=tok(e,*([t] if t is not None else []))
   if key in load(mod,store) and load(mod,store)[key]!=e and not dirs:
    raise AssertionError(f'同じ頼みで Python の答えが違います（{mod}・{tag}）。答えを決める入力が、頼み（case）に入っていません')
   if dirs:e={'v':e,'dirs':sorted(p.relative_to(t).as_posix() for p in Path(t).rglob('*') if p.is_dir())}

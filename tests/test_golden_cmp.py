@@ -193,6 +193,60 @@ class WindowsLikeKeysTest(unittest.TestCase):
   self.assertEqual([r[0] for r in golden.fs_state(d)],['DataRelay.exe','Zed.txt','b.txt','config/a.json'],'大小文字を区別して並べる（Windows の Path の並びに任せない）')
 
 
+class WindowsSpellingTest(unittest.TestCase):
+ """Windows の写しが、置き場の書き方（小文字にした鍵・%USERPROFILE% の略・入れ子の JSON の \\\\ の数）を失わずに往復することを、Windows の道の字で確かめる。
+ 実測（Windows の写しの 1 回目）: どれも <T> に直すと、戻した設定の写しの RNE の鍵が合わず、32 本のうち 17 本が赤だった。"""
+ A='C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\tmpaaaa1111';AL='C:\\Users\\runneradmin\\AppData\\Local\\Temp\\tmpaaaa1111'
+ B='D:\\work\\Temp\\tmpbbbb2222'
+ ENV=[('R','D:\\a\\DataRelay\\DataRelay'),('P','D:\\a\\DataRelay')]
+ REAL={A:AL}
+
+ def setUp(self):
+  from unittest import mock
+  home='C:\\Users\\runneradmin';real=golden.spellings
+  for k,v in dict(NT=True,env_roots=lambda:self.ENV,spellings=lambda r:real(r,self.REAL.get(str(r),str(r)),home)).items():
+   m=mock.patch.object(golden,k,v);m.start();self.addCleanup(m.stop)
+
+ def values(self,t):
+  long=self.REAL.get(t,t);short='%USERPROFILE%'+long[len('C:\\Users\\runneradmin'):] if long.startswith('C:\\Users\\') else long
+  body={'path':t+'\\shared\\表.csv','rne':long+'\\x.RNE','value':short+'\\shared','root':self.ENV[0][1]+'\\lib'}
+  return {'key':(long+'\\X.rne').lower(),'root_key':(self.ENV[0][1]+'\\相対\\x.rne').lower(),'posix':t.replace('\\','/')+'/a.csv','bare':t,'parent':self.ENV[1][1],
+          'body':json.dumps(body,ensure_ascii=False),'deep':json.dumps({'body':json.dumps(body)}),'list':[body]}
+
+ def record(self,v,t):return golden.tok(json.loads(golden.spell_tok(json.dumps(v,ensure_ascii=False),golden._spell_roots(t))),t)
+
+ def test_round_trip_in_the_same_place(self):
+  v=self.values(self.A);r=self.record(v,self.A);text=json.dumps(r,ensure_ascii=False).lower()
+  for w in ('tmpaaaa','runner','userprofile','datarelay'):self.assertNotIn(w,text,'写しに、この PC の場所を残さない')
+  self.assertEqual(golden.untok(r,self.A),v,'書き方まで元どおり')
+
+ def test_restored_in_the_spelling_of_another_place(self):
+  got=golden.untok(self.record(self.values(self.A),self.A),self.B);want=self.values(self.B)
+  self.assertEqual(got,want,'別の一時フォルダーでも、その場所の、同じ書き方に戻る')
+
+ def test_roots_come_back_without_a_temp_folder(self):
+  v={'a':self.ENV[0][1]+'\\lib','b':self.ENV[1][1].lower()}
+  self.assertEqual(golden.untok(golden.tok(json.loads(golden.spell_tok(json.dumps(v),golden._spell_roots(None)))),None),v)
+
+ def test_keys_do_not_depend_on_the_spelling_or_the_place(self):
+  key=lambda t:golden.key_of('t',golden.tok(self.values(t),t),'')
+  home={'body':'<HOME>'+self.AL[len('C:\\Users\\runneradmin'):]+'\\new'}
+  self.assertEqual(golden.tok(home,self.A),{'body':'<T>\\new'},'試験が <HOME> に直した道も、一時フォルダーの名前を残さない')
+  self.assertEqual(golden.tok({'v':self.values(self.A)['list'][0]['value']},self.A),{'v':'<T>\\shared'})
+  other=self.A.replace('aaaa1111','cccc3333');self.REAL=dict(self.REAL,**{other:self.AL.replace('aaaa1111','cccc3333')})
+  self.assertEqual(key(self.A),key(other),'一時フォルダーの名前が変わっても、鍵は同じ')
+
+ def test_answer_records_and_replays(self):
+  from unittest import mock
+  d=tempfile.TemporaryDirectory();self.addCleanup(d.cleanup);st=Path(d.name)/'expected';mod='test_rust_text'
+  drop=lambda:[golden._STORES.pop((str(st),mod),None),golden._DIRTY.discard((str(st),mod))];self.addCleanup(drop)
+  v=self.values(self.A)
+  with mock.patch.object(golden,'RECORD',True):
+   golden.answer(mod,'x',{'q':self.A},self.A,lambda:v,store=st)
+   g=golden._STORES[(str(st),mod)];p=golden.nt_path(mod,st);p.parent.mkdir(parents=True);p.write_bytes(gzip.compress(json.dumps(g).encode('utf-8')));drop()
+  self.assertEqual(golden.answer(mod,'x',{'q':self.B},self.B,lambda:self.fail('live は流さない'),store=st),self.values(self.B))
+
+
 class Wrapped:
  """取り付けの見本。mark は写しを使ったふりをする。"""
  mark=False
