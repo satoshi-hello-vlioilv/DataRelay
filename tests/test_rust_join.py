@@ -226,9 +226,8 @@ print(json.dumps(out,ensure_ascii=False))
   py=self.py(ASK,'kpy',json.dumps(reqs,ensure_ascii=False),NOW)
   rs=self.rust('krs',reqs)
   def same(body):
-   d=json.loads(COPY.sub('<写し>',body).replace('/kpy/','/K/').replace('/krs/','/K/').replace('\\\\kpy\\\\','\\\\K\\\\').replace('\\\\krs\\\\','\\\\K\\\\'))
-   for x in d.get('copies') or []:x['elapsed']=0   # 写すのにかかった秒は毎回違う
-   return d
+   d=json.loads(body.replace('/kpy/','/K/').replace('/krs/','/K/').replace('\\\\kpy\\\\','\\\\K\\\\').replace('\\\\krs\\\\','\\\\K\\\\'))
+   calm_copies(d);return d   # 写しの名前は、読み終えた字の中で隠す（Python の本文は日本語が \\uXXXX なので、本文のまま探すと前の字とつながって見つからない）
   for q,p,x in zip(reqs,py,rs):
    what=f'{q["path"]} {q["body"][:200]}'
    self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {what}')
@@ -269,9 +268,10 @@ print(json.dumps(out,ensure_ascii=False))
         pre([A,C],full,columns=[{'source':'A','name':'品番'},{'source':'B','name':'棚','as':'置き場'}])]
   py=self.py(ASK,'xpy',json.dumps(reqs,ensure_ascii=False),NOW);rs=self.rust('xrs',reqs)
   def same(body):
-   d=json.loads(COPY.sub('<写し>',body).replace('/xpy/','/X/').replace('/xrs/','/X/').replace('\\\\xpy\\\\','\\\\X\\\\').replace('\\\\xrs\\\\','\\\\X\\\\'))
+   d=json.loads(body.replace('/xpy/','/X/').replace('/xrs/','/X/').replace('\\\\xpy\\\\','\\\\X\\\\').replace('\\\\xrs\\\\','\\\\X\\\\'))
+   calm_copies(d)
    for v in [d.get('copy'),*(d.get('copies') or [])]:
-    if isinstance(v,dict):v.update(elapsed=0,**{k:0 for k in ('bytes','total') if v.get(k)})   # ブックの大きさは、作った時刻が入るので録るたびに変わる
+    if isinstance(v,dict):v.update(**{k:0 for k in ('bytes','total') if v.get(k)})   # ブックの大きさは、作った時刻が入るので録るたびに変わる
    return d
   for q,p,x in zip(reqs,py,rs):self.assertEqual((x['status'],same(x['body'])),(p['status'],same(p['body'])),q['body'][:300])
   b=[json.loads(x['body']) for x in rs]
