@@ -42,7 +42,7 @@ fn walk(node: &Value, files: &mut Vec<String>, folders: &mut Vec<String>) {
 }
 
 /// 式に書いてある場所。式を読めなければ空（MError は握る）。Rust が担当しない式は Err(())。
-fn literal_paths(code: &str) -> Result<(Vec<String>, Vec<String>), ()> {
+pub(crate) fn literal_paths(code: &str) -> Result<(Vec<String>, Vec<String>), ()> {
     let (mut files, mut folders) = (Vec::new(), Vec::new());
     match read_queries(code, DEFAULT_NAME) {
         Ok(qs) => qs.iter().for_each(|q| walk(&q.node.to_json(), &mut files, &mut folders)),
@@ -50,6 +50,11 @@ fn literal_paths(code: &str) -> Result<(Vec<String>, Vec<String>), ()> {
         Err(_) => return Err(()),
     }
     Ok((files, folders))
+}
+
+/// 式に書いた場所を、絶対の道にする（navi_mrun.resolve_m_path）。
+pub(crate) fn place(bases: &paths::Bases, raw: &str) -> String {
+    paths::py_path(&bases.resolve_path(Some(&paths::expand(raw)), None))
 }
 
 /// 対象が読む材料の場所（navi_mrun.job_inputs）。→ (ファイル, フォルダー)。クエリが無ければ空。
@@ -63,7 +68,7 @@ pub fn job_inputs(core: &Core, job: &Map<String, Value>) -> Result<(Vec<String>,
     let Some(q) = list.iter().find(|x| x["id"].as_str() == Some(qid.as_str())) else { return Ok((vec![], vec![])) };
     let (files, folders) = literal_paths(&pyish::text_or_empty(q.get("code"))).map_err(|_| "UNSUPPORTED".to_string())?;
     let bases = core.bases().ok_or_else(|| "基準になる場所が分かりません".to_string())?;
-    let resolve = |raw: &String| paths::py_path(&bases.resolve_path(Some(&paths::expand(raw)), None));
+    let resolve = |raw: &String| place(&bases, raw);
     Ok((files.iter().map(resolve).collect(), folders.iter().map(resolve).collect()))
 }
 

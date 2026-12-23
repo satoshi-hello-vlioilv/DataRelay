@@ -7,10 +7,10 @@
 //!   - POST /api/apply-path-suggestion … 見つけた候補を設定へ書く（置き場の中なら .\… の書き方で持つ）
 //!   - GET  /api/machine-paths         … 場所の設定が、このPCではどこを指し、いまの構成で要るのか（2.34.0〜）
 //!
-//! 見つからない物の近くを探す（find_nearby_file。フォルダーを深く歩く順が Python の版で違う）は Python へ回す。
+//! 見つからない物は、近くを名前で探して候補を添える（`nearby`）。
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
-use crate::{paths, pyish, routes::Core, schedule, writer};
+use crate::{nearby, paths, pyish, routes::Core, schedule, writer};
 use chrono::NaiveDateTime;
 use serde_json::{json, Map, Value};
 
@@ -228,14 +228,6 @@ fn answer_freshness(core: &Core) -> R<Reply> {
     Ok(Reply::json(200, &json!({"ok": bad == 0, "items": items, "attention": bad, "held": held, "summary": summary})))
 }
 
-/// request.get_json(force=True)（辞書でなければ Python が落ちるので Pass）。
-fn body(ask: &Ask) -> R<Map<String, Value>> {
-    match writer::body_json(ask, true)? {
-        Some(Value::Object(m)) => Ok(m),
-        _ => Err(Pass),
-    }
-}
-
 fn is_file(p: &str) -> bool {
     std::fs::metadata(p).map(|m| m.is_file()).unwrap_or(false)
 }
@@ -259,7 +251,7 @@ pub(crate) fn post_path_check(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn answer_path_check(core: &Core, ask: &Ask) -> R<Reply> {
-    let d = body(ask)?;
+    let d = writer::body_object(ask, true)?;
     let c = config::read(core)?;
     let b = core.bases().ok_or(Pass)?;
     let item = d.get("item").cloned().unwrap_or(Value::Null);
@@ -269,10 +261,9 @@ fn answer_path_check(core: &Core, ask: &Ask) -> R<Reply> {
             let expected = if k == "symnavim_conf" { "symnavim.conf" } else { "empty.accdb" };
             let value = c.get(k).cloned().unwrap_or(json!(""));
             let p = resolved(&b, Some(&value));
-            if !is_file(&p) {
-                return Err(Pass); // 近くを探す（find_nearby_file）は Python が受け持つ
-            }
-            json!({"ok": true, "configured": py_text(Some(&value)), "resolved": p, "candidates": [], "needs_reselect": false,
+            let ok = is_file(&p);
+            let candidates = if ok { vec![] } else { nearby::find_one(core, expected) };
+            json!({"ok": ok, "configured": py_text(Some(&value)), "resolved": p, "needs_reselect": !ok && candidates.is_empty(), "candidates": candidates,
                    "item": k, "label": expected})
         }
         Some("rne") => {
@@ -289,15 +280,13 @@ fn answer_path_check(core: &Core, ask: &Ask) -> R<Reply> {
             let raw = j.get("rne_path").filter(|v| pyish::truthy(v)).or_else(|| j.get("rne")).cloned();
             let rp = config::rne_path(core, &j, &c).ok_or(Pass)?;
             let ok = is_file(&rp);
-            if !ok && j.get("rne").is_some_and(pyish::truthy) {
-                return Err(Pass); // 近くを探す（find_nearby_file）は Python が受け持つ
-            }
+            let candidates = if ok { vec![] } else { nearby::find_one(core, &pyish::text_or_empty(j.get("rne"))) };
             let folder = crate::naming::text_or(c.get("rne_folder"), r".\rne");
             let w = b.locate(&pyish::text_or_empty(raw.as_ref()), Some(&folder));
             let list = |k: &str| w.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
             let tried: Vec<Value> =
                 list("tried").into_iter().zip(list("tried_from")).map(|(p, lb)| json!({"path": p, "label": lb})).collect();
-            json!({"ok": ok, "configured": py_text(raw.as_ref()), "resolved": rp, "candidates": [], "needs_reselect": !ok,
+            json!({"ok": ok, "configured": py_text(raw.as_ref()), "resolved": rp, "needs_reselect": !ok && candidates.is_empty(), "candidates": candidates,
                    "item": "rne", "job_id": job_id, "label": j.get("rne").cloned().unwrap_or(Value::Null), "tried": tried})
         }
         _ => return Ok(Reply::json(400, &json!({"error": "確認対象が不正です"}))),
@@ -311,7 +300,7 @@ pub(crate) fn post_apply_path_suggestion(core: &Core, ask: &Ask, _: &[String]) -
 }
 
 fn answer_apply(core: &Core, ask: &Ask) -> R<Reply> {
-    let d = body(ask)?;
+    let d = writer::body_object(ask, true)?;
     let item = d.get("item").cloned().unwrap_or(Value::Null);
     let job_id = d.get("job_id").cloned().unwrap_or(Value::Null);
     let candidate = match d.get("candidate") {
@@ -321,14 +310,11 @@ fn answer_apply(core: &Core, ask: &Ask) -> R<Reply> {
         Some(_) => return Err(Pass), // Path(数) は Python が落ちる
     };
     let Some(candidate) = candidate.filter(|p| {
-        // 相対の道は Python の今いるフォルダーから読むので、Rust では決めない
-        !paths::is_absolute(p) || is_file(p)
+        // 候補は、いつも絶対の場所で渡している
+        paths::is_absolute(p) && is_file(p)
     }) else {
         return Ok(Reply::json(400, &json!({"error": "修正候補が存在しません"})));
     };
-    if !paths::is_absolute(&candidate) {
-        return Err(Pass);
-    }
     let b = core.bases().ok_or(Pass)?;
     // 相対パスの基準（置き場）の中なら .\… で持つ（読み直して同じ物に着くときだけ）。外なら絶対パス
     let stored = b.to_relative(&candidate, true).unwrap_or_else(|| paths::resolve(&candidate));

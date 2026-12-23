@@ -105,6 +105,20 @@ pub(crate) fn cell_text(v: &MV) -> String {
     }
 }
 
+/// クエリの式を読む（navi_mrun.document）。読めなければ理由の文。
+fn open(q: &Value) -> Result<Document, String> {
+    let name = text(&q["name"]);
+    Document::from_text(text(&q["code"]), if name.is_empty() { "クエリ1" } else { name }).map_err(|e| match e {
+        crate::mlang::document::DocErr::Syntax(m) => m,
+        crate::mlang::document::DocErr::Unsupported => NOT_HERE.to_string(),
+    })
+}
+
+/// 対象が出すクエリの名前（事前診断に出す）。決まらなければ理由の文。
+pub(crate) fn shown_name(q: &Value, job: &Map<String, Value>) -> Result<String, String> {
+    output_name(&open(q)?, q, job)
+}
+
 /// どのクエリを出すか（output_name）。対象で選んでいればそれ、無ければクエリの既定、それも無ければ式から決める。
 pub(crate) fn output_name(doc: &Document, q: &Value, job: &Map<String, Value>) -> Result<String, String> {
     let from_job = crate::pyish::strip(&crate::pyish::text_or_empty(job.get("query_out"))).to_string();
@@ -193,10 +207,7 @@ pub(crate) fn write_intermediate(
 ) -> Result<(i64, i64, Map<String, Value>), String> {
     let started = Instant::now();
     let name_of = text(&q["name"]);
-    let doc = Document::from_text(text(&q["code"]), if name_of.is_empty() { "クエリ1" } else { name_of }).map_err(|e| match e {
-        crate::mlang::document::DocErr::Syntax(m) => m,
-        crate::mlang::document::DocErr::Unsupported => NOT_HERE.to_string(),
-    })?;
+    let doc = open(q)?;
     let name = output_name(&doc, q, job)?;
     enter(b.clone());
     let evaluated = doc.evaluate(Some(&name), None, vec![]);

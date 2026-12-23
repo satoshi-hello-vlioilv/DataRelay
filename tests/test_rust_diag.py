@@ -7,7 +7,7 @@
 - 場所の直し: 置き場の中の候補（.\… で持つ）・外の候補（絶対パス）・無い候補・不正な対象・無い対象。直したあとの設定の写しも比べる
 - このPCでの場所: 名前だけの RNE・個別のパス・出力先を持たない対象・ACCDB を同時に出す対象・結合マスタの名前だけのファイル・
   別の利用者のフォルダー・<PC>・読める／壊れた symnavim.conf・このPCに接続情報があるとき・控えを取らない設定で比べる
-- 見つからない物の近くを探す（find_nearby_file）・相対の候補は Python へ回す
+- 見つからない物は、近くを探して候補を添える（探す順と時間の上限は旧 Python と変えてあるので、Rust の答えだけを確かめる）
 実行: python -m unittest tests.test_rust_diag -v
 """
 import json,os,sys,unittest
@@ -149,11 +149,15 @@ class DiagParityTest(unittest.TestCase):
   self.assertEqual(bad,[],'Rust と Python で役割が違う書き方（書き方・Rust・Python）。1 つでもあれば、判定の読み方がずれている')
 
  def test_python_only_cases(self):
-  """見つからない物の近くを探す・相対の候補・本文が辞書でない・同じに読めない時刻・symnavim.conf の書き方の誤り、は Python へ回す。"""
+  """見つからない物は近くを探して候補を添える。相対の候補・確認する物が無い本文は断る。"""
   sh=self.make('donly')
-  rs=self.rust('donly',[post('/api/path-check',{'item':'accdb_template'}),post('/api/path-check',{'item':'rne','job_id':'f8','value':'無い.RNE'}),
+  deep=self.t/'donly'/'data'/'奥'/'もう1段';deep.mkdir(parents=True,exist_ok=True);(deep/'近くの見本8.RNE').write_bytes(b'x')
+  rs=self.rust('donly',[post('/api/path-check',{'item':'accdb_template'}),post('/api/path-check',{'item':'rne','job_id':'f8','value':'近くの見本8.RNE','expected_name':'近くの見本8.RNE'}),
+                        post('/api/path-check',{'item':'rne','job_id':'f8','value':'どこにも無い見本8.RNE','expected_name':'どこにも無い見本8.RNE'}),
                         post('/api/apply-path-suggestion',{'item':'rne','job_id':'f2','candidate':'候補.RNE'}),post('/api/path-check','null')])
-  self.assertEqual([x['status'] for x in rs],[0,0,0,0])
+  self.assertEqual([x['status'] for x in rs],[200,200,200,400,400]);b=[json.loads(x['body']) for x in rs]
+  self.assertFalse(b[0]['ok']);self.assertEqual((b[1]['ok'],b[1]['needs_reselect'],[c for c in b[1]['candidates'] if 'もう1段' in c]!=[]),(False,False,True))
+  self.assertEqual((b[2]['ok'],b[2]['candidates'],b[2]['needs_reselect']),(False,[],True));self.assertTrue(b[2]['tried'])
   self.assertTrue(sh.is_dir())
   # 実行の時刻が Rust で同じに読めない形（小数の秒が1桁）なら、新しさは Python へ回す
   self.make('dfrac')

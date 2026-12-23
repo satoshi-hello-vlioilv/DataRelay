@@ -61,6 +61,7 @@ pub mod navi;
 mod navidiag;
 pub mod naviscan;
 pub mod navistatus;
+mod nearby;
 pub mod parquetout;
 pub mod paths;
 pub mod period;
