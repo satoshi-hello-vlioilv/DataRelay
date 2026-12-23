@@ -1227,7 +1227,7 @@ impl Render for CalendarView {
 }
 
 fn sample() -> Month {
-    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/ui-compare/gpui-stage3/fixtures/calendar-2026-12.json"))
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/ui-compare/gpui/fixtures/calendar-2026-12.json"))
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .map(|v| Month::parse(&v))

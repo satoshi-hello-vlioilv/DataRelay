@@ -1,4 +1,4 @@
-// 段 8 の比べ用。段 7 の web_shoot.mjs と同じ作りで、候補の窓（Web の `showPathResult`。#path-suggestion）の 3 つの姿と、診断の上に開く姿、「今すぐ」のあとの知らせを撮る。
+// 候補の窓（Web の `showPathResult`。#path-suggestion）の 3 つの姿と、診断の上に開く姿、「今すぐ」のあとの知らせを撮る。
 // Web 版の画面を、見本の答え（fixtures/*.json）で描いて PNG にする（GPUI 版と並べる比べ用）。
 // 使い方: node web_shoot.mjs <出力フォルダー>   （リポジトリの直下から。templates/index.html と static/ をそのまま読む）
 // 画面は「論理 1728×1152・倍率 1.25」（利用者の PC）と「論理 1536×864・倍率 1.25」（フル HD）で撮る。/api/… は見本で返し、無い物は {} を返す。

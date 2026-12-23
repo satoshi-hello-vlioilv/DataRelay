@@ -263,8 +263,6 @@ pub struct Core {
     runner: OnceLock<std::sync::Arc<crate::runner::Runner>>,
     /// Python へ回した問い合わせの数（行き先ごと。片付けの根拠にするための記録）
     fallbacks: Mutex<std::collections::HashMap<String, u64>>,
-    /// 並べて比べた結果の数（shadow.rs）
-    pub(crate) shadow: crate::shadow::Tally,
     /// 調べものの状態（inspecttask.rs。裏の糸が使うので、自分への弱い参照 `me` も要る）
     pub(crate) inspect: crate::inspecttask::State,
     /// 分け方を試す状態（splitbatch.rs）
@@ -338,11 +336,6 @@ impl Core {
     }
 
     /// アプリの場所を知っている中身。
-    /// 現在時刻を決め打ちにした中身（試験用。窓の側の試験が、時刻の入る答えを毎回同じにするため）。
-    pub fn with_fixed_now(year: i32, month: u32, day: u32) -> Self {
-        Core { fixed_now: chrono::NaiveDate::from_ymd_opt(year, month, day).and_then(|d| d.and_hms_opt(9, 0, 0)), ..Self::default() }
-    }
-
     pub fn with_program(program_root: &Path) -> Self {
         Core { program_root: Some(PathBuf::from(paths::resolve(&program_root.to_string_lossy()))), ..Self::default() }
     }
@@ -394,11 +387,6 @@ impl Core {
     }
 
     /// この問い合わせに当たる表のルート（`/api/docs/<doc_id>` の形）。無ければ None。
-    pub fn pattern_of(&self, ask: &Ask) -> Option<&'static str> {
-        let method = if ask.method == "HEAD" { "GET" } else { ask.method };
-        ROUTES.iter().filter(|(m, _, _)| *m == method).find_map(|(_, pattern, _)| match_path(pattern, ask.path).map(|_| *pattern))
-    }
-
     /// handle に、Python へ回した理由をつけたもの。
     pub fn route(&self, ask: &Ask) -> Result<Reply, Reason> {
         let method = if ask.method == "HEAD" { "GET" } else { ask.method };

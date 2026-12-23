@@ -562,24 +562,21 @@ mod tests {
     #[test]
     fn gap_from_rules() {
         let job = |v: Value| v.as_object().cloned().unwrap();
-        let g = |v: Value| schedule_gap_minutes(&job(v)).ok().flatten();
+        let g = |v: Value| schedule_gap_minutes(&job(v));
         assert_eq!(g(json!({"schedules": [{"enabled": true, "type": "interval", "interval_minutes": 0}]})), Some(60));
         assert_eq!(g(json!({"schedules": [{"enabled": true, "type": "weekdays", "weekdays": [1, 2, 3]}]})), Some(2880));
         assert_eq!(g(json!({"schedules": [{"enabled": true}, {"enabled": true, "type": "monthly"}]})), Some(1440));
         assert_eq!(g(json!({"schedules": [{"enabled": false, "type": "interval"}]})), None);
-        assert!(schedule_gap_minutes(&job(json!({"schedules": [{"enabled": true, "interval_minutes": "x"}]}))).is_err());
+        assert_eq!(
+            g(json!({"schedules": [{"enabled": true, "type": "interval", "interval_minutes": "x"}]})),
+            Some(60),
+            "読めない間隔は既定の 60 分"
+        );
     }
 
     #[test]
     fn minutes_floor_like_python() {
         assert_eq!(minutes_between(at("2026-11-02T09:05:07.1"), at("2026-11-02T09:00:00")), 5);
         assert_eq!(minutes_between(at("2026-11-02T09:00:00"), at("2026-11-02T09:00:30")), -1);
-    }
-
-    #[test]
-    fn list_like_python() {
-        assert_eq!(py_list(Some(&json!("ab"))).ok(), Some(vec![json!("a"), json!("b")]));
-        assert_eq!(py_list(Some(&json!({"k": 1}))).ok(), Some(vec![json!("k")]));
-        assert!(py_list(Some(&json!(3))).is_err());
     }
 }

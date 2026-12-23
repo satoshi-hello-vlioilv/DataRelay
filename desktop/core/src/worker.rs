@@ -102,7 +102,7 @@ pub fn defaults_note() -> String {
 }
 
 /// 起こしたワーカーを、種類と担当（Python か Rust か）ごとに数える。最初の 1 回と、その後は 100 回ごとに記録へ残す
-/// （`WORKER_SPAWN mode=job by=python count=N`。desktop/tools/fallback_report.py が集める）。記録のために本業は止めない。
+/// （`WORKER_SPAWN mode=job by=python count=N`）。記録のために本業は止めない。
 fn note_spawn(mode: &str, by: &str) {
     static SEEN: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
     let key = format!("mode={mode} by={by}");

@@ -140,7 +140,7 @@ fn decode_chunk(buf: &[u8], enc: &str) -> Option<(String, bool)> {
 /// どの符号化で読むかを決める（BOM 付き UTF-8・CP932・UTF-8 の順に、見出しの 1 件が読めた符号化を使う）。
 /// 先頭の 8192 バイトから見て、1 件が収まらなければ倍ずつ延ばす。`whole` は、buf がファイルの終わりまであるか。
 /// → (符号化, 読めた先頭の字, 見出しの 1 件)。どれでも読めなければ Ok(None)。buf では足りなければ Err(続きが要る)。
-pub(crate) fn pick_encoding(buf: &[u8], delim: char, whole: bool) -> Result<Option<(&'static str, String, Vec<String>)>, NeedMore> {
+pub(crate) fn pick_encoding(buf: &[u8], delim: char, whole: bool) -> Result<Option<Header>, NeedMore> {
     for enc in ["utf-8-sig", "cp932", "utf-8"] {
         let mut take = CHUNK;
         loop {
@@ -166,6 +166,9 @@ pub(crate) fn pick_encoding(buf: &[u8], delim: char, whole: bool) -> Result<Opti
     }
     Ok(None)
 }
+
+/// 読めた見出し（文字コードの名前・読めた先頭の字・列の名前）。
+pub(crate) type Header = (&'static str, String, Vec<String>);
 
 /// 符号化を決めるのに、もっと先まで読む必要がある。
 #[derive(Debug)]

@@ -102,7 +102,7 @@ struct Obj {
 
 /// read_rne_layout。読めなければ None。
 pub fn read_layout(path: &str) -> Option<Layout> {
-    let Some(lines) = lines_of(path) else { return None };
+    let lines = lines_of(path)?;
     if lines.first().map(String::as_str) != Some("NAVI>") {
         return None;
     }
@@ -145,11 +145,11 @@ fn date_name(name: &str) -> bool {
 
 /// read_conditions。読めなければ None。
 pub fn read_conditions(path: &str) -> Option<Vec<Cond>> {
-    let Some(lines) = lines_of(path) else { return None };
+    let lines = lines_of(path)?;
     if lines.first().map(String::as_str) != Some("NAVI>") {
         return None;
     }
-    let Some(pos) = lines.iter().rposition(|x| x == "LWT") else { return None };
+    let pos = lines.iter().rposition(|x| x == "LWT")?;
     let ids_ = ids(lines.get(pos + 3)?)?;
     let mut starts: HashMap<i64, usize> = HashMap::new();
     for i in 0..lines.len().saturating_sub(2) {

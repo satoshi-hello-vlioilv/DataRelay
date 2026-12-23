@@ -104,26 +104,13 @@ Python が居ない世界では、これらは「Python と同じ答えを返す
 - `DATARELAY_{JOB,SPLIT,LOCAL,DIAG,QUERY}_WORKER`: 未指定なら Rust（2.176.0〜）。`python` と書くと、その種類だけ Python のワーカーへ戻る（逃げ道）。起動のとき app.log に `WORKER_DEFAULTS` で現状を残す。
 - `DATARELAY_ACCDB=rust`: ACCESS の COM 書き出しを Rust にする。実機の ACE が未確認のため、既定は Python のまま。
 - `DATARELAY_ACCDB=rust`: ACCESS の書き込みを Rust の COM にする（同上）。
-- `DATARELAY_SHADOW=1`（`desktop/tools/shadow_on.cmd`・`shadow.rs`）: Rust が答えた**読み取りだけ**の問い合わせ（GET と、プレビュー系の POST）を Python にも聞き、食い違いを `SHADOW_MATCH`/`SHADOW_DIFF` に残す。書き込み・実行は 2 度流さないので比べない。`/api/instance`・`/api/background-tasks` などの変わる物と、`core-only` のルートは比べない。
-- 集計: `python desktop/tools/fallback_report.py <app.log …>`（2.155.0 で、ワーカーの節を足した）。
+- 並べて比べる仕組み（`DATARELAY_SHADOW=1`）と集計の道具は、2.199.0 で Python を外して比べる相手が居なくなったので、2.231.0 で消した。
 
 ## 8. 実機でお願いすること
 
 **（2.203.0 で、実機チェックは Python と比べる物から、Python を使わず「失敗を見落とさず、合格か問題ありを出す」物に変わった。次の段落は 2.202.0 までの説明で、段 5 の確認は済んでいる）** **いちばん簡単な道（2.162.0〜）: 実機チェック 1 回**。`desktop\tools\jikki_check.cmd` を実行して数分待つ（DataRelay を開いているなら、通知領域のアイコンの右クリック「実機チェック」でも同じ）。登録した対象を Python と Rust の両方のワーカーで流して出力の中身を自動で比べ、「全部 OK」か「この件が違う（何行目・何列目）」と、**次にすること**の 1 行を出す。出力は手元の一時フォルダーで、本番の出力・設定は書き換えない。全部 OK なら、下の記録集め（1〜4）を待たずに、段 5（ワーカーの既定を Rust にする）へ進んでよい。Rust 未対応の対象（手元の対象の同時出力・Rust の M が読めない後処理など）は「Rust 未対応」に分けて出る（違いではない。Python のワーカーで動く）。
 
-下の記録集め（1〜4）は、ふだんの使い方の中で起きる問い合わせの食い違いを見るために、続けてよい。
-
-**ふだんどおり使うだけ**で足りる。次の順で、Python を外す根拠が溜まる。
-
-1. `desktop\tools\shadow_on.cmd` を実行して、DataRelay を開き直す（食い違いの記録を始める。画面は遅くならない。止めるのは `shadow_off.cmd`）。
-2. いつもどおり、対象の実行（できれば 後処理・同時出力・分割・値ごと・テキスト・結合・クエリ・ACCESS を含む物を 1 回ずつ）と、画面の操作をする。
-3. 数日〜1 週間後、`<この PC>\logs\app.log`（と `app.log.1` など）を渡す、または次を実行して出力を渡す。
-   `python desktop\tools\fallback_report.py <この PC>\logs\app.log`
-4. 見る所:
-   - 1・2 節: **実際に Python へ回ったルート**（A の分岐が通常の使い方で起きるか）
-   - 4 節: **食い違いが 0 のまま回数を重ねたルート**（Rust を既定にしてよい根拠）
-   - 5 節（新）: **Python のワーカーで動いた種類**（`WORKER_SPAWN`。0 回の種類は、Python を外しても困らない）
-   - `JOB_WORKER_PYTHON` の行（`grep JOB_WORKER_PYTHON app.log`。どの対象がなぜ Python のワーカーへ回ったか）
+Rust が答えられなかった問い合わせは、いまも app.log に `FALLBACK_TO_PYTHON` の行で残る（この行があれば、画面には「この機能は未対応」と出ている）。
 
 別に、**実機で試して知らせてほしいこと**（C）: ① `DATARELAY_JOB_WORKER=rust` を付けて普通の対象を 1 つ実行し、結果が同じか ② `DATARELAY_ACCDB=rust` を付けて ACCESS 出力が開けるか（手順は PR #199） ③ `DATARELAY_DIAG_WORKER=rust` を付けて、設定画面の「DLL を調べる」の結果が、付けないときと同じか ④ `DATARELAY_QUERY_WORKER=rust` を付けて、クエリの対象が別の対象の出力を材料に待つ（結合の待ち合わせ）か。
 

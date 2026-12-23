@@ -102,7 +102,6 @@ pub mod secret;
 mod serve;
 pub mod settings;
 pub mod settings_init;
-pub mod shadow;
 pub mod shortcut;
 #[cfg(windows)]
 mod shortcut_win;
