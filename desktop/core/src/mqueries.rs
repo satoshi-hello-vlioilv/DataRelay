@@ -25,7 +25,7 @@ fn text(v: &Value) -> &str {
 
 /// navi_mrun.validate_query。保存してよいか、駄目な理由の一覧（空なら保存できる）と、式の中のクエリの数。
 /// 式が読めなければ何行目かを付けて断る。Python 固有の例外になる式（読めたかどうかを決められない場合）は Pass。
-pub(crate) fn validate(q: &Value) -> R<(Vec<String>, usize)> {
+pub(crate) fn validate(q: &Value) -> (Vec<String>, usize) {
     let (name, code, output) = (text(&q["name"]), text(&q["code"]), text(&q["output"]));
     let mut bad = Vec::new();
     if name.is_empty() {
@@ -33,30 +33,33 @@ pub(crate) fn validate(q: &Value) -> R<(Vec<String>, usize)> {
     }
     if pyish::strip(code).is_empty() {
         bad.push("式がありません（Power Query の詳細エディターの中身を貼り付けてください）".into());
-        return Ok((bad, 0));
+        return (bad, 0);
     }
     let chars = code.chars().count();
     if chars > MAX_CODE {
         bad.push(format!("式が長すぎます（{}文字。上限 {}）", masters::grouped(chars), masters::grouped(MAX_CODE)));
-        return Ok((bad, 0));
+        return (bad, 0);
     }
     let doc = match Document::from_text(code, if name.is_empty() { DEFAULT_NAME } else { name }) {
         Ok(d) => d,
         Err(DocErr::Syntax(m)) => {
             bad.push(format!("式が読めません: {m}"));
-            return Ok((bad, 0));
+            return (bad, 0);
         }
-        Err(DocErr::Unsupported) => return Err(Pass),
+        Err(DocErr::Unsupported) => {
+            bad.push(format!("式が読めません: {}", crate::queryrun::NOT_HERE));
+            return (bad, 0);
+        }
     };
     let names = doc.names();
     if !output.is_empty() && !names.iter().any(|n| n == output) {
         bad.push(format!("出すクエリ「{output}」が式の中にありません（あるのは {}）", names.join("・")));
     }
-    Ok((bad, names.len()))
+    (bad, names.len())
 }
 
-fn validate_reasons(q: &Value) -> R<Vec<String>> {
-    Ok(validate(q)?.0)
+fn validate_reasons(q: &Value) -> Vec<String> {
+    validate(q).0
 }
 
 fn normalize(d: &Map<String, Value>) -> R<Value> {
@@ -101,7 +104,7 @@ pub(crate) fn post_m_query(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 fn answer_save(core: &Core, ask: &Ask) -> R<Reply> {
     let q = config::normalize_query(&crate::writer::body_object(ask, true)?);
     let refused = |why: String| Reply::json(400, &json!({"ok": false, "error": why}));
-    let (bad, count) = validate(&q)?;
+    let (bad, count) = validate(&q);
     if !bad.is_empty() {
         return Ok(refused(bad.join("／")));
     }
@@ -155,7 +158,7 @@ fn save(core: &Core, q: &Value, count: usize) -> R<Result<(String, String), Stri
 
 /// save_m_query（式を読んで確かめてから保存する）。駄目な理由・同じ名前は Err(その文)。→ 保存した1件（id・更新時刻つき）。
 pub(crate) fn save_checked(core: &Core, q: &Value) -> R<Result<Value, String>> {
-    let (bad, count) = validate(q)?;
+    let (bad, count) = validate(q);
     if !bad.is_empty() {
         return Ok(Err(bad.join("／")));
     }
@@ -164,7 +167,7 @@ pub(crate) fn save_checked(core: &Core, q: &Value) -> R<Result<Value, String>> {
 
 /// 取り込みの保存（同じ名前の確認は取り込みの側で済ませてある。断りが出る場面は無いので、出たら Python へ回す）。
 fn save_imported(core: &Core, q: &Value) -> R<(String, String)> {
-    let (_, count) = validate(q)?;
+    let (_, count) = validate(q);
     save(core, q, count)?.map_err(|_| Pass)
 }
 
@@ -244,7 +247,7 @@ fn answer_import(core: &Core, ask: &Ask) -> R<Reply> {
     } else {
         let stem = file_stem(&fname).ok_or(Pass)?;
         let q = config::normalize_query(&Map::from_iter([("name".to_string(), json!(stem)), ("code".to_string(), json!(body))]));
-        let why = validate_reasons(&q)?;
+        let why = validate_reasons(&q);
         if why.is_empty() {
             (vec![q], vec![])
         } else {

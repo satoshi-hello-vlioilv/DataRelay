@@ -27,6 +27,7 @@ def get(path):return {'method':'GET','path':path,'body':''}
 
 
 class DiagParityTest(unittest.TestCase):
+ gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py,rust,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py','rust','twin'))
@@ -91,6 +92,7 @@ class DiagParityTest(unittest.TestCase):
 
  def machine(self,name,conf,saved,backup=True):
   sh=self.t/name/'share';sh.mkdir(parents=True,exist_ok=True)
+  (self.t/name/'local'/'backup').mkdir(parents=True,exist_ok=True)   # アプリが起動のときに作る、このPCの控えの置き場（<PC>\\backup）。写しの材料はフォルダーを持たないので、ここで作る
   (sh/'symnavim.conf').write_text(conf,encoding='utf-8')
   jobs=[{'id':'m1','name':'名前だけ','rne':'在庫.RNE','output_format':'csv','extra_formats':['accdb']},
         {'id':'m2','name':'個別','rne_path':str(sh/'x.RNE'),'output_folder':str(sh),'source':'text','text_path':'t.txt'}]

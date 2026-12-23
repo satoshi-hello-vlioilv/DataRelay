@@ -7,7 +7,7 @@
             何も書かずに答えず（Python へ回す）、Python は同じ形をそのまま読むことも確かめる。
 実行: python -m unittest tests.test_rust_book -v
 """
-import base64,json,os,subprocess,sys,tempfile,unittest
+import base64,json,os,re,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -15,6 +15,7 @@ sys.path.insert(0,str(ROOT/'tests'))
 from test_rust_parity import core_exe,EXE  # noqa: E402
 from test_rust_paths import ref_python  # noqa: E402
 from test_rust_config import MAKE,FIXED  # noqa: E402
+import golden,materials,test_rust_save  # noqa: E402
 from test_rust_writes import Masker  # noqa: E402
 
 ASK=r"""
@@ -178,9 +179,9 @@ SEED=[
 # Rust が答えない（Python へ回す）形。Python は同じ形をそのまま読める（読めることも確かめる）
 VARIANTS=['roundtrip_ss','keys_ss','r_roundtrip_ss','r_keys_ss']
 EDGES=['keys_dim','keys_nodim','keys_emptystr','keys_noheader','keys_row2']
-TO_PYTHON=['regex','r_full','float','bool','date','dupheader','expnum','underscore','bignum','notxlsx','r_float','r_bool']
-LAYOUT_CASES=['roundtrip','keys','prefixed','noorder','extra','dupname','nocols','nosheet','emptysheet','badvalues']
-RECIPE_CASES=['r_roundtrip','r_keys','r_one','r_nosheet','r_empty','r_dupe']
+TO_PYTHON=['float','bool','date','dupheader','expnum','underscore','bignum','notxlsx','r_float','r_bool']
+LAYOUT_CASES=['roundtrip','keys','prefixed','noorder','extra','dupname','nocols','nosheet','emptysheet','badvalues','regex']
+RECIPE_CASES=['r_roundtrip','r_full','r_keys','r_one','r_nosheet','r_empty','r_dupe']
 
 
 def drop_volatile(v):
@@ -189,13 +190,18 @@ def drop_volatile(v):
  return v
 
 
+def calm(b64):
+ """ブックを書いた時刻（ZIP の中の時刻・docProps の作成日時）を決めた値にする。"""
+ return materials.calm_zip(b64,lambda n,b:re.sub(rb'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ',b'2026-01-01T00:00:00Z',b) if n=='docProps/core.xml' else b)
+
+
 class BookParityTest(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
   cls.exe=core_exe()
   if not cls.exe:raise AssertionError(f'Rust の答え口（desktop/target/debug/{EXE}）がありません。先に `cd desktop && cargo build --locked` を流してください')
   cls.tmp=tempfile.TemporaryDirectory();cls.t=Path(cls.tmp.name).resolve()
-  cls.books=cls.py(GEN,'gen','',)  # ブック（base64）
+  cls.books=golden.answer(__name__,'books',{},None,lambda:{k:calm(b) for k,b in cls.live_py(GEN,'gen','').items()},salt=GEN)  # ブック（base64）
 
  @classmethod
  def tearDownClass(cls):cls.tmp.cleanup()
@@ -206,9 +212,14 @@ class BookParityTest(unittest.TestCase):
   return dict(os.environ,DATARELAY_NO_BOOT='1',PYTHONIOENCODING='utf-8',NAVI_LOCAL_ROOT=str(d/'local'),NAVI_DATA_ROOT=str(d/'data'),
               NAVI_CONFIG_DIR=str(d/'data'/'Config'),NAVI_SECRET_FILE=str(d/'s.json'))
 
+ gold_py=True   # Python の答えと材料は、写しから置く（段 9l）
+ gold_now=True  # 登録の更新日時（比べるときは外す）に「いま」が入る
+ gold_calm=staticmethod(lambda out:[dict(p,body_b64=calm(p['body_b64'])) for p in out])
+ paths=test_rust_save.SaveParityTest.paths;py=test_rust_save.SaveParityTest.py
+
  @classmethod
- def py(cls,code,name,stdin,*args):
-  r=subprocess.run([ref_python(),'-c',code,str(ROOT),*args],input=stdin,env=cls.env(name),cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
+ def live_py(cls,code,name,stdin,*args):
+  r=subprocess.run([ref_python(),'-c',code,str(ROOT),*args],input=stdin,env=dict(cls.env(name),**golden.py_env(__name__)),cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
   if r.returncode:raise AssertionError(r.stderr[-3000:])
   return json.loads(r.stdout.strip().split('\n')[-1])
 
@@ -226,7 +237,7 @@ class BookParityTest(unittest.TestCase):
   self.py(MAKE,name,json.dumps({'cfg':{'jobs':[]},'sql':SEED},ensure_ascii=False))
 
  def inspect(self,blobs):
-  return self.py(INSPECT,'insp',json.dumps(blobs))
+  return self.live_py(INSPECT,'insp',json.dumps(blobs))   # openpyxl で読むだけ（アプリの Python は使わない）
 
  def post(self,which,case,names=None):
   return {'method':'POST','path':f'/api/{which}/import?filename={case}.xlsx','body_b64':self.books[case]}

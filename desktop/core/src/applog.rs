@@ -405,7 +405,9 @@ pub(crate) fn post_delete_old(core: &Core, ask: &Ask, _: &[String]) -> Reply {
     if !path.exists() {
         return Reply::json(200, &json!({"ok": true, "removed": 0, "kept": 0, "days": days}));
     }
-    let cutoff = chrono::Local::now().timestamp() as f64 - (days as f64 * 86400.0);
+    // 夏時間などで決まらない時刻は、いまの時刻で数える
+    let now = core.now().and_local_timezone(chrono::Local).earliest().unwrap_or_else(chrono::Local::now);
+    let cutoff = now.timestamp() as f64 - (days as f64 * 86400.0);
     let Ok(raw) = std::fs::read(&path) else { return Reply::pass() };
     let text = String::from_utf8_lossy(&raw);
     let lines = splitlines(&text);

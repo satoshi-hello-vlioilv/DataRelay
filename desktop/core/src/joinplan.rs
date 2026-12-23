@@ -386,16 +386,8 @@ fn answer_source(core: &Core, ask: &Ask) -> R<Reply> {
     let exists = is_file(&origin);
     let suffix = paths::py_suffix(&origin);
     let copy_fmt = if fmt.is_empty() { suffix.trim_start_matches('.').to_string() } else { fmt.clone() };
-    if fmt != "fixed" {
-        if !exists {
-            return bad(format!("ファイルがありません: {origin}"));
-        }
-        // EXCEL・ACCESS は Python が読む（写す前に回す。写しを2度作らない）
-        let read_name = paths::py_name(&origin);
-        let want = json!(if fmt.is_empty() { paths::py_suffix(&read_name).trim_start_matches('.').to_lowercase() } else { fmt.clone() });
-        if !matches!(naming::normalize_output_format(Some(&want), Some(&json!(read_name))), "csv" | "txt" | "sqlite3") {
-            return Err(Pass);
-        }
+    if fmt != "fixed" && !exists {
+        return bad(format!("ファイルがありません: {origin}"));
     }
     let log = |m: &str| core.log(m);
     let (read_path, copy) = if exists {
@@ -432,30 +424,21 @@ fn answer_source(core: &Core, ask: &Ask) -> R<Reply> {
     }
     let out_fmt = json!(if fmt.is_empty() { paths::py_suffix(&read_path).trim_start_matches('.').to_string() } else { fmt.clone() });
     let used = naming::normalize_output_format(Some(&out_fmt), Some(&json!(paths::py_name(&read_path))));
-    let job = Map::from_iter([("table".to_string(), json!(naming::text_or(src.get("table"), "")))]);
-    let read = match used {
-        "sqlite3" => crate::viewer::read_sqlite(&read_path, &job, 3)?,
-        "csv" | "txt" => {
-            let m = std::fs::metadata(&read_path).map_err(|_| Pass)?;
-            if m.len() > 64 << 20 {
-                return Err(Pass); // 大きなファイルは丸ごと読まない（Python へ回す）
-            }
-            crate::viewer::read_text_table(&std::fs::read(&read_path).map_err(|_| Pass)?, used, 3)?
-        }
-        _ => return Err(Pass),
-    };
-    let d = match read {
+    let job = Map::from_iter(["table", "sheet"].map(|k| (k.to_string(), json!(naming::text_or(src.get(k), "")))));
+    let d = match crate::viewer::read_file(&read_path, used, &job, 3) {
         Ok(d) => d,
-        Err(crate::viewer::ReadFail::Message(m)) => return bad(format!("読み取れませんでした: {m}")),
+        Err(m) => return bad(format!("読み取れませんでした: {m}")),
     };
-    let n = d.headers.len();
-    let rows: Vec<Vec<String>> = d.rows.into_iter().map(|r| r.into_iter().take(n).collect()).collect();
+    let total = d.total;
+    let names = d.tables.clone();
+    let (columns, rows) = d.into_table();
     let tables: Vec<String> = if used == "sqlite3" { sqlite_tables(&read_path) } else { vec![] };
+    let sheets = if used == "xlsx" { names } else { vec![] };
     let partial = copy["mode"] == json!("prefix") && copy["bytes"].as_u64().unwrap_or(0) < copy["total"].as_u64().unwrap_or(0);
     Ok(Reply::json(
         200,
-        &json!({"ok": true, "columns": d.headers, "rows": d.total, "sample": rows, "path": origin, "format": used,
-                "tables": tables, "sheets": [], "copy": copy, "partial": partial}),
+        &json!({"ok": true, "columns": columns, "rows": total, "sample": rows, "path": origin, "format": used,
+                "tables": tables, "sheets": sheets, "copy": copy, "partial": partial}),
     ))
 }
 

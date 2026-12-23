@@ -430,12 +430,19 @@ class ConfigRouteParityTest(unittest.TestCase):
   return dict(os.environ,DATARELAY_NO_BOOT='1',PYTHONIOENCODING='utf-8',NAVI_LOCAL_ROOT=str(d/'local'),
               NAVI_DATA_ROOT=str(d/'data'),NAVI_CONFIG_DIR=str(d/'data'/'Config'),NAVI_SECRET_FILE=str(d/'s.json'),**(extra or {}))
 
- def make(self,name,cfg=None,sql=(),env=None):
-  e=self.env(name,env)
-  r=subprocess.run([ref_python(),'-c',MAKE,str(ROOT)],input=json.dumps({'cfg':cfg,'sql':list(sql)},ensure_ascii=False),env=e,cwd=str(ROOT),
-                   capture_output=True,text=True,encoding='utf-8',timeout=300)
-  if r.returncode:raise AssertionError(r.stderr[-3000:])
-  return json.loads(r.stdout.strip().splitlines()[-1])
+ gold_py=True   # Python の答えと材料は、写しから置く（段 9l）
+ gold_drop=('local/cache/app_settings.bak','local/cache/app_settings.other','local/cache/app_settings.old')   # 取り込みのとき Python が残す、前の写しの控え（答えには入らない）
+
+ def paths(self,name):
+  import test_rust_save   # test_rust_save はこのファイルを取り込むので、使うときに取り込む
+  return test_rust_save.SaveParityTest.paths(self,name)
+
+ def py(self,code,name,stdin,*args):
+  import materials,test_rust_save
+  return materials.gold_py(self,code,name,stdin,args,code is MAKE,test_rust_save.py_live(self))
+
+ def make(self,name,cfg=None,sql=()):
+  return self.py(MAKE,name,json.dumps({'cfg':cfg,'sql':list(sql)},ensure_ascii=False))
 
  def rust(self,name,env=None):
   r=subprocess.run([str(self.exe),'answer','--base',str(ROOT)],input=json.dumps({'method':'GET','path':'/api/config','query':'','body':''})+'\n',
@@ -443,15 +450,13 @@ class ConfigRouteParityTest(unittest.TestCase):
   if r.returncode:raise AssertionError(r.stderr[-3000:])
   return json.loads(r.stdout.strip().splitlines()[-1])
 
- def python(self,name,env=None):
-  r=subprocess.run([ref_python(),'-c',ASK,str(ROOT),FIXED],env=self.env(name,env),cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
-  if r.returncode:raise AssertionError(r.stderr[-3000:])
-  return json.loads(r.stdout.strip().splitlines()[-1])
+ def python(self,name):
+  return self.py(ASK,name,'',FIXED)
 
  def compare(self,name,env=None):
   rs=self.rust(name,env)
   self.assertEqual(rs['status'],200,f'{name}: Rust が答えなかった（{rs["status"]}）')
-  py=self.python(name,env)
+  py=self.python(name)
   self.assertEqual(py['status'],200,py['body'][:2000])
   a,b=json.loads(py['body']),json.loads(rs['body'])
   diff=[k for k in sorted(set(a)|set(b)) if canon(a.get(k))!=canon(b.get(k))]

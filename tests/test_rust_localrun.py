@@ -88,7 +88,7 @@ class LocalRunParityTest(unittest.TestCase):
      # 段 9i: Python のワーカーの答え（結果の辞書・公開先と控えの中身）は、写し取った答えを使う（tests/parity/expected/test_rust_localrun.json.gz）。
      # 頼み = payload・材料（読取マスタ・結合・クエリ）・置いた入力（一時フォルダー直下の入力ファイルと、pre が置き場へ置いた物）
      if os_native and not sys.platform.startswith('linux'):v=golden.rt(live())   # この OS の Python の答え（写しは Linux の動き）
-     else:v=golden.answer(__name__,'run',{'case':case,'layouts':layouts,'recipes':recipes,'queries':queries,'inputs':golden.tree_state(t,mtime=False,skip=('py','rs')),'pre':pre_state},t,live,restore=False)   # 比べる形（n）は、自分で <T>・<B> に直してある。<T> を戻さない
+     else:v=golden.answer(__name__,'run',{'case':case,'layouts':layouts,'recipes':recipes,'queries':queries,'inputs':golden.tree_state(t,mtime=False,skip=('py','rs'),zipmode=True),'pre':pre_state},t,live,restore=False)   # 比べる形（n）は、自分で <T>・<B> に直してある。<T> を戻さない
     else:
      r=subprocess.run([str(core_exe()),'--navi-worker',str(payload)],capture_output=True,text=True,encoding='utf-8',env=e,timeout=300)
      v=golden.rt(collect(r))   # 写した答えと同じ形（タプル→配列）にそろえる
@@ -225,14 +225,25 @@ class LocalRunParityTest(unittest.TestCase):
    self.assertEqual(o['rs'][0],o['py'][0],kw)
    self.assertFalse(o['py'][2]['ok'],kw)
 
- def test_join_refusals(self):
-  """EXCEL の材料・「どちらも全部残す」・相対の固定長は Python のワーカー"""
-  for rec in (self.recipe([{'path':'<T>/a.csv'},{'path':'<T>/x.xlsx','format':'xlsx'}]),
-              self.two(joins=[{'type':'full','keys':[{'left':'コード','right':'コード'}]}]),
-              self.recipe([{'path':'<T>/a.csv'},{'path':'in.txt','format':'fixed','layout_id':'L1'}])):
-   o=self.run_both(job={'source':'join','recipe_id':'R1'},recipes=[rec],files=dict(self.AB,**{'x.xlsx':b'x'}))
-   self.assertFalse(o['rs'][2]['ok'])
-   self.assertIn('Rust のワーカーでは取れません',o['rs'][2]['error'])
+ def test_join_excel_full_and_relative_sources(self):
+  """EXCEL の材料・「どちらも全部残す」・テキストの置き場からの相対の固定長。"""
+  import io
+  from datetime import date
+  from openpyxl import Workbook
+  wb=Workbook();ws=wb.active;ws.title='表';[ws.append(v) for v in (['コード','数量','日'],['A',10,date(2026,1,5)],['A',2.5,None],['D',None,None])];o=io.BytesIO();wb.save(o)
+  x=o.getvalue()
+  key=[{'left':'コード','right':'コード'}]
+  for kind in ('inner','left','full'):
+   r=self.join(self.recipe([{'path':'<T>/a.csv'},{'path':'<T>/x.xlsx','format':'xlsx','sheet':'表'}],joins=[{'type':kind,'keys':key}]),files=dict(self.AB,**{'x.xlsx':x}))
+   self.assertEqual((r['ok'],r['record']['rows']),(True,{'inner':2,'left':4,'full':5}[kind]),r)
+  r=self.join(self.two(joins=[{'type':'full','keys':key}]),files=self.AB);self.assertEqual(r['record']['rows'],5,r)
+  r=self.join(self.recipe([{'path':'<T>/a.csv'},{'path':'<T>/b.csv'},{'path':'<T>/b.csv','name':'2回目'}],joins=[{'type':'full','keys':key},{'type':'full','keys':key}]),files=self.AB);self.assertTrue(r['ok'],r)
+  rec=self.recipe([{'path':'<T>/a.csv'},{'path':'in.txt','format':'fixed','layout_id':'L1'}])
+  r=self.run_both(job={'source':'join','recipe_id':'R1'},recipes=[rec],files=self.AB)['rs'][2];self.assertEqual((r['ok'],r['record']['rows']),(True,3),r)
+
+ def test_join_broken_book(self):
+  o=self.run_both(job={'source':'join','recipe_id':'R1'},recipes=[self.recipe([{'path':'<T>/a.csv'},{'path':'<T>/x.xlsx','format':'xlsx'}])],files=dict(self.AB,**{'x.xlsx':b'x'}))
+  self.assertFalse(o['rs'][2]['ok']);self.assertIn('EXCEL のブックとして読めません',o['rs'][2]['error'])
 
  # ---- クエリ（source=mquery）------------------------------------------------
  def query(self,code,qid='Q1',name='見本',output=''):

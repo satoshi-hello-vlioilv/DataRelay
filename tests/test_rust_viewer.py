@@ -19,6 +19,7 @@ import base64,csv,io,json,os,random,sqlite3,subprocess,sys,unittest,zipfile
 from contextlib import closing
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import materials  # noqa: E402
 import test_rust_save  # noqa: E402
 from test_rust_writes import ASK  # noqa: E402
 from test_rust_config import MAKE  # noqa: E402
@@ -32,6 +33,10 @@ def get(path):return {'method':'GET','path':path,'body':''}
 
 
 class ViewerParityTest(unittest.TestCase):
+ gold_drop=('local/work/read-cache/',)   # 手元の写しは、名前が一時フォルダーの道から決まる（materials.check_copies で確かめる）
+ gold_dirs=('viewer',)
+ gold_calm=staticmethod(lambda out:[dict(r,b64=materials.calm_zip(r['b64'])) if isinstance(r,dict) and r.get('b64') else r for r in out])   # EXCEL の集計表（zip の中の時刻は比べない）
+ gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py','twin'))
@@ -74,6 +79,7 @@ class ViewerParityTest(unittest.TestCase):
   if empty.exists():empty.unlink()
   with closing(sqlite3.connect(str(empty))) as c,c:c.execute('CREATE TABLE "_更新情報" (k TEXT)')
   (o/'途中.csv').write_bytes(b'a\n1\n');(o/'.途中.csv.123.incoming').write_bytes(b'')
+  materials.settle(o,lambda p:p.name.endswith('.incoming'))   # 書きかけの印は、新しいことが要る
   return o
 
  def make(self,name,extra_jobs=(),sql=()):
@@ -101,8 +107,7 @@ class ViewerParityTest(unittest.TestCase):
   self.assertEqual([b[i].get('error','')[:6] for i in (6,7)],['表示できるテ','文字コードを'])
   self.assertEqual(b[8].get('kind'),'copying')
   # 手元の写しの名前が同じ（同じ版の写しを使い回せる）
-  names=[sorted(os.listdir(self.t/n/'local'/'work'/'read-cache')) for n in ('vpy','vrs')]
-  self.assertEqual(names[0],names[1]);self.assertGreaterEqual(len(names[0]),5)
+  materials.check_copies(self,'vpy','vrs',[self.t/'viewer'],5)
   # Rust の写しを Python が使い回す（写しを作り直さない）
   before=sorted(os.listdir(self.t/'vrs'/'local'/'work'/'read-cache'))
   again=self.py(ASK,'vrs',json.dumps([get('/api/data-viewer/v1')],ensure_ascii=False),NOW)[0]
@@ -243,17 +248,37 @@ class ViewerParityTest(unittest.TestCase):
   self.assertEqual([list(r) for r in wb.active.iter_rows(values_only=True)][:3],[['用途','件数','メモ'],['缶材','3',''],['箔, 薄物','1.5','改行\nあり & <タグ> "引用"']])
   wb.close()
 
+ def test_excel_viewer(self):
+  """EXCEL の出力を開く（数・小数・日付・真偽・誤り・空き・列の抜け・行の抜けと、見るシートの選び方）。"""
+  from openpyxl import Workbook
+  from datetime import datetime as D,date,time,timedelta
+  o=self.t/'viewer';o.mkdir(exist_ok=True)
+  wb=Workbook();ws=wb.active;ws.title='一覧'
+  ws.append(['品番','数','単価','日','日時','はい','時刻','長さ','混在','','品番'])
+  for i in range(40):ws.append([f'A{i:03d}',i-3,i/4,date(2026,1,1)+timedelta(days=i),D(2026,1,1,9,3,i),i%2==0,time(9,3,i),timedelta(hours=i,minutes=30),[None,'x',5,1.0,1e20,0.1+0.2,-0.0][i%7],None,'後ろ'])
+  ws['A50']='飛んだ行';ws['C51']=1234567890123;ws['B52']='#N/A';ws['B53']='=1+1';ws['A54']=' 前後 ';ws['A55']='改行\nあり'
+  w2=wb.create_sheet('別');w2['B3']='途中から';w2['C4']=7;wb.create_sheet('空');wb.save(o/'表.xlsx')
+  one=Workbook();one.active.title='S';one.active.append(['見出しだけ','b']);one.save(o/'見出し.xlsx')
+  (o/'壊れ.xlsx').write_bytes(b'PK')
+  materials.settle(o,lambda p:p.name.endswith('.incoming'))
+  j=lambda i,f,**k:dict(id=i,name=i,output_folder=str(o),output_file=f,naming_mode='fixed',output_format='xlsx',**k)
+  jobs=[j('e1','表.xlsx'),j('e2','表.xlsx',sheet='別'),j('e3','表.xlsx',sheet='空'),j('e4','表.xlsx',sheet='無い'),j('e5','見出し.xlsx',sheet='S'),j('e6','壊れ.xlsx')]
+  self.make('vxl',extra_jobs=jobs);self.twin('vxl','vxpy','vxrs')
+  reqs=[get('/api/data-viewer/'+x['id']) for x in jobs]
+  py=self.py(ASK,'vxpy',json.dumps(reqs,ensure_ascii=False),NOW);rs=self.rust('vxrs',reqs)
+  p,x=([json.loads(v['body']) for v in q] for q in (py,rs))
+  for i in range(5):self.assertEqual((rs[i]['status'],x[i]),(py[i]['status'],p[i]),jobs[i])
+  self.assertTrue(x[0]['ok'] and x[0]['total_rows']>40,x[0])
+  self.assertEqual((py[5]['status'],p[5]['ok'],rs[5]['status'],x[5]['ok']),(200,False,200,False));self.assertIn('EXCEL のブックとして読めません',x[5]['error'])
+
  def test_python_only_cases(self):
-  """同じ名前になる値・見出しが 0 列の EXCEL の集計表・マスターが無い場合は Rust が作り直して答える。"""
-  o=self.make('vonly',extra_jobs=[dict(id='x1',name='表計算',output_folder=str(self.t/'viewer'),output_file='受注.xlsx',output_format='xlsx'),
-                                   dict(id='x2',name='同じ名前',output_folder=str(self.t/'viewer'),output_file='受注.csv',output_format='csv',
-                                        variants={'enabled':True,'item':'拠点','values':['東京','大阪'],'pattern':'固定'})])
-  (o/'受注.xlsx').write_bytes(b'PK')
-  # 同じ名前になる値は道が決まらず、Python は Path('')（今いるフォルダー）を見るので、Rust は答えない
+  """同じ名前になる値は、道が決まらない（Python は今いるフォルダーを見ていた）。一覧には「まだ無い」と出し、開くときは理由を返す。見出しが 0 列の集計表は断る。"""
+  self.make('vonly',extra_jobs=[dict(id='x2',name='同じ名前',output_folder=str(self.t/'viewer'),output_file='受注.csv',output_format='csv',
+                                     variants={'enabled':True,'item':'拠点','values':['東京','大阪'],'pattern':'固定'})])
   xl={'method':'POST','path':'/api/data-viewer/export-pivot','body':json.dumps({'format':'xlsx','matrix':[[]]})}
-  big={'method':'POST','path':'/api/data-viewer/export-pivot','body':json.dumps({'matrix':[[12345678901234567890]]})}
-  rs=self.rust('vonly',[get('/api/data-viewer/x1'),get('/api/data-viewer/x2'),get('/api/data-viewer/jobs'),xl,big])
-  self.assertEqual([x['status'] for x in rs],[0,0,0,0,0])   # EXCEL の集計表・Python と同じに読めない数も回す
+  rs=self.rust('vonly',[get('/api/data-viewer/x2?value='+__import__('urllib.parse').parse.quote('大阪')),get('/api/data-viewer/jobs'),xl])
+  self.assertEqual([x['status'] for x in rs],[404,200,400],[x['body'][:200] for x in rs])
+  self.assertIn('同じファイル名',json.loads(rs[0]['body'])['error']);self.assertEqual([f['exists'] for f in json.loads(rs[1]['body'])['items'][-1]['files']],[False,False])
   os.remove(self.paths('vonly')[1])
   self.assertEqual(self.rust('vonly',[get('/api/data-viewer/v1')])[0]['status'],200,'マスターが無くても、Rust が写しから作り直して答える')
   self.assertTrue(os.path.isfile(self.paths('vonly')[1]))
@@ -275,7 +300,7 @@ class ViewerParityTest(unittest.TestCase):
                               pj('q3','大','大.parquet',output_format='parquet'),pj('q4','壊れ','壊れ.parquet',output_format='parquet'),
                               pj('q5','拡張子だけ','型.parquet',output_format='')])
   rs=self.rust('vpq',[get('/api/data-viewer/jobs')]+[get(f'/api/data-viewer/q{i}') for i in range(1,6)])
-  for x in rs:self.assertEqual(x['status'],200,'Parquet は Python へ回さず Rust が答える')
+  for x in rs:self.assertEqual(x['status'],200,'Parquet は Rust だけが読める')
   jobs={i['id']:i for i in json.loads(rs[0]['body'])['items']}
   self.assertEqual([jobs[k]['format'] for k in ('q1','q2','q3','q4','q5')],['parquet']*5)
   self.assertTrue(all(jobs[k]['exists'] for k in ('q1','q2','q3','q4','q5')))

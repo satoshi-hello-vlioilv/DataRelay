@@ -7,7 +7,7 @@
   bytes とタプルを往復できる・一時フォルダーの名前を直して戻す・同じ頼みで答えが割れたら取り直しを断る
 実行: python -m unittest tests.test_golden_expected -v
 """
-import getpass,gzip,json,re,socket,sys,tempfile,unittest
+import base64,getpass,gzip,io,json,re,socket,sys,tempfile,unittest,zipfile
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -31,9 +31,12 @@ GOLDPY='axisblock post poststeps mpostpreview mqueries navidiag scheduler valida
 GOLDPY+='mpreview'.split()
 NAMES9I='navi localrun'.split()   # 段 9i: golden.answer を直に呼ぶ試験（navi は Python の navigator_api を偽の DLL につないで流し、localrun は Python のワーカーを流していた）
 NAMES9J='jobrun postrun'.split()   # 段 9j: 偽の DLL へつなぐ対象 1 件の実行（postrun は jobrun の run_one を借りるので、写しは試験ごとに持つ）
-NAMES+=GOLDPY+NAMES9I+NAMES9J
+# 段 9l: 残りの突き合わせ試験。GOLDPY9L は gold_py を使う物（1 つのファイルに、Python を使わない組も同居する）、NAMES9L は golden.answer を直に呼ぶ物
+GOLDPY9L='book diag fieldshape inspectroutes inspecttask join logedit masters mbundle mfolder navistatus_route nondict run runner save schedule serve splitbatch text viewer'.split()
+NAMES9L='naviscan settings_init splittrialrun usersroot variantscount'.split()
+NAMES+=GOLDPY+NAMES9I+NAMES9J+GOLDPY9L+NAMES9L
 MATERIALS=ROOT/'tests'/'parity'/'materials'
-MATS=HIER+GOLDPY
+MATS=HIER+GOLDPY+GOLDPY9L+'accdb axisnow config jobrun login settings_init splitrun splittrialrun usersroot variantscount writes'.split()   # 後ろの並びは、答えは golden.answer で取り、材料だけを写しから置く物
 
 
 class ExpectedRecordingsTest(unittest.TestCase):
@@ -51,7 +54,7 @@ class ExpectedRecordingsTest(unittest.TestCase):
 
  def test_replaced_tests_get_python_answers_only_through_golden(self):
   for n in NAMES:
-   if n in HIER or n in GOLDPY:continue
+   if n in HIER or n in GOLDPY+GOLDPY9L:continue
    src=(ROOT/'tests'/f'test_rust_{n}.py').read_text(encoding='utf-8')
    if n=='postrun':   # run_one を jobrun から借りる（gold_mod で自分の名前の写しを引く）
     self.assertIn('gold_mod',src);continue
@@ -83,6 +86,14 @@ class ExpectedRecordingsTest(unittest.TestCase):
    for c in classes:self.assertIs(getattr(c,'gold_py',False),True,f'{n}.{c.__name__}: gold_py=True がありません（親から継いでもよい）')
    self.assertNotIn('subprocess.run([ref_python()',(ROOT/'tests'/f'test_rust_{n}.py').read_text(encoding='utf-8'),f'{n}: Python は self.py だけで流す')
 
+ def test_9l_tests_use_the_recorded_materials(self):
+  """段 9l: 材料と Python の答えを写しから置く組（gold_py=True）が、どのファイルにもある。"""
+  import importlib
+  for n in GOLDPY9L:
+   m=importlib.import_module(f'test_rust_{n}')
+   classes=[c for c in vars(m).values() if isinstance(c,type) and issubclass(c,unittest.TestCase) and c.__module__==m.__name__]
+   self.assertTrue([c for c in classes if getattr(c,'gold_py',False)],n)
+
  def test_9i_tests_do_not_load_python_parts_at_import(self):
   """段 9i の navi・localrun は、Python の部品（app・navigator_api・lib の navi_*）を、読み込むとき（モジュールの先頭）には読み込まない。写しが使えるときは Python を起こさず、読み込むのは live の中だけ。"""
   import ast
@@ -95,14 +106,13 @@ class ExpectedRecordingsTest(unittest.TestCase):
 
  def test_9j_run_one_gets_python_only_through_golden(self):
   """段 9j: 対象 1 件の実行（jobrun・postrun）は、Python の答えを golden.answer の道だけで取る。Python の部品は先頭で読み込まず、
-  分割の裏付け（Python が設定の写しを作る）を使う試験だけが live_py で生の Python を流す。"""
+  分割の裏付け（Python が作る設定の写し）も、写しから置く（段 9l。materials.seeded）。"""
   import ast
   src=(ROOT/'tests'/'test_rust_jobrun.py').read_text(encoding='utf-8')
   top=[(x.module if isinstance(x,ast.ImportFrom) else a.name) for x in ast.parse(src).body if isinstance(x,(ast.Import,ast.ImportFrom)) for a in (x.names if isinstance(x,ast.Import) else [x])]
   self.assertEqual([m for m in top if m and (m.split('.')[0] in ('app','navigator_api') or m.startswith('navi_'))],[])
   self.assertIn("golden.answer(mod,'run'",src)
-  uses=[l for l in src.splitlines() if 'seed_split(' in l and 'run_one(' in l]
-  self.assertTrue(uses and all('live_py=True' in l for l in uses),'分割の裏付けを使う run_one は live_py=True')
+  self.assertNotIn('live_py',src,'生の Python だけで流す道は、もう無い');self.assertIn('materials.seeded(',src)
 
  def test_tree_state_age_is_days_not_times(self):
   """段 9j: 「いまから N 日前」の更新時刻は、流す日が変わっても同じ控えになる（日数で控える）。"""
@@ -178,7 +188,9 @@ class ExpectedRecordingsTest(unittest.TestCase):
    g=json.loads(gzip.decompress((MATERIALS/f'test_rust_{n}.json.gz').read_bytes()).decode('utf-8'))
    self.assertGreater(len(g),0,n)
    for k,v in g.items():
-    self.assertRegex(k,r'^[0-9a-f]{64}$',n);self.assertEqual(set(v),{'local','master'},n)
+    self.assertRegex(k,r'^[0-9a-f]{64}$',n)
+    if 'objs' in v:v={'local':v,'master':v}   # 設定の写し 1 つだけを置く材料（settings_init）
+    self.assertEqual(set(v),{'local','master'},n)
     for side in ('local','master'):
      self.assertEqual(set(v[side]),{'objs','rows','seq','uv'},n)
      self.assertIn('app_settings',v[side]['rows'],n)
@@ -186,7 +198,7 @@ class ExpectedRecordingsTest(unittest.TestCase):
  def test_recordings_hold_no_environment_paths(self):
   """写しに、この PC・この作業フォルダー・この利用者に固有の文字（絶対パス・ホーム・一時フォルダー・利用者名・PC 名）が残っていない
   （残っていると、別の作業フォルダー・別の PC で試験を流したとき、写しとの差で必ず赤くなる）。OS に依らない: 固定の目印と、この環境の文字（JSON の書き方の違いも含む）を調べる。"""
-  patterns=[r'/home/',r'/root/',r'/Users/',r'\.claude',r'worktrees',r'agent-[0-9a-f]{6,}',r'/tmp/',r'/var/folders/']
+  patterns=[r'/home/',r'/root/',r'/Users/(?!other/)',r'\.claude',r'worktrees',r'agent-[0-9a-f]{6,}',r'/tmp/',r'/var/folders/']
   literals=[]
   for _,r in golden.env_roots():literals+=[r,r.replace('\\','\\\\'),r.replace('\\','/')]
   for who in (getpass.getuser(),socket.gethostname()):
@@ -284,6 +296,12 @@ class ExpectedRecordingsTest(unittest.TestCase):
    text=gzip.decompress(f.read_bytes()).decode('utf-8')
    m=pat.search(text)
    self.assertIsNone(m,f'{f.name} に版・環境の文字が直書きされています: {text[max(0,m.start()-30):m.end()+30]!r}' if m else '')
+   # zip（持ち出し・ブック）の答えは base64 なので、上の見方では中が見えない。ほどいて、いまの版が無いことを見る
+   for b in re.findall(r'UEsDB[A-Za-z0-9+/]+=*',text):
+    raw=io.BytesIO(base64.b64decode(b))
+    if not zipfile.is_zipfile(raw):continue   # 試験がわざと壊した物
+    with zipfile.ZipFile(raw) as z:
+     for n in z.namelist():self.assertNotIn(v.encode(),z.read(n),f'{f.name} の zip の {n} に、いまの版が直書きされています（版を上げると写しが古くなる）')
 
 
 class GoldenToolTest(unittest.TestCase):

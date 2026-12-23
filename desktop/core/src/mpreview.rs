@@ -2,7 +2,6 @@
 //!
 //! 式・どのクエリ・どのステップ → クエリの並び・ステップ・その時点の表（先頭 200 行）。読めない・評価できないときも ok=false で、
 //! どこ（何行目・どのクエリのどのステップ）かを返す。評価は Rust の M。評価の外側の文脈（場所の読み替え・下読みの行数の上限 1000）を渡す。
-//! 後処理のクエリ（「取り出した表」を使う式）は、見本の表が要るので Python へ回す。
 //! 答えの `elapsed`・`timing`（秒）は測った値。
 
 use crate::config::Pass;
@@ -138,7 +137,10 @@ fn show(v: &MV) -> Result<Value, EvalErr> {
         MV::ErrorCell(e) => json!({"e": e.message()}),
         MV::Null => Value::Null,
         MV::Bool(b) => json!(b),
-        MV::Int(i) => json!(i64::try_from(*i).map_err(|_| EvalErr::Unsupported)?),
+        // JSON の数に収まらない整数は、小数で渡す（画面の JavaScript の数と同じ精度）
+        MV::Int(i) => {
+            i64::try_from(*i).map(Value::from).or_else(|_| u64::try_from(*i).map(Value::from)).unwrap_or_else(|_| json!(*i as f64))
+        }
         MV::Text(s) => json!(s),
         MV::Float(f) => {
             if f.is_finite() {
@@ -172,7 +174,29 @@ pub(crate) fn as_table(v: MV) -> Result<Shape, EvalErr> {
     })
 }
 
+/// クエリの下読み。計算できない形の式も、ほかの誤りと同じに、理由を error に書いて返す（ok は false）。
 pub(crate) fn preview(
+    core: &Core,
+    code: &str,
+    name: &str,
+    query: Option<&str>,
+    step: Option<&str>,
+    full: bool,
+    inputs: &[(String, MV)],
+) -> Value {
+    evaluate(core, code, name, query, step, full, inputs).unwrap_or_else(|e| {
+        host::end();
+        host::set_resolver(None);
+        let e = match e {
+            EvalErr::M(e) => e,
+            EvalErr::Unsupported => MErr::new(crate::queryrun::NOT_HERE.to_string()),
+        };
+        json!({"ok": false, "queries": [], "query": query.unwrap_or(""), "step": step.unwrap_or(""), "columns": [], "rows": [], "row_count": 0,
+               "error_cells": 0, "notes": [], "kind": "", "main": "", "missing": [], "uses_input": !inputs.is_empty(), "error": error_view(&e, None)})
+    })
+}
+
+fn evaluate(
     core: &Core,
     code: &str,
     name: &str,
@@ -335,28 +359,22 @@ fn answer(core: &Core, ask: &Ask) -> R<Reply> {
     let d = crate::writer::body_object(ask, true)?;
     let code = pyish::text_or_empty(d.get("code"));
     // 後処理のクエリ（取り出した表を参照する式）は、使っている対象の見本を「取り出した表」に入れて下読みする。
-    // 見本が見つからないとき（出力ファイルから読む道・見本なしの下読み）は Python
+    // 見本が無ければ、「取り出した表」の無いまま読む（参照した所の誤りとして出る）
     let (inputs, info) = if code.contains(INPUT_NAME) {
         let (job, qid) = (pyish::text_or_empty(d.get("sample_job")), pyish::text_or_empty(d.get("query_id")));
-        let (table, info) = crate::postpreview::inputs_for(core, &job, &qid)?.ok_or(Pass)?;
-        (vec![(INPUT_NAME.to_string(), table)], info)
+        match crate::postpreview::inputs_for(core, &job, &qid)? {
+            Some((table, info)) => (vec![(INPUT_NAME.to_string(), table)], info),
+            None => (vec![], Value::Null),
+        }
     } else {
         (vec![], Value::Null)
     };
     let name = pyish::text_or_empty(d.get("name"));
-    let opt = |k: &str| -> R<Option<String>> {
-        match d.get(k) {
-            None | Some(Value::Null) => Ok(None),
-            Some(Value::String(s)) if s.is_empty() => Ok(None),
-            Some(Value::String(s)) => Ok(Some(s.clone())),
-            Some(v) if !pyish::truthy(v) => Ok(None),
-            Some(_) => Err(Pass),
-        }
-    };
-    let (query, step) = (opt("query")?, opt("step")?);
+    // 字でない値は、どの名前とも合わないので、選ばれていないのと同じ
+    let opt = |k: &str| d.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+    let (query, step) = (opt("query"), opt("step"));
     let full = d.get("full").is_some_and(pyish::truthy);
-    let mut out = preview(core, &code, if name.is_empty() { "クエリ1" } else { &name }, query.as_deref(), step.as_deref(), full, &inputs)
-        .map_err(|_| Pass)?;
+    let mut out = preview(core, &code, if name.is_empty() { "クエリ1" } else { &name }, query, step, full, &inputs);
     out["input_sample"] = info;
     if out["ok"] != json!(true) {
         core.log(&format!(

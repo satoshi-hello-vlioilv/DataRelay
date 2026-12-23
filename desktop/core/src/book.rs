@@ -262,7 +262,7 @@ fn gate(items: Vec<Value>, bad: &mut Vec<String>, how: &Import) -> R<Vec<Value>>
     for x in items {
         let mut l = (how.normalize)(x.as_object().ok_or(Pass)?)?;
         l["id"] = json!("");
-        let problems = (how.validate)(&l)?;
+        let problems = (how.validate)(&l);
         if !problems.is_empty() {
             let name = crate::masters::s(&l["name"]);
             bad.push(format!("「{}」: {}", if name.is_empty() { "名前なし" } else { name }, problems.join("／")));

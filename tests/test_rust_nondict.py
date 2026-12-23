@@ -13,6 +13,7 @@ Python は `request.get_json(...) or {}` のあと、受け口の先頭の `.get
 import json,os,re,sys,unittest
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import materials  # noqa: E402
 import test_rust_save as S  # noqa: E402
 import test_rust_viewer as V  # noqa: E402
 from test_rust_writes import ASK,NOW  # noqa: E402
@@ -36,6 +37,8 @@ def concrete(p):return re.sub(r'<[^>]+>','x',p)
 
 class NonDictBodyTest(unittest.TestCase):
  maxDiff=None
+ gold_calm=staticmethod(lambda out:materials.calm_bodies(out,lambda b:b.update({k:0 for k in ('elapsed','kept') if k in b}) if isinstance(b,dict) else None))   # 流した秒・残した件数（ほかの試験の数だけ増える）。どちらも比べない
+ gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
  setUpClass=classmethod(S.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(S.SaveParityTest.tearDownClass.__func__)
  env,paths,py,twin,make_base=(getattr(S.SaveParityTest,k) for k in ('env','paths','py','twin','make_base'))

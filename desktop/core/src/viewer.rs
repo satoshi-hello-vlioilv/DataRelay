@@ -20,7 +20,6 @@ type R<T> = Result<T, Pass>;
 
 const VIEWER_MAX_CELLS: usize = 20_000_000;
 const VIEWER_MAX_ROWS: usize = 100_000;
-const FIELD_LIMIT: usize = 131_072;
 
 /// viewer_row_budget（その列数のとき、画面へ何行まで渡すか）。
 fn row_budget(columns: usize) -> usize {
@@ -65,19 +64,10 @@ fn raw_lines(s: &str) -> Vec<&str> {
     out
 }
 
-/// list(csv.reader(..., delimiter=d))。1 欄が上限を超えたら Pass（Python は csv.Error で落ちる）。
-pub fn read_csv(s: &str, delim: char) -> R<Vec<Vec<String>>> {
+/// list(csv.reader(..., delimiter=d))。1 欄の長さに上限は無い（Python は 131,072 字で止まる）。
+pub fn read_csv(s: &str, delim: char) -> Vec<Vec<String>> {
     let mut rows = Vec::new();
     let (mut fields, mut field, mut st) = (Vec::<String>::new(), String::new(), St::StartRecord);
-    let mut flen = 0usize;
-    let add = |field: &mut String, flen: &mut usize, c: char| -> R<()> {
-        if *flen >= FIELD_LIMIT {
-            return Err(Pass);
-        }
-        field.push(c);
-        *flen += 1;
-        Ok(())
-    };
     for line in raw_lines(s) {
         // 1字ずつ。最後に行の終わりの印（EOL）を1つ
         for c in line.chars().map(Some).chain(std::iter::once(None)) {
@@ -97,50 +87,44 @@ pub fn read_csv(s: &str, delim: char) -> R<Vec<Vec<String>>> {
                     St::StartField => {
                         if nl || c.is_none() {
                             fields.push(std::mem::take(&mut field));
-                            flen = 0;
                             st = if c.is_none() { St::StartRecord } else { St::EatCrnl };
                         } else if c == Some('"') {
                             st = St::InQuoted;
                         } else if c == Some(delim) {
                             fields.push(std::mem::take(&mut field));
-                            flen = 0;
                         } else {
-                            add(&mut field, &mut flen, c.unwrap_or_default())?;
+                            field.push(c.unwrap_or_default());
                             st = St::InField;
                         }
                     }
                     St::InField => {
                         if nl || c.is_none() {
                             fields.push(std::mem::take(&mut field));
-                            flen = 0;
                             st = if c.is_none() { St::StartRecord } else { St::EatCrnl };
                         } else if c == Some(delim) {
                             fields.push(std::mem::take(&mut field));
-                            flen = 0;
                             st = St::StartField;
                         } else {
-                            add(&mut field, &mut flen, c.unwrap_or_default())?;
+                            field.push(c.unwrap_or_default());
                         }
                     }
                     St::InQuoted => match c {
                         None => {}
                         Some('"') => st = St::QuoteInQuoted,
-                        Some(ch) => add(&mut field, &mut flen, ch)?,
+                        Some(ch) => field.push(ch),
                     },
                     St::QuoteInQuoted => {
                         if c == Some('"') {
-                            add(&mut field, &mut flen, '"')?;
+                            field.push('"');
                             st = St::InQuoted;
                         } else if c == Some(delim) {
                             fields.push(std::mem::take(&mut field));
-                            flen = 0;
                             st = St::StartField;
                         } else if nl || c.is_none() {
                             fields.push(std::mem::take(&mut field));
-                            flen = 0;
                             st = if c.is_none() { St::StartRecord } else { St::EatCrnl };
                         } else {
-                            add(&mut field, &mut flen, c.unwrap_or_default())?;
+                            field.push(c.unwrap_or_default());
                             st = St::InField;
                         }
                     }
@@ -149,7 +133,7 @@ pub fn read_csv(s: &str, delim: char) -> R<Vec<Vec<String>>> {
                         } else if c.is_none() {
                             st = St::StartRecord;
                         } else {
-                            return Err(Pass); // Python は csv.Error（newline='' で開いていれば起きない）
+                            unreachable!("行の終わりの字の後ろに、同じ行の字は来ない（raw_lines が分ける）");
                         }
                     }
                 }
@@ -161,11 +145,11 @@ pub fn read_csv(s: &str, delim: char) -> R<Vec<Vec<String>>> {
         }
     }
     // 終わりで囲みが閉じていない・欄が残っている → その欄で1件にする（strict でないとき）
-    if flen != 0 || st == St::InQuoted {
+    if !field.is_empty() || st == St::InQuoted {
         fields.push(field);
         rows.push(fields);
     }
-    Ok(rows)
+    rows
 }
 
 /// textread の is_junk_line を、1つの欄の字に（is_junk_row で使う）。
@@ -186,95 +170,149 @@ pub(crate) struct Data {
     pub(crate) headers: Vec<String>,
     pub(crate) rows: Vec<Vec<String>>,
     pub(crate) total: usize,
+    /// ファイルの中の表（SQLite3）・シート（EXCEL）の名前。ほかの形式は空
+    pub(crate) tables: Vec<String>,
 }
 
-/// 読めない理由（画面へ出す文。Python の例外の文と同じ）。
-pub(crate) enum ReadFail {
-    Message(String),
-}
-
-pub(crate) fn read_text_table(bytes: &[u8], fmt: &'static str, limit: usize) -> R<Result<Data, ReadFail>> {
-    let delim = if fmt == "csv" { ',' } else { '\t' };
-    let mut data = None;
-    for enc in [Enc::Utf8Sig, Enc::Cp932, Enc::Utf8] {
-        let (s, bad) = textread::decode(enc, bytes);
-        if !bad {
-            data = Some(read_csv(&s, delim)?);
-            break;
-        }
+impl Data {
+    /// 見出しと、見出しの数にそろえた行。
+    pub(crate) fn into_table(self) -> (Vec<String>, Vec<Vec<String>>) {
+        let n = self.headers.len();
+        (self.headers, self.rows.into_iter().map(|r| r.into_iter().take(n).collect()).collect())
     }
-    let Some(data) = data else { return Ok(Err(ReadFail::Message("文字コードを判定できません".into()))) };
-    let data: Vec<Vec<String>> = data.into_iter().filter(|r| !junk_row(r)).collect();
-    let headers = data.first().cloned().unwrap_or_default();
-    let total = data.len().saturating_sub(1);
-    let rows = data.into_iter().skip(1).take(limit).collect();
-    Ok(Ok(Data { fmt, headers, rows, total }))
 }
 
-/// SQLite の値を str(v) に（None は空）。バイト列・数でない小数は Python と同じ字を作れないので Pass。
-fn sql_text(v: rusqlite::types::ValueRef) -> R<String> {
+/// 出力の 1 ファイルを、形式に合わせて読む。読めなければ理由の文（画面へそのまま出す）。
+/// データビュワー・結合の材料・後処理の見本は、どれもここを通す（同じファイルを 2 通りに読むと、画面で見た物と中身がずれるため）。
+/// job からは、表（table）とシート（sheet）の名前だけを使う。行は先頭の limit 行まで。
+pub(crate) fn read_file(path: &str, fmt: &'static str, job: &Map<String, Value>, limit: usize) -> Result<Data, String> {
+    let bytes = || std::fs::read(path).map_err(|e| format!("ファイルを読めませんでした（{}）", crate::publish::busy_reason(Some(&e))));
+    let name = |k: &str| pyish::text_or_empty(job.get(k));
+    match fmt {
+        "sqlite3" => read_sqlite(path, &name("table"), limit),
+        "csv" | "txt" => read_text_table(&bytes()?, fmt, limit),
+        "xlsx" => crate::mlang::sheet_table(bytes()?, &name("sheet"), limit).map(|t| Data {
+            fmt,
+            headers: t.headers,
+            rows: t.rows,
+            total: t.total,
+            tables: t.sheets,
+        }),
+        "accdb" => crate::accdb::read_table(std::path::Path::new(path), &name("table"), limit).map(|(headers, rows, total)| Data {
+            fmt,
+            headers,
+            rows,
+            total,
+            tables: vec![],
+        }),
+        "parquet" => read_parquet(path, limit),
+        _ => Err(format!("未対応形式です: {fmt}")),
+    }
+}
+
+fn read_text_table(bytes: &[u8], fmt: &'static str, limit: usize) -> Result<Data, String> {
+    let delim = if fmt == "csv" { ',' } else { '\t' };
+    let data = [Enc::Utf8Sig, Enc::Cp932, Enc::Utf8].into_iter().find_map(|enc| {
+        let (s, bad) = textread::decode(enc, bytes);
+        (!bad).then(|| read_csv(&s, delim))
+    });
+    let mut data = data.ok_or("文字コードを判定できません")?.into_iter().filter(|r| !junk_row(r));
+    let headers = data.next().unwrap_or_default();
+    let rows: Vec<_> = data.by_ref().take(limit).collect();
+    let total = rows.len() + data.count();
+    Ok(Data { fmt, headers, rows, total, tables: vec![] })
+}
+
+/// SQLite の値の字（Python の str(v)。空は空）。バイト列は大きさだけを出す。
+fn sql_text(v: rusqlite::types::ValueRef) -> String {
     use rusqlite::types::ValueRef::*;
     match v {
-        Null => Ok(String::new()),
-        Integer(i) => Ok(i.to_string()),
-        Real(f) => serde_json::Number::from_f64(f).map(|n| pyish::py_str(&Value::Number(n))).ok_or(Pass),
-        Text(t) => std::str::from_utf8(t).map(String::from).map_err(|_| Pass),
-        Blob(_) => Err(Pass),
+        Null => String::new(),
+        Integer(i) => i.to_string(),
+        Real(f) => match serde_json::Number::from_f64(f) {
+            Some(n) => pyish::py_str(&Value::Number(n)),
+            None => if f > 0.0 { "inf" } else { "-inf" }.into(), // SQLite は NaN を NULL で持つ
+        },
+        Text(t) => String::from_utf8_lossy(t).into_owned(),
+        Blob(b) => format!("（バイト列 {} バイト）", b.len()),
     }
 }
 
-pub(crate) fn read_sqlite(path: &str, job: &Map<String, Value>, limit: usize) -> R<Result<Data, ReadFail>> {
-    let c =
-        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX)
-            .map_err(|_| Pass)?;
-    let names: Vec<String> = {
-        let mut st =
-            c.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '_更新情報' ORDER BY name").map_err(|_| Pass)?;
-        let it = st.query_map([], |r| r.get::<_, String>(0)).map_err(|_| Pass)?;
-        it.collect::<Result<_, _>>().map_err(|_| Pass)?
-    };
-    let want = pyish::text_or_empty(job.get("table"));
-    let table = if names.contains(&want) { want } else { names.first().cloned().unwrap_or_default() };
-    if table.is_empty() {
-        return Ok(Err(ReadFail::Message("表示できるテーブルがありません".into())));
-    }
-    let q = format!("\"{}\"", table.replace('"', "\"\""));
-    let headers: Vec<String> = {
-        let mut st = c.prepare(&format!("PRAGMA table_info({q})")).map_err(|_| Pass)?;
-        let it = st.query_map([], |r| r.get::<_, String>(1)).map_err(|_| Pass)?;
-        it.collect::<Result<_, _>>().map_err(|_| Pass)?
-    };
-    let total: i64 = c.query_row(&format!("SELECT COUNT(*) FROM {q}"), [], |r| r.get(0)).map_err(|_| Pass)?;
-    let mut st = c.prepare(&format!("SELECT * FROM {q} LIMIT ?")).map_err(|_| Pass)?;
-    let n = st.column_count();
-    let mut rows = Vec::new();
-    let mut it = st.query([limit as i64]).map_err(|_| Pass)?;
-    while let Some(r) = it.next().map_err(|_| Pass)? {
-        let mut row = Vec::with_capacity(n);
-        for i in 0..n {
-            row.push(sql_text(r.get_ref(i).map_err(|_| Pass)?)?);
+fn read_sqlite(path: &str, want: &str, limit: usize) -> Result<Data, String> {
+    let read = || -> rusqlite::Result<Option<Data>> {
+        let c = rusqlite::Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        let strings = |sql: &str, at: usize| -> rusqlite::Result<Vec<String>> {
+            c.prepare(sql)?
+                .query_map([], |r| Ok(String::from_utf8_lossy(r.get_ref(at)?.as_bytes().unwrap_or_default()).into_owned()))?
+                .collect()
+        };
+        let tables = strings("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '_更新情報' ORDER BY name", 0)?;
+        let Some(table) = tables.iter().find(|t| t.as_str() == want).or(tables.first()) else { return Ok(None) };
+        let q = format!("\"{}\"", table.replace('"', "\"\""));
+        let headers = strings(&format!("PRAGMA table_info({q})"), 1)?;
+        let total: i64 = c.query_row(&format!("SELECT COUNT(*) FROM {q}"), [], |r| r.get(0))?;
+        let mut st = c.prepare(&format!("SELECT * FROM {q} LIMIT ?"))?;
+        let n = st.column_count();
+        let mut rows = Vec::new();
+        let mut it = st.query([limit as i64])?;
+        while let Some(r) = it.next()? {
+            rows.push((0..n).map(|i| r.get_ref(i).map(sql_text)).collect::<rusqlite::Result<Vec<_>>>()?);
         }
-        rows.push(row);
+        Ok(Some(Data { fmt: "sqlite3", headers, rows, total: total.max(0) as usize, tables }))
+    };
+    match read() {
+        Ok(Some(d)) => Ok(d),
+        Ok(None) => Err("表示できるテーブルがありません".into()),
+        // Python の str(sqlite3.Error) と同じ、SQLite の言葉
+        Err(rusqlite::Error::SqliteFailure(_, Some(m))) => Err(m),
+        Err(e) => Err(e.to_string()),
     }
-    Ok(Ok(Data { fmt: "sqlite3", headers, rows, total: total.max(0) as usize }))
 }
 
 /// Parquet を先頭から読む（行は VIEWER_MAX_ROWS と、列数ごとの上限の手前まで。大きなファイルを丸ごとは読まない）。
 /// 開けない・壊れているときは、Python へ回さず画面へ理由を返す（Python は Parquet を読めない）。
-pub(crate) fn read_parquet(path: &str, limit: usize) -> R<Result<Data, ReadFail>> {
+fn read_parquet(path: &str, limit: usize) -> Result<Data, String> {
     let want = |columns: usize| limit.min(row_budget(columns).saturating_add(1));
-    Ok(match crate::parquetout::read_table(std::path::Path::new(path), &want) {
-        Ok(t) => Ok(Data { fmt: "parquet", headers: t.headers, rows: t.rows, total: t.total }),
-        Err(m) => Err(ReadFail::Message(m)),
+    crate::parquetout::read_table(std::path::Path::new(path), &want).map(|t| Data {
+        fmt: "parquet",
+        headers: t.headers,
+        rows: t.rows,
+        total: t.total,
+        tables: vec![],
     })
 }
 
-/// 形式（normalize_output_format(job.output_format, 道の名前)）。ビュワーが Rust で読める形式でなければ None。
-fn readable_format(job: &Map<String, Value>, name: &str) -> Option<&'static str> {
-    match naming::normalize_output_format(job.get("output_format"), Some(&json!(name))) {
-        f @ ("csv" | "txt" | "sqlite3" | "parquet") => Some(f),
-        _ => None,
-    }
+/// 形式（normalize_output_format(job.output_format, 道の名前)）。
+fn format_of(job: &Map<String, Value>, path: &str) -> &'static str {
+    naming::normalize_output_format(job.get("output_format"), Some(&json!(paths::py_name(path))))
+}
+
+/// いまの出力ファイルの、先頭の limit 行（後処理を使っていない対象の、後処理の前の表）。→ (値, 場所, 中身)。
+/// 出力がまだ無ければ None。読めなければ理由の文。
+pub(crate) fn current_output(
+    core: &Core,
+    c: &Map<String, Value>,
+    runs: &[(Value, Map<String, Value>)],
+    job: &Map<String, Value>,
+    limit: usize,
+) -> Result<Option<(String, String, Data)>, String> {
+    let Some(b) = core.bases() else { return Ok(None) };
+    let files = if variants::active(job).unwrap_or(false) {
+        let files = variants::viewer_files(core, &b, job, c, runs).map_err(|_| "値ごとの出し先を決められません")?;
+        files.into_iter().map(|x| (x.value, x.path)).collect()
+    } else {
+        vec![(String::new(), joinplan::viewer_output_path(core, &b, job, c, runs))]
+    };
+    let Some((value, path)) = files.into_iter().find(|(_, p)| is_file(p)) else { return Ok(None) };
+    let copy = match localcopy::read_copy(&path, &|m| core.log(m)) {
+        Ok(p) => p,
+        Err(CopyError::NotCopied(e)) => return Err(e.0),
+        Err(CopyError::Other) => return Err(format!("手元へ写せませんでした: {path}")),
+    };
+    read_file(&copy, format_of(job, &path), job, limit).map(|d| Some((value, path, d)))
 }
 
 fn jobs(cfg: &Map<String, Value>) -> &[Value] {
@@ -300,9 +338,7 @@ fn answer_jobs(core: &Core) -> R<Reply> {
         let Value::Object(j) = j else { return Err(Pass) };
         let (path, files) = if variants::active(j)? {
             let files = variants::viewer_files(core, &b, j, &c, &runs)?;
-            if files.iter().any(|x| x.path.is_empty()) {
-                return Err(Pass); // Path('') は今いるフォルダー（Python と同じ時刻を作れない）
-            }
+            // 道が決まらない値（ほかの値と同じ名前になる）は、道が空。まだ無いファイルとして見せる
             let path = match files.first() {
                 Some(x) => x.path.clone(),
                 None => joinplan::viewer_output_path(core, &b, j, &c, &runs),
@@ -364,7 +400,7 @@ fn answer_viewer(core: &Core, ask: &Ask, job_id: &str) -> R<Reply> {
         }
         let one = one.or_else(|| files.iter().find(|x| is_file(&x.path))).unwrap_or(&files[0]);
         if one.path.is_empty() {
-            return Err(Pass); // Path('') は今いるフォルダー
+            return not_found(format!("「{}」は、ほかの値と同じファイル名になるため、出力ファイルが決まりません", one.value));
         }
         (one.value.clone(), one.path.clone())
     } else {
@@ -376,8 +412,7 @@ fn answer_viewer(core: &Core, ask: &Ask, job_id: &str) -> R<Reply> {
     if !is_file(&path) {
         return not_found(format!("出力ファイルが見つかりません: {path}"));
     }
-    // ビュワーが Rust で読めない形式（EXCEL・ACCESS）は、写す前に Python へ回す（写しを2度作らない）
-    let Some(fmt) = readable_format(job, &paths::py_name(&path)) else { return Err(Pass) };
+    let fmt = format_of(job, &path);
     let name = job.get("name").cloned().unwrap_or(Value::Null);
     let log = |m: &str| core.log(m);
     let copy = match localcopy::read_copy(&path, &log) {
@@ -386,20 +421,15 @@ fn answer_viewer(core: &Core, ask: &Ask, job_id: &str) -> R<Reply> {
             core.log(&format!("DATA_VIEWER_NOT_COPIED job={} path={path} reason={}", pyish::py_str(&name), e.0));
             return Ok(Reply::json(200, &json!({"ok": false, "error": e.0, "kind": "copying"})));
         }
-        Err(CopyError::Other) => return Err(Pass),
+        Err(CopyError::Other) => {
+            core.log(&format!("DATA_VIEWER_FAILED job={} path={path} reason=手元へ写せませんでした", pyish::py_str(&name)));
+            return Ok(Reply::json(200, &json!({"ok": false, "error": format!("手元へ写せませんでした: {path}")})));
+        }
     };
-    let read = if fmt == "sqlite3" {
-        read_sqlite(&copy, job, VIEWER_MAX_ROWS)?
-    } else if fmt == "parquet" {
-        read_parquet(&copy, VIEWER_MAX_ROWS)?
-    } else {
-        let bytes = std::fs::read(&copy).map_err(|_| Pass)?;
-        read_text_table(&bytes, fmt, VIEWER_MAX_ROWS)?
-    };
-    let d = match read {
+    let d = match read_file(&copy, fmt, job, VIEWER_MAX_ROWS) {
         Ok(d) => d,
-        Err(ReadFail::Message(m)) => {
-            core.log(&format!("DATA_VIEWER_FAILED job={} path={path}", pyish::py_str(&name)));
+        Err(m) => {
+            core.log(&format!("DATA_VIEWER_FAILED job={} path={path} reason={m}", pyish::py_str(&name)));
             return Ok(Reply::json(200, &json!({"ok": false, "error": m})));
         }
     };
@@ -420,7 +450,7 @@ fn answer_viewer(core: &Core, ask: &Ask, job_id: &str) -> R<Reply> {
     ))
 }
 
-// ==== 集計表の書き出し（CSV・TXT。EXCEL は Python が書く） ====================
+// ==== 集計表の書き出し（CSV・TXT・EXCEL） ====================
 
 /// csv.writer（excel の決まり・QUOTE_MINIMAL・行の終わりは \r\n）の1行。区切り・" ・\r・\n を含む欄は囲み、" は "" にする。
 /// 欄が1つで空の行は "" と書く（Python と同じ）。
@@ -491,6 +521,9 @@ fn answer_export_pivot(core: &Core, ask: &Ask) -> R<Reply> {
         })
         .collect();
     let width = rows.iter().map(Vec::len).max().unwrap_or(0);
+    if width == 0 {
+        return bad("出力する集計結果がありません".into());
+    }
     for r in &mut rows {
         r.resize(width, String::new());
     }
@@ -501,7 +534,13 @@ fn answer_export_pivot(core: &Core, ask: &Ask) -> R<Reply> {
     let stem = if stem.is_empty() { "集計結果" } else { stem };
     let filename = format!("{stem}_{}{}", core.now().format("%Y%m%d_%H%M%S"), naming::output_extension(fmt));
     let payload = if fmt == "xlsx" {
-        pivot_xlsx(&rows)?
+        match pivot_xlsx(&rows) {
+            Ok(b) => b,
+            Err(m) => {
+                core.log(&format!("PIVOT_EXPORT_FAILED format={fmt} rows={} reason={m}", rows.len()));
+                return Ok(Reply::json(500, &json!({"ok": false, "error": m})));
+            }
+        }
     } else {
         let delim = if fmt == "csv" { ',' } else { '\t' };
         let mut text = String::from("\u{feff}");
@@ -528,18 +567,17 @@ fn answer_export_pivot(core: &Core, ask: &Ask) -> R<Reply> {
 }
 
 /// 集計表を EXCEL の本体（バイト列）にする（write_xlsx_direct(tmp,'集計結果',headers,body)。型は渡さないので全部文字）。
-/// 列が 0 本・書けなかった場合は Python へ回す（Python は 500 を返す）。
-fn pivot_xlsx(rows: &[Vec<String>]) -> R<Vec<u8>> {
-    let Some((headers, body)) = rows.split_first() else { return Err(Pass) };
-    if headers.is_empty() {
-        return Err(Pass);
-    }
+/// 書けなければ、理由の文。
+fn pivot_xlsx(rows: &[Vec<String>]) -> Result<Vec<u8>, String> {
+    let (headers, body) = rows.split_first().ok_or("出力する集計結果がありません")?;
     let kinds = vec!["text"; headers.len()];
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let tmp = std::env::temp_dir().join(format!("pivot_export_{}_{stamp}.xlsx", std::process::id()));
-    let made = crate::export::write_xlsx_direct(&tmp, "集計結果", headers, body, &kinds).ok().and_then(|_| std::fs::read(&tmp).ok());
+    let made = crate::export::write_xlsx_direct(&tmp, "集計結果", headers, body, &kinds)
+        .map_err(crate::finish::fail_text)
+        .and_then(|_| std::fs::read(&tmp).map_err(|e| format!("書き出した EXCEL を読み戻せませんでした（{e}）")));
     let _ = std::fs::remove_file(&tmp);
-    made.ok_or(Pass)
+    made
 }
 
 #[cfg(test)]
@@ -547,7 +585,7 @@ mod tests {
     use super::*;
 
     fn csv(s: &str) -> Vec<Vec<String>> {
-        read_csv(s, ',').ok().unwrap_or_default()
+        read_csv(s, ',')
     }
 
     #[test]
@@ -563,17 +601,17 @@ mod tests {
     #[test]
     fn parquet_is_readable_and_limited_by_the_viewer_budget() {
         let job = Map::new();
-        assert_eq!(readable_format(&job, "a.parquet"), Some("parquet"));
-        assert_eq!(readable_format(&job, "a.xlsx"), None);
+        assert_eq!((format_of(&job, "x/a.parquet"), format_of(&job, "a.xlsx")), ("parquet", "xlsx"));
         let p = std::env::temp_dir().join(format!("dr-viewer-pq-{}.parquet", std::process::id()));
         let body: Vec<Vec<String>> = (0..50).map(|i| vec![i.to_string(), format!("名{i}")]).collect();
         crate::parquetout::write_parquet(&p, "A", "t", &["n".into(), "名".into()], &body, &["integer", "text"]).unwrap();
-        let Ok(Ok(d)) = read_parquet(p.to_str().unwrap(), 10) else { panic!("読めるはず") };
+        let read = || read_file(p.to_str().unwrap(), "parquet", &job, 10);
+        let Ok(d) = read() else { panic!("読めるはず") };
         assert_eq!((d.fmt, d.headers, d.rows.len(), d.total), ("parquet", vec!["n".to_string(), "名".to_string()], 10, 50));
         assert_eq!(d.rows[9], vec!["9", "名9"]);
-        // 壊れた物は Python へ回さず、理由を返す
+        // 壊れた物は、理由を返す
         std::fs::write(&p, b"not parquet").unwrap();
-        assert!(matches!(read_parquet(p.to_str().unwrap(), 10), Ok(Err(ReadFail::Message(m))) if m.contains("開けません")));
+        assert!(read().is_err_and(|m| m.contains("開けません")));
         let _ = std::fs::remove_file(&p);
     }
 }

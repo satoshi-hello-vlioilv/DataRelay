@@ -32,11 +32,9 @@ class SplitBatchParityTest(I.RouteParityTest):
  for _n in [n for n in dir(I.RouteParityTest) if n.startswith('test_')]:locals()[_n]=None
  del _n
 
- def py_run(self,name,reqs):
-  r=subprocess.run([M.D.test_rust_save.ref_python(),'-c',ASK_SLEEP,str(ROOT),M.D.NOW],input=json.dumps(reqs,ensure_ascii=False),env=self.env(name),cwd=str(ROOT),
-                   capture_output=True,text=True,encoding='utf-8',timeout=300)
-  if r.returncode:raise AssertionError(r.stderr[-3000:])
-  return json.loads(r.stdout.strip().split('\n')[-1])
+ gold_calm=staticmethod(lambda out:[dict(p,body=json.dumps(strip(json.loads(p['body'])),ensure_ascii=False)) if p.get('body') else p for p in out])   # 流すたびに違う時刻・所要秒は写さない（比べるときも外す）
+
+ def py_run(self,name,reqs):return self.py(ASK_SLEEP,name,json.dumps(reqs,ensure_ascii=False),M.D.NOW)
 
  def rust_run(self,name,reqs):
   lines=''.join((json.dumps({'sleep':q['sleep']}) if 'sleep' in q else json.dumps({'method':q['method'],'path':q['path'],'query':'','body':q.get('body',''),

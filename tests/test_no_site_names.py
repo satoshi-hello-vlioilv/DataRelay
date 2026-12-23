@@ -15,8 +15,8 @@ SKIP={'.dll','.accdb','.ico','.png','.webp','.exe'}
 
 
 def site_names(b):
- # uff09 のような物は、JSON の文字の書き方（\\uff09）で、名前ではない
- return sorted({m.decode() for m in UNC.findall(b) if re.search(rb'\d',m) and not re.fullmatch(rb'u[0-9a-f]{4}',m)})
+ # uff09 のような物は、JSON の文字の書き方（\\uff09）で、名前ではない。半角カナ・置き換えの字（uffXX）は、後ろに英数字が続くこともある
+ return sorted({m.decode() for m in UNC.findall(b) if re.search(rb'\d',m) and not re.match(rb'u[0-9a-f]{4}$|uff[0-9a-f]{2}',m)})
 
 
 def text_of(p):
@@ -31,7 +31,7 @@ class NoSiteNamesTest(unittest.TestCase):
  def test_the_pattern_finds_real_looking_names(self):
   bs='\\'
   for n in (2,4,8):self.assertEqual(site_names(f'"{bs*n}abcfile02x{bs*(n//2)}Dir"'.encode()),['abcfile02x'])
-  for ok in (r'\\server\share','C:'+bs*2+'NAVIAP'+bs*2+'dllVC14x64'+bs*2+'a',r'.\\rne2\\x',r'\\srv\d0'):self.assertEqual(site_names(ok.encode()),[],ok)
+  for ok in (r'\\server\share','C:'+bs*2+'NAVIAP'+bs*2+'dllVC14x64'+bs*2+'a',r'.\\rne2\\x',r'\\srv\d0',r'\\uff71-2026\\n'):self.assertEqual(site_names(ok.encode()),[],ok)
 
  def test_no_tracked_file_holds_a_site_name(self):
   r=subprocess.run(['git','ls-files','-z'],cwd=ROOT,capture_output=True)

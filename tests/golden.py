@@ -26,6 +26,10 @@ _STORES={}   # (置き場, 試験の名前) → {鍵: 答え}
 _DIRTY=set()
 
 
+# Rust の M が、まだ計算できない形（desktop/core/src/queryrun.rs の NOT_HERE）。2.229.0 までは答えずに Python へ回していた。いまは理由として返す
+NOT_HERE='この形の式（または値）は、このアプリではまだ計算できません'
+def beyond(x):return x['status']==0 or NOT_HERE in (x.get('body') or '')
+
 def path_of(mod,store=EXPECTED):return Path(store)/f'{mod}.json.gz'
 
 
@@ -37,15 +41,21 @@ USE=os.environ.get('DATARELAY_GOLDEN_USE','')   # ''（既定）・'force'・'li
 # （PR #255 の Windows CI の実測）。
 #  diagworker: 本物の DLL を読めるか（dll_bits が 64 と None）／ validate: DLL 候補の並び（Windows は x64 が先）
 #  releasestatus: C:\\dl\\x.zip の名前取り（Rust は Windows で \\ 区切りを割る）／ config.test_functions: Rust がその OS の Python の strftime・basename をまねる
-#  rne_key 系: 試験の SQL の見本が os.path.normcase（Windows は小文字）を通して作られ、鍵が OS で変わる（rnemaster・splittrial・runsplit・axisblock・rnelayout・navidiag・variantspreview）
+#  rne_key 系: 試験の SQL の見本が os.path.normcase（Windows は小文字）を通して作られ、鍵が OS で変わる（rnemaster・splittrial・runsplit・axisblock・rnelayout・navidiag・variantspreview・variantscount・inspectroutes）
 OS_BOUND={'test_rust_diagworker':None,
  'test_rust_validate':frozenset({'test_rne_jobs','test_accdb_template_missing_and_no_login','test_login_states','test_join_jobs','test_text_jobs','test_dll_and_empty','test_column_limit_edge_and_other_base'}),
  'test_rust_releasestatus':frozenset({'test_status_full','test_variants','test_rel_root_follows_the_place_when_data_root_is_not_forced'}),
  'test_rust_config':frozenset({'test_functions'}),
  'test_rust_mfiles':None,   # ファイルの属性・リンク・作った時刻・時差は OS ごとの意味（Windows は隠し属性・作成時刻・リンクの作れるかが別）。Windows は生の Python と比べる
  'test_rust_exit':frozenset({'test_dir_save'}),   # 配る入口のショートカットを作れるか（shortcut.available が Windows では True）
+ 'test_rust_usersroot':None,   # ホームの場所の示し方（%USERPROFILE%）・届くかの確かめ方が OS で違う
+ 'test_rust_naviscan':None,   # 候補の並び（Windows は x64 が先）・VC ランタイムの有無・根の無い道の扱い
  'test_rust_releasedir':frozenset({'test_dry'}),   # `a\\..` のように無いフォルダーを経由する道を、Windows は解けない（reachable が False）
- **{m:None for m in ('test_rust_rnemaster','test_rust_splittrial','test_rust_runsplit','test_rust_axisblock','test_rust_rnelayout','test_rust_navidiag','test_rust_variantspreview')}}
+ **{m:None for m in ('test_rust_inspectroutes','test_rust_rnemaster','test_rust_splittrial','test_rust_runsplit','test_rust_axisblock','test_rust_variantscount','test_rust_rnelayout','test_rust_navidiag','test_rust_variantspreview')},
+ # 場所の書き方が答え・頼みの鍵に入る（`\\` と `/`・ドライブ名・一時フォルダーの長さ・根の無い道の扱い）。Windows の写しを録るまで、Windows は生の Python と比べる
+ # （PR #265 の Windows CI の実測: 写しでは 17 本が食い違い、同じ試験が生の Python とは一致した）
+ **{m:None for m in ('test_rust_diag','test_rust_inspecttask','test_rust_join','test_rust_login','test_rust_mfolder','test_rust_splitbatch','test_rust_text','test_rust_viewer',
+                     'test_rust_navistatus_route','test_rust_runner','test_rust_localrun','test_rust_mpreview','test_rust_mpostpreview')}}
 
 
 def use_gold(mod,store=EXPECTED,force=False):

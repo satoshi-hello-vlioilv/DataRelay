@@ -47,13 +47,15 @@ print(json.dumps({'reply':r.get_json(),'status':c.get('/api/status').get_json(),
 '''
 
 MAKE_LOCAL=r'''
-import json,sys
+import json,sys,time
 sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib']
 import app
 spec=json.loads(sys.stdin.read());c=app.app.test_client()
 lid=c.post('/api/text-layouts',json={'name':'受注','mode':'delimited','delimiter':'comma','header_row':True,'encoding':'cp932',
            'columns':[{'name':'番号','field':1},{'name':'品名','field':2}]}).get_json()['layout']['id']
 cfg=app.load();cfg['jobs']=[dict(j,layout_id=lid) for j in spec['jobs']];cfg['settings'].update(spec.get('settings') or {});app.save(cfg)
+deadline=time.time()+60
+while app.settings_flush_pending() and time.time()<deadline:time.sleep(0.05)   # 共有への書き戻しを待つ（途中で終わると、写しの中身が決まらない）
 print(json.dumps({'ok':True}))
 '''
 
@@ -81,14 +83,16 @@ def ask(method,path,body=None):
 
 
 class ServeTest(unittest.TestCase):
+ gold_now=True   # 設定を作る台本の日時を決める
+ gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py','twin'))
 
- def serve(self,name,reqs,worker_root=None,base=None):
+ def serve(self,name,reqs,worker_root=None,base=None,extra=None):
   """実行役を載せた窓なしの口へ、1行ずつ問い合わせる。答えの並び（status・body・headers）。"""
   lines=''.join(json.dumps(q,ensure_ascii=False)+'\n' for q in reqs)
-  env=dict(self.env(name),DATARELAY_RUNNER='rust',DATARELAY_PYTHON=sys.executable,NAVI_REAL_ROOT=str(ROOT))
+  env=dict(self.env(name),DATARELAY_RUNNER='rust',DATARELAY_PYTHON=sys.executable,NAVI_REAL_ROOT=str(ROOT),**(extra or {}))
   if worker_root:env['DATARELAY_WORKER_ROOT']=str(worker_root)
   r=subprocess.run([str(self.exe),'answer','--base',str(base or ROOT)],input=lines,env=env,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
   if r.returncode:raise AssertionError(r.stderr[-3000:])
@@ -148,7 +152,7 @@ import app
 r=app.app.test_client().post('/api/run',json={});print(json.dumps({'status':r.status_code,'body':r.get_json(),'queue':len(app.command_queue)},ensure_ascii=False))
 """
   os.environ['DATARELAY_RUNNER']='rust'
-  try:o=self.py(code,'refuse','')
+  try:o=test_rust_save.py_live(self)(code,'refuse','')   # Python 自身の動き（Rust との突き合わせではない。段 8 で app.py と一緒に消す）
   finally:os.environ.pop('DATARELAY_RUNNER',None)
   self.assertEqual((o['status'],o['queue']),(400,0));self.assertIn('Python の待機キューには積めません',o['body']['error'])
 
@@ -157,11 +161,12 @@ r=app.app.test_client().post('/api/run',json={});print(json.dumps({'status':r.st
   d=self.t/'realrun';d.mkdir(exist_ok=True);src=d/'受注.csv';src.write_bytes('番号,品名\r\nA1,ボルト\r\nA2,ナット\r\n'.encode('cp932'))
   j={'id':'L1','name':'受注','enabled':True,'source':'text','text_path':str(src),'rne':'','rne_path':'','output_folder':str(d/'out'),
      'output_format':'csv','output_file':'受注.csv','naming_mode':'fixed','schedules':[]}
-  self.py(MAKE,'rr',json.dumps({'cfg':{'jobs':[]}}));self.py(MAKE_LOCAL,'rr',json.dumps({'jobs':[j],'settings':{'api_parallel_lines':4}}))
+  self.py(MAKE,'rr',json.dumps({'cfg':{'jobs':[]}}));self.py(MAKE_LOCAL,'rr',json.dumps({'jobs':[j],'settings':{'api_parallel_lines':4}},ensure_ascii=False))
   self.twin('rr','rrpy','rrrs')
   spec={'job_ids':['L1'],'parallel_lines':2}
   py=self.py(PY_RUN,'rrpy',json.dumps({'run':spec}),)
-  rs=self.serve('rrrs',[ask('POST','/api/run',spec),{'sleep':9},ask('GET','/api/status'),ask('GET','/api/execution-queue'),ask('GET','/api/alerts')])
+  rs=self.serve('rrrs',[ask('POST','/api/run',spec),{'sleep':9},ask('GET','/api/status'),ask('GET','/api/execution-queue'),ask('GET','/api/alerts')],
+                extra={'DATARELAY_LOCAL_WORKER':'rust'})   # 製品の既定（Rust のワーカー）
   self.assertEqual((rs[0]['status'],rs[0]['body']['ok'],rs[0]['body']['job_names']),(200,True,['受注']))
   self.assertEqual({k:v for k,v in rs[0]['body'].items() if k not in ('queue_id',)},{k:v for k,v in py['reply'].items() if k not in ('queue_id',)})
   self.assertEqual((d/'out'/'受注.csv').read_text(encoding='utf-8-sig').splitlines(),['番号,品名','A1,ボルト','A2,ナット'])

@@ -16,7 +16,7 @@ sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
 import test_rust_rnelayout as L  # noqa: E402
 from test_rust_navi import fake_dll  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
-import golden  # noqa: E402
+import golden,materials  # noqa: E402
 
 PY_RUNNER=r"""
 import json,os,sys
@@ -57,7 +57,7 @@ class AxisNowParityTest(unittest.TestCase):
   (t/'dll').mkdir();(t/'rne').mkdir();(t/'out').mkdir()
   dll=t/'dll'/'SymNaviA.dll';dll.write_bytes(fake_dll().read_bytes())
   (t/'vault.json').write_text(json.dumps({'user':'ok','password':'pw','server':'','profiles':[],'origin':'form'},ensure_ascii=False),encoding='utf-8')
-  rp=t/'rne'/rne_name;rp.write_bytes(L.to_bytes(L.build(conds=False,crosstab=False)))
+  rp=t/'rne'/rne_name;rp.write_bytes(L.to_bytes(L.build(conds=False,crosstab=False)));materials.settime(rp)
   rows=[['得意先','区分','支店','備考']]+[[f'客{i%4}',('' if blank and i%5==0 else f'区{i%2}'),f'店{i%3}','メモ'] for i in range(40)]
   buf=io.StringIO();csv.writer(buf,lineterminator='\r\n').writerows(rows);(t/'out'/'o.csv').write_bytes(buf.getvalue().encode('cp932'))
   cfg={'rne_folder':str(t/'rne'),'default_output_folder':str(t/'out'),'navigator_api_dll':str(dll),'accdb_template':str(t/'x.accdb'),
@@ -142,14 +142,20 @@ class AxisNowParityTest(unittest.TestCase):
    (t/'vault.json').write_text('{}',encoding='utf-8')
    self.same(t,cfg,job,rp,parts=2)
 
+ SAVE_TIMING='import sys;sys.path[:0]=[sys.argv[1],sys.argv[1]+"/lib"];import app;app.init_settings_db();app.save_rne_timing(sys.argv[2],1.0,2.0,3.0,int(sys.argv[3]),4);app.flush_local_to_master("test")'
+
+ def seed_timing(self,t,side,rp,rows):
+  """この RNE の速さの控え（行数）を、側 side の置き場へ入れる。rows が None なら何もしない。"""
+  if rows is None:return
+  live=lambda d:subprocess.run([sys.executable,'-c',self.SAVE_TIMING,str(ROOT),rp,str(rows)],env=dict(self.env(d.parent,d.name),**golden.py_env(type(self).__module__)),cwd=str(ROOT),check=True,capture_output=True)
+  materials.seeded(type(self).__module__,{'rows':rows,'rne':rp},t,t/side,rp,live,self.SAVE_TIMING)
+
  def prep(self,t,cfg,job,rp,chosen,line='',timing_rows=None):
   case=dict(job=job,cfg=cfg,rne=rp,chosen=chosen,line=line)
-  save_timing=['-c','import sys;sys.path[:0]=[sys.argv[1],sys.argv[1]+"/lib"];import app;app.save_rne_timing(sys.argv[2],1.0,2.0,3.0,int(sys.argv[3]),4)']
   def py_side():
    (t/'py'/'local').mkdir(parents=True,exist_ok=True);(t/'py'/'data'/'Config').mkdir(parents=True,exist_ok=True)
    e=self.env(t,'py')
-   if timing_rows is not None:    # この RNE の速さの控え（行数）を、置き場へ入れる
-    subprocess.run([sys.executable,*save_timing,str(ROOT),rp,str(timing_rows)],env=e,cwd=str(ROOT),check=True,capture_output=True)
+   self.seed_timing(t,'py',rp,timing_rows)
    r=subprocess.run([sys.executable,'-c',PY_PREP,str(ROOT)],input=json.dumps(case,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=300,env=e,cwd=str(ROOT))
    if r.returncode:raise AssertionError(r.stderr[-2500:])
    return norm(json.loads(r.stdout.strip().splitlines()[-1]),t)
@@ -157,8 +163,7 @@ class AxisNowParityTest(unittest.TestCase):
   py=golden.answer(__name__,'prepare_row',{'case':case,'timing_rows':timing_rows,'files':golden.fs_state(t,skip=('dll','py','rs'))},t,py_side,salt=PY_PREP,restore=False)
   (t/'rs'/'local').mkdir(parents=True,exist_ok=True);(t/'rs'/'data'/'Config').mkdir(parents=True,exist_ok=True)
   e=self.env(t,'rs')
-  if timing_rows is not None:
-   subprocess.run([sys.executable,*save_timing,str(ROOT),rp,str(timing_rows)],env=e,cwd=str(ROOT),check=True,capture_output=True)
+  self.seed_timing(t,'rs',rp,timing_rows)
   q={'fn':'prepare_row','args':dict(base=str(ROOT),**case)}
   r=subprocess.run([str(core_exe()),'call'],input=json.dumps(q,ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=300,env=e,cwd=str(ROOT))
   self.assertEqual(r.returncode,0,r.stderr[-2000:])

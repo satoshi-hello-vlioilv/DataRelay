@@ -14,10 +14,11 @@ POST /api/join-keys・POST /api/join-preview は、明細と台帳（2,000 行�
 空のファイル・読めない文字コード・無いファイル・ファイルが1つ・つなぎ目の番号の外・行数の上限で比べる。
 実行: python -m unittest tests.test_rust_join -v
 """
-import json,os,shutil,sqlite3,subprocess,sys,unittest
+import json,os,re,shutil,sqlite3,subprocess,sys,unittest
 from contextlib import closing
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import materials  # noqa: E402
 import test_rust_save  # noqa: E402
 from test_rust_writes import ASK,LAYOUT,DELIM,post  # noqa: E402
 from test_rust_config import MAKE  # noqa: E402
@@ -29,7 +30,22 @@ NOW='2026-11-02T09:05:07.123456'
 def get(path):return {'method':'GET','path':path,'body':''}
 
 
+COPY=re.compile(r'(?<![0-9a-f])[0-9a-f]{16}(?=\.)')   # 手元の写しの名前（道から決まるので、一時フォルダーごとに違う。失敗の文に入る）
+
+
+def calm_copies(b):
+ """写すのにかかった秒（比べない）を 0 にする。"""
+ if isinstance(b,dict):
+  for x in [b.get('copy'),*(b.get('copies') or [])]:
+   if isinstance(x,dict) and 'elapsed' in x:x['elapsed']=0
+  if isinstance(b.get('error'),str):b['error']=COPY.sub('<写し>',b['error'])
+
+
 class JoinPlanParityTest(unittest.TestCase):
+ gold_drop=('local/work/read-cache/',)   # 手元の写しは、名前が一時フォルダーの道から決まる（materials.check_copies で確かめる）
+ gold_dirs=('src','outA','outB','depA','depB')
+ gold_calm=staticmethod(lambda out:materials.calm_bodies(out,calm_copies))
+ gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py,rust,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py','rust','twin'))
@@ -137,7 +153,7 @@ print(json.dumps(out,ensure_ascii=False))
    with closing(sqlite3.connect(str(db))) as c,c:
     for t in tables:c.execute(f'CREATE TABLE "{t}" (品番 TEXT, 数 INTEGER)')
     if '在庫' in tables:c.executemany('INSERT INTO "在庫" VALUES(?,?)',[('A',1),('B',None),('C',3),('D',4)])
-  return o
+  materials.settle(o);return o
 
  def test_join_source(self):
   o=self.sources()
@@ -168,8 +184,7 @@ print(json.dumps(out,ensure_ascii=False))
   self.assertEqual([b[i]['ok'] for i in (11,12)],[True,True]);self.assertEqual(b[10]['error'],'読み取れませんでした: 文字コードを判定できません')
   self.assertEqual(b[9]['error'],'読み取れませんでした: 表示できるテーブルがありません')
   # 写しの名前が同じ（どちらが写しても使い回せる）
-  names=[sorted(os.listdir(self.t/n/'local'/'work'/'read-cache')) for n in ('spy','srs')]
-  self.assertEqual(names[0],names[1]);self.assertGreaterEqual(len(names[0]),12)
+  materials.check_copies(self,'spy','srs',[self.t/'src'],12,known=('0123456789abcdef.csv','fedcba9876543210.json','sub'))
   again=self.py(ASK,'srs',json.dumps([src(path=str(o/'受注.csv'))],ensure_ascii=False),NOW)[0]
   self.assertTrue(json.loads(again['body'])['copy']['cached'],'Rust の写しを Python が使い回す')
 
@@ -186,7 +201,7 @@ print(json.dumps(out,ensure_ascii=False))
   with closing(sqlite3.connect(str(db))) as c,c:
    c.execute('CREATE TABLE "倉庫" (品番 TEXT, 棚 TEXT, 数 INTEGER)')
    c.executemany('INSERT INTO "倉庫" VALUES(?,?,?)',[(f'P{i:03d}',f'棚{i%4}',i) for i in range(1,40,2)])
-  return o
+  materials.settle(o);return o
 
  def test_join_keys_and_preview(self):
   o=self.join_sources()
@@ -212,8 +227,7 @@ print(json.dumps(out,ensure_ascii=False))
   rs=self.rust('krs',reqs)
   def same(body):
    d=json.loads(body.replace('/kpy/','/K/').replace('/krs/','/K/').replace('\\\\kpy\\\\','\\\\K\\\\').replace('\\\\krs\\\\','\\\\K\\\\'))
-   for x in d.get('copies') or []:x['elapsed']=0   # 写すのにかかった秒は毎回違う
-   return d
+   calm_copies(d);return d   # 写しの名前は、読み終えた字の中で隠す（Python の本文は日本語が \\uXXXX なので、本文のまま探すと前の字とつながって見つからない）
   for q,p,x in zip(reqs,py,rs):
    what=f'{q["path"]} {q["body"][:200]}'
    self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {what}')
@@ -231,23 +245,52 @@ print(json.dumps(out,ensure_ascii=False))
   self.assertIn('に列がありません',b[16]['error']);self.assertTrue(b[21]['ok'],b[21])
   self.assertTrue(any('ローカルへ写した先頭だけ' in n for n in b[23]['notes']))
 
- def test_python_only_cases(self):
-  """待つ設定・行数が int() で読めない値（Python は落ちる）・辞書でない本文・EXCEL と ACCESS の材料・「どちらも全部残す」は、Python へ回す。"""
+ def books(self):
+  """EXCEL の材料（見出しと中身の重なり・数と日付・空き・2 枚のシート）と、相手の CSV。"""
+  from openpyxl import Workbook
+  from datetime import date
+  o=self.t/'src';o.mkdir(exist_ok=True);wb=Workbook();ws=wb.active;ws.title='台帳'
+  ws.append(['品番','単価','日','',None,'品番'])
+  for i in range(30):ws.append([f'P{i:03d}',100+i*7 if i%3 else 1.5*i,date(2026,1,1+i),'x' if i%2 else None,None,i])
+  w2=wb.create_sheet('倉庫');w2.append(['品番','棚']);w2.append(['P003','棚1']);w2.append(['P999','棚2'])
+  wb.save(o/'台帳.xlsx')
+  (o/'明細2.csv').write_bytes(('\r\n'.join(['受注番号,品番,数量']+[f'O{i:03d},P{i%40:03d},{i%9+1}' for i in range(80)])+'\r\n').encode('cp932'))
+  (o/'壊れ.xlsx').write_bytes(b'PK');(o/'表.accdb').write_bytes(b'x');materials.settle(o);return o
+
+ def test_excel_sources_and_full_join(self):
+  """材料が EXCEL の結合と、「どちらも全部残す」。"""
+  o=self.books();self.make('xbase');self.twin('xbase','xpy','xrs')
+  src=lambda **k:post('/api/join-source',k);B={'path':str(o/'台帳.xlsx')};C=dict(B,sheet='倉庫');A={'path':str(o/'明細2.csv')};J=[{'type':'inner','keys':[{'left':'品番','right':'品番'}]}]
+  full=[{'type':'full','keys':[{'left':'品番','right':'品番'}]}]
+  key=lambda srcs:post('/api/join-keys',{'recipe':{'sources':srcs,'joins':[]}});pre=lambda srcs,j,**k:post('/api/join-preview',{'recipe':dict({'sources':srcs,'joins':j},**k)})
+  reqs=[src(**B),src(**C),src(path=B['path'],format='xlsx',sheet='無い'),src(path=str(o/'台帳.xlsx'),format='EXCEL'),key([A,B]),key([B,C]),key([A,C]),
+        pre([A,B],J),pre([A,C],[dict(J[0],type='left')]),pre([B,C],full),pre([A,C],full),pre([A,B,C],full*2),
+        pre([A,C],full,columns=[{'source':'A','name':'品番'},{'source':'B','name':'棚','as':'置き場'}])]
+  py=self.py(ASK,'xpy',json.dumps(reqs,ensure_ascii=False),NOW);rs=self.rust('xrs',reqs)
+  def same(body):
+   d=json.loads(body.replace('/xpy/','/X/').replace('/xrs/','/X/').replace('\\\\xpy\\\\','\\\\X\\\\').replace('\\\\xrs\\\\','\\\\X\\\\'))
+   calm_copies(d)
+   for v in [d.get('copy'),*(d.get('copies') or [])]:
+    if isinstance(v,dict):v.update(**{k:0 for k in ('bytes','total') if v.get(k)})   # ブックの大きさは、作った時刻が入るので録るたびに変わる
+   return d
+  for q,p,x in zip(reqs,py,rs):self.assertEqual((x['status'],same(x['body'])),(p['status'],same(p['body'])),q['body'][:300])
+  b=[json.loads(x['body']) for x in rs]
+  self.assertEqual((b[0]['sheets'],b[0]['rows'],b[1]['columns']),(['台帳','倉庫'],30,['品番','棚']))
+  self.assertEqual([v['ok'] for v in b],[True]*len(b),[v.get('error') for v in b])
+  self.assertGreater(b[10]['stats']['rows'],80,'右にしか無い行も残る')
+
+ def test_refused_cases(self):
+  """読めない材料・決められない値は、理由を添えて断る。"""
   self.make('jbad',settings={'join_wait_max_seconds':'abc'})
   rs=self.rust('jbad',[post('/api/join-order',{'recipe':{}}),post('/api/join-order',{'recipe':[1]})])
   self.assertEqual([x['status'] for x in rs],[0,500],'recipe が辞書として読めない値は、決めた失敗の答え（tests/test_rust_fieldshape.py）。空の辞書は回す')
-  # EXCEL・ACCESS は写す前に Python へ回す（写しを2度作らない）
-  o=self.t/'src';o.mkdir(exist_ok=True);(o/'表.xlsx').write_bytes(b'PK');(o/'表.accdb').write_bytes(b'x')
-  rs=self.rust('jbad',[post('/api/join-source',{'path':str(o/'表.xlsx')}),post('/api/join-source',{'path':str(o/'表.accdb')}),
-                       post('/api/join-source',{'path':str(o/'表.accdb'),'format':'xlsx'})])
-  self.assertEqual([x['status'] for x in rs],[0,0,0])
-  # 結合の下読みとキーの見当: EXCEL・ACCESS を読む取り決め、「どちらも全部残す」、行数が int() で読めない値
-  two=lambda b,**k:{'recipe':{'sources':[{'path':str(o/'表.accdb')},b],'joins':[{'type':k.get('t','inner'),'keys':[{'left':'a','right':'b'}]}]}}
-  rs=self.rust('jbad',[post('/api/join-preview',two({'path':'x.csv'})),post('/api/join-keys',two({'path':'x.csv'})),
-                       post('/api/join-preview',{'recipe':{'sources':[{'path':'a.csv'},{'path':'b.csv'}],'joins':[{'type':'full','keys':[{'left':'a','right':'b'}]}]}}),
-                       post('/api/join-preview',{'recipe':{},'lines':'x'}),post('/api/join-keys',{'recipe':{},'index':'x'}),post('/api/join-preview',{'recipe':[1]})])
-  self.assertEqual([x['status'] for x in rs],[0,0,0,500,500,500],'lines・index が整数に読めない字、recipe が並びのときは、決めた失敗の答え（tests/test_rust_fieldshape.py）。ほかは回す')
-  self.assertFalse([n for n in os.listdir(self.t/'jbad'/'local'/'work'/'read-cache') if n.endswith('.xlsx') or n.endswith('.accdb')])
+  o=self.books();two=lambda a:{'recipe':{'sources':[{'path':str(o/a)},{'path':str(o/'明細2.csv')}],'joins':[{'type':'inner','keys':[{'left':'品番','right':'品番'}]}]}}
+  rs=self.rust('jbad',[post('/api/join-source',{'path':str(o/'壊れ.xlsx')}),post('/api/join-source',{'path':str(o/'表.accdb')}),post('/api/join-source',{'path':str(o/'表.accdb'),'format':'xlsx'}),
+                       post('/api/join-preview',two('壊れ.xlsx')),post('/api/join-keys',two('壊れ.xlsx'))])
+  self.assertEqual([x['status'] for x in rs][:3],[400]*3);why=[json.loads(x['body'])['error'] for x in rs]
+  self.assertTrue(all('EXCEL のブックとして読めません' in why[i] for i in (0,2,3,4)),why);self.assertIn('ACCESS' if os.name!='nt' else '読み取れませんでした',why[1])
+  rs=self.rust('jbad',[post('/api/join-preview',{'recipe':{},'lines':'x'}),post('/api/join-keys',{'recipe':{},'index':'x'}),post('/api/join-preview',{'recipe':[1]})])
+  self.assertEqual([x['status'] for x in rs],[500,500,500],'lines・index が整数に読めない字、recipe が並びのときは、決めた失敗の答え（tests/test_rust_fieldshape.py）')
   os.remove(self.paths('jbad')[1])
   self.assertEqual(self.rust('jbad',[get('/api/join-candidates')])[0]['status'],200,'マスターが無くても、Rust が写しから作り直して答える')
 

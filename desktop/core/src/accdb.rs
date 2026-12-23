@@ -1309,8 +1309,13 @@ mod com {
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
     };
+    use windows::Win32::System::Ole::{
+        SafeArrayAccessData, SafeArrayGetDim, SafeArrayGetLBound, SafeArrayGetUBound, SafeArrayUnaccessData,
+    };
     use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
-    use windows::Win32::System::Variant::{VARIANT, VT_NULL};
+    use windows::Win32::System::Variant::{
+        VariantChangeTypeEx, VARIANT, VARIANT_ALPHABOOL, VT_ARRAY, VT_BSTR, VT_DATE, VT_EMPTY, VT_NULL, VT_VARIANT,
+    };
     use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 
     /// DISPID_PROPERTYPUT。プロパティの設定は、この名前付き引数 1 つに値を載せて呼ぶ。
@@ -1318,6 +1323,9 @@ mod com {
 
     /// 既定の言語（LOCALE_USER_DEFAULT）。
     const LOCALE_USER: u32 = 0x0400;
+
+    /// どの PC でも同じ書き方の言語（LOCALE_INVARIANT。小数点は「.」）。
+    const LOCALE_FIXED: u32 = 0x007F;
 
     struct Obj(IDispatch);
 
@@ -1614,26 +1622,130 @@ mod com {
         }
     }
 
-    /// 1 本の SQL（SELECT … INTO で CSV へ書き出す）を流す。
-    fn dump_in_com(dst: &str, sql: &str) -> Result<(), String> {
-        let env = environment();
+    /// ACE の接続を開く（新しい順に試す）。
+    fn open_ace(dst: &str, env: &Env) -> Result<ComAdo, String> {
         let conn = Obj::create("ADODB.Connection", CLSCTX_INPROC_SERVER)
             .map_err(|e| format!("ADODB.Connection を起こせません: {}", e.detail()))?;
         let mut ado = ComAdo { conn };
         let mut last: Vec<(String, AdoError)> = Vec::new();
-        let mut opened = false;
         for p in providers() {
             match ado.open(&connection_string(p, dst)) {
-                Ok(()) => {
-                    opened = true;
-                    break;
-                }
+                Ok(()) => return Ok(ado),
                 Err(e) => last.push((p.to_string(), e)),
             }
         }
-        if !opened {
-            return Err(super::open_failure_message(&last, &env, 0));
+        Err(super::open_failure_message(&last, env, 0))
+    }
+
+    /// GetRows の 1 つの値を、この PC の表示の設定（日付の並び・小数点の字）によらない字にする。
+    /// 字にできない値（添付・画像など）があっても、その値だけを断り書きにして、ほかの値は出す。
+    fn value_text(v: &VARIANT) -> String {
+        // SAFETY: 型の欄を読み、日付のときだけ日付の欄を読む
+        let vt = unsafe { v.Anonymous.Anonymous.vt };
+        if vt == VT_NULL || vt == VT_EMPTY {
+            return String::new();
         }
+        if vt == VT_DATE {
+            return super::date_text(unsafe { v.Anonymous.Anonymous.Anonymous.date });
+        }
+        let mut out = VARIANT::default();
+        // SAFETY: out は自分の置き場。v は読むだけ
+        unsafe { VariantChangeTypeEx(&mut out, v, LOCALE_FIXED, VARIANT_ALPHABOOL, VT_BSTR) }
+            .and_then(|()| BSTR::try_from(&out))
+            .map_or_else(|_| "（表示できない値）".into(), |t| t.to_string())
+    }
+
+    /// GetRows の戻り（[列, 行] の 2 次元の配列。列の側が先に進む）を、行の並びにする。
+    fn rows_of(v: &VARIANT) -> Result<Vec<Vec<String>>, AdoError> {
+        let bad = || AdoError { method: "GetRows（表に読めない）".into(), ..AdoError::default() };
+        let os = |e: windows::core::Error| AdoError {
+            hresult: e.code().0,
+            method: "GetRows（配列を読めない）".into(),
+            hresult_text: e.message(),
+            ..AdoError::default()
+        };
+        // SAFETY: 型が「VARIANT の配列」のときだけ配列の欄を読む。配列は v が持ち主で、この関数の間は生きる。
+        // 読む数は配列の両方の次元の大きさの積で、読み終えたら必ず UnaccessData を呼ぶ
+        unsafe {
+            let inner = &v.Anonymous.Anonymous;
+            let array = inner.Anonymous.parray;
+            if inner.vt.0 != VT_ARRAY.0 | VT_VARIANT.0 || array.is_null() || SafeArrayGetDim(array) != 2 {
+                return Err(bad());
+            }
+            let size = |d: u32| -> Result<usize, AdoError> {
+                let n = SafeArrayGetUBound(array, d).map_err(os)? - SafeArrayGetLBound(array, d).map_err(os)? + 1;
+                usize::try_from(n).map_err(|_| bad())
+            };
+            let (cols, rows) = (size(1)?, size(2)?);
+            if cols == 0 || rows == 0 {
+                return Ok(Vec::new());
+            }
+            let mut data = std::ptr::null_mut();
+            SafeArrayAccessData(array, &mut data).map_err(os)?;
+            let cells = std::slice::from_raw_parts(data as *const VARIANT, cols * rows);
+            let got = cells.chunks(cols).map(|row| row.iter().map(value_text).collect()).collect();
+            let _ = SafeArrayUnaccessData(array);
+            Ok(got)
+        }
+    }
+
+    /// Recordset の見出しと、残りの行の全部を読む。
+    fn recordset(rs: &Obj) -> Result<(Vec<String>, Vec<Vec<String>>), AdoError> {
+        let bad = |what: &str| AdoError { method: what.to_string(), ..AdoError::default() };
+        let fields = rs.child(&super::call("Fields", vec![]))?;
+        let count = number(&fields.invoke(&super::call("Count", vec![]))?).ok_or_else(|| bad("Fields.Count（数に読めない）"))?;
+        let mut headers = Vec::new();
+        for i in 0..count as i32 {
+            headers.push(fields.child(&super::call("Item", vec![Arg::Int(i)]))?.invoke(&super::call("Name", vec![]))?.to_string());
+        }
+        // 行が無いと、GetRows は失敗する
+        let end = rs.invoke(&super::call("EOF", vec![]))?;
+        if bool::try_from(&end).unwrap_or(false) {
+            return Ok((headers, Vec::new()));
+        }
+        Ok((headers, rows_of(&rs.invoke(&super::call("GetRows", vec![]))?)?))
+    }
+
+    fn read_in_com(dst: &str, table: &str, limit: usize) -> Result<super::Read, String> {
+        let env = environment();
+        let mut ado = open_ace(dst, &env)?;
+        let r = (|| {
+            let rs = ado.conn.child(&execute_call(&super::select_top_sql(table, limit)))?;
+            let (headers, rows) = recordset(&rs)?;
+            let _ = rs.invoke(&super::call("Close", vec![]));
+            drop(rs);
+            // 先頭だけ読んだときだけ、全体の件数を数える
+            let total = if rows.len() < limit { rows.len() } else { ado.count(&super::count_sql(table))?.max(0) as usize };
+            Ok((headers, rows, total))
+        })();
+        ado.close();
+        r.map_err(|e: AdoError| {
+            log_line(format!("ACCDB_ADO_FAILED stage=read {} {}", e.detail(), env.summary()));
+            format!("ACCESS の表「{table}」を読めませんでした: {}", e.detail())
+        })
+    }
+
+    /// COM を初期化した糸で f を流す。f の中で作った COM の物は、f の中で手放すこと。
+    fn with_com<T>(f: impl FnOnce() -> T) -> T {
+        // SAFETY: この糸で初期化した分だけを、f が終わってから片付ける
+        unsafe {
+            let inited = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let r = f();
+            if inited {
+                CoUninitialize();
+            }
+            r
+        }
+    }
+
+    pub fn read(dst: &str, table: &str, limit: usize) -> Result<super::Read, String> {
+        with_com(|| read_in_com(dst, table, limit))
+    }
+
+    /// 1 本の SQL（SELECT … INTO で CSV へ書き出す）を流す。
+    fn dump_in_com(dst: &str, sql: &str) -> Result<(), String> {
+        let env = environment();
+        let mut ado = open_ace(dst, &env)?;
         let r = ado.execute(sql).map_err(|e| {
             log_line(format!("ACCDB_ADO_FAILED stage={} {} {}", Stage::Dump.key(), e.detail(), env.summary()));
             super::failure_message(Stage::Dump, "", &e, &env, 0)
@@ -1642,16 +1754,38 @@ mod com {
         r
     }
 
+    /// 作りたての Recordset（ACE は要らない）で、読み方（見出し・型・GetRows）を確かめる。
+    #[cfg(test)]
+    pub(super) fn recordset_round_trip(rows: &[[&str; 3]]) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
+        use super::{call, put_call};
+        with_com(|| {
+            (|| {
+                let rs = Obj::create("ADODB.Recordset", CLSCTX_INPROC_SERVER)?;
+                rs.invoke(&put_call("CursorLocation", Arg::Int(3)))?; // adUseClient（接続なしで持つ）
+                let fields = rs.child(&call("Fields", vec![]))?;
+                // adVarWChar=202・adDate=7・adDouble=5。最後の 32 は adFldIsNullable
+                for (n, t, size) in [("品番", 202, 50), ("日付", 7, 0), ("数", 5, 0)] {
+                    fields.invoke(&call("Append", vec![Arg::Text(n.into()), Arg::Int(t), Arg::Int(size), Arg::Int(32)]))?;
+                }
+                rs.invoke(&call("Open", vec![]))?;
+                for r in rows {
+                    rs.invoke(&call("AddNew", vec![]))?;
+                    for (i, v) in r.iter().enumerate().filter(|(_, v)| !v.is_empty()) {
+                        fields.child(&call("Item", vec![Arg::Int(i as i32)]))?.invoke(&put_call("Value", Arg::Text(v.to_string())))?;
+                    }
+                    rs.invoke(&call("Update", vec![]))?;
+                }
+                if !rows.is_empty() {
+                    rs.invoke(&call("MoveFirst", vec![]))?;
+                }
+                recordset(&rs)
+            })()
+            .map_err(|e: AdoError| e.detail())
+        })
+    }
+
     pub fn dump(dst: &str, sql: &str) -> Result<(), String> {
-        // SAFETY: run と同じ（この糸で COM を初期化し、COM の物をすべて手放してから片付ける）
-        unsafe {
-            let inited = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-            let r = dump_in_com(dst, sql);
-            if inited {
-                CoUninitialize();
-            }
-            r
-        }
+        with_com(|| dump_in_com(dst, sql))
     }
 }
 
@@ -1678,6 +1812,45 @@ pub fn com_probe() -> Result<(), String> {
     })
     .join()
     .unwrap_or_else(|_| Err("COM を確かめる糸が落ちました".into()))
+}
+
+/// 読み出した表（見出し・行・件数）。
+pub type Read = (Vec<String>, Vec<Vec<String>>, usize);
+
+/// OLE の日付（1899-12-30 からの日数。小数は時刻）を、2026-01-02 09:05:07 の形にする。
+/// 0 時ちょうどは日付だけ、日付の無い値（0 日目）は時刻だけ（Windows の見せ方と同じ）。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn date_text(v: f64) -> String {
+    let day = v.trunc();
+    let seconds = ((v - day).abs() * 86400.0).round() as i64; // 負の日付でも、小数は 0 時からの進み
+    let base = chrono::NaiveDate::from_ymd_opt(1899, 12, 30).and_then(|d| d.and_hms_opt(0, 0, 0));
+    let at = base
+        .filter(|_| day.abs() < 4_000_000.0)
+        .and_then(|b| b.checked_add_signed(chrono::Duration::days(day as i64) + chrono::Duration::seconds(seconds)));
+    match at {
+        Some(t) if day == 0.0 => t.format("%H:%M:%S").to_string(),
+        Some(t) if seconds % 86400 == 0 => t.format("%Y-%m-%d").to_string(),
+        Some(t) => t.format("%Y-%m-%d %H:%M:%S").to_string(),
+        None => v.to_string(),
+    }
+}
+
+/// 表の先頭の行を選ぶ SQL。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn select_top_sql(table: &str, limit: usize) -> String {
+    format!("SELECT TOP {limit} * FROM {}", bracket(table))
+}
+
+/// ACCESS（.accdb）の表を、先頭の limit 行まで読む（データビュワー・結合の材料・後処理の見本）。ACE（ADO）を使い、Access は起こさない。
+#[cfg(windows)]
+pub fn read_table(src: &Path, table: &str, limit: usize) -> Result<Read, String> {
+    let (dst, table) = (src.to_string_lossy().into_owned(), table.to_string());
+    std::thread::spawn(move || com::read(&dst, &table, limit)).join().unwrap_or_else(|_| Err("COM の糸が落ちました".into()))
+}
+
+#[cfg(not(windows))]
+pub fn read_table(_: &Path, _: &str, _: usize) -> Result<Read, String> {
+    Err("ACCESS は Windows でのみ表示できます".into())
 }
 
 /// ACCESS（.accdb）の表を、ACE（ADO）の `SELECT * INTO` で CSV に書き出す（実機チェックが中身を比べるため。jikki.rs）。
@@ -2714,5 +2887,31 @@ mod tests {
                 .unwrap_or_else(|| panic!("{name} の終わり: {log:?}"));
             assert!(begin < end, "{name}");
         }
+    }
+
+    #[test]
+    fn ole_dates_become_plain_text() {
+        for (v, want) in [
+            (46024.0, "2026-01-02"),
+            (46024.0 + 32707.0 / 86400.0, "2026-01-02 09:05:07"),
+            (46_024.999_999, "2026-01-03"),
+            (0.0, "00:00:00"),
+            (0.5, "12:00:00"),
+            (-1.25, "1899-12-29 06:00:00"),
+            (2_958_465.0, "9999-12-31"),
+        ] {
+            assert_eq!(date_text(v), want, "{v}");
+        }
+        assert_eq!(select_top_sql("在庫]表", 5), "SELECT TOP 5 * FROM [在庫]]表]");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn recordset_is_read_through_com() {
+        let rows = [["A001", "2026/01/02 09:05:07", "1.5"], ["日本語", "2026/01/03", "-3"], ["空", "", ""]];
+        let (headers, got) = com::recordset_round_trip(&rows).unwrap();
+        assert_eq!(headers, ["品番", "日付", "数"]);
+        assert_eq!(got, [["A001", "2026-01-02 09:05:07", "1.5"], ["日本語", "2026-01-03", "-3"], ["空", "", ""]]);
+        assert_eq!(com::recordset_round_trip(&[]).unwrap().1, Vec::<Vec<String>>::new());
     }
 }

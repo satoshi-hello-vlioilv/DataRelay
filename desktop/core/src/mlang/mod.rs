@@ -34,7 +34,7 @@ mod xlsx;
 mod xmlmini;
 mod zipmini;
 
-pub use xlsx::{header_names, sheet_titles, text_sheet_rows};
+pub use xlsx::{header_names, sheet_table, sheet_titles, text_sheet_rows, SheetTable};
 
 /// ZIP を作る（deflate）。files は (名前〈ASCII〉, 中身)。dos は（時刻, 日付）の DOS 形式。
 pub fn zip_bytes(files: &[(&str, Vec<u8>)], dos: (u16, u16)) -> Vec<u8> {
@@ -72,11 +72,9 @@ pub fn py_int(s: &str) -> value::R<Option<i128>> {
     xlsx::py_int(s)
 }
 
-/// Python の float(s)。読めなければ None（ValueError）。非 ASCII は決まらないので Unsupported。
+/// Python の float(s)。読めなければ None（ValueError）。
 pub fn py_float(s: &str) -> value::R<Option<f64>> {
-    if !s.is_ascii() {
-        return Err(value::EvalErr::Unsupported);
-    }
+    let s = crate::pyish::ascii_number(s);
     let t = s.trim_matches(|c: char| matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r' | '\x1c'..='\x1f'));
     let (neg, body) = match t.as_bytes().first() {
         Some(b'-') => (true, &t[1..]),
@@ -142,11 +140,6 @@ pub fn to_text_default(v: &value::Value) -> value::R<Option<String>> {
     datefmt::to_text(v, &value::Value::Null)
 }
 
-/// pathlib が整え直さない、きれいな場所か（Python の str(Path(p)) == p）。
-pub fn is_clean_path(p: &str) -> bool {
-    files::is_clean(p)
-}
-
 /// Path.suffix。
 pub fn path_suffix(name: &str) -> &str {
     files::suffix_of(name)
@@ -185,7 +178,7 @@ mod pynum_tests {
         for bad in ["_1", "1_", "1__0", "1_.5", "1._5", "e5", "1e", "1e+", ".", "", "abc", "0x10", "1 2", "--1", "1,5"] {
             assert_eq!(f(bad), None, "{bad}");
         }
-        assert!(py_float("１２").is_err());
+        assert_eq!(py_float("１２").ok().flatten(), Some(12.0));
     }
 
     #[test]

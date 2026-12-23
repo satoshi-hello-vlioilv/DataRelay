@@ -7,12 +7,12 @@
   - Windows では、本物の資格情報マネージャー（試験用の名前）で、Rust と Python が互いに書いた物を読めるか
 実行: python -m unittest tests.test_rust_login -v
 """
-import json,os,shutil,sqlite3,subprocess,sys,tempfile,unittest
+import json,os,re,shutil,sqlite3,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'tests'))
-import golden  # noqa: E402
+import golden,materials,test_rust_save  # noqa: E402
 from test_rust_parity import core_exe,EXE  # noqa: E402
 
 UTF8_CONF='[Default]\nSymNaviServer = srv:2001\nSymNaviUSERID = 利用者\nSymNaviPASSWD = 秘密\n\n[ApiOracle]\nuser = ora\npasswd = orapw\nserver = oradb\n[Api Resource]\nresource = R1\nenabled = no\n'
@@ -24,13 +24,15 @@ INIT=r"""
 import sys,json,sqlite3
 sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib']
 import app
+q=json.loads(sys.stdin.read())
 app.load()
 with sqlite3.connect(str(app.SETTINGS_DB)) as c:
- for k,v in json.loads(sys.argv[2]).items():
+ for k,v in q['settings'].items():
   c.execute("INSERT OR REPLACE INTO app_settings(key,value,value_type,updated_at) VALUES(?,?,'text','x')",(k,v))
  c.execute('DELETE FROM jobs')
- for i,(on,src) in enumerate(json.loads(sys.argv[3])):
+ for i,(on,src) in enumerate(q['jobs']):
   c.execute("INSERT INTO jobs(id,display_order,enabled,name,rne,rne_path,output_folder,output_format,output_file,table_name,sheet_name,read_type,updated_at,source) VALUES(?,?,?,?,'','','','sqlite3','','','','','x',?)",(f'j{i}',i,on,f'j{i}',src))
+print('[]')
 """
 
 STEPS=r"""
@@ -106,6 +108,18 @@ def norm(body,roots):
 
 
 class LoginParityTest(unittest.TestCase):
+ """Python の側（設定の写しの用意・手順の答え・動いたあとの接続情報の置き場）は、写し（tests/materials.py）から置く（段 9l）。"""
+ gold_py=True
+ gold_dirs=('shared',)           # 読ませる symnavim.conf
+ gold_files=('local/secrets/',)  # Python が書いた接続情報の置き場（試験が、Rust の書いた物と比べる）
+ gold_calm_file=staticmethod(lambda rel,text:re.sub(r'("saved_at": *")[^"]*',r'\g<1>2026-01-01T00:00:00',text))
+ gold_calm=staticmethod(lambda out:[dict(p,body=re.sub(r'("saved_at": *")[^"]*',r'\g<1>2026-01-01T00:00:00',p['body'])) for p in out])
+ paths=test_rust_save.SaveParityTest.paths
+
+ def env(self,name):return side_env(self.t/name)
+
+ def py(self,code,name,q):return materials.gold_py(self,code,name,json.dumps(q,ensure_ascii=False),(),code is INIT,test_rust_save.py_live(self))
+
  @classmethod
  def setUpClass(cls):
   cls.exe=core_exe()
@@ -125,9 +139,9 @@ class LoginParityTest(unittest.TestCase):
  def scenario(self,name,settings,jobs,steps):
   """初めの状態を Python で作り（設定の手元の写し）、Rust 側へ同じ物を写してから、同じ手順を流して比べる。"""
   a=self.t/name/'py';b=self.t/name/'rs'
-  run([sys.executable,'-c',INIT,str(ROOT),json.dumps(settings),json.dumps(jobs)],side_env(a))
+  self.py(INIT,name+'/py',{'settings':settings,'jobs':jobs})
   shutil.copytree(a,b)
-  py=json.loads(run([sys.executable,'-c',STEPS,str(ROOT)],side_env(a),json.dumps(steps,ensure_ascii=False)).strip().splitlines()[-1])
+  py=self.py(STEPS,name+'/py',steps)
   lines=[json.dumps({'method':s['method'],'path':s['path'],'query':'','body':s['raw'] if 'raw' in s else (json.dumps(s['body'],ensure_ascii=False) if 'body' in s else '')},ensure_ascii=False) for s in steps]
   rs=[json.loads(x) for x in run([str(self.exe),'answer','--base',str(ROOT)],side_env(b),'\n'.join(lines)+'\n').splitlines() if x.strip()]
   bad=[]
@@ -177,10 +191,9 @@ class LoginParityTest(unittest.TestCase):
    {'method':'POST','path':'/api/login/import','body':{'path':str(self.conf/'utf8.conf')}},G,
    {'method':'POST','path':'/api/login','body':{'server':'s9','user':'利用者','password':''}},G]
   a,b=self.scenario('plain',{},[],steps)
-  # Rust が書いた置き場を Python（抽出のワーカーと同じ navi_secret）が読める。中身は Python が書いた物と同じ（時刻を除く）
+  # Rust が書いた置き場の中身は、Python が書いた物と同じ（時刻を除く）
   pv=json.loads((a/'local'/'secrets'/'navigator.json').read_text(encoding='utf-8'))
-  code="import sys,json;sys.path.insert(0,sys.argv[1]+'/lib');import navi_secret as S;print(json.dumps(S.FileVault(sys.argv[2]).load(),ensure_ascii=False))"
-  rv=json.loads(run([sys.executable,'-c',code,str(ROOT),str(b/'local'/'secrets'/'navigator.json')],side_env(b)).strip())
+  rv=json.loads((b/'local'/'secrets'/'navigator.json').read_text(encoding='utf-8'))
   pv.pop('saved_at');rv.pop('saved_at')
   self.assertEqual(rv,pv)
   self.assertEqual((rv['server'],rv['password'],len(rv['profiles'])),('s9','秘密',1),'同じ利用者IDなら、空のパスワードは前のものを使う')
@@ -218,7 +231,6 @@ class ConfReadTest(unittest.TestCase):
   calls+=[{'fn':'read_conf_text','args':{'bytes':list(b'\xef\xbb\xbf'+UTF8_CONF.encode('utf-8'))}},{'fn':'read_conf_text','args':{'bytes':[0x82]}},{'fn':'read_conf_text','args':{'bytes':[0xff,0xfe,0x41]}}]
   env=dict(os.environ,PYTHONIOENCODING='utf-8')
   # 段 9d: Python（navi_secret.parse_conf）の答えは、写し取った固定の値（tests/parity/expected・Python 3.12）で比べる（Windows・取り直しのときだけ生の Python）。
-  # 同じ試験の scenario（Python が設定の写しを作る・手順を流す）は、材料を Python が作る物なので、生の Python のまま
   py=golden.answer(__name__,'conf',{'calls':calls},None,lambda:json.loads(run([sys.executable,'-c',PROBE,str(ROOT)],env,json.dumps(calls,ensure_ascii=False)).strip().splitlines()[-1]),salt=PROBE)
   rs=[json.loads(x) for x in run([str(exe),'call'],env,'\n'.join(json.dumps(c,ensure_ascii=False) for c in calls)+'\n').splitlines() if x.strip()]
   bad=[f"{json.dumps(c['args'],ensure_ascii=False)[:120]}\n  PY={p}\n  RS={r}" for c,p,r in zip(calls,py,rs) if p!=r]

@@ -24,7 +24,14 @@ FROMS=['#datetime(2026,7,1,12,0,0)','#datetime(2026,1,1,0,0,0)','#datetime(2026,
 class MClockTest(unittest.TestCase):
  setUpClass=classmethod(me.MEvalTest.setUpClass.__func__)
  both=me.MEvalTest.both
- check=me.MEvalTest.check
+ def check(self,cs,now=None,tz=None,row_cap=None):
+  """Windows の Python は、1970 年の前後・3001 年より後の時刻を現地の時差へ直せずに落ちる（C の localtime の制限。OSError）。Rust は答える。
+  そこで、Windows で生の Python と比べるときだけ、その式を比べる物から外す（その式の答えが正しいことは、Linux の Python の答えの写しと比べて確かめている）。"""
+  rs,py=self.both(cs,now,tz,row_cap)
+  if sys.platform=='win32':
+   keep=[i for i,(s,p) in enumerate(zip(cs,py)) if not (p.get('raises')=='OSError' and s.startswith('DateTimeZone.From('))]
+   cs,rs,py=([v[i] for i in keep] for v in (cs,rs,py))
+  return me.compare(self,cs,rs,py)
 
  def now_calls(self):
   out=['DateTime.LocalNow()','DateTime.FixedLocalNow()','DateTimeZone.LocalNow()','DateTimeZone.FixedLocalNow()','DateTimeZone.UtcNow()','DateTimeZone.FixedUtcNow()','DateTime.LocalNow(1)','DateTime.LocalNow()=DateTime.LocalNow()']
@@ -51,8 +58,13 @@ class MClockTest(unittest.TestCase):
   self.assertNotIn({'unsupported':True},rs)
 
  def test_unreproducible_goes_to_python(self):
-  rs,_=self.both(['DateTimeZone.From(#datetime(1969,12,31,23,59,59))','DateTimeZone.From(#datetime(2038,1,1,0,0,0))','DateTime.IsInPreviousNDays(#date(2026,3,1),1000000000)','Date.IsInCurrentMonth(#time(1,2,3))'],'2026-03-15T10:20:30')
+  rs,_=self.both(['DateTimeZone.From(#datetime(1,1,1,0,0,0))','DateTimeZone.From(#datetime(9999,12,31,23,59,59))','DateTime.IsInPreviousNDays(#date(2026,3,1),1000000000)','Date.IsInCurrentMonth(#time(1,2,3))'],'2026-03-15T10:20:30')
   self.assertEqual(rs,[{'unsupported':True}]*4)
+
+ def test_years_outside_1971_to_2037_are_answered(self):
+  """1970 年より前・2038 年より後も、現地の時差で答える（以前は、評価できないと返していた。Python との突き合わせは上の試験）。"""
+  rs,_=self.both(['DateTimeZone.From(#datetime(1969,12,31,23,59,59))','DateTimeZone.From(#datetime(2038,1,1,0,0,0))'],'2026-03-15T10:20:30')
+  self.assertTrue(all('ok' in r for r in rs),rs)
 
  def test_without_a_pinned_clock_it_is_the_pc_clock(self):
   import datetime

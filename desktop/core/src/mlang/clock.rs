@@ -2,7 +2,7 @@
 //! Date.IsInCurrentMonth・IsInCurrentYear・IsInPreviousMonth、DateTime.IsInPreviousNDays。
 //!
 //! 「いま」は、固定してあればその時刻（Python の `Host(now=…)` に当たる。試験と下読みで使う）、なければこの PC の現地時刻（秒まで）。
-//! 現地時刻の時差は PC の設定（TZ・Windows の地域）に依る。曖昧な時刻（夏時間が終わる 1 時間）は早い方、存在しない時刻・1971 年より前・2038 年以降は Unsupported。
+//! 現地時刻の時差は PC の設定（TZ・Windows の地域）に依る。曖昧な時刻（夏時間が終わる 1 時間）は早い方、存在しない時刻は切り替えのあとへ進めて読む。
 
 use super::convert::to_datetime;
 use super::datefmt::culture_arg;
@@ -35,19 +35,23 @@ pub(super) fn offset_at_utc(u: NaiveDateTime) -> i32 {
     Local.offset_from_utc_datetime(&u).local_minus_utc()
 }
 
-/// `naive.astimezone()` の時差（秒）。PC の現地時刻として読む。
+/// PC の現地時刻 → UTC の瞬間（Python の `naive.astimezone()`）。
 /// 「現地時刻 → 時差」は直接引かず、前後 1 日の時差を候補にして、その時差で UTC に直して引き直したときに同じ時差になる物だけを残す
-/// （夏時間の切り替えの境目で、曖昧な時刻は 2 つ残り、存在しない時刻は 0 個になる）。曖昧なら早い方の瞬間（Python の fold=0。大きい方の時差）。
-fn local_offset(t: &NaiveDateTime) -> R<i32> {
-    if !(1971..=2037).contains(&t.year()) {
+/// （夏時間の切り替えの境目で、曖昧な時刻は 2 つ残り、存在しない時刻は 0 個になる）。曖昧なら早い方の瞬間（Python の fold=0）、
+/// 存在しない時刻は切り替え前の時差で読む（切り替えのあとの時刻に進む）。1 年と 9999 年は、時差を引くと日時に書けなくなりうるので決めない。
+fn local_to_utc(t: &NaiveDateTime) -> R<NaiveDateTime> {
+    if !(2..=9998).contains(&t.year()) {
         return unsupported();
     }
-    let around = [offset_at_utc(*t - Cd::days(1)), offset_at_utc(*t + Cd::days(1))];
-    around.into_iter().filter(|&o| offset_at_utc(*t - Cd::seconds(i64::from(o))) == o).max().map_or_else(unsupported, Ok)
+    let around = [*t - Cd::days(1), *t + Cd::days(1)].map(|u| *t - Cd::seconds(i64::from(offset_at_utc(u))));
+    let back = |u: &NaiveDateTime| *u + Cd::seconds(i64::from(offset_at_utc(*u))) == *t;
+    Ok(around.into_iter().filter(back).min().unwrap_or(around[0].max(around[1])))
 }
 
 fn zoned(t: NaiveDateTime) -> R<Value> {
-    Ok(Value::DateTimeZone(t, local_offset(&t)?))
+    let u = local_to_utc(&t)?;
+    let off = offset_at_utc(u);
+    Ok(Value::DateTimeZone(u + Cd::seconds(i64::from(off)), off))
 }
 
 /// 年・月を持つ値（日付・日時・タイムゾーン付き日時）。null は None。それ以外は Python の AttributeError。
@@ -63,11 +67,7 @@ fn date_of(v: &Value) -> R<Option<NaiveDate>> {
 pub(super) fn register(r: &mut Reg) {
     r.add(&["DateTime.LocalNow", "DateTime.FixedLocalNow"], 0, 0, |_| Ok(Value::DateTime(now())));
     r.add(&["DateTimeZone.LocalNow", "DateTimeZone.FixedLocalNow"], 0, 0, |_| zoned(now()));
-    r.add(&["DateTimeZone.UtcNow", "DateTimeZone.FixedUtcNow"], 0, 0, |_| {
-        let t = now();
-        let off = local_offset(&t)?;
-        Ok(Value::DateTimeZone(t - Cd::seconds(i64::from(off)), 0))
-    });
+    r.add(&["DateTimeZone.UtcNow", "DateTimeZone.FixedUtcNow"], 0, 0, |_| Ok(Value::DateTimeZone(local_to_utc(&now())?, 0)));
     r.add(&["DateTimeZone.From"], 1, 2, |a| {
         let c = culture_arg(&a[1])?;
         match to_datetime(&force(&a[0])?, &c)? {

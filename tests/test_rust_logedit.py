@@ -11,6 +11,7 @@ from datetime import datetime,timedelta
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import golden  # noqa: E402
 import test_rust_save  # noqa: E402
 from test_rust_config import MAKE  # noqa: E402
 from test_rust_parity import ROOT  # noqa: E402
@@ -43,7 +44,7 @@ NOISE=re.compile(r'APP_EXIT_PREPARE|APP_ATEXIT|SETTINGS_PULL|APP_FIRST_REQUEST')
 _FIX=[]
 def fixture_lines():
  if _FIX:return list(_FIX)
- now=datetime.now()
+ now=datetime.fromisoformat(golden.FIXED_NOW) if golden.now_on('test_rust_logedit') else datetime.now()   # 写しを使うときは、Python を流した日時（Rust・Python にも同じ「いま」を渡す）
  def at(delta,level,msg):return f"{(now-delta).strftime('%Y-%m-%d %H:%M:%S')},123 [{level}] [pid 10] {msg}"
  _FIX.extend([at(timedelta(days=900),'INFO','古い1'),at(timedelta(days=400),'INFO','古い2'),'続きの行（時刻なし）',
          at(timedelta(days=40),'WARNING','四十日前'),at(timedelta(days=2),'INFO','二日前'),
@@ -61,9 +62,25 @@ def snapshot(logs):
 
 
 class LogEditParityTest(unittest.TestCase):
+ gold_now=True
+ gold_files=('local/logs/',)   # 消した・付け替えたあとの記録も、Python の答え
+ gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
- env,paths,py,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py','twin'))
+ paths,py,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('paths','py','twin'))
+
+ def env(self,name):
+  return dict(test_rust_save.SaveParityTest.env(self,name),**golden.now_env('test_rust_logedit'))
+
+ @staticmethod
+ def gold_calm_file(rel,text):
+  """Python が自分で書いた行の、時刻・pid・大きさ（比べるときも伏せる物）を決めた値にする。"""
+  if not re.fullmatch(r'local/logs/app(\.\d+)?\.log',rel):return text
+  out=[]
+  for x in text.splitlines(keepends=True):
+   if NOISE.search(x):continue
+   out.append(SIZE.sub('size=0',STAMP.sub(r'2026-01-01 00:00:00,000 \1 [pid 0] ',x)) if MARK.search(x) else x)
+  return ''.join(out)
  serve=srv.ServeTest.serve
  session=srv.ServeTest.session
 

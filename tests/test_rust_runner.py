@@ -79,6 +79,9 @@ def rows_of(db):
 
 
 class RunnerParityTest(unittest.TestCase):
+ gold_drop=('work/',)   # ワーカーの作業フォルダー
+ gold_now=True   # 設定を作る台本の日時を決める
+ gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py','twin'))
@@ -129,10 +132,7 @@ class RunnerParityTest(unittest.TestCase):
            ('r4',{'ok':True,'job':'形なし','result':'','error':'','rows':None,'elapsed':0.15},0)]
   jobs=[{'id':i,'name':a['job'],'rne':i+'.RNE','_fake':{'result':a,'code':c},'_trigger':'schedule:x' if i=='r2' else ''} for i,a,c in answers]
   self.base('bbase');self.twin('bbase','bpy','brs')
-  r=subprocess.run([sys.executable,'-c',PY_BATCH,str(ROOT),NOW,str(root),str(self.t/'bpy'/'work')],input=json.dumps({'jobs':jobs},ensure_ascii=False),
-                   env=self.env('bpy'),cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
-  if r.returncode:raise AssertionError(r.stderr[-3000:])
-  py_results={x['job_id']:x for x in json.loads(r.stdout.strip().split('\n')[-1])['job_results']}
+  py_results={x['job_id']:x for x in self.py(PY_BATCH,'bpy',json.dumps({'jobs':jobs},ensure_ascii=False),NOW,str(root),str(self.t/'bpy'/'work'))['job_results']}
   out=self.call('brs',[{'fn':'record_rne_result','args':{'base':str(ROOT),'job':{k:v for k,v in j.items() if k!='_fake'},'result':a,'trigger':'manual'}}
                        for j,(_i,a,_c) in zip(jobs,answers)])
   for (i,_a,_c),x in zip(answers,out):self.assertEqual(x['one'],py_results[i],i)
@@ -166,13 +166,15 @@ class RunnerParityTest(unittest.TestCase):
   self.base('lbase');self.twin('lbase','lpy','lrs')
   d=self.t/'lrs';src=d/'受注.csv';src.write_bytes('番号,品名\r\nA1,ボルト\r\nA2,ナット\r\n'.encode('cp932'))
   make=r'''
-import json,sys
+import json,sys,time
 sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib']
 import app
 spec=json.loads(sys.stdin.read());c=app.app.test_client()
 lid=c.post('/api/text-layouts',json={'name':'受注','mode':'delimited','delimiter':'comma','header_row':True,'encoding':'cp932',
            'columns':[{'name':'番号','field':1},{'name':'品名','field':2}]}).get_json()['layout']['id']
 cfg=app.load();cfg['jobs']=[dict(spec['job'],layout_id=lid)];app.save(cfg)
+deadline=time.time()+60
+while app.settings_flush_pending() and time.time()<deadline:time.sleep(0.05)   # 共有への書き戻しを待つ（途中で終わると、写しの中身が決まらない）
 print(json.dumps({'cfg':app.load()},ensure_ascii=False))
 '''
   job={'id':'L1','name':'受注','enabled':True,'source':'text','text_path':str(src),'rne':'','rne_path':'','output_folder':str(d/'out'),
@@ -345,12 +347,14 @@ for op in a['ops']:
  if f=='record_rne_run':out.append(app.record_rne_run(op['rne_path'],op['job'],op['status'],op['trigger'],op['metrics'],engine=op['engine'],fmt=op['fmt']))
  elif f=='save_column_cache':out.append(app.save_column_cache(op['rne_path'],op['columns'],rows=op['rows'],source=op['source'],job=op['job']))
  else:out.append(app.save_rne_timing(op['rne_path'],op['execute'],op['save'],op['total'],op['rows'],op['cols']))
-print(json.dumps({'results':out,'keys':[[app._rne_key(p),list(app.rne_signature(p))] for p in a['paths']],'cpu':os.cpu_count()},ensure_ascii=False))
+print(json.dumps({'results':out,'keys':[[app._rne_key(p),list(app.rne_signature(p)) if p else None] for p in a['paths']]},ensure_ascii=False))
 """
   paths=[str(rne),str(link),str(d/'無い.RNE'),'相対/x.RNE','',str(d/'.'/'..'/'rnefiles'/'受注.RNE')]
   py=self.py(code,'npy',json.dumps({'ops':ops,'paths':paths},ensure_ascii=False),NOW)
   rs,=self.call('nrs',[{'fn':'rne_notes','args':{'base':str(ROOT),'ops':ops,'paths':paths}}])
-  self.assertEqual(rs['keys'],py['keys']);self.assertEqual(rs['cpu'],py['cpu'])
+  # 空の道は、いまいるフォルダーの署名。CPU の数と合わせて、流した PC の値なので、Python の答えではなく試験が読んだ値と比べる
+  here=ROOT.stat();self.assertEqual(rs['keys'][4][1],[str(here.st_mtime_ns),here.st_size]);rs['keys'][4][1]=py['keys'][4][1]
+  self.assertEqual(rs['keys'],py['keys']);self.assertEqual(rs['cpu'],os.cpu_count())
   # NTFS は更新日時を 100 ナノ秒の刻みで持つので、Windows では下2桁が 00 になる
   self.assertEqual(py['keys'][0][1],['1767225600123456700' if os.name=='nt' else '1767225600123456789',123])
   # 戻り値: 記録できたか（True/False）・控えた列名（無ければ None）。所要時間は Python が None しか返さないので、DB だけで比べる
@@ -359,7 +363,8 @@ print(json.dumps({'results':out,'keys':[[app._rne_key(p),list(app.rne_signature(
   def table(name,sql):
    with closing(sqlite3.connect(str(self.paths(name)[0]))) as c:
     c.row_factory=sqlite3.Row
-    return [{k:r[k] for k in r.keys() if k!='id'} for r in c.execute(sql)]
+    return [{k:r[k] for k in r.keys() if k not in ('id','host')} for r in c.execute(sql)]   # host は流した PC の名前なので、下で別に見る
+  with closing(sqlite3.connect(str(self.paths('nrs')[0]))) as c:self.assertNotIn('',[h or '' for h, in c.execute("SELECT host FROM rne_runs WHERE finished_at LIKE '2026-11-02%'")])
   for sql in ('SELECT * FROM rne_runs ORDER BY id','SELECT * FROM rne_columns ORDER BY rne_key','SELECT * FROM rne_timing ORDER BY rne_key'):
    self.assertEqual(table('nrs',sql),table('npy',sql),sql)
   with closing(sqlite3.connect(str(self.paths('npy')[0]))) as c:

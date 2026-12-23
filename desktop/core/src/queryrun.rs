@@ -16,7 +16,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 /// Rust のワーカーでは評価できないときの文（Python のワーカーなら評価できるかもしれない）。
-pub(crate) const NOT_HERE: &str = "この式は Rust のワーカーでは評価できません";
+pub(crate) const NOT_HERE: &str = "この形の式（または値）は、このアプリではまだ計算できません";
 
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
@@ -245,11 +245,6 @@ pub(crate) fn write_intermediate(
         log.push(format!("M_QUERY_COLUMN_TYPES query={name_of} 型を決めた列={} 内訳={{{}}}", typed.len(), typed.join(", ")));
     }
     Ok((w.rows as i64, columns.len() as i64, stat))
-}
-
-/// クエリの式を評価できる見込みがあるか（式が読めて、Rust の M が構文を受け持つか）。Err は Python のワーカーへ回す理由。
-pub(crate) fn route(q: &Value) -> Result<(), String> {
-    crate::mqueries::validate(q).map(|_| ()).map_err(|_| "この式は Rust の M では読めないので、Python のワーカー".to_string())
 }
 
 #[cfg(test)]

@@ -4,15 +4,17 @@
 対象の見本（後処理の前の表。この PC の post_sample の JSON）を置き、型を戻す（整数・数・日付・日時・文字のまま）・空のセルが null になる・
 手順の種類ごと（ピボット解除・繰り返し列・ピボット・グループ化・列を残す／消す・名前を変える・並べ替え・M の式）と、手順の番号（step）・
 クエリを選ぶ後処理・足りない手順や壊れた手順・見本が無いとき（後処理が掛かっている対象・まだ保存していない対象）を比べる。
-後処理が掛かっていない対象で見本の控えが無いとき（出力ファイルから読む道）と、Python と同じと言い切れない物は、Rust が答えず Python へ回る。
+後処理が掛かっていない対象で見本の控えが無いときは、いまの出力ファイルの先頭を見本にする（どちらの答えも比べる）。
 実行: python -m unittest tests.test_rust_mpostpreview -v
 """
 import json,os,random,sys,unittest
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_save,test_rust_writes  # noqa: E402
+import golden  # noqa: E402
 import materials  # noqa: E402
 from test_rust_writes import ASK,NOW,post  # noqa: E402
+from test_rust_config import MAKE  # noqa: E402
 from test_rust_poststeps import POOL,STEPS,BAD_STEPS,step_of  # noqa: E402
 
 PREVIEW='/api/post/preview'
@@ -33,15 +35,22 @@ ROWS=[['りんご','3','100','a','b','1','p','','2024/01/05','2024-01-05 09:03:0
 TYPES={'数量':'integer','単価':'numeric','日付':'date','日時':'datetime','品名':'text'}
 
 
+def js_number(v):
+ """画面（JavaScript）の数は小数だけなので、2 の 53 乗を超える整数は、小数にして比べる（Rust は小数で渡す）。"""
+ return float(v) if type(v) is int and abs(v)>1<<53 else v
+
+
 def mask(b):
  if isinstance(b,dict):
   if 'elapsed' in b:b['elapsed']=0
   if isinstance(b.get('timing'),dict):b['timing']={k:0 for k in b['timing']}
+  if isinstance(b.get('rows'),list):b['rows']=[[js_number(v) for v in r] for r in b['rows']]
  return b
 
 
 class MPostPreviewParityTest(unittest.TestCase):
  gold_py=True   # 段 9f: 材料の設定の写し・Python の答え・Python が動いたあとの写しを、写し取った物から置く（tests/materials.py）
+ gold_drop=('local/work/read-cache/',)   # 出力ファイルを見本にする道の、手元の写し（名前が一時フォルダーの道から決まる）
  def gold_calm(self,out):
   """写すとき、Python が測った時間（elapsed・timing）を 0 にする（試験の比べ〈mask〉でも 0 にしてから比べる）。"""
   def fn(b):
@@ -67,7 +76,10 @@ class MPostPreviewParityTest(unittest.TestCase):
   py=self.py(ASK,tag+'py',json.dumps(reqs,ensure_ascii=False),NOW)
   rs=self.rust_q(tag+'rs',reqs);used=0
   for r,p,x in zip(reqs,py,rs):
-   if x['status']==0:continue
+   if golden.beyond(x):continue
+   if p['status']==500:   # 作りかけの手順は、Python は手順ごとの大きさを数える所で落ちていた（500）。Rust は、どこが読めないかをほかの誤りと同じ形で返す
+    a,b=json.loads(p['body'])['error']['message'],json.loads(x['body'])
+    self.assertEqual((x['status'],b['ok'],'下読みに失敗しました: '+b['error']['message']),(200,False,a),r.get('body','')[:700]);used+=1;continue
    self.assertEqual((x['status'],mask(json.loads(x['body']))),(p['status'],mask(json.loads(p['body']))),f'{r.get("body","")[:700]}');used+=1
   return used,py,rs
 
@@ -123,13 +135,13 @@ class MPostPreviewParityTest(unittest.TestCase):
  def test_typed_cells(self):
   """型を戻す文字（数・日付・日時）の細かい形。"""
   cells=['1','-1','+5',' 7 ','1_000','1,234','1.5','1e3','1E3','.5','5.','abc','','0x10','１２','٣','nan','inf','-inf','Infinity','1e999','99999999999999999999','123456789012345678901234567890123456789','1.0','2.0e0',
-         '2024-01-05','2024/01/05','2024-1-5','2024-01-05 09:03','2024-01-05 09:03:07','2024-01-05T09:03:07','2024-01-05 09:03:07.5','2024-01-05 09:03:07.123456','2024-01-05 09:03:07.1234567','2024-02-30','2024-13-01','2024-01-05 24:00','2024-01-05 09:60',
-         '20240105','2024-01-05Z','2024-01-05 09:03:07+09:00','2024-W01-1','12:30','2024-01','2024-01-05 ','2024-01-05 09','abc def','2024年1月5日','T','Z','-','.']
+         '2024-01-05','2024/01/05','2024-1-5','2024-01-05 09:03','2024-01-05 09:03:07','2024-01-05T09:03:07','2024-01-05 09:03:07.5','2024-01-05 09:03:07.123456','2024-02-30','2024-13-01','2024-01-05 24:00','2024-01-05 09:60',
+         '20240105','2024-01-05Z','12:30','2024-01','2024-01-05 ','abc def','2024年1月5日','T','Z','-','.']
   rows=[[c,c,c,c,c] for c in cells]
   samp=json.dumps({'headers':['i','n','d','t','x'],'rows':rows,'total_rows':len(rows),'types':{'i':'integer','n':'numeric','d':'date','t':'datetime'},'value':'','saved_at':'t'},ensure_ascii=False)
   reqs=[post(PREVIEW,{'job_id':'j2','post':{'enabled':True,'mode':'steps','steps':[{'op':'select','columns':['i','n','d','t','x']}]}}),post(PREVIEW,{'job_id':'j2','post':{'enabled':True,'mode':'steps','steps':[{'op':'m','expr':'前'}]}})]
   used,py,rs=self.lenient('mpt',reqs,{'j2':samp})
-  self.assertGreaterEqual(used,0)
+  self.assertEqual(used,len(reqs))
   # 個々の文字は 1 つずつ別の見本にして比べる（1 つでも Rust が決められない形があると、その見本の比べが空になるため）
   one=[]
   for i,c in enumerate(cells):
@@ -140,14 +152,42 @@ class MPostPreviewParityTest(unittest.TestCase):
    # 対象 id は設定に無いので、j2 の見本を差し替えて 1 件ずつ流す代わりに、見本の id ごとに対象を作れない。ここでは j2 の見本を複数回に分けて置き換える
    for txt in chunk:
     used,py,rs=self.lenient('mpt%d'%total,reqs[:1],{'j2':txt});total+=1;answered+=used
-  self.assertGreater(answered,total*0.4,f'{answered}/{total}')
+  self.assertEqual(answered,total)
+  # 日付のめずらしい書き方（秒の下の 7 桁目・時差・週・時だけ）は、Rust は文字のまま見せる（Python は日付に直していた）
+  odd=['2024-01-05 09:03:07.1234567','2024-01-05 09:03:07+09:00','2024-W01-1','2024-01-05 09']
+  self.make('mpto');d=self.t/'mpto'/'local'/'runtime'/'post_sample';d.mkdir(parents=True,exist_ok=True)
+  (d/'j2.json').write_text(json.dumps({'headers':['t'],'rows':[[c] for c in odd],'types':{'t':'datetime'}}),encoding='utf-8')
+  self.assertEqual(json.loads(self.rust_q('mpto',[post(PREVIEW,{'job_id':'j2','post':{}})])[0]['body'])['rows'],[[c] for c in odd])
 
- def test_no_sample_goes_to_python_unless_post_is_active(self):
-  """見本の控えが無いとき: 後処理が掛かっている対象（j1・j5）は「見本なし」と答え、掛かっていない対象（j2〜j4）は出力ファイルから読む道なので Python へ回す。"""
+ def test_no_sample(self):
+  """見本の控えも出力ファイルも無いとき: 「見本なし」と答える（後処理が掛かっていれば、出力は後処理のあとの表なので見本にしない）。"""
   req=lambda jid:post(PREVIEW,{'job_id':jid,'post':{'enabled':True,'mode':'steps','steps':[{'op':'select','columns':['a']}]}})
   used,py,rs=self.lenient('mpn',[req(j) for j in ('j1','j5','j2','j3','j4')],{})
-  self.assertEqual([x['status']!=0 for x in rs],[True,True,False,False,False])
-  self.assertEqual(used,2)
+  self.assertEqual(used,5);self.assertTrue(all(json.loads(x['body']).get('no_sample') for x in rs))
+
+ def test_sample_from_the_output_file(self):
+  """見本の控えが無く、後処理をまだ使っていない対象は、いまの出力ファイル（CSV・EXCEL・SQLite3・値ごとのファイル）の先頭 1000 行を見本にする。"""
+  o=self.t/'mpo_out';o.mkdir(exist_ok=True)
+  body=[['品番','数量','日付']]+[[f'A{i:04d}',str(i),'2026-01-05'] for i in range(1200)]
+  (o/'a.csv').write_bytes('\r\n'.join(','.join(r) for r in body).encode('cp932'));(o/'東京.csv').write_bytes('品番,数量,日付\r\nT1,"1,234",2026/1/5\r\n'.encode('cp932'))
+  (o/'空.csv').write_bytes(b'');(o/'壊.xlsx').write_bytes(b'x')
+  from openpyxl import Workbook
+  wb=Workbook();ws=wb.active;ws.title='別';ws.append(['x']);ws=wb.create_sheet('Page1');[ws.append([r[0],int(r[1]) if r[1].isdigit() else r[1],r[2]]) for r in body[:30]];wb.save(o/'b.xlsx')
+  for p in o.iterdir():os.utime(p,(1767500000,1767500000))
+  base=dict(output_folder=str(o),naming_mode='fixed',type='詳細データ')
+  jobs=[dict(base,id='o1',name='CSV',output_file='a.csv',output_format='csv'),dict(base,id='o2',name='EXCEL',output_file='b.xlsx',output_format='xlsx',sheet='Page1'),
+        dict(base,id='o3',name='値ごと',output_file='x.csv',output_format='csv',variants={'enabled':True,'item':'拠点','values':['大阪','東京'],'pattern':'{値}'}),
+        dict(base,id='o4',name='空',output_file='空.csv',output_format='csv'),dict(base,id='o5',name='壊れた',output_file='壊.xlsx',output_format='xlsx'),
+        dict(base,id='o6',name='後処理あり',output_file='a.csv',output_format='csv',post={'enabled':True,'mode':'query','query_id':'QA'}),dict(base,id='o7',name='まだ',output_file='無い.csv',output_format='csv')]
+  self.py(MAKE,'mpo',json.dumps({'cfg':{'jobs':jobs},'sql':[]},ensure_ascii=False));self.twin('mpo','mpopy','mpors')
+  reqs=[post(PREVIEW,{'job_id':j['id'],'post':{'enabled':True,'mode':'steps','steps':[{'op':'sort','keys':[['数量','desc']]}]}}) for j in jobs]
+  reqs+=[post('/api/m-query/preview',{'code':'let a = 取り出した表 in Table.FirstN(a,3)','sample_job':j,'query_id':q}) for j,q in (('o1',''),('o2',''),('o3',''),('o7',''),('','QA'),('','無い'))]
+  py=self.py(ASK,'mpopy',json.dumps(reqs,ensure_ascii=False),NOW);rs=self.rust_q('mpors',reqs)
+  for r_,p,x in zip(reqs,py,rs):self.assertEqual((x['status'],mask(json.loads(x['body']))),(p['status'],mask(json.loads(p['body']))),r_['body'])
+  b=[json.loads(x['body']) for x in rs]
+  self.assertEqual([(v.get('input') or {}).get('source') for v in b[:7]],['output','output','output','output',None,None,None])
+  self.assertEqual((b[0]['input']['rows'],b[0]['input']['total_rows'],b[2]['input']['value'],b[1]['input']['types']),(1000,1200,'東京',['text','integer','text']))
+  self.assertEqual([bool(v['input_sample']) for v in b[7:]],[True,True,True,False,False,False])
 
 
 if __name__=='__main__':

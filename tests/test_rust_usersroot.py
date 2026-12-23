@@ -137,8 +137,11 @@ class UsersRootParityTest(unittest.TestCase):
   """小さなアプリの場所（Python の BASE にも Rust の --base にもなる）と、配布の置き場。"""
   top=self.t/name;app=top/'app';place=top/'place'
   app.mkdir(parents=True);place.mkdir(parents=True)
-  shutil.copy2(ROOT/'app.py',app/'app.py')
-  for d in ('lib','templates','static'):shutil.copytree(ROOT/d,app/d,ignore=shutil.ignore_patterns('__pycache__'))
+  live=not self.gold_on()   # 写しを使うときは Python を流さないので、Python のソースは要らない。配る zip と同じ形（中身の無い app.py と、版の印の lib/navi_version.py）を置く
+  if live:shutil.copy2(ROOT/'app.py',app/'app.py')
+  else:(app/'app.py').write_text('# 目印\n',encoding='utf-8')
+  skip=lambda d,names:[n for n in names if n=='__pycache__' or (not live and n.endswith('.py') and n!='navi_version.py')]
+  for d in ('lib','templates','static'):shutil.copytree(ROOT/d,app/d,ignore=skip)
   (app/'config').mkdir()
   for f in (ROOT/'config').iterdir():
    if f.is_file() and f.name not in ('update.json','local.json','install.json'):shutil.copy2(f,app/'config'/f.name)
@@ -182,6 +185,18 @@ class UsersRootParityTest(unittest.TestCase):
     out[f.relative_to(place).as_posix()]=json.loads(f.read_text(encoding='utf-8')) if f.name=='install.json' else f.read_text(encoding='utf-8')
   return out
 
+ def py_root(self,name,reqs,app,place):
+  """この試験の Python 側: 答えの並びと、置き場に残った物（印つき）。写しがあれば Python を起こさない（段 9l。鍵は問い合わせと、置き場の名前・利用者）。
+  この PC のホームの場所は、流す人で違うので <HOME> にして写す。"""
+  home=json.dumps(str(Path.home()))[1:-1]
+  out=lambda v:json.loads(json.dumps(v,ensure_ascii=False).replace(home,'<HOME>'));back=lambda v:json.loads(json.dumps(v,ensure_ascii=False).replace('<HOME>',home))
+  nest=lambda ps,f:[dict(p,body=json.dumps(f(json.loads(p['body'])),ensure_ascii=False)) if p['status']!=500 else {'status':500,'body':''} for p in ps]
+  inner=[dict(q,body=json.dumps(out(json.loads(q['body'])),ensure_ascii=False)) if q.get('body') else q for q in reqs]
+  def live():
+   ans=self.py(name,reqs,app);return {'ans':nest(ans,out),'tree':out(self.mask(self.tree(place),name[:-2],'py'))}
+  v=golden.answer(self.gmod(),'root',{'name':name,'reqs':inner,'me':getattr(self,'me','tester')},self.t,live,salt=ASK)
+  return nest(v['ans'],back),back(v['tree'])
+
  def run_both(self,reqs,name,extra_dirs=()):
   for side in ('py','rs'):
    (self.t/(name+side)).mkdir()
@@ -190,8 +205,8 @@ class UsersRootParityTest(unittest.TestCase):
   base=name+'base';self.t.joinpath(base).mkdir(exist_ok=True)
   for s in ('py','rs'):
    self.py_make(name+s)
-  py=self.py(name+'py',reqs,apps['py'][0]);rs=self.rust(name+'rs',reqs,apps['rs'][0])
-  return py,rs,apps
+  (py,left),rs=self.py_root(name+'py',reqs,*apps['py']),self.rust(name+'rs',reqs,apps['rs'][0])
+  return py,rs,apps,left
 
  def py_make(self,name,cfg=None,sql=()):
   """材料の設定の写し（基本の設定）。段 9f: 写し取った材料が使える Linux では、Python を起こさず標準の sqlite3 で置く（tests/materials.py）。"""
@@ -216,7 +231,7 @@ class UsersRootParityTest(unittest.TestCase):
   for side in ('py','rs'):(self.t/('ur'+side)).mkdir()
   apps={s:self.app_tree('ur'+s) for s in ('py','rs')}
   for s in ('py','rs'):self.py_make('ur'+s)
-  py=self.py('urpy',seq('py'),apps['py'][0]);rs=self.rust('urrs',seq('rs'),apps['rs'][0])
+  py,left=self.py_root('urpy',seq('py'),*apps['py']);rs=self.rust('urrs',seq('rs'),apps['rs'][0])
   reqs=seq('py')
   for i,(q,p,x) in enumerate(zip(reqs,py,rs)):
    what=f'{i}: {q["method"]} {q["path"]} {q.get("body","")[:100]}'
@@ -225,7 +240,7 @@ class UsersRootParityTest(unittest.TestCase):
    for r,side,v in ((x,'rs',a),(p,'py',b)):
     if isinstance(v[1],dict) and isinstance(v[1].get('copied'),list):v[1]['copied']=sorted(v[1]['copied'])
    self.assertEqual(self.mask(a,'ur','rs'),self.mask(b,'ur','py'),what)
-  self.assertEqual(self.mask(self.tree(apps['rs'][1]),'ur','rs'),self.mask(self.tree(apps['py'][1]),'ur','py'),'置き場に残った物が違う')
+  self.assertEqual(self.mask(self.tree(apps['rs'][1]),'ur','rs'),left,'置き場に残った物が違う')
   r=[json.loads(x['body']) for x in py]
   # 見本が中身を持っていること
   self.assertEqual((r[0]['ok'],r[0]['users'],r[0]['name'],r[0]['inUse']),(True,['alice','bob'],'tester',False));self.assertTrue(r[0]['mine'].endswith('tester'))
@@ -242,7 +257,7 @@ class UsersRootParityTest(unittest.TestCase):
    apps={s:self.app_tree('ui'+s,installed=True) for s in ('py','rs')}
    for s in ('py','rs'):self.py_make('ui'+s)
    seq=lambda side:[get('/api/users-root'),post('/api/users-root',{'value':str(self.t/('ui'+side)/'moved')})]
-   py=self.py('uipy',seq('py'),apps['py'][0]);rs=self.rust('uirs',seq('rs'),apps['rs'][0])
+   py,_=self.py_root('uipy',seq('py'),*apps['py']);rs=self.rust('uirs',seq('rs'),apps['rs'][0])
    for i,(p,x) in enumerate(zip(py,rs)):
     self.assertNotEqual(x['status'],0);self.assertEqual(self.mask((x['status'],json.loads(x['body'])),'ui','rs'),self.mask((p['status'],json.loads(p['body'])),'ui','py'),str(i))
    r=[json.loads(x['body']) for x in py]
@@ -260,11 +275,11 @@ class UsersRootParityTest(unittest.TestCase):
   """段 6: 本文が辞書でない真の値（並び・字・数・真）は、Python が `.get` で落ちる（500）。Rust は回さず、決めた 500 の答えを返す。
   試験は「決めた答え」で固定する（Python の Flask の HTML の頁とは文が違う）。偽の値（空の並び・0・null）は空の辞書として扱うので、ここには入れない。"""
   qs=[post('/api/users-root',b) for b in ('[1]','"abc"','5','true')]
-  py,rs,apps=self.run_both(qs,'nd')
+  py,rs,apps,left=self.run_both(qs,'nd')
   self.assertEqual([x['status'] for x in py],[500]*4,'前提: Python は辞書でない本文で落ちる（500）')
   self.assertEqual([x['status'] for x in rs],[500]*4)
   for x in rs:self.assertEqual(json.loads(x['body']),{'ok':False,'error':'問い合わせの本文が辞書ではありません'})
-  self.assertEqual(self.mask(self.tree(apps['rs'][1]),'nd','rs'),self.mask(self.tree(apps['py'][1]),'nd','py'),'置き場にも触らない（Python と同じく何も変えない）')
+  self.assertEqual(self.mask(self.tree(apps['rs'][1]),'nd','rs'),left,'置き場にも触らない（Python と同じく何も変えない）')
 
 if __name__=='__main__':
  unittest.main()

@@ -5,7 +5,7 @@ Rust（desktop/core の folderquery.rs）で同じ結果になるか（2.79.0）
 フォルダー・シート・絞り込みの文字には、引用符・区切り・全角・空白・長い文字を入れ、旗は JSON の false と、false に似た値（0・null・"false"・空）を入れる。
 実行: python -m unittest tests.test_rust_mfolder -v
 """
-import itertools,json,os,shutil,sys,tempfile,unittest
+import itertools,json,os,re,sys,unittest
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
@@ -20,7 +20,15 @@ PATTERNS=['','202','~$','a"b','受注_','  ']
 FLAGS=[True,False,0,None,'false','',1,'x']
 
 
+def one_slash(stdin):
+ """鍵だけ: 本文の区切りの続きを / 1 つにそろえる（場所の末尾や 2 つ続けた区切りが、Windows では \\\\ になり、Linux の写しの鍵と形が違うため）。"""
+ return json.dumps([dict(q,body=re.sub(r'[\\/]+','/',q.get('body',''))) for q in json.loads(stdin)],ensure_ascii=False)
+
+
 class MFolderParityTest(unittest.TestCase):
+ gold_stdin=staticmethod(one_slash)
+ gold_dirs=('mfolderq',)   # 調べるフォルダーの中身も、Python の答えを決める頼み
+ gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py,rust,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py','rust','twin'))
@@ -45,7 +53,11 @@ class MFolderParityTest(unittest.TestCase):
   rs=self.rust_q(tag+'rs',reqs);used=0
   for r,p,x in zip(reqs,py,rs):
    if x['status']==0:continue
-   self.assertEqual((x['status'],json.loads(x['body'])),(p['status'],json.loads(p['body'])),f'{r["path"]} {r.get("body","")[:300]}');used+=1
+   a,b=(json.loads(v['body']) for v in (p,x))
+   # 読めないブックの理由の文は、読む道具（openpyxl・calamine）で違う。どのブックが読めないかを比べる
+   for v in (a,b):
+    if isinstance(v,dict) and v.get('unreadable'):v['unreadable']=[t.split('（')[0].split(':')[0].strip() for t in v['unreadable']]
+   self.assertEqual((x['status'],b),(p['status'],a),f'{r["path"]} {r.get("body","")[:300]}');used+=1
   return used,py,rs
 
  def test_build(self):
@@ -67,7 +79,7 @@ class MFolderParityTest(unittest.TestCase):
 
  def tree(self):
   """フォルダーの中の Excel を調べる試験の木（一時のフォルダーに作る）。"""
-  tmp=Path(tempfile.mkdtemp(prefix='mfolderq_'));self.addCleanup(shutil.rmtree,tmp,ignore_errors=True)
+  tmp=self.t/f'mfolderq{self._testMethodName}';tmp.mkdir()
   def book(p,sheets,**kw):
    p.parent.mkdir(parents=True,exist_ok=True)
    xl.raw_book(p,{n:xl.sheet_xml([(1,[xl.cell('A1',1)])],dim='A1:A1') for n in sheets},package=True,**kw)
@@ -101,9 +113,10 @@ class MFolderParityTest(unittest.TestCase):
   by=[json.loads(p['body']) for p in py]
   self.assertTrue(by[0]['ok'] and by[0]['total']>=9,by[0])
   self.assertEqual(by[1]['sheets'],['H1','H2','S1','S2']);self.assertEqual((by[3]['total'],len(by[3]['files']),by[3]['sheets']),(205,200,[f'S{i}' for i in range(5)]))
-  # きれいなフォルダー・無いフォルダー・不正な入力は Rust が答える。読めないブックを含む物は Python へ回る
-  self.assertGreaterEqual(used,12);self.assertNotEqual(rs[2]['status'],0);self.assertNotEqual(rs[3]['status'],0);self.assertTrue(by[2]['ok'] and by[2]['total']>=8,by[2]);self.assertNotEqual(rs[1]['status'],0);self.assertNotEqual(rs[2]['status'],0);self.assertNotEqual(rs[4]['status'],0)
-  self.assertEqual(rs[0]['status'],0)             # main には読めないブック（bad.xlsx・empty.xlsx）がある
+  self.assertTrue(by[2]['ok'] and by[2]['total']>=8,by[2]);self.assertEqual(used,len(reqs))
+  # 読めないブックがあっても、残りは数えて答える（main の bad.xlsx、bad の zzz.xlsx。empty.xlsx は調べるブックの数に入らない）
+  rb=[json.loads(x['body']) for x in rs]
+  self.assertEqual([len(rb[i].get('unreadable',[])) for i in (0,2,7)],[1,0,1]);self.assertIn('bad.xlsx',str(rb[0]['unreadable']))
 
  def test_samples(self):
   tmp=self.tree();S='/api/m-query/samples';d=str(tmp/'main').replace('"','""');sm=str(tmp/'small').replace('"','""')

@@ -412,8 +412,8 @@ pub(crate) fn s(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
-/// navi_text.validate_layout（整えた読取マスタを、このままでは使えない理由）。正規表現の区切りは Python の re で確かめるので Pass。
-pub(crate) fn validate_layout(l: &Value) -> R<Vec<String>> {
+/// navi_text.validate_layout（整えた読取マスタを、このままでは使えない理由）。
+pub(crate) fn validate_layout(l: &Value) -> Vec<String> {
     let mut bad = Vec::new();
     let cols = columns(l);
     if s(&l["name"]).is_empty() {
@@ -437,7 +437,7 @@ pub(crate) fn validate_layout(l: &Value) -> R<Vec<String>> {
                 .into(),
             );
         } else if delim == "regex" {
-            return Err(Pass);
+            bad.extend(crate::textread::regex_problem(text));
         }
     }
     for (i, c) in cols.iter().enumerate() {
@@ -468,11 +468,11 @@ pub(crate) fn validate_layout(l: &Value) -> R<Vec<String>> {
     if let Some(d) = dupes(cols.iter().map(|c| s(&c["name"]))) {
         bad.push(format!("同じ名前の列があります（{d}）。列名は重ならないようにしてください"));
     }
-    Ok(bad)
+    bad
 }
 
-/// navi_join.validate_recipe。「どちらも全部残す」は Python の SQLite が書けるかで決まるので Pass。
-pub(crate) fn validate_recipe(r: &Value) -> R<Vec<String>> {
+/// navi_join.validate_recipe。
+pub(crate) fn validate_recipe(r: &Value) -> Vec<String> {
     let mut bad = Vec::new();
     let arr = |k: &str| r[k].as_array().map(Vec::as_slice).unwrap_or(&[]);
     if s(&r["name"]).is_empty() {
@@ -494,15 +494,12 @@ pub(crate) fn validate_recipe(r: &Value) -> R<Vec<String>> {
         if !keys.iter().any(|k| !s(&k["left"]).is_empty() && !s(&k["right"]).is_empty()) {
             bad.push(format!("{}つ目のつなぎ目に、突き合わせる列（キー）を1組以上決めてください", i + 1));
         }
-        if s(&j["type"]) == "full" {
-            return Err(Pass);
-        }
     }
     let outs = arr("columns").iter().map(|c| if s(&c["as"]).is_empty() { s(&c["name"]) } else { s(&c["as"]) });
     if let Some(d) = dupes(outs) {
         bad.push(format!("出す列の名前が重なっています（{d}）。別名を付けてください"));
     }
-    Ok(bad)
+    bad
 }
 
 pub(crate) type Sql = rusqlite::types::Value;
@@ -590,7 +587,7 @@ pub(crate) fn post_text_layout(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 
 fn answer_save_layout(core: &Core, ask: &Ask) -> R<Reply> {
     let l = config::normalize_layout(&crate::writer::body_object(ask, true)?)?;
-    let bad = validate_layout(&l)?;
+    let bad = validate_layout(&l);
     if !bad.is_empty() {
         return Ok(refused(&bad));
     }
@@ -656,7 +653,7 @@ pub(crate) fn post_join_recipe(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 
 fn answer_save_recipe(core: &Core, ask: &Ask) -> R<Reply> {
     let r = config::normalize_recipe(&crate::writer::body_object(ask, true)?)?;
-    let bad = validate_recipe(&r)?;
+    let bad = validate_recipe(&r);
     if !bad.is_empty() {
         return Ok(refused(&bad));
     }
@@ -713,7 +710,7 @@ pub(crate) struct Import {
     pub(crate) empty: &'static str,
     pub(crate) log: &'static str,
     pub(crate) normalize: fn(&Map<String, Value>) -> R<Value>,
-    pub(crate) validate: fn(&Value) -> R<Vec<String>>,
+    pub(crate) validate: fn(&Value) -> Vec<String>,
     pub(crate) save: fn(&Core, &Value) -> R<(String, String)>,
     /// 印が違うときの「kind=…」の見せ方。false: 空なら「なし」（読取・結合マスタ）、true: 無ければ None・値はそのまま（クエリ）
     pub(crate) raw_kind: bool,
@@ -804,7 +801,7 @@ pub(crate) fn read_import_value(payload: Value, how: &Import) -> R<(Vec<Value>, 
         };
         let mut l = (how.normalize)(&x)?;
         l["id"] = json!("");
-        let problems = (how.validate)(&l)?;
+        let problems = (how.validate)(&l);
         if !problems.is_empty() {
             let name = s(&l["name"]);
             bad.push(format!("{}件目「{}」: {}", i + 1, if name.is_empty() { "名前なし" } else { name }, problems.join("／")));

@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
 from test_rust_parity import core_exe  # noqa: E402
-import navigator_api as N  # noqa: E402
+import golden  # noqa: E402
 
 
 def make_pe(machine=0x8664,names=(b'NaviOpenCatalog',b'NaviA',b'NaviZ'),magic=0x20b,nul=True,count=None,rva=True,sig=b'PE\0\0',lfanew=0x80,sections=1,vsize=0x400):
@@ -44,6 +44,7 @@ def run_rust(ops):
 
 
 def py_one(o):
+ import navigator_api as N
  op=o['op']
  if op=='pe_bits':return N.pe_bits(o['path'])
  if op=='pe_exports':return N.pe_exports(o['path'])
@@ -69,8 +70,9 @@ def norm(v):
 class NaviScanTest(unittest.TestCase):
  maxDiff=None
 
- def both(self,ops):
-  py=[norm(py_one(o)) for o in ops];rs=[norm(x) for x in run_rust(ops)]
+ def both(self,ops,t=None):
+  """t: 試験が作った木（一時フォルダー）。Python の答えは、頼みと木の中身を鍵に、写しから引く（段 9l）。"""
+  py=golden.answer(__name__,'scan',{'ops':ops,'tree':golden.tree_state(t,mtime=False) if t else None},t,lambda:[norm(py_one(o)) for o in ops]);rs=[norm(x) for x in run_rust(ops)]
   bad=[(ops[i],py[i],rs[i]) for i in range(len(ops)) if py[i]!=rs[i]]
   self.assertEqual(bad[:3],[],f'{len(bad)} 件が食い違う')
   return py
@@ -98,7 +100,7 @@ class NaviScanTest(unittest.TestCase):
     b=bytearray(good)
     for _ in range(rng.randrange(1,4)):b[rng.randrange(0,0x1f0)]=rng.randrange(256)
     p=t/f'fuzz{i}.dll';p.write_bytes(bytes(b));ops+=[{'op':'pe_bits','path':str(p)},{'op':'pe_exports','path':str(p)}]
-   py=self.both(ops)
+   py=self.both(ops,t)
    got={ops[i]['path'].split(os.sep)[-1]:py[i] for i in range(len(ops)) if ops[i]['op']=='pe_bits' and not ops[i]['path'].split(os.sep)[-1].startswith('fuzz')}
    exp={ops[i]['path'].split(os.sep)[-1]:py[i] for i in range(len(ops)) if ops[i]['op']=='pe_exports' and not ops[i]['path'].split(os.sep)[-1].startswith('fuzz')}
    self.assertEqual((got['good64.dll'],got['good32.dll'],got['arm64.dll'],got['other.dll']),(64,32,64,None))
@@ -121,8 +123,9 @@ class NaviScanTest(unittest.TestCase):
   paths=['C:\\NAVIAP\\x.dll','c:/NAVIAP/x.dll','\\\\srv\\share\\x.dll','//srv/share/a.dll','\\\\?\\C:\\a\\b.dll','\\\\?\\UNC\\s\\sh\\a.dll','\\\\.\\C:\\x','\\\\?\\c:x','SymNaviA.dll','.\\a.dll','..\\a.dll',
          '/usr/lib/a.dll','C:a.dll','\\a.dll','/a','Z:\\x.dll','z:/x','\\\\srv','\\\\srv\\','\\\\srv\\share','','C:','C:\\','\\\\?\\','  C:\\x  ','a/b/c.dll','~/a.dll','C:\\NAVIAP',
          '\\\\?\\UNC\\srv','\\\\?\\UNC\\srv\\','//?/C:/a','C:/']
+  net=dict(zip(paths,run_rust([{'op':'is_network_path','path':p} for p in paths])))   # この答えも、下で Python と比べる
   # `1:\x`（英字でないドライブ文字）は、Python の版で答えが違う（3.11 までは絶対でない・3.12 は絶対）ので、ここには入れない（Rust は 3.12 に合わせ、単体試験で確かめる）
-  ops=[{'op':'dll_refusal','path':p} for p in paths]+[{'op':'is_network_path','path':p} for p in paths]+[{'op':'windows_is_absolute','path':p} for p in paths if not N.is_network_path(p)]      # 共有上の形は先に断られるので、絶対かどうかの判定には届かない（Python の版で解釈が違いうる所でもある）
+  ops=[{'op':'dll_refusal','path':p} for p in paths]+[{'op':'is_network_path','path':p} for p in paths]+[{'op':'windows_is_absolute','path':p} for p in paths if not net[p]]      # 共有上の形は先に断られるので、絶対かどうかの判定には届かない（Python の版で解釈が違いうる所でもある）
   py=self.both(ops)
   ref={p:py[i] for i,p in enumerate(paths)}                                   # 先頭の paths 件が dll_refusal
   self.assertIn('共有（ネットワーク）上',ref['\\\\srv\\share\\x.dll']);self.assertIn('名前だけの指定',ref['SymNaviA.dll']);self.assertEqual(ref['C:\\NAVIAP\\x.dll'],'');self.assertEqual(ref['/usr/lib/a.dll'],'' if os.name!='nt' else ref['SymNaviA.dll'],'先頭が / の道は、Linux では絶対・Windows ではドライブが無いので絶対ではない')
@@ -145,7 +148,7 @@ class NaviScanTest(unittest.TestCase):
    t=self.tree(Path(tmp).resolve());A,B=str(t/'A'),str(t/'B')
    ops=[{'op':'scan','roots':[A],'depth':d} for d in (1,2,3,4,6)]+[{'op':'scan','roots':[A,B,str(t/'empty'),str(t/'missing'),str(t/'file_not_dir.txt')]},
         {'op':'scan','roots':[A,A,str(t/'A'/'.')]},{'op':'scan','roots':[A,str(t/'A'/'dllVC14x64')]},{'op':'scan','roots':[]},{'op':'scan','roots':[A],'depth':1,'limit':1000}]
-   py=self.both(ops)
+   py=self.both(ops,t)
    d1=py[0];d3=py[2];d6=py[4]
    self.assertEqual(len(d1['found']),6,'深さ 1 は、範囲の直下と、1 つ下のフォルダーの中のファイルまで見る（その下のフォルダーには入らない）')
    self.assertEqual((len(d3['found']),len(py[3]['found']),len(d6['found'])),(6,7,7),'深さ 4 の所にある DLL は、深さ 4 から見つかる')
@@ -167,7 +170,7 @@ class NaviScanTest(unittest.TestCase):
         {'op':'candidates','configured':cfg_32,'search_roots':[B],'extra':[B,B,A]},
         {'op':'candidates','search_roots':[B],'extra':[A],'local_only':True},{'op':'candidates','search_roots':[B],'extra':[A]},
         {'op':'candidates','search_roots':[A+'/.',A+'//',A+'/./',A]},{'op':'candidates','search_roots':[B],'extra':[A+'/.',A+'//x/..']}]
-   py=self.both(ops)
+   py=self.both(ops,t)
    first=py[0][0];self.assertTrue(first.endswith('SymNaviA.dll'));self.assertTrue(os.path.isfile(first),'使える実在の DLL が先頭')
    self.assertEqual(py[8][0],cfg_ok,'手動で指定した、実在して bit 数も合う DLL を最優先')
    self.assertGreater(len(py[2]),len(py[4])-1,'使える DLL が無ければ共有側（追加の範囲）も並べる')

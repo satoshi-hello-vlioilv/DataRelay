@@ -10,7 +10,6 @@
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
 use crate::paths::{self, Bases};
-use crate::viewer::ReadFail;
 use crate::{joinplan, localcopy, naming, pyish, routes::Core, textread};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -65,11 +64,6 @@ fn is_file(p: &str) -> bool {
     std::fs::metadata(p).map(|m| m.is_file()).unwrap_or(false)
 }
 
-/// Rust で読めない材料（EXCEL・ACCESS）か。
-fn foreign(src: &Value) -> bool {
-    matches!(s(&src["format"]), "xlsx" | "accdb")
-}
-
 // ==== 組み立て中だけ、手元の写しを読む =======================================
 
 /// sampled_recipe（各ファイルの場所を手元の写しへ差し替えた取り決めと、ファイルごとの内訳）。
@@ -116,13 +110,14 @@ fn read_source(b: &Bases, c: &Map<String, Value>, src: &Value, limit: usize, ful
             .flatten()
             .find(|x| x.get("id").and_then(Value::as_str) == Some(lid));
         let Some(Value::Object(lay)) = lay else { return msg(format!("{alias}: 読取マスタが見つかりません")) };
-        // Python は道をそのまま開く（相対なら Python の今いるフォルダーから）。手元の写し・絶対の道だけ Rust で読む
-        if !paths::is_absolute(raw) || !is_file(raw) {
-            return Err(Fail::Pass);
+        // 相対の道は、ほかの形式の材料と同じ決め方（テキストの置き場から）で読む
+        let path = if paths::is_absolute(raw) { raw.to_string() } else { joinplan::join_path(b, c, &json!(raw)) };
+        if !is_file(&path) {
+            return msg(b.missing_message(&format!("{alias}: ファイル"), raw, Some(&text_folder(c))));
         }
         let l = config::normalize_layout(lay)?;
         // 実行（full）は固定長を最後まで読む（read_text_rows の limit=None）。下読みは先頭の limit 行だけ
-        let read = if full { textread::text_rows_all(raw, &l) } else { textread::text_rows(raw, &l, limit) };
+        let read = if full { textread::text_rows_all(&path, &l) } else { textread::text_rows(&path, &l, limit) };
         return read.map_err(|e| match e {
             Ok(m) => Fail::Message(m),
             Err(_) => Fail::Pass,
@@ -133,25 +128,8 @@ fn read_source(b: &Bases, c: &Map<String, Value>, src: &Value, limit: usize, ful
         return msg(b.missing_message(&format!("{alias}: ファイル"), raw, Some(&text_folder(c))));
     }
     let fmt = naming::normalize_output_format(Some(&src["format"]), Some(&json!(paths::py_name(&path))));
-    let job = Map::from_iter([("table".to_string(), json!(s(&src["table"])))]);
-    let read = match fmt {
-        "sqlite3" => crate::viewer::read_sqlite(&path, &job, limit)?,
-        "csv" | "txt" => {
-            let m = std::fs::metadata(&path).map_err(|_| Pass)?;
-            if m.len() > 64 << 20 {
-                return Err(Fail::Pass); // 大きなファイルは丸ごと読まない（Python へ回す）
-            }
-            crate::viewer::read_text_table(&std::fs::read(&path).map_err(|_| Pass)?, fmt, limit)?
-        }
-        _ => return Err(Fail::Pass),
-    };
-    match read {
-        Ok(d) => {
-            let n = d.headers.len();
-            Ok((d.headers, d.rows.into_iter().map(|r| r.into_iter().take(n).collect()).collect()))
-        }
-        Err(ReadFail::Message(m)) => msg(m),
-    }
+    let job = Map::from_iter(["table", "sheet"].map(|k| (k.to_string(), json!(s(&src[k])))));
+    crate::viewer::read_file(&path, fmt, &job, limit).map(crate::viewer::Data::into_table).or_else(msg)
 }
 
 /// 読み込んだ材料1つ（load_sources の meta）。
@@ -311,7 +289,7 @@ fn cell(v: rusqlite::types::ValueRef) -> F<String> {
     use rusqlite::types::ValueRef::*;
     match v {
         Null => Ok(String::new()),
-        Text(t) => std::str::from_utf8(t).map(String::from).map_err(|_| Fail::Pass),
+        Text(t) => Ok(String::from_utf8_lossy(t).into_owned()),
         _ => Err(Fail::Pass),
     }
 }
@@ -422,54 +400,6 @@ pub(crate) fn write_intermediate(
         }
     }
     Ok((rows.len() as i64, names.len() as i64, stats))
-}
-
-/// この結合を、Rust のワーカーで取れるか。取れなければ理由（親は Python のワーカーへ回す）。
-/// EXCEL・ACCESS の材料と「どちらも全部残す」は取れない。固定長の材料は、読取マスタの区切りが正規表現でなく、場所が絶対で見つかること。
-/// 区切りの文字のファイルは、大きすぎない（64MB まで。丸ごと読む）こと。見つからないファイルは、実行の中で Python と同じ文で断る。
-pub(crate) fn route(b: &Bases, c: &Map<String, Value>, recipe: &Value) -> Result<(), String> {
-    if crate::masters::validate_recipe(recipe).is_err() {
-        return Err("「どちらも全部残す」結合は、Python のワーカー".into());
-    }
-    for src in recipe["sources"].as_array().into_iter().flatten() {
-        if foreign(src) {
-            return Err("EXCEL・ACCESS の材料がある結合は、Python のワーカー".into());
-        }
-        let raw = s(&src["path"]);
-        if s(&src["format"]) == "fixed" {
-            let lid = s(&src["layout_id"]);
-            let lay = c
-                .get("text_layouts")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .find(|x| x.get("id").and_then(Value::as_str) == Some(lid));
-            if let Some(l) = lay {
-                if crate::masters::validate_layout(l).is_err() {
-                    return Err("正規表現の区切りの読取マスタを使う結合は、Python のワーカー".into());
-                }
-            }
-            if !paths::is_absolute(raw) || !is_file(raw) {
-                return Err("固定長の材料の場所が絶対でない・見つからない結合は、Python のワーカー".into());
-            }
-            continue;
-        }
-        let path = joinplan::join_path(b, c, &json!(raw));
-        if !is_file(&path) {
-            continue;
-        }
-        let fmt = naming::normalize_output_format(Some(&src["format"]), Some(&json!(paths::py_name(&path))));
-        match fmt {
-            "sqlite3" => {}
-            "csv" | "txt" => {
-                if std::fs::metadata(&path).map(|m| m.len() > 64 << 20).unwrap_or(true) {
-                    return Err("大きな材料（64MB 超）の結合は、Python のワーカー".into());
-                }
-            }
-            _ => return Err("CSV・TXT・SQLite3・固定長テキスト以外の材料がある結合は、Python のワーカー".into()),
-        }
-    }
-    Ok(())
 }
 
 // ==== キーの見当 ============================================================
@@ -634,12 +564,7 @@ fn answer_keys(core: &Core, ask: &Ask) -> R<Reply> {
     let c = config::read(core)?;
     let b = core.bases().ok_or(Pass)?;
     let i = int_of(&d, "index", 0)?.max(0) as usize;
-    let srcs = recipe["sources"].as_array().cloned().unwrap_or_default();
     let limit = int_of(&d, "limit", 5)?;
-    // 読む2つが Rust で読めない形式なら、写す前に回す（写しを2度作らない）
-    if srcs.get(i).is_some_and(foreign) || srcs.get(i + 1).is_some_and(foreign) {
-        return Err(Pass);
-    }
     let (recipe, _copies) = sampled_recipe(core, &b, &recipe, &c)?;
     let srcs = recipe["sources"].as_array().cloned().unwrap_or_default();
     if i + 1 >= srcs.len() {
@@ -680,11 +605,6 @@ fn answer_preview(core: &Core, ask: &Ask) -> R<Reply> {
     let lines = int_of(&d, "lines", 12)?;
     let c = config::read(core)?;
     let b = core.bases().ok_or(Pass)?;
-    let srcs = recipe["sources"].as_array().cloned().unwrap_or_default();
-    // EXCEL・ACCESS を読む取り決め、「どちらも全部残す」は、写す前に回す
-    if srcs.iter().any(foreign) || recipe["joins"].as_array().into_iter().flatten().any(|j| s(&j["type"]) == "full") {
-        return Err(Pass);
-    }
     let (recipe, copies) = sampled_recipe(core, &b, &recipe, &c)?;
     let mut out = json!({"ok": false, "headers": [], "rows": [], "stats": {}, "notes": []});
     // 名前は保存のための決まりで、繋ぎ方とは関係が無い（作りかけでも下読みできる）
@@ -692,7 +612,7 @@ fn answer_preview(core: &Core, ask: &Ask) -> R<Reply> {
     if s(&named["name"]).is_empty() {
         named["name"] = json!("下読み");
     }
-    let bad = crate::masters::validate_recipe(&named)?;
+    let bad = crate::masters::validate_recipe(&named);
     let result = if bad.is_empty() {
         run_recipe(&b, &c, &recipe, lines.clamp(1, 200) as usize, SOURCE_LIMIT)
     } else {
