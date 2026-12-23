@@ -123,17 +123,17 @@
 
     // 設定の読み出し
     r = await fetch('/api/config');
-    const cfg = await r.json();
-    const plans = (cfg.jobs || []).every((j) => Array.isArray(j.output_plan) && typeof j.output_is_variable === 'boolean');
-    ok('画面の API（設定の読み出し）は中身が答える', r.status === 200 && by(r) === 'core' && Array.isArray(cfg.jobs) && plans && cfg.settings && cfg.setting_defaults && typeof cfg.settings_revision === 'number' && Array.isArray(cfg.text_layouts), `${r.status} ${by(r)} 対象${(cfg.jobs || []).length}件 版${cfg.settings_revision}`);
+    const conf = await r.json();
+    const plans = (conf.jobs || []).every((j) => Array.isArray(j.output_plan) && typeof j.output_is_variable === 'boolean');
+    ok('画面の API（設定の読み出し）は中身が答える', r.status === 200 && by(r) === 'core' && Array.isArray(conf.jobs) && plans && conf.settings && conf.setting_defaults && typeof conf.settings_revision === 'number' && Array.isArray(conf.text_layouts), `${r.status} ${by(r)} 対象${(conf.jobs || []).length}件 版${conf.settings_revision}`);
     // 設定の保存（2.22.0〜 Rust の中身）。読んだ設定をそのまま送り返すと保存でき、版が1つ進む。古い版のままなら断る
-    r = await fetch('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
+    r = await fetch('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(conf) });
     const sv = await r.json();
-    const r2 = await fetch('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
-    ok('画面の API（設定の保存）は中身が答える（古い版は断る）', r.status === 200 && by(r) === 'core' && sv.ok && sv.settings_revision === cfg.settings_revision + 1 && r2.status === 409 && by(r2) === 'core', `${r.status} ${by(r)} 版${cfg.settings_revision}→${sv.settings_revision} / 古い版 ${r2.status}`);
+    const r2 = await fetch('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(conf) });
+    ok('画面の API（設定の保存）は中身が答える（古い版は断る）', r.status === 200 && by(r) === 'core' && sv.ok && sv.settings_revision === conf.settings_revision + 1 && r2.status === 409 && by(r2) === 'core', `${r.status} ${by(r)} 版${conf.settings_revision}→${sv.settings_revision} / 古い版 ${r2.status}`);
     // 画面からの書き込み（2.23.0〜 Rust の中身）。どれも元へ戻す（列の並びは今のまま保存し直す・止めたら戻す・作ったマスタは消す）
     const post = (path, body) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    r = await post('/api/settings/columns', { layout: (cfg.settings && cfg.settings.column_layout) || {} });
+    r = await post('/api/settings/columns', { layout: (conf.settings && conf.settings.column_layout) || {} });
     const col = await r.json();
     ok('画面の API（一覧の列の並びの保存）は中身が答える', r.status === 200 && by(r) === 'core' && col.ok && Array.isArray(col.column_layout.order), `${r.status} ${by(r)}`);
     r = await post('/api/schedule-pause', { paused: true });
@@ -359,21 +359,44 @@
     $('#filter-open').click();
     await sleep(50);
     const popOpen = !$('#filter-pop').hidden && document.activeElement === $('#search');
-    $('#filter-enabled').value = 'disabled';
-    $('#filter-enabled').dispatchEvent(new Event('change'));
+    $('#filter-schedule').value = 'manual';
+    $('#filter-schedule').dispatchEvent(new Event('change'));
     const sumSet = $('#filter-summary').textContent, marked = $('#filter-open').classList.contains('is-set');
     $('#filter-reset').click();
     const sumReset = $('#filter-summary').textContent;
     document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     const popClosed = $('#filter-pop').hidden;
-    const jobRows = document.querySelectorAll('#jobs-body tr').length;
+    const jobRows = document.querySelectorAll('#jobs-body tr[data-id]').length;
     setAllSelected(true);
     const selShown = !document.querySelector('.jb-sel').hidden && document.querySelector('.jb-idle').hidden && $('#sel-count').textContent === String(jobRows);
     setAllSelected(false);
     const selBack = document.querySelector('.jb-sel').hidden && !document.querySelector('.jb-idle').hidden;
     ok('上部: タブは帯の中・絞り込みは小窓で要約をボタンに出し、選ぶと道具の段が選んだ物の操作に替わる',
-      navInBar && popOpen && sumSet.startsWith('無効') && marked && sumReset === 'すべて・登録順' && popClosed && (jobRows === 0 || selShown) && selBack,
+      navInBar && popOpen && sumSet.startsWith('手動のみ') && marked && sumReset === '実行の状態ごと' && popClosed && (jobRows === 0 || selShown) && selBack,
       `帯 ${navInBar} / 小窓 ${popOpen} / ${sumSet} → ${sumReset} / 閉じる ${popClosed} / 選択 ${jobRows}件 ${selShown} → ${selBack}`);
+
+    // 状態の区切り（2.236.0）: 件数の切り替え・一覧の区切り・帯の知らせは同じ判定から作る。見本を画面だけに置き、終わったら戻す（保存はしない）
+    const keep = [cfg.jobs, freshInfo, scheduleInfo, freshReady];
+    const mk = (id, state, extra) => ({ id, name: id, enabled: state !== 'off', source: 'text', text_path: 'C:\\in\\無い.csv', output_format: 'csv', output_file: id + '.csv', schedules: [], ...extra });
+    const marks = { d1: 'never', d2: 'failed', d3: 'ok', d4: 'failed', d5: 'off', d6: 'held' };
+    cfg.jobs = Object.entries(marks).map(([id, st]) => mk(id, st));
+    freshInfo = Object.fromEntries(Object.entries(marks).filter(([, st]) => st !== 'off').map(([id, state]) => [id, { id, state }]));
+    scheduleInfo = { d2: { last_run: '2026-01-01T00:00:00', last_status: 'failed', last_detail: 'テキストファイルが見つかりません: C:\\in\\無い.csv' } };
+    scheduleInfo.d4 = scheduleInfo.d2;
+    freshReady = true;
+    render();
+    const secText = [...document.querySelectorAll('#jobs-body tr.sec-head .sec-bar > b')].map((x) => x.textContent).join('/');
+    const order = [...document.querySelectorAll('#jobs-body tr[data-id]')].map((x) => x.dataset.id).join('');
+    const tabText = $('#job-tabs').textContent.replace(/\s+/g, '');
+    const fix = !!document.querySelector('#jobs-body [data-sec-act="input"]'), file = document.querySelector('.sec-file')?.textContent;
+    document.querySelector('#job-tabs [data-view="failed"]').click();
+    const only = document.querySelectorAll('#jobs-body tr[data-id]').length;
+    document.querySelector('#job-tabs [data-view=""]').click();
+    [cfg.jobs, freshInfo, scheduleInfo, freshReady] = keep;
+    render();
+    ok('対象ファイル: 状態で区切り、失敗は原因でまとめて直す操作を出し、件数を押すとその状態だけになる',
+      secText === '失敗 2件/未反映 1件/未実行 1件/正常 1件/無効 1件' && order === 'd2d4d6d1d3d5' && tabText === 'すべて6失敗2未反映1未実行1正常1無効1' && fix && file === '無い.csv' && only === 2,
+      `${secText} / ${order} / ${tabText} / 直す ${fix} ${file} / 失敗だけ ${only}件`);
 
     // tkinter・os.startfile の置き換え（答えの形はいまと同じ {"path": ...}）
     // 設定のパスは相対（アプリフォルダー基準）・<PC>（この PC の作業場所）のことがある。窓は中身と同じ決まりで実際の場所へ直す

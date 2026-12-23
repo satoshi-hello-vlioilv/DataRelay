@@ -40,9 +40,9 @@ async function setJobsEnabled(ids,on){
  // 黙って消えると消したように見えるので、どこへ行ったのかを言う。
  let gone=hit.filter(j=>!document.querySelector(`#jobs-body tr[data-id="${CSS.escape(j.id)}"]`)).length;
  toast((hit.length>1?`${hit.length}件`:`「${hit[0].name}」`)+`を${on?'有効':'無効'}にしました`
-       +(gone?`（${gone>1?`${gone}件が`:''}いまの絞り込み「${$('#filter-enabled')?.selectedOptions?.[0]?.textContent||''}」から外れました）`:''));
+       +(gone?`（${gone>1?`${gone}件が`:''}いま見ている「${JOB_STATE[jobView]?.word||'絞り込み'}」から外れました）`:''));
  saveRetry=0;
- return await saveSettingsNow();
+ let saved=await saveSettingsNow();loadFreshness();return saved;
 }
 function setJobEnabled(id,on){return setJobsEnabled([id],on)}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&saveTimer)saveSettingsNow()});
@@ -218,8 +218,22 @@ function alsoBadge(j){
  return `<span class="also-badge" title="1回の抽出から同時に出します: ${E(x.map(formatName).join(' / '))}">＋${x.map(formatName).join('・')}</span>`;
 }function scheduleSummary(r){if(r.type==='daily')return `毎日 ${r.time}`;if(r.type==='weekdays')return `${(r.weekdays||[]).map(x=>'月火水木金土日'[x]).join('・')} ${r.time}`;if(r.type==='monthly')return `毎月 ${(r.month_days||[]).join(',')}日 ${r.time}`;if(r.type==='interval')return `${r.interval_minutes||60}分間隔`;if(r.type==='specific_dates')return `${(r.dates||[]).length}日指定 ${r.time}`;return ''}function typeName(t){return {daily:'毎日',weekdays:'曜日指定',monthly:'月日指定',interval:'一定間隔',specific_dates:'特定日'}[t]||t}
 /* 道具の段のポップオーバー（絞り込み・表示）。開くのは1つだけ。外を押す・Esc・タブを替えると閉じる */
-let freshOnly=false;
-const isStale=id=>!!freshInfo[id]&&freshInfo[id].state!=='ok';
+/* ==== 対象の状態（2.236.0。案の比べ方は tests/ui-proposals/2026-12-notice） ====
+   1件の対象は、いつも次のどれか1つ。言葉と色と並びはここだけで決め、件数の切り替え・一覧の区切り・グループの見出し・
+   行の札・帯の知らせが同じ物を使う（同じ事実を「要対応」「確認待ち」「処理失敗」と言い分けない）。
+   判定はサーバー（/api/freshness）。無効の対象は判定に入らないので、画面で足す */
+const JOB_STATE={
+ failed:{word:'失敗',tone:'ng'},
+ held:{word:'未反映',tone:'ng',hint:'実行はできたが、共有先のファイルへ差し替えられていない'},
+ stale:{word:'古い',tone:'warn',hint:'予定より遅れている、またはしばらく実行していない'},
+ never:{word:'未実行',tone:'warn',hint:'まだ1度も実行していない'},
+ ok:{word:'正常',tone:'ok',hint:'前回の実行が成功し、データも新しい'},
+ off:{word:'無効',tone:'off',hint:'自動でも「全件実行」でも動かさない'}};
+const PINNED=['failed','held'];      // グループがあっても、いちばん上へ集める状態（人が直さないと進まない）
+let jobView='',freshReady=false;     // jobView: 件数の切り替えで見ている状態（空はすべて）
+const jobState=j=>!j.enabled?'off':freshInfo[j.id]?.state||(scheduleInfo[j.id]?.last_run?'ok':'never');
+const countStates=jobs=>{let n={};jobs.forEach(j=>{let k=jobState(j);n[k]=(n[k]||0)+1});return n};
+const failedCount=()=>(cfg?.jobs||[]).filter(j=>jobState(j)==='failed').length;
 function closeJobPops(except){
  $$('.jobbar [aria-controls]').forEach(b=>{let p=$('#'+b.getAttribute('aria-controls'));if(!p||p===except)return;
   p.hidden=true;b.setAttribute('aria-expanded','false')});
@@ -233,20 +247,147 @@ function toggleJobPop(btn,focus){
 function paintFilterSummary(){
  let q=$('#search').value.trim(),parts=[];
  if(q)parts.push(`「${q}」`);
- if(freshOnly)parts.push('確認待ち');
- ['filter-enabled','filter-schedule'].forEach(k=>{let el=$('#'+k);if(el.value!=='all')parts.push(el.selectedOptions[0].textContent)});
+ let sch=$('#filter-schedule');if(sch.value!=='all')parts.push(sch.selectedOptions[0].textContent);
  let set=parts.length>0;
- $('#filter-summary').textContent=(set?parts.join('・'):'すべて')+'・'+$('#sort').selectedOptions[0].textContent;
+ $('#filter-summary').textContent=[...parts,$('#sort').selectedOptions[0].textContent].join('・');
  $('#filter-open').classList.toggle('is-set',set);
  $('#search-open').classList.toggle('is-set',!!q);
 }
-// 確認待ちの対象の行に、左の線を引く（知らせの帯を閉じても残る。帯は「何件・どれか」、行は「どこか」）
+// 人が直さないと進まない行に、左の赤い線を引く（並び順を変えていても、どの行か分かる）
 function markFreshRows(){
- $$('#jobs-body tr').forEach(tr=>{let f=freshInfo[tr.dataset.id],stale=!!f&&f.state!=='ok';
-  tr.classList.toggle('is-stale',stale);tr.classList.toggle('is-stale-ng',stale&&freshTone(f)==='ng')});
- paintGroupHeads();
+ $$('#jobs-body tr[data-id]').forEach(tr=>{let j=cfg?.jobs?.find(x=>x.id===tr.dataset.id);tr.classList.toggle('is-ng',!!j&&PINNED.includes(jobState(j)))});
+ paintGroupHeads();paintSecHeads();
 }
-function filtered(){let q=$('#search').value.trim().toLowerCase(),fe=$('#filter-enabled').value,fs=$('#filter-schedule').value,sort=$('#sort').value;let a=cfg.jobs.filter(j=>[j.name,j.rne,j.rne_path,j.text_path,j.folder?.path,jobSourceName(j),j.output_file,j.output_folder,j.table,j.output_format,j.comment].join(' ').toLowerCase().includes(q)).filter(j=>fe==='all'||fe==='enabled'&&j.enabled||fe==='disabled'&&!j.enabled).filter(j=>fs==='all'||fs==='scheduled'&&(j.schedules||[]).some(r=>r.enabled)||fs==='manual'&&!(j.schedules||[]).some(r=>r.enabled)).filter(j=>!freshOnly||isStale(j.id));let key=j=>sort==='name'?j.name:sort==='rne'?jobSourceName(j):sort==='output'?(j.output_folder||''):sort==='schedule'?(j.schedules||[]).filter(r=>r.enabled).length:cfg.jobs.indexOf(j);a.sort((x,y)=>typeof key(x)==='number'?(key(x)-key(y))*sortDir:String(key(x)).localeCompare(String(key(y)),'ja')*sortDir);return a}
+// 検索と予定で絞った対象（件数の切り替えは、この中を数える）
+function matched(){
+ let q=$('#search').value.trim().toLowerCase(),fs=$('#filter-schedule').value,auto=j=>(j.schedules||[]).some(r=>r.enabled);
+ return cfg.jobs.filter(j=>(fs==='all'||(fs==='scheduled')===auto(j))
+  &&[j.name,j.rne,j.rne_path,j.text_path,j.folder?.path,jobSourceName(j),j.output_file,j.output_folder,j.table,j.output_format,j.comment].join(' ').toLowerCase().includes(q));
+}
+const SORT_KEY={name:j=>j.name,rne:jobSourceName,output:j=>j.output_folder||'',schedule:j=>(j.schedules||[]).filter(r=>r.enabled).length};
+function sorted(a){
+ let key=SORT_KEY[$('#sort').value];
+ if(!key)return sortDir<0&&$('#sort').value==='order'?a.slice().reverse():a;      // 状態ごと・登録順は、登録の並びのまま
+ return a.slice().sort((x,y)=>(typeof key(x)==='number'?key(x)-key(y):String(key(x)).localeCompare(String(key(y)),'ja'))*sortDir);
+}
+/* 件数の切り替え: 全体の内訳を見せ、押すとその状態だけになる。0件の状態は、ふだん見る3つ（失敗・未実行・正常）だけ残す */
+function paintJobTabs(jobs){
+ let n=countStates(jobs),box=$('#job-tabs');
+ let tab=(k,word,c,tone,hint)=>`<button type="button" class="jt ${tone}${k===jobView?' on':''}${c?'':' is-zero'}" data-view="${k}" aria-pressed="${k===jobView}" title="${E(hint)}">${word} <b>${c}</b></button>`;
+ box.innerHTML=tab('','すべて',jobs.length,'all','すべての対象を見る')
+  +(freshReady?Object.entries(JOB_STATE).filter(([k])=>n[k]||k===jobView||['failed','never','ok'].includes(k)).map(([k,x])=>tab(k,x.word,n[k]||0,x.tone,`${x.word}の対象だけを見る${x.hint?`（${x.hint}）`:''}`)).join(''):'');
+}
+/* ==== 状態ごとの区切り ====
+   並びが「実行の状態ごと」（既定。表の「状態」の列は有効・無効のこと）のとき、一覧を状態で区切る。区切りには 何件・なぜ・次にすること を書く。
+   失敗は原因が同じ物どうしでまとめる（1つ直せば何件直るかが分かる）。原因が多いときは1つにまとめ、行に理由を出す。
+   グループを使っているときは、失敗と未反映だけを上に集め、残りはグループのまま並べる */
+const CAUSE_MAX=3;
+let secs=[],secSig='';
+const sectioned=()=>freshReady&&$('#sort').value==='state';
+const baseName=p=>String(p||'').split(/[\\/]/).filter(Boolean).pop()||'';
+const inputPath=j=>{let k=j.source||'rne';return k==='text'?j.text_path:k==='folder'?j.folder?.path:k==='rne'?(j.rne_path||j.rne):''};
+// 記録の1行目を「何が起きたか」と「どのファイルか」に分ける（場所の全体は、かざすと出る）
+function failCause(j){
+ let text=String(scheduleInfo[j.id]?.last_detail||'').split('\n')[0].trim(),m=text.match(/^(.{2,80}?)[:：]\s*(\S.*[\\/].+)$/);
+ return {text,lead:m?m[1]:text,file:m?baseName(m[2]):''};
+}
+// 1つの文にする: 「テキストファイルが見つかりません: …\a.csv」→「テキストファイル a.csv が見つかりません」
+function causeHtml(c){
+ let f=c.file&&`<b class="sec-file">${E(c.file)}</b>`,m=f&&c.lead.match(/^(.*?(?:ファイル|フォルダー))([がをに].+)$/);
+ return m?`${E(m[1])} ${f} ${E(m[2])}`:[E(c.lead)||'理由は記録されていません',f].filter(Boolean).join(' ');
+}
+function failGroups(jobs){
+ let by=new Map();jobs.forEach(j=>{let c=failCause(j);by.has(c.text)?by.get(c.text).jobs.push(j):by.set(c.text,{key:'failed',cause:c,jobs:[j]})});
+ return by.size>CAUSE_MAX?[{key:'failed',jobs}]:[...by.values()];
+}
+/* 一覧に出す行の並び。{sec}＝状態の区切り・{head}＝グループの見出し・{job}＝対象。区切りに入った行は sec を持つ */
+function listRows(a,grouped){
+ secs=[];
+ let plain=()=>grouped?groupRows(a):a.map(job=>({job}));
+ if(!sectioned())return plain();
+ let out=[],of={};a.forEach(j=>(of[jobState(j)]||=[]).push(j));
+ for(let k in JOB_STATE){
+  if(!of[k]||(grouped&&!jobView&&!PINNED.includes(k)))continue;
+  for(let s of k==='failed'?failGroups(of[k]):[{key:k,jobs:of[k]}]){
+   let i=secs.push(s)-1;out.push({sec:i});
+   if(!grouped||PINNED.includes(k))s.jobs.forEach((job,x)=>out.push({job,sec:i,end:grouped&&x===s.jobs.length-1}));
+  }
+ }
+ if(grouped&&(!jobView||!PINNED.includes(jobView)))out.push(...groupRows(a,j=>PINNED.includes(jobState(j))));
+ return out;
+}
+const SEC_ICON={failed:'<path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.4v.1"/>',held:'<path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.4v.1"/>',
+ stale:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5.2l3.4 2"/>',never:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5.2l3.4 2"/>',
+ ok:'<circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.2l2.6 2.6 4.8-5.2"/>',off:'<circle cx="12" cy="12" r="8.5"/><path d="M6.2 6.2l11.6 11.6"/>'};
+const secActs={
+ run:{text:n=>`${n}件を実行`,go:s=>runJobs(s.jobs.map(j=>j.id))},
+ rerun:{text:n=>`${n}件を実行し直す`,go:s=>runJobs(s.jobs.map(j=>j.id))},
+ manual:{text:n=>`手動の ${n}件を実行`,go:s=>runJobs(s.jobs.filter(j=>!freshInfo[j.id]?.next_run).map(j=>j.id))},
+ input:{text:()=>'入力の場所を直す',go:s=>s.jobs.length>1?openInputFix(s.jobs):openEditor(s.jobs[0])},
+ login:{text:()=>'接続を設定する',go:()=>openSettingsPane('conn')},
+};
+// 区切りの1行: なぜ（note）と、次にすること（acts。先頭の main だけ濃い）
+function secSay(s){
+ let n=s.jobs.length,uniq=f=>[...new Set(s.jobs.map(f).filter(Boolean))];
+ if(s.key==='failed'){
+  let c=s.cause,main='';
+  if(!c)return {note:'原因は対象ごとに違います（行に書いてあります）',acts:[['rerun',n]]};
+  let paths=uniq(inputPath);
+  if(/見つかりません/.test(c.lead)&&paths.length===1&&(!c.file||baseName(paths[0])===c.file)){main='input';c={...c,file:baseName(paths[0])}}
+  else if(/接続情報/.test(c.text))main='login';
+  return {note:causeHtml(c),title:c.text,main,acts:[...(main?[[main,n]]:[]),...(n>1?[['rerun',n]]:[])]};      // 1件なら、行の「実行」で足りる
+ }
+ if(s.key==='held'){let w=uniq(j=>freshInfo[j.id]?.hold_reason);return {note:w.length===1?E(w[0]):'共有先のファイルへ差し替えられていません。空くと自動で差し替えます',title:uniq(j=>(freshInfo[j.id]?.hold_advice||[]).join('\n')).join('\n'),acts:[]}}
+ if(s.key==='stale'){
+  let late=s.jobs.filter(j=>freshInfo[j.id]?.expect_source==='schedule').length;
+  return {note:[late?`予定より遅れ ${late}件`:'',n-late?`しばらく実行なし ${n-late}件`:''].filter(Boolean).join('・'),acts:[['run',n]]};
+ }
+ if(s.key==='never'){
+  let auto=s.jobs.filter(j=>freshInfo[j.id]?.next_run).length,man=n-auto,stop=schedPause?.paused;
+  return {note:!auto?'自動実行の予定はありません。実行を押すと始まります'
+    :stop?`自動実行を止めています。予定のある ${auto}件は、再開すると動きます`
+    :man?`${auto}件は予定の時刻に自動で実行します。手動の ${man}件は、実行を押すと始まります`:'予定の時刻に自動で実行します',
+   acts:man?[[auto?'manual':'run',man]]:[]};
+ }
+ return {note:s.key==='off'?'自動でも「全件実行」でも動きません':'',acts:[]};
+}
+function secBarHtml(s){
+ let x=JOB_STATE[s.key],say=secSay(s);
+ return `${gsvg(SEC_ICON[s.key],16)}<b>${x.word} ${s.jobs.length}件</b><span class="sec-note" title="${E(say.title||'')}">${say.note}</span>`
+  +say.acts.map(([k,n])=>`<button type="button" class="tbtn${k===say.main?' add':''}" data-sec-act="${k}">${secActs[k].text(n)}</button>`).join('');
+}
+const secHeadHtml=(r,cols,gap)=>(gap?`<tr class="grp-gap" aria-hidden="true"><td colspan="${cols.length}"></td></tr>`:'')
+ +`<tr class="sec-head ${JOB_STATE[secs[r.sec].key].tone}" data-sec="${r.sec}"><td colspan="${cols.length}"><div class="sec-bar">${secBarHtml(secs[r.sec])}</div></td></tr>`;
+function paintSecHeads(){
+ $$('#jobs-body tr.sec-head').forEach(h=>{let s=secs[h.dataset.sec],bar=h.querySelector('.sec-bar'),html=s&&secBarHtml(s);if(html&&bar._html!==html){bar._html=html;bar.innerHTML=html}});
+}
+/* 状態が変わったら区切り直す。実行中・選んでいる間・つかんでいる間は行を動かさない（見ている行が逃げない）。次の読み直しで追いつく */
+const stateSig=()=>(cfg?.jobs||[]).map(j=>{let k=jobState(j);return j.id+k+(k==='failed'?failCause(j).text:'')}).join('|')+freshReady;
+function syncSections(){
+ if(!cfg||!$('#job-tabs')||stateSig()===secSig)return;
+ if(latestStatus?.running||dnd||$('#jobs-body tr.selected'))return paintJobTabs(matched());
+ render();
+}
+/* 同じ入力を使う対象の、入力の場所をまとめて直す（1件ずつ開かせない） */
+let fixJobs=[];
+function openInputFix(jobs){
+ fixJobs=jobs;let path=inputPath(jobs[0]);
+ $('#fi-title').textContent=`${jobs.length}件の入力の場所を直す`;
+ $('#fi-names').textContent=jobs.map(j=>j.name).join('・');
+ $('#fi-path').value=path;fixNote();$('#input-fix').showModal();$('#fi-path').select();
+}
+function fixNote(){
+ let v=$('#fi-path').value.trim(),same=!v||v===inputPath(fixJobs[0]||{});
+ $('#fi-save').disabled=same;$('#fi-run').textContent=same?`${fixJobs.length}件を実行し直す`:`直して ${fixJobs.length}件を実行し直す`;
+}
+async function saveInputFix(run){
+ let v=$('#fi-path').value.trim(),ids=fixJobs.map(j=>j.id);if(!v)return toast('入力の場所を入れてください');
+ (cfg.jobs||[]).filter(j=>ids.includes(j.id)).forEach(j=>{let k=j.source||'rne';
+  if(k==='text')j.text_path=v;else if(k==='folder')j.folder={...j.folder,path:v};else{j.rne_path=v;j.rne=baseName(v)}});
+ $('#input-fix').close();render();saveRetry=0;
+ if(!await saveSettingsNow())return toast('保存できませんでした。実行はしていません');
+ toast(`${ids.length}件の入力の場所を直しました`);if(run)runJobs(ids);
+}
 // 出力先リンク: 1回クリックでフォルダーを開き、2回で詳細（設定編集）を開く。
 // ブラウザは1回目のclickを先に配ってからdblclickを出すので、待たずに開くと必ずフォルダーが先に出てしまう。
 // そこで開く動作だけを DBLCLICK_WINDOW ぶん遅らせ、その間に2回目が来たら取り消して詳細へ回す。
@@ -507,7 +648,7 @@ function rowActionsHtml(){
  }).join('')+`</div>`;
 }
 function cellHtml(k,j,ctx){
- if(k==='check')return `<span class="drag-handle" title="${ctx.canReorder?'ドラッグで並べ替え（ドロップ後は登録順表示へ戻ります）':'並べ替えは検索・絞り込み解除時に有効です'}">⋮⋮</span><input class="rowcheck" type="checkbox">`;
+ if(k==='check')return `<span class="drag-handle" title="${ctx.canReorder?'ドラッグで並べ替え（実行する順も変わります）':'並べ替えは検索・絞り込み解除時に有効です'}">⋮⋮</span><input class="rowcheck" type="checkbox">`;
  if(k==='state')return `<button type="button" class="state ${j.enabled?'on':'off'}" title="クリックで${j.enabled?'無効':'有効'}にします">${j.enabled?'有効':'無効'}</button>`;
  if(k==='name')return `<div class="primarytext" title="${E(j.name)}">${E(j.name)}</div>`
   +(colOpt('name','meta')?`<div class="subtext" title="${E(jobMetaCell(j,true))}">${E(jobMetaCell(j))}</div>`:'')
@@ -613,19 +754,22 @@ if($('#col-reset'))$('#col-reset').onclick=()=>{
  colPref={order:[],hidden:[],opt:{}};saveColumns();renderColumnDialog();
  colDialogNote('既定に戻しました');
 };
-function render(){let a=filtered(),body=$('#jobs-body');let canReorder=(!$('#search').value.trim()&&$('#filter-enabled').value==='all'&&$('#filter-schedule').value==='all');
+function render(){
+ let all=matched(),body=$('#jobs-body');
+ if(jobView&&!cfg.jobs.some(j=>jobState(j)===jobView))jobView='';      // 見ていた状態が1件も無くなったら（全部直ったら）、すべてへ戻す
+ let a=sorted(jobView?all.filter(j=>jobState(j)===jobView):all),canReorder=!$('#search').value.trim()&&!jobView&&$('#filter-schedule').value==='all';
+ secSig=stateSig();paintJobTabs(all);
  let cols=colVisible(),ctx={canReorder,commonOut:commonOutputFolder(a)};
  colCommonPath=ctx.commonOut||'';renderJobsHead(cols);
  // 子のグループの行は、管理名称を段の深さぶん字下げする（どの段の行か、見出しまで戻らずに分かる）
- let grouped=hasGroups(),rowHtml=(j,end)=>`<tr data-id="${E(j.id)}" draggable="${canReorder}" class="${canReorder?'reorderable':''}${end?' grp-end':''}"${grouped&&groupParts(groupOf(j)).length>1?` style="--rd:${groupParts(groupOf(j)).length-1}"`:''}>`
-  +cols.map(k=>`<td class="col-${k} ${colDef(k).cls||''}">${cellHtml(k,j,ctx)}</td>`).join('')
+ let grouped=hasGroups(),rowHtml=({job:j,end,sec})=>`<tr data-id="${E(j.id)}" data-sec="${sec??''}" draggable="${canReorder}" class="${canReorder?'reorderable':''}${end?' grp-end':''}"${grouped&&sec===undefined&&groupParts(groupOf(j)).length>1?` style="--rd:${groupParts(groupOf(j)).length-1}"`:''}>`
+  +cols.map(k=>`<td class="col-${k} ${colDef(k).cls||''}">${k==='name'&&grouped&&sec!==undefined&&groupOf(j)?`<div class="sec-path">${E(groupLabel(groupOf(j)))}</div>`:''}${cellHtml(k,j,ctx)}</td>`).join('')
   +`</tr>`;
  // グループがあれば、見出しの行で区切る。畳んだグループの行は作らない（見出しに件数と状態が出る）
- body.innerHTML=grouped?groupRows(a).map(r=>r.job?rowHtml(r.job,r.end):groupHeadHtml(r,cols,canReorder)).join(''):a.map(j=>rowHtml(j)).join('');
+ body.innerHTML=listRows(a,grouped).map(r=>r.job?rowHtml(r):r.sec!==undefined?secHeadHtml(r,cols,grouped):groupHeadHtml(r,cols,canReorder)).join('');
  body.closest('.tablebox')?.classList.toggle('is-grouped',grouped);
  bindGroupHeads(body);bindListDnD(body);paintGroupFold();paintRowProgress();
- let tb=body.closest('.tablebox');if(tb&&!tb.dataset.grpPush){tb.dataset.grpPush='1';tb.addEventListener('scroll',()=>requestAnimationFrame(pushGroupHeads),{passive:true})}applyScheduleCells();updateSelCount();$('#empty').hidden=a.length>0;let all=cfg.jobs.length;
- $('#summary').innerHTML=`<b>${a.length===all?all:`${a.length} / ${all}`}<small>件</small></b><span>有効 ${cfg.jobs.filter(j=>j.enabled).length} ・ 自動実行ルール ${cfg.jobs.flatMap(j=>j.schedules||[]).filter(r=>r.enabled).length}</span>`;
+ let tb=body.closest('.tablebox');if(tb&&!tb.dataset.grpPush){tb.dataset.grpPush='1';tb.addEventListener('scroll',()=>requestAnimationFrame(pushGroupHeads),{passive:true})}applyScheduleCells();updateSelCount();$('#empty').hidden=a.length>0;
  // 全行が同じ出力先なら、その場所は列の見出しに1度だけ書く（行には「共通」）。表の上に段を足さない
  let fth=$('#jobs-head th.col-folder');
  if(fth&&ctx.commonOut&&colOpt('folder','mode')==='smart')fth.insertAdjacentHTML('beforeend',`<span class="th-sub">共通: <a class="output-link" href="#" data-path="${E(ctx.commonOut)}" title="${E(ctx.commonOut)}">${E(ctx.commonOut).replace(/\\/g,'\\<wbr>')}</a></span>`);
@@ -639,7 +783,7 @@ function render(){let a=filtered(),body=$('#jobs-body');let canReorder=(!$('#sea
    グループは対象ごとの「グループの道筋」1つ（j.group。例: 生産・品質/品質/圧延）。空はグループなし。5階層まで。
    1件でもグループがあると、一覧はグループの木の順（見出し → そのグループの対象 → 子のグループ）に見出しの行で区切る。
    ・いちばん上の段のグループ1つが、白いカード1枚（見出しも中の行も入る。見た目の案の比べ方は tests/ui-proposals/2026-12-group-look）
-   ・見出し: 畳む・名前・件数・いつもと違う状態（無効・確認待ち）・実行中の進み具合・グループを実行・操作。数と実行は子のグループも含む
+   ・見出し: 畳む・名前・件数・いつもと違う状態（失敗・未実行など）・実行中の進み具合・グループを実行・操作。数と実行は子のグループも含む
    ・グループの並びは一覧の並びで最初に出てくる順。対象の並び（問い合わせ順）はいつも木の順にそろえて保存する
    ・畳んだかどうかはこの PC の画面だけの好み（localStorage）。検索している間は、当たった行のあるグループを開いて見せる
    保存の決まり（段の区切り・階層の数・1段の長さ）は desktop/core/src/config.rs と同じ。 */
@@ -685,9 +829,9 @@ function setGroupClosed(path,closed){closed?groupClosed.add(path):groupClosed.de
 function openGroupPath(path){let ps=groupParts(path),hit=false;for(let i=1;i<=ps.length;i++)if(groupClosed.delete(ps.slice(0,i).join(GROUP_SEP)))hit=true;if(hit)saveGroupClosed();return hit}
 const groupJobs=path=>(cfg?.jobs||[]).filter(j=>inGroup(groupOf(j),path));
 /* 一覧に出す行の組み立て。a は絞り込み・並べ替えを済ませた対象。返すのは見出しと行の並び。
-   end は、いちばん上の段のグループ（カード1枚）の最後の行 */
-function groupRows(a){
- let out=[],shown=p=>a.filter(j=>groupOf(j)===p);
+   end は、いちばん上の段のグループ（カード1枚）の最後の行。above は、上の区切りへ集めた対象（見出しの件数には入れ、行は出さない） */
+function groupRows(a,above=()=>false){
+ let out=[],shown=p=>a.filter(j=>groupOf(j)===p&&!above(j));
  let root=groupTree();
  for(let k of root.kids)(function emit(n,depth){
   let sub=a.filter(j=>inGroup(groupOf(j),n.path));if(!sub.length)return;
@@ -697,17 +841,15 @@ function groupRows(a){
   for(let c of n.kids)emit(c,depth+1);
  })(k,0);
  let none=shown('');
- if(none.length){out.push({head:'',depth:0,shown:none.length});if(!groupIsClosed(''))none.forEach(j=>out.push({job:j}))}
+ if(none.length){out.push({head:'',depth:0,shown:a.filter(j=>!groupOf(j)).length});if(!groupIsClosed(''))none.forEach(j=>out.push({job:j}))}
  out.forEach((r,i)=>{let n=out[i+1];r.end=!n||(!n.job&&!n.depth)});
  return out;
 }
-// いつもと違う状態だけを出す（無効・確認待ち）。有効の数は件数から分かるので出さない。言葉と色は行の札と同じ物（freshWord・freshTone）
+// いつもと違う状態だけを出す（正常の数は出さない）。言葉と色は JOB_STATE
 function groupChipsHtml(jobs){
- let off=jobs.filter(j=>!j.enabled).length,by=new Map();
- // この回で済んだ対象は、確認待ちの数から外す（鮮度の読み直しを待たずに、見出しの数を進み具合と合わせる）
- jobs.forEach(j=>{let f=freshInfo[j.id],w=freshWord(f);if(w&&rowLive[j.id]?.cls!=='is-done')by.set(w,{tone:freshTone(f),n:(by.get(w)?.n||0)+1})});
- let chip=(tone,word,n)=>`<span class="grp-chip ${tone}">${E(word)} ${n}</span>`;
- return (off?chip('off','無効',off):'')+[...by].map(([w,x])=>chip(x.tone,w,x.n)).join('');
+ // この回で済んだ対象は数えない（判定の読み直しを待たずに、見出しの数を進み具合と合わせる）
+ let n=countStates(jobs.filter(j=>rowLive[j.id]?.cls!=='is-done'||!j.enabled));
+ return freshReady?Object.entries(JOB_STATE).filter(([k])=>k!=='ok'&&n[k]).map(([k,x])=>`<span class="grp-chip ${x.tone}">${x.word} ${n[k]}</span>`).join(''):'';
 }
 const GI={down:'<path d="M6 9.5l6 6 6-6"/>',right:'<path d="M9.5 6l6 6-6 6"/>',play:'<path d="M8 5.5v13l10.5-6.5z"/>',more:'<circle cx="5.5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18.5" cy="12" r="1.4"/>',stop:'<rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/>',fold:'<path d="M7 14.5l5-5 5 5"/>'};
 const gsvg=(d,w=14)=>`<svg viewBox="0 0 24 24" width="${w}" height="${w}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -777,7 +919,7 @@ function runGroup(path){
 // 並べ替え・グループの付け替えのあとは、対象の並びを木の順にそろえて保存する（見た目の順＝問い合わせ順）
 async function commitGroups(message){
  cfg.jobs=jobsInTreeOrder();
- if($('#sort'))$('#sort').value='order';sortDir=1;
+ if(!sectioned()){$('#sort').value='order';sortDir=1}
  render();if(message)toast(message);
  saveRetry=0;await saveSettingsNow();
 }
@@ -898,7 +1040,7 @@ function paintGroupFold(){
 /* 貼り付いた見出しは、次の見出しが来たら押し上げる（行の無くなった前のグループの見出しを残さない）。
    表の行は1つの tbody にあるので、貼り付きの範囲がグループで切れない。そのぶんを送るたびに計算する */
 function pushGroupHeads(){
- let box=document.querySelector('#jobs .tablebox'),heads=$$('#jobs-body tr.grp-head');if(!box||!heads.length)return;
+ let box=document.querySelector('#jobs .tablebox'),heads=$$('#jobs-body tr.grp-head,#jobs-body tr.sec-head');if(!box||!heads.length)return;
  let line=box.getBoundingClientRect().top+box.clientTop+(parseFloat(getComputedStyle(box.querySelector('table')).getPropertyValue('--jobs-th'))||0);
  heads.forEach((h,i)=>{
   let tds=[...h.children],next=heads[i+1];
@@ -956,11 +1098,12 @@ function sayDrop(s){
 }
 function dropSpot(e){
  let tr=e.target.closest?.('#jobs-body tr');if(!tr||!dnd)return null;
- if(tr.classList.contains('grp-gap'))tr=tr.nextElementSibling;if(!tr)return null;
+ if(tr.classList.contains('grp-gap'))tr=tr.nextElementSibling;if(!tr||tr.classList.contains('sec-head'))return null;
  let r=tr.getBoundingClientRect(),y=(e.clientY-r.top)/r.height,head=tr.classList.contains('grp-head');
  if(dnd.kind==='rows'){
   if(head)return {tr,mode:'into',group:tr.dataset.group};
-  if(dnd.ids.includes(tr.dataset.id))return null;
+  // 状態の区切りをまたいで並べても行は動いて見えないので、同じ区切りの中だけ受ける
+  if(dnd.ids.includes(tr.dataset.id)||tr.dataset.sec!==dnd.sec)return null;
   return {tr,mode:y<.5?'before':'after',id:tr.dataset.id};
  }
  // グループをつかんでいるとき
@@ -974,7 +1117,7 @@ function bindListDnD(body){
  body.addEventListener('dragstart',e=>{
   let tr=e.target.closest?.('tr[draggable="true"]');if(!tr)return;
   if(tr.classList.contains('grp-head'))dnd={kind:'group',group:tr.dataset.group};
-  else{let sel=$$('#jobs-body tr.selected[data-id]').map(x=>x.dataset.id);dnd={kind:'rows',ids:sel.includes(tr.dataset.id)?sel:[tr.dataset.id]}}
+  else{let sel=$$('#jobs-body tr.selected[data-id]').map(x=>x.dataset.id);dnd={kind:'rows',sec:tr.dataset.sec,ids:sel.includes(tr.dataset.id)?sel:[tr.dataset.id]}}
   tr.classList.add('dragging');if(dnd.kind==='rows')dnd.ids.forEach(id=>body.querySelector(`tr[data-id="${CSS.escape(id)}"]`)?.classList.add('dragging'));
   try{e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',dnd.kind==='rows'?dnd.ids.join(','):dnd.group);
    let n=dnd.kind==='rows'?dnd.ids.length:0,img=document.createElement('div');img.className='drag-label';
@@ -1694,15 +1837,22 @@ async function init(){cfg=await fetch('/api/config').then(r=>r.json());cfg.jobs.
 Object.entries(paths).forEach(([k,a])=>{$('#'+k).onchange=e=>{cfg[k]=e.target.value;dirty();refreshMachinePaths()};document.querySelector(`.pathpick[data-k="${k}"]`).onclick=async()=>{let p=await browse(a[1],cfg[k],a[2]);if(p){cfg[k]=p;$('#'+k).value=p;$('#'+k)._refreshPathControl?.();dirty();refreshMachinePaths()}}});
 renderSettingFields();Object.keys(paths).forEach(k=>enhancePathInput($('#'+k),paths[k][1]));let dllInput=$('#navigator-api-dll');if(dllInput){dllInput.value=cfg.navigator_api_dll||'';dllInput.oninput=()=>{cfg.navigator_api_dll=dllInput.value;dirty();
    let v=$('#api-readiness');if(v)v.className='api-readiness is-stale';};}let dllPick=$('#api-dll-pick');if(dllPick)dllPick.onclick=async()=>{let q=await browse('file',dllInput.value,paths.navigator_api_dll[2]);if(q){dllInput.value=q;cfg.navigator_api_dll=q;dirty();await testNavigatorApi()}};let dllCheck=$('#api-dll-check');if(dllCheck)dllCheck.onclick=()=>testNavigatorApi();if(!Array.isArray(cfg.navigator_api_search_roots))cfg.navigator_api_search_roots=DLL_DEFAULT_ROOTS.slice();renderDllRoots();loadDllRequirement();fillSuggestions();loadColumns();render();loadMachinePaths();loadFreshness();saveState('設定を読み込みました／変更はすべて自動で保存されます','');$$('.pathcheck').forEach(b=>b.onclick=()=>checkConfiguredPath(b.dataset.k))}
-['search','filter-enabled','filter-schedule','sort'].forEach(k=>$('#'+k).addEventListener(k==='search'?'input':'change',render));$$('.sortable').forEach(h=>h.onclick=()=>{$('#sort').value=h.dataset.sort;sortDir*=-1;render()});$('#add').onclick=()=>openEditor(null);groupDialogInit();$('#select-visible').onclick=()=>{closeJobPops();setAllSelected(true)};$('#clear-selection').onclick=()=>{setAllSelected(false)};if($('#export-selected'))$('#export-selected').onclick=()=>exportJobs($$('#jobs-body tr.selected').map(tr=>tr.dataset.id));
+['search','filter-schedule'].forEach(k=>$('#'+k).addEventListener(k==='search'?'input':'change',render));
+$('#sort').onchange=()=>{sortDir=1;try{localStorage.setItem('datarelay-jobs-sort',$('#sort').value)}catch{}render()};
+$('#job-tabs').onclick=e=>{let b=e.target.closest('[data-view]');if(b){jobView=b.dataset.view;render()}};
+$('#jobs-body').addEventListener('click',e=>{let b=e.target.closest('[data-sec-act]');if(b){e.stopPropagation();secActs[b.dataset.secAct].go(secs[b.closest('tr').dataset.sec])}});
+$('#fi-path').oninput=fixNote;$('#fi-save').onclick=()=>saveInputFix(false);$('#fi-run').onclick=()=>saveInputFix(true);
+$$('#fi-close,#fi-cancel').forEach(b=>b.onclick=()=>$('#input-fix').close());
+$('#fi-pick').onclick=async()=>{let folder=fixJobs[0]?.source==='folder',p=await browse(folder?'folder':'file',$('#fi-path').value,folder?undefined:[['すべてのファイル','*.*']]);if(p){$('#fi-path').value=p;fixNote()}};
+try{let v=localStorage.getItem('datarelay-jobs-sort');if([...$('#sort').options].some(o=>o.value===v))$('#sort').value=v}catch{}
+$$('.sortable').forEach(h=>h.onclick=()=>{$('#sort').value=h.dataset.sort;sortDir*=-1;render()});$('#add').onclick=()=>openEditor(null);groupDialogInit();$('#select-visible').onclick=()=>{closeJobPops();setAllSelected(true)};$('#clear-selection').onclick=()=>{setAllSelected(false)};if($('#export-selected'))$('#export-selected').onclick=()=>exportJobs($$('#jobs-body tr.selected').map(tr=>tr.dataset.id));
 $('#filter-open').onclick=e=>toggleJobPop(e.currentTarget,$('#search'));
 $('#search-open').onclick=()=>toggleJobPop($('#filter-open'),$('#search'));
 $('#view-open').onclick=e=>toggleJobPop(e.currentTarget);
-$('#fresh-chip').onclick=()=>{freshDismiss([]);loadFreshness()};
 // 共通設定（読取マスタ・ファイル結合・Power Query）の道具の段も、対象ファイルと同じ小窓の仕組みで開け閉めする（2.10.0）
 $$('.mbar [aria-controls]').forEach(b=>b.onclick=()=>toggleJobPop(b,$('#'+b.getAttribute('aria-controls'))?.querySelector('input')));
 $$('.mbar .mio [role="menuitem"]').forEach(b=>b.addEventListener('click',()=>closeJobPops()));
-$('#filter-reset').onclick=()=>{$('#search').value='';$('#filter-enabled').value='all';$('#filter-schedule').value='all';$('#sort').value='order';sortDir=1;freshOnly=false;render();loadFreshness()};
+$('#filter-reset').onclick=()=>{$('#search').value='';$('#filter-schedule').value='all';jobView='';$('#sort').value='state';$('#sort').onchange()};
 document.addEventListener('mousedown',e=>{if(!e.target.closest('.jb-anchor'))closeJobPops()});
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&$$('.jobbar .jb-pop').some(p=>!p.hidden)){closeJobPops();return}
@@ -1856,7 +2006,7 @@ function laneColumns(n){return n<=4?n:n<=12?4:6}function updateProgress(s){if(ac
  queue.innerHTML=parallel?`<div><small>予約総数</small><strong>${total}</strong></div><div class="queue-arrow">→</div><div class="q-active"><small>実行中</small><strong>${active}</strong><span>${lineCount}ライン</span></div><div class="q-wait"><small>待機</small><strong>${waiting}</strong></div><div class="q-done"><small>完了</small><strong>${completed}</strong></div><div class="q-overall" title="完了 ${completed} / 実行中 ${active} / 待機 ${waiting} / 全体 ${total}"><small>実行キュー全体 ${completed} / ${total} 完了${active?`（実行中 ${active}）`:''}</small><b>${qPct}%</b><div class="q-overall-track"><i style="width:${qPct}%"></i></div></div>`:'';}document.querySelector('.current-box')?.classList.toggle('parallel-hidden',parallel);$('#p-steps')?.classList.toggle('parallel-hidden',parallel);box.hidden=!parallel;if(parallel){let byLine=new Map(pls.map(x=>[x.line,x]));let stable=[];for(let n=1;n<=lineCount;n++)stable.push(byLine.get(`ライン ${n}`)||{line:`ライン ${n}`,job:'',state:'待機',percent:0,detail:'次の予約を待機',elapsed:0});box.innerHTML=stable.map(x=>{let state=String(x.state||'待機'),cls=state.includes('完了')?'is-done':state.includes('失敗')?'is-error':state.includes('中断')?'is-error':state.includes('待機')||state.includes('終了')?'is-wait':'is-running';return `<article class="pline ${cls}"><header><b>${E(x.line)}</b><span>${E(state)}</span></header><strong title="${E(x.job||'')}">${E(x.job||'予約待ち')}</strong>${x.variants&&x.variants.length?variantSegHtml(x.variants):`<div class="lane-progress"><i style="width:${Math.max(0,Math.min(100,Number(x.percent||0)))}%"></i></div>`}<footer><small>${E(x.detail||'')}</small><time>${hhmmss(x.elapsed||0)}</time></footer></article>`}).join('')}else box.innerHTML='';let current=stepOrder.indexOf(s.step);$$('#p-steps li').forEach(li=>{let i=stepOrder.indexOf(li.dataset.step);li.className=s.step==='error'&&i===Math.max(0,current)?'error':i<current?'done':i===current?'active':''});let failed=s.step==='error',cancelled=s.step==='cancelled',done=s.step==='complete'||cancelled;$('#p-state').textContent=failed?'失敗':cancelled?'中断済み':done?'完了':'実行中';$('#p-state').classList.toggle('running',!failed&&!done);$('#p-activity i').style.display=(failed||done)?'none':'block';$('#p-state').style.background=failed?'#fff0ee':cancelled?'#f3eee0':done?'#e5f5ef':'#e6f4f6';renderRunResults(s.job_results||[]);$('#p-error').hidden=!failed;if(failed){let errs=s.job_errors||[];$('#p-error').innerHTML=errs.length?`<div class="perr-head">失敗した対象 ${errs.length}件</div>`+errs.map(x=>`<div class="perr-item"><b>${E(x.job||'対象')}</b><span>${E(x.error||'')}</span></div>`).join('')+`<div class="perr-foot">詳しい経過は「ログ・診断」で確認できます。</div>`:E(s.error_detail||s.last_result||'処理を完了できませんでした')}else $('#p-error').textContent='';$('#p-background').hidden=failed||done;$('#p-close').hidden=!(failed||done);/* 終わっても進捗の窓は開かない（1.99.0）。成否は一覧の各行と上の状態に出ているので、毎回窓で遮らない。見たいときは上の状態を押す */}$('#p-background').onclick=()=>{$('#progress-dialog').close();toast('上部の処理インジケータから進捗を再表示できます')};$('#p-close').onclick=()=>{$('#progress-dialog').close();resetProgressView()};/* 実行中でなくても開けるようにする。終わった実行の結果を見る手段がこれしかない。 */
 async function openProgressModal(){try{let s=await fetch('/api/status',{cache:'no-store'}).then(r=>r.json());if(s.run_id){activeRunId=s.run_id;activeExecutionMode=s.execution_mode||'serial';updateProgress(s);showProgress()}}catch{toast('進捗情報を取得できませんでした')}}$('.runtime').onclick=openProgressModal;/* 右上の実行状態の札。押した直後（runPend）は、実際の状態が見えるまで「開始中」と出す。最終完了の時刻は「前回 12/18 03:05」の形（2026-12-18T03:05:31 のまま出していた）。 */
 function lastDoneLabel(t){let m=String(t||'').match(/^\d{4}-(\d\d)-(\d\d)[T ](\d\d:\d\d)/);return m?`前回 ${Number(m[1])}/${Number(m[2])} ${m[3]}`:(t||'')}
-function paintRuntimeChip(s){let go=!s.running&&runPendOn();$('#st').textContent=s.running?'処理中':go?'開始中':s.step==='error'?'処理失敗':s.step==='cancelled'?'中断済み':'待機中';$('#sub').textContent=s.running?s.step_label:go?'実行を始めています':(schedPause&&schedPause.paused?'手動の実行だけ':(lastDoneLabel(s.last_finished_at)||'実行待ち'));$('#dot').style.background=s.running||go?'#f0b429':s.step==='error'?'#e45b50':s.step==='cancelled'?'#8a94a0':'#3ed1a0';$('.runtime').classList.toggle('processing',s.running)}
+function paintRuntimeChip(s){let go=!s.running&&runPendOn();$('#st').textContent=s.running?'処理中':go?'開始中':s.step==='cancelled'?'中断済み':'待機中';$('#sub').textContent=s.running?s.step_label:go?'実行を始めています':(schedPause&&schedPause.paused?'手動の実行だけ':(lastDoneLabel(s.last_finished_at)||'実行待ち'));$('#dot').style.background=s.running||go?'#f0b429':'#94a9b5';$('.runtime').classList.toggle('processing',s.running)}
 async function poll(){if(appExiting)return;let g=gateSend('status');try{let s=await fetch('/api/status',{cache:'no-store'}).then(r=>r.json());statusFailCount=0;hideServerLost();if(!gateAdmit(g))return;latestStatus=s;lastRunning=s.running;runPendSeen(s);/* activeRunId を空のときにしか入れ替えていなかったため、1回目の実行が終わっても
     その run_id を握ったままになり、2回目以降は進捗が1回目の最終状態で止まっていた。
     新しい実行を見たら必ず張り替える。 */
@@ -2438,23 +2588,6 @@ function ageShort(m){
  if(m<1440)return `${Math.floor(m/60)}時間前`;
  return `${Math.floor(m/1440)}日前`;
 }
-// 予定があるなら「遅れ」でよいが、予定を持たない対象に同じ言い方はできない ――
-// ありもしない予定に遅れたことになる。根拠（expect_source）に合わせて言い分ける。
-// held は、取れているのに共有先へ差し替えられなかった状態（実行は成功でも、共有先を読む人は古いデータを見ている）。
-function freshWord(f){
- if(!f)return '';
- if(f.state==='failed')return '前回失敗';
- if(f.state==='held')return '共有先が古いまま';
- if(f.state==='never')return '未実行';
- if(f.state==='stale')return f.expect_source==='schedule'?'予定より遅れ':'しばらく実行なし';
- return '';
-}
-function freshTone(f){
- if(!f||!f.state)return 'none';
- if(f.state==='failed'||f.state==='held')return 'ng';
- if(f.state==='stale'||f.state==='never')return 'warn';
- return 'ok';
-}
 // 2行目の頭。予定を持たない対象に毎行「予定なし」と出しても何も足さないので、
 // その対象が何で動くのか（手動のみ／次はいつ）だけを言う。
 /* 自動実行の一時停止（2.13.0）。止めている間に来る予定は「止めています」と出し、時刻は線で消す。
@@ -2604,23 +2737,26 @@ function lastMetricsRow(info,jobId,job){
 function scheduleRowHtml(j,info){
  // いちばん大きく、いちばん先に読ませるのは「いつのデータか」。実施時刻はその裏づけ
  // として後ろへ置く。色は鮮度が決める ―― 前回成功していても、19日前なら緑にしない。
- let f=freshInfo[j.id]||null,mins=ageMinutesOf(info);
- let tone=freshTone(f),word=freshWord(f);
- if(mins==null)
-  return `<b class="rp-age none" title="実施履歴はまだありません">未実行</b>`
-   +(word?`<span class="rp-flag ${tone}">${E(word)}</span>`:'');
- return `<b class="rp-age ${tone}" title="${E(lastRunTitle(info))}">${E(ageShort(mins))}</b>`
+ let k=jobState(j),{word,tone}=JOB_STATE[k],mins=ageMinutesOf(info);
+ if(mins==null)return `<b class="rp-age none ${k}" title="実施履歴はまだありません">${word}</b>`;
+ if(!freshInfo[j.id])tone='none';
+ return (tone==='ng'?`<span class="rp-flag ng">${word}</span>`:'')+`<b class="rp-age ${tone}" title="${E(lastRunTitle(info))}">${E(ageShort(mins))}</b>`
   +`<span class="rp-when ${lastStatusClass(info)}" title="${E(lastRunTitle(info))}">${E(lastRunShort(info))}</span>`
-  +(word?`<span class="rp-flag ${tone}">${E(word)}</span>`:'');
+  +(tone==='warn'?`<span class="rp-flag warn">${word}</span>`:'');
+}
+// 失敗の理由は、区切りが言っていないときだけ行に出す（同じことを2度言わない）
+function rowSecondLine(info,j){
+ let why=jobState(j)==='failed'&&!secs.some(s=>s.cause&&s.jobs.includes(j))&&failCause(j);
+ return why&&why.text?`<div class="rp-metrics rp-why" title="${E(why.text)}">${causeHtml(why)}</div>`:lastMetricsRow(info,j.id,j);
 }
 function rowProgressCell(j){
  let info=scheduleInfo[j.id];
- return `<div class="rowprogress" data-jobid="${E(j.id)}"><div class="rp-schedule"><div class="rp-plan">${scheduleRowHtml(j,info)}</div>${lastMetricsRow(info,j.id,j)}</div><div class="rp-live"><div class="rp-live-top"><span class="rp-state"></span><span class="rp-dots"></span><time class="rp-elapsed"></time></div><div class="rp-track"><i class="rp-bar"></i></div><div class="rp-vseg" hidden></div><div class="rp-detail"></div></div></div>`;
+ return `<div class="rowprogress" data-jobid="${E(j.id)}"><div class="rp-schedule"><div class="rp-plan">${scheduleRowHtml(j,info)}</div>${rowSecondLine(info,j)}</div><div class="rp-live"><div class="rp-live-top"><span class="rp-state"></span><span class="rp-dots"></span><time class="rp-elapsed"></time></div><div class="rp-track"><i class="rp-bar"></i></div><div class="rp-vseg" hidden></div><div class="rp-detail"></div></div></div>`;
 }
-async function loadSchedulePreview(){if(appExiting)return;try{let d=await fetch('/api/schedule-preview').then(r=>r.json());scheduleInfo=Object.fromEntries((d.items||[]).map(x=>[x.id,x]));setSchedPause(d.pause);applyScheduleCells()}catch{}}
+async function loadSchedulePreview(){if(appExiting)return;try{let d=await fetch('/api/schedule-preview').then(r=>r.json());scheduleInfo=Object.fromEntries((d.items||[]).map(x=>[x.id,x]));setSchedPause(d.pause);applyScheduleCells();syncSections()}catch{}}
 function applyScheduleCells(){markFreshRows();$$('.rowprogress').forEach(el=>{if(el.classList.contains('is-running')||el.classList.contains('is-wait')||el.classList.contains('is-done')||el.classList.contains('is-error'))return;let j=cfg?.jobs?.find(x=>x.id===el.dataset.jobid);if(!j)return;let info=scheduleInfo[j.id];
  let pl=el.querySelector('.rp-plan');if(pl)pl.innerHTML=scheduleRowHtml(j,info);
- let sc=el.querySelector('.rp-schedule'),mt=el.querySelector('.rp-metrics');if(sc){let html=lastMetricsRow(info,j.id,j);if(mt)mt.remove();if(html)sc.insertAdjacentHTML('beforeend',html)}})}
+ let sc=el.querySelector('.rp-schedule'),mt=el.querySelector('.rp-metrics');if(sc){let html=rowSecondLine(info,j);if(mt)mt.remove();if(html)sc.insertAdjacentHTML('beforeend',html)}})}
 /* 値ごとに分けて出す回の進み具合: 値の数で区切ったバー（2.1.1。案の比べ方は tests/ui-proposals/2026-10-variant-progress）。
    区切りの色が状態（緑=作成済み・青緑=作成中で塗りが進む・灰=待ち・赤=失敗）。値が8個までは区切りの中に値の名前、
    9個以上は名前を省き、区切りに重ねると値・状態・件数が出る。一覧の行と進捗の窓のラインで同じものを使う。 */
@@ -2689,7 +2825,7 @@ function applyRowLiveProgress(s){
   }else{
    lastRunActive=false;runCompletedIds.clear();runFailedIds.clear();runDoneMeta={};
    applyScheduleCells();          // 予定表示へ戻る瞬間に、実績（または集計中）を出し直す
-   loadSchedulePreview();         // 最後の1件ぶんの記録を取りこぼさない
+   loadSchedulePreview();loadFreshness();         // 最後の1件ぶんの記録を取りこぼさない。状態も読み直して区切り直す
   }
  }
  paintRowProgress();
@@ -3295,23 +3431,19 @@ bgTimer=setInterval(loadBgTasks,2000);loadBgTasks();
    自動実行は誰も見ていない時間に走る。これまでは失敗しても記録が残るだけで、
    画面を開いて実績欄を見るまで気づけなかった。上の帯に常設の印を出し、
    押せば何が起きたか・いつ取り直すかが分かるようにする。 */
-const ALERT_KIND={error:['要対応','ab-error'],warn:['注意','ab-warn'],info:['お知らせ','ab-info'],update:['新しい版','ab-info']};
+const ALERT_KIND={error:['失敗','ab-error'],warn:['注意','ab-warn'],info:['お知らせ','ab-info'],update:['新しい版','ab-info']};
 let alertState={alerts:[],retries:[]};
-async function loadAlerts(){if(appExiting)return;
- let box=$('#alert-badge');if(!box)return;
- try{
-  let d=await fetch('/api/alerts',{cache:'no-store'}).then(r=>r.json());
-  alertState=d;
-  let n=d.count||0,waiting=(d.retries||[]).length;
-  box.hidden=!n&&!waiting;
-  if(box.hidden)return;
-  let [word,tone]=ALERT_KIND[d.worst]||ALERT_KIND.info;
-  box.className='ctl alert-badge '+tone;
-  $('#alert-title').textContent=n?`${word} ${n}件`:'取り直し待ち';
-  let last=(d.alerts||[])[d.alerts.length-1];
-  $('#alert-sub').textContent=waiting?`${waiting}件が取り直し待ち`:(last?.jobs||[]).join('・').slice(0,40)||(last?.title||'');
-  if($('#alert-dialog')?.open)renderAlerts();
- }catch{}
+async function loadAlerts(){if(appExiting||!$('#alert-badge'))return;
+ try{alertState=await fetch('/api/alerts',{cache:'no-store'}).then(r=>r.json());paintAlertBadge();if($('#alert-dialog')?.open)renderAlerts()}catch{}
+}
+// 失敗している対象があれば、その数（一覧の「失敗」と同じ数）。もう直っていれば、読んでいない知らせの数
+function paintAlertBadge(){
+ let box=$('#alert-badge'),d=alertState,n=d.count||0,waiting=(d.retries||[]).length;if(!box)return;
+ box.hidden=!n&&!waiting;if(box.hidden)return;
+ let [word,tone]=ALERT_KIND[d.worst]||ALERT_KIND.info,bad=d.worst==='error'?failedCount():0;
+ box.className='ctl alert-badge '+tone;
+ $('#alert-title').textContent=bad?`失敗 ${bad}件`:n?`${d.worst==='error'?'知らせ':word} ${n}件`:'取り直し待ち';
+ $('#alert-sub').textContent=waiting?(n?`${waiting}件は取り直し待ち`:`${waiting}件`):'';
 }
 function renderAlerts(){
  let r=alertState.retries||[],rb=$('#alert-retry');
@@ -3345,69 +3477,13 @@ if($('#alert-clear'))$('#alert-clear').onclick=async()=>{
 setInterval(loadAlerts,5000);loadAlerts();
 /* ==== データの鮮度 ==========================================================
    読み手にとっていちばん大事なのは「このファイルはいつのデータか」。これまでは
-   対象一覧の実績欄に散っていて、まとめて見る場所が無かった。
-   すべて予定どおりなら何も出さない（問題が無いときに場所を取らない）。 */
-/* 閉じた帯の控え。同じ対象でも、状態か実行の回（last_run）が変われば別の問題として扱う。
-   この PC の画面だけの好みなので localStorage に置く（読めない環境では、閉じてもその場限りになるだけ） */
-const FRESH_DISMISS_KEY='navi-fresh-dismissed';
-const freshKey=x=>[x.id,x.state,x.last_run||''].join('|');
-let freshDismissedMemo=null;
-function freshDismissed(){
- if(!freshDismissedMemo){try{freshDismissedMemo=new Set(JSON.parse(localStorage.getItem(FRESH_DISMISS_KEY)||'[]'))}catch{freshDismissedMemo=new Set()}}
- return freshDismissedMemo;
-}
-function freshDismiss(keys){
- // いま出ているものだけを覚える（直った対象の控えは捨てる。控えが増え続けない）
- freshDismissedMemo=new Set(keys);
- try{localStorage.setItem(FRESH_DISMISS_KEY,JSON.stringify([...freshDismissedMemo]))}catch{}
-}
+   対象一覧の実績欄に散っていて、まとめて見る場所が無かった。いまは一覧を状態で区切って見せる（JOB_STATE・listRows）。 */
 async function loadFreshness(){if(appExiting)return;
- let box=$('#fresh-board');if(!box)return;
  try{
   let d=await fetch('/api/freshness',{cache:'no-store'}).then(r=>r.json());
-  // 一覧の各行も、色と言い方をここの判定に合わせる（1.88.0）。同じ事実に画面の中で
-  // 2つの答えがあると、読み手はどちらを信じるか決めなければならなくなる。
-  freshInfo=Object.fromEntries((d.items||[]).map(x=>[x.id,x]));
-  applyScheduleCells();
-  let bad=(d.items||[]).filter(x=>x.state!=='ok');
-  // 閉じた帯は、閉じたときに無かった問題（別の対象・別の状態・別の回の実行）が出るまで出さない（1.99.0）。
-  // 失敗と保留は「知らせ」の一覧に残り、一覧の各行の色も変わらないので、帯を閉じても事実は失われない
-  let seen=freshDismissed();
-  box.hidden=!bad.length||bad.every(x=>seen.has(freshKey(x)));
-  box.dataset.keys=JSON.stringify(bad.map(freshKey));
-  // 閉じても、確認待ちが残っている間は道具の段に小さな札を残す（行の左の線が何かを言い、押せば帯を開き直せる）
-  let chip=$('#fresh-chip');
-  if(chip){chip.hidden=!bad.length||!box.hidden;chip.innerHTML=`<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.4v.1"/></svg>確認待ち ${bad.length}`;
-   chip.classList.toggle('is-ng',bad.some(x=>freshTone(x)==='ng'))}
-  // 帯が消えた（直った・閉じた）ら、確認待ちだけの絞り込みも残さない
-  if(box.hidden){if(freshOnly){freshOnly=false;render()}return}
-  // 1行の帯にまとめる（2.9.0）。何件・どんな状態か・どれか（先頭の数件の名前）・次にすること（絞る）を並べ、
-  // どの行かは一覧の左の線で示す。名前を押すとその対象を開く。保留の理由と助言は名前にかざすと出る
-  const FB_NAMES=3,kinds={};
-  bad.forEach(x=>{let w=freshWord(x);kinds[w]=(kinds[w]||0)+1});
-  let tone=bad.some(x=>freshTone(x)==='ng')?'ng':'warn',rest=Math.max(0,bad.length-FB_NAMES);
-  box.className='fresh-line is-'+tone;
-  box.innerHTML=`<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.4v.1"/></svg>`
-   // 状態が1種類なら「確認待ち 25件（未実行）」、混ざっていれば内訳を並べる（同じ数を2度言わない）
-   +`<b>確認待ち ${bad.length}件</b>`
-   +`<span class="fl-kinds">${Object.keys(kinds).length===1?`（${E(Object.keys(kinds)[0])}）`:Object.entries(kinds).map(([w,n])=>`${E(w)} ${n}`).join(' ・ ')}</span>`
-   +`<span class="fl-names">${bad.slice(0,FB_NAMES).map(x=>{
-     let why=[x.hold_reason,...(x.hold_advice||[])].filter(Boolean).join('\n');
-     return `<button type="button" class="fl-name" data-id="${E(x.id)}" title="${E((why?why+'\n':'')+'押すとこの対象を開きます')}">${E(x.name)}</button>`}).join('')}`
-   +`<small>${rest?`ほか ${rest}件 ― `:'― '}一覧の左に線の付いた行</small></span>`
-   +`<button type="button" class="fl-only">${freshOnly?'絞り込みを解く':`この${bad.length}件に絞る`}</button>`
-   +`<button type="button" class="fb-close" title="この帯を閉じます。新しい問題が起きたら、また出します（行の線と、失敗は右上の「知らせ」に残ります）" aria-label="閉じる"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
-  box.querySelector('.fb-close').onclick=()=>{
-   freshDismiss(JSON.parse(box.dataset.keys||'[]'));box.hidden=true;
-   if(freshOnly){freshOnly=false;render()}
-   loadFreshness();
-   toast('閉じました。新しい問題が起きたら、また出します');
-  };
-  box.querySelector('.fl-only').onclick=()=>{freshOnly=!freshOnly;render();loadFreshness()};
-  box.querySelectorAll('.fl-name').forEach(b=>b.onclick=()=>{
-   let j=cfg?.jobs?.find(x=>x.id===b.dataset.id);
-   if(j)openEditor(j);
-  });
+  // 一覧の色・言葉・区切り・件数は、すべてここの判定から作る（同じ事実に2つの答えを出さない）
+  freshInfo=Object.fromEntries((d.items||[]).map(x=>[x.id,x]));freshReady=true;
+  applyScheduleCells();syncSections();paintAlertBadge();
  }catch{}
 }
 setInterval(loadFreshness,60000);
