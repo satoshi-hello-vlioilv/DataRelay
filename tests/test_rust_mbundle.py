@@ -324,23 +324,24 @@ class MBundleImportTest(unittest.TestCase):
   py,state=self.compare('mz',reqs[:-1])
   self.assertEqual([p['status'] for p in py][:3],[200,400,400])
 
- def test_python_only_cases(self):
-  """Rust が決められない形は、書かずに Python へ回す（何も書かない）。"""
+ def test_import_with_reasons(self):
+  """読めない物は何も書かずに理由を返し、読める部分がある物は、読めた分だけを取り込んで理由を添える（旧 Python は途中で落ちる物があった）。"""
   self.make('mob');self.twin('mob','mopy','mors')
   before=dump(self.paths('mors')[0])
-  reqs=[imp(zip_of({'README.txt':'x','other.json':'{}'})),imp(b'PK\x03\x04 broken'),imp('{bad'),imp('PKxx'),imp(b'\xff\xfe\x00'),
-        imp(json.dumps(J([job()])),type='multipart/form-data; boundary=x'),
-        imp(zip_of({'manifest.json':{'kind':'datarelay-bundle'},'jobs.json':'{bad'})),
-        imp(zip_of({'manifest.json':'{bad','jobs.json':J([job()])})),
-        imp(zip_of({'jobs.json':b'\xff\xfe{}'})),
-        imp(J([job(name='大きい数',rne='12345678901234567890')])),
-        imp({'kind':JOBS,'jobs':{'a':1}}),imp({'kind':SCH,'jobs':[{'job_name':'x','schedules':'abc'}]}),
-        imp({'kind':SCH,'jobs':[{'job_name':'x','schedules':[5]}]}),imp({'kind':LAY,'layouts':'abc'}),
-        imp(Q([q(name='重なる'),q(name='重なる',code='1')]))]
-  self.assertEqual([x['status'] for x in self.rust_q('mors',reqs)],[0]*len(reqs))
-  self.assertEqual(dump(self.paths('mors')[0]),before,'回したときは何も書かない')
-  st=[p['status'] for p in self.py(ASK,'mopy',json.dumps(reqs,ensure_ascii=False),NOW)]
-  self.assertEqual(len(st),len(reqs))
+  bad=[(imp(zip_of({'README.txt':'x','other.json':'{}'})),'ZIPでもJSONでもありません'),(imp(b'PK\x03\x04 broken'),'ZIPとして読めません'),(imp('{bad'),'ZIPでもJSONでもありません'),
+       (imp(b'\xff\xfe\x00'),'ZIPでもJSONでもありません'),(imp(zip_of({'manifest.json':{'kind':'datarelay-bundle'},'jobs.json':'{bad'})),'jobs.json を読めません: JSONとして読めません'),
+       (imp(zip_of({'jobs.json':b'\xff\xfe{}'})),'jobs.json を読めません')]
+  rs=self.rust_q('mors',[q for q,_ in bad])
+  for x,(_req,want) in zip(rs,bad):self.assertEqual(x['status'],400,x['body']);self.assertIn(want,json.loads(x['body'])['error'])
+  self.assertEqual(dump(self.paths('mors')[0]),before,'断ったときは何も書かない')
+  self.assertEqual(json.loads(self.rust_q('mors',[imp({'kind':JOBS,'jobs':{'a':1}})])[0]['body'])['result']['jobs']['skipped'],['取り込める対象が1件もありませんでした'])
+  good=[imp(zip_of({'manifest.json':'{bad','jobs.json':J([job(name='覚書だけ壊れた')])})),imp(J([job(name='大きい数',rne='12345678901234567890')])),
+        imp({'kind':SCH,'jobs':[{'job_name':'大きい数','schedules':[5,{'type':'weekdays','weekdays':['１',3.0,'x',99]}]}]}),imp({'kind':LAY,'layouts':'abc'}),imp(Q([q(name='重なる'),q(name='重なる',code='1')]))]
+  b=[json.loads(x['body']) for x in self.rust_q('mors',good)]
+  self.assertEqual([x['ok'] for x in b],[True]*len(b),b)
+  self.assertEqual(b[0]['result']['jobs']['added'],['覚書だけ壊れた']);self.assertTrue(any('manifest.json を読めません' in n for n in b[0]['notes']),b[0])
+  self.assertEqual((b[1]['result']['jobs']['added'],b[2]['result']['schedules']['replaced']),(['大きい数'],['大きい数']))
+  self.assertIn('並びになっていません',b[3]['result']['layouts']['skipped'][0]);self.assertEqual((b[4]['result']['queries']['added'],b[4]['result']['queries']['replaced']),(['重なる'],['重なる']))
 
 
 if __name__=='__main__':

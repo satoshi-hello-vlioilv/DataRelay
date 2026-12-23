@@ -3,12 +3,11 @@
 
 tests/test_rust_writes.py と同じく、同じ設定の写しを2つ用意し（片方を Python、片方を Rust が受け持つ）、同じ問い合わせを
 同じ順で流して、答えと、写しの中身と、書き戻したマスターの中身を比べる。新しく振る id（uuid）は、出てきた順の印に置き換えて比べる。
-Python でしか同じに決められない場合（Excel・.odc の取り込み・JSON として読めない文・新しい名前が重なる取り込みなど）は、
-Rust が書かずに Python へ回すことも確かめる。
+Excel のブック・.odc からの取り込み（中の Power Query の式を 1 件にまとめる）も比べる。読めない物は、理由を添えて断ることを確かめる。
 比べるルート: GET /api/m-queries・POST /api/m-queries・POST /api/m-queries/import
 実行: python -m unittest tests.test_rust_mqueries -v
 """
-import json,os,sys,unittest
+import base64,html,io,json,os,struct,sys,unittest,zipfile
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_save,test_rust_writes  # noqa: E402
@@ -29,6 +28,51 @@ def imp(body,q='',**k):
 
 def q(**k):
  return dict({'name':'月次','code':'let a = 1 in a'},**k)
+
+
+PAIRS=[('サンプル ファイル','let a = 1 in a'),('計画の集約','let\r\n    元 = Table.FromRecords({[x = "a<b>&""c"""]})\r\nin\r\n    元'),('関数','(x) => x + 1')]
+DM='http://schemas.microsoft.com/DataMashup'
+
+
+def zipped(files):
+ """決めた時刻の ZIP（流すたびに同じバイト）。"""
+ buf=io.BytesIO()
+ with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
+  for n,b in files.items():
+   i=zipfile.ZipInfo(n,(2026,1,1,0,0,0));i.create_system=3   # 「作った OS」の印も決める（Windows で作っても同じバイト。写しの鍵が合う）
+   z.writestr(i,b)
+ return buf.getvalue()
+
+
+def package(pairs):
+ """式の包み（MS-QDEFF）: 版・長さ・ZIP（Formulas/Section1.m）・残り。"""
+ sec='section Section1;\r\n\r\n'+''.join(f'shared #"{n}" = {f};\r\n\r\n' for n,f in pairs)
+ b=zipped({'[Content_Types].xml':'<Types/>','Formulas/Section1.m':sec});return struct.pack('<II',0,len(b))+b+struct.pack('<III',0,0,0)
+
+
+def odc(pairs,main,old=False,charset='utf-8',mash=None):
+ """「接続ファイルのエクスポート」と同じ作りの .odc。old は、式を接続文字列に包む古い形。main は接続文字列に書く形のまま。"""
+ items=''.join(f'<Query Name="{html.escape(n)}"><Formula><![CDATA[{f}]]></Formula><IsParameterQuery xsi:nil="true" /></Query>' for n,f in pairs)
+ mash=f'<Mashup xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="{DM}"><Client>EXCEL</Client><Items>{items}</Items></Mashup>' if mash is None else mash
+ ext=base64.b64encode(package(pairs)).decode() if old else ''
+ return ('<html xmlns:o="urn:schemas-microsoft-com:office:office">\r\n<head>\r\n'
+         f'<meta http-equiv=Content-Type content="text/x-ms-odc; charset={charset}">\r\n<title>クエリ</title>\r\n<xml id=msodc><odc:OfficeDataConnection xmlns:odc="urn:schemas-microsoft-com:office:odc">'
+         f'<odc:PowerQueryConnection odc:Type="OLEDB"><odc:ConnectionString>Provider=Microsoft.Mashup.OleDb.1;Data Source=$Workbook$;Location={main};Extended Properties=&quot;{ext}&quot;</odc:ConnectionString></odc:PowerQueryConnection>'
+         +('' if old else f'<odc:PowerQueryMashupData>{html.escape(mash)}</odc:PowerQueryMashupData>')+'</odc:OfficeDataConnection></xml></head></html>').encode(charset)
+
+
+def workbook(pairs,loaded='',enc='utf-16',extra=None):
+ """Power Query の式を持つブック。loaded は、シートに読み込んでいるクエリの名前。"""
+ ns='xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+ files={'xl/workbook.xml':f'<workbook {ns}/>','customXml/item1.xml':'<other/>',
+        'customXml/item2.xml':f'<?xml version="1.0" encoding="{enc}"?><DataMashup xmlns="{DM}">{base64.b64encode(package(pairs)).decode()}</DataMashup>'.encode(enc)}
+ if loaded:
+  files['xl/connections.xml']=f'<connections {ns}>'+''.join(f'<connection id="{i}" type="5"><dbPr connection="Provider=Microsoft.Mashup.OleDb.1;Location=&quot;{n}&quot;;Extended Properties=&quot;&quot;"/></connection>' for i,(n,_) in enumerate(pairs,1))+'</connections>'
+  files['xl/queryTables/queryTable1.xml']=f'<queryTable {ns} name="E" connectionId="{[n for n,_ in pairs].index(loaded)+1}"/>'
+ return zipped(dict(files,**(extra or {})))
+
+
+def raw(blob,name):return {'method':'POST','path':'/api/m-queries/import?filename='+name,'body_b64':base64.b64encode(blob).decode(),'type':'application/octet-stream'}
 
 
 class MQueriesParityTest(unittest.TestCase):
@@ -139,24 +183,40 @@ class MQueriesParityTest(unittest.TestCase):
   self.assertEqual(b[1]['added'],['裸の並び','裸の並び 2'])
   self.assertGreater(len(state['m_queries']),12)
 
- def test_python_only_cases(self):
-  """Python でしか同じに決められない場合は、Rust は書かずに Python へ回す。"""
+ def test_import_excel_files(self):
+  """Excel のブック・.odc: 中の式を「// 名前」で区切った 1 件にまとめ、シートに読み込んでいるクエリを出すクエリにする。"""
+  self.seeded('xbase');self.twin('xbase','xpy','xrs')
+  reqs=[raw(odc(PAIRS,'計画の集約'),'a.odc'),raw(odc(PAIRS,'計画の集約',old=True),'b.odc'),raw(odc(PAIRS,'無いクエリ',charset='cp932'),'c.odc'),raw(odc(PAIRS[:1],''),'d.odc'),
+        raw(workbook(PAIRS),'ブック1.xlsx'),raw(workbook(PAIRS,'計画の集約'),'ブック2.xlsm'),raw(workbook(PAIRS,'計画の集約',enc='utf-8'),'名前だけ'),
+        raw(zipped({'xl/workbook.xml':'<a/>'}),'式なし.xlsx'),raw(odc([],'x'),'空.odc'),raw(odc(PAIRS,'x').replace('PowerQueryMashupData'.encode(),b'Other'),'別.odc'),
+        {'method':'GET','path':'/api/m-queries'}]
+  py,state=self.compare('x',reqs)
+  self.assertEqual([p['status'] for p in py],[200]*7+[400]*3+[200])
+  by={x['name']:x for x in state['m_queries']}
+  self.assertEqual((by['計画の集約']['output_query'],by['計画の集約']['description']),('計画の集約','b.odc から取り込み（クエリ 3本）'))
+  self.assertTrue(by['ブック2']['code'].startswith('// 計画の集約\nlet'),by['ブック2']);self.assertEqual((by['ブック1']['output_query'],by['ブック2']['output_query']),('','計画の集約'))
+
+ def test_import_with_reasons(self):
+  """読めない物は、何も書かずに理由を返す。名前が重なる物・場所つきの名前・引用符つきの接続名も読む（旧 Python は落ちるか、名前を取れなかった）。"""
   self.seeded('obase');self.twin('obase','opy','ors')
-  before=dump(self.paths('ors')[0])
-  reqs=[post('/api/m-queries','[1]'),post('/api/m-queries','{bad'),post('/api/m-queries','"x"'),
-        imp('PK\x03\x04'),imp('PK',q='?filename=a.xlsx'),
-        imp('<html x-ms-odc>\n<body>x</body>'),imp('let a = 1 in a // Microsoft.Mashup'),imp('let a = 1 in a // PowerQueryMashupData'),
-        imp(json.dumps([q()]),type='multipart/form-data; boundary=x'),
-        imp('{bad'),imp(json.dumps({'kind':KIND,'queries':[q(code='let a = 12345678901234567890 in a')]})),
-        imp(json.dumps({'kind':KIND,'queries':'abc'})),imp(json.dumps({'kind':KIND,'queries':[1]})),
-        imp(json.dumps({'kind':KIND,'queries':[q(name='重なる'),q(name='重なる',code='1')]})),        # 新しい名前が重なる → 2件目で Python が落ちる
-        imp('let a = 1 in a',q='?filename=a/b.pq'),imp('let a = 1 in a',q='?filename=a%5Cb.pq'),imp('let a = 1 in a',q='?filename=C:x.pq'),
-        imp('let a = 1 in a',q='?filename=.'),imp('let a = 1 in a // '+'a'*3000+' x-ms-odc',q='?filename=近い印.pq'),imp('[a = 1]',q='?filename=記録.pq'),imp('  [a = 1]',q='?filename=記録.pq')]
-  self.assertEqual([x['status'] for x in self.rust_q('ors',reqs)],[0]*len(reqs))
-  self.assertEqual(dump(self.paths('ors')[0]),before,'回したときは何も書かない')
-  # Python は、同じ問い合わせを受けて答える（落ちる物は 500）。Rust が回した先で、Python が答えを持っていること
-  st=[p['status'] for p in self.py(ASK,'opy',json.dumps(reqs,ensure_ascii=False),NOW)]
-  self.assertEqual(len(st),len(reqs));self.assertEqual(st[13],500,'新しい名前が重なる取り込みは、Python は2件目の保存で落ちる')
+  before=dump(self.paths('ors')[0]);pk=package(PAIRS)
+  bad=[raw(b'PK\x03\x04','a.xlsx'),raw(b'PK','a.xlsx'),raw(workbook(PAIRS,extra={'customXml/item2.xml':f'<DataMashup xmlns="{DM}">あ</DataMashup>'}),'b.xlsx'),
+       raw(workbook(PAIRS,extra={'customXml/item2.xml':f'<DataMashup xmlns="{DM}">{base64.b64encode(pk[:60]).decode()}</DataMashup>'}),'c.xlsx'),
+       raw(odc(PAIRS,'x',mash='<Mashup'),'d.odc'),imp('<html x-ms-odc>\n<body>x</body>'),imp('let a = 1 in a // Microsoft.Mashup'),
+       imp('{bad'),imp(json.dumps({'kind':KIND,'queries':'abc'})),imp(json.dumps({'kind':KIND,'queries':[1]})),imp('[a = 1]',q='?filename=記録.pq')]
+  rs=self.rust_q('ors',bad);why=[json.loads(x['body'])['error'] for x in rs]
+  self.assertEqual([x['status'] for x in rs],[400]*len(bad),why)
+  for w,want in zip(why,['開けません','開けません','式の入れ物を読めません','式の入れ物を読めません','式の入れ物を読めません','Power Query の式が入っていません','Power Query の式が入っていません',
+                         'JSONとして読めません: 1行2文字目','並びになっていません','1件目: 登録の形になっていません','JSONとして読めません']):self.assertIn(want,w)
+  self.assertEqual(dump(self.paths('ors')[0]),before,'断ったときは何も書かない')
+  good=[imp(json.dumps({'kind':KIND,'queries':[q(name='重なる'),q(name='重なる',code='2')]},ensure_ascii=False)),imp(json.dumps({'kind':KIND,'queries':[q(name='大きい数',code='let a = 12345678901234567890 in a')]},ensure_ascii=False)),
+        imp('let a = 1 in a',q='?filename=a/%E5%BC%8F1.pq'),imp('let a = 1 in a',q='?filename=C:%5Cx%5C%E5%BC%8F2.pq'),imp('let a = 1 in a',q='?filename=.'),
+        raw(odc(PAIRS,'&quot;計画の集約&quot;'),'q.odc'),{'method':'GET','path':'/api/m-queries'}]
+  rs=self.rust_q('ors',good);self.assertEqual([x['status'] for x in rs],[200]*len(good),[x['body'][:200] for x in rs]);b=[json.loads(x['body']) for x in rs]
+  self.assertEqual((b[0]['added'],b[0]['replaced']),(['重なる'],['重なる']))
+  self.assertEqual([x['added']+x['replaced'] for x in b[1:6]],[['大きい数'],['式1'],['式2'],['クエリ'],['計画の集約']])
+  items={x['name']:x for x in b[-1]['items']};self.assertEqual((items['重なる']['code'],items['計画の集約']['main']),('2','計画の集約'))
+  for body in ('[1]','{bad','"x"'):self.assertNotEqual(self.rust_q('ors',[post('/api/m-queries',body)])[0]['status'],200,body)
 
 
 if __name__=='__main__':

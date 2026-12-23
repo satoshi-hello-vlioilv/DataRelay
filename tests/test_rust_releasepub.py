@@ -102,7 +102,7 @@ class ReleasePubParityTest(D.DefaultsParityTest):
   text=d/'text.zip';text.write_text('not a zip',encoding='utf-8')
   reqs=[post('/api/release/inspect',{'path':p}) for p in (ok,odd,nested,nomarker,lack,badver,nover,stored,top)]
   reqs+=[post('/api/release/inspect',{'path':str(text)}),post('/api/release/inspect',{'path':str(d/'none.zip')}),post('/api/release/inspect',{}),post('/api/release/inspect',{'path':'  '})]
-  # 壊れた ZIP・無いファイル・辞書でない本文は Python が答える（test_odd_inputs_go_to_python）。ここは Rust が答える物だけ
+  # 壊れた ZIP・無いファイル・辞書でない本文は Python が答える（test_unreadable_zip_says_why）。ここは Rust が答える物だけ
   nopy=make_zip(d/'nopy.zip',drop=('app.py','sidecar.py'))   # 2.199.0〜: Python を同梱しない zip も受ける
   main=reqs[:9]+[reqs[11],reqs[12],post('/api/release/inspect',{'path':nopy})]
   r,_=self.go('ri',main)
@@ -111,15 +111,18 @@ class ReleasePubParityTest(D.DefaultsParityTest):
   self.assertIn('lib/navi_version.py',r[3]['error']);self.assertIn('DataRelay.exe',r[4]['error']);self.assertIn('版を読めません',r[5]['error']);self.assertIn('版を読めません',r[6]['error'])
   self.assertTrue(r[7]['ok'] and r[8]['ok'] and r[11]['ok'],'app.py・sidecar.py の無い zip も受ける');self.assertEqual(r[9]['error'],'ZIP が選ばれていません');self.assertEqual(r[10]['error'],'ZIP が選ばれていません')
 
- def test_odd_inputs_go_to_python(self):
+ def test_unreadable_zip_says_why(self):
+  """壊れた ZIP・無いファイルは、理由を返して置き場に触らない（旧 Python は落ちた）。"""
   d=self.t/'zips2';d.mkdir(exist_ok=True)
   text=d/'text.zip';text.write_text('not a zip',encoding='utf-8')
   (self.t/'rop').mkdir()
   app,place=self.app_tree('rop');self.py_make('rop')
   reqs=[post('/api/release/inspect',{'path':str(text)}),post('/api/release/inspect',{'path':str(d/'none.zip')}),
-        post('/api/release/inspect',{'path':['x']}),post('/api/release/publish',{'path':str(text)})]
-  out=self.rust('rop',reqs,app)
-  self.assertEqual([x['status'] for x in out],[0]*len(reqs))
+        post('/api/release/publish',{'path':str(text)}),{'sleep':1.0},get('/api/release/progress')]
+  out=[x for x,q in zip(self.rust('rop',reqs,app),reqs) if 'sleep' not in q];b=[json.loads(x['body']) for x in out]
+  self.assertEqual([x['status'] for x in out],[200]*4);self.assertEqual((b[0]['ok'],b[1]['ok'],b[2]['ok']),(False,False,True))
+  self.assertIn('ZIP として読めません',b[0]['error']);self.assertIn('ZIP を読めません',b[1]['error'])
+  self.assertEqual(b[3]['state'],'failed');self.assertIn('ZIP として読めません',b[3]['error'])
   self.assertFalse((place/'versions').exists(),'置き場にも触らない')
 
  def test_publish_and_progress(self):

@@ -120,7 +120,7 @@ fn encode_as(name: &str, text: &str) -> R<Vec<u8>> {
 }
 
 /// base64.b64decode(s)（崩れていない文だけ。崩れた文は Python が文字を読み飛ばしたり落ちたりするので Unsupported）。
-fn b64decode(s: &str) -> R<Vec<u8>> {
+pub(super) fn b64decode(s: &str) -> R<Vec<u8>> {
     if !s.is_ascii() || !s.len().is_multiple_of(4) {
         return unsupported();
     }

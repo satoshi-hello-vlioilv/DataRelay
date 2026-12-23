@@ -43,7 +43,7 @@ USE=os.environ.get('DATARELAY_GOLDEN_USE','')   # ''（既定）・'force'・'li
 #  releasestatus: C:\\dl\\x.zip の名前取り（Rust は Windows で \\ 区切りを割る）／ config.test_functions: Rust がその OS の Python の strftime・basename をまねる
 #  rne_key 系: 試験の SQL の見本が os.path.normcase（Windows は小文字）を通して作られ、鍵が OS で変わる（rnemaster・splittrial・runsplit・axisblock・rnelayout・navidiag・variantspreview・variantscount・inspectroutes）
 OS_BOUND={'test_rust_diagworker':None,
- 'test_rust_validate':frozenset({'test_rne_jobs','test_accdb_template_missing_and_no_login','test_login_states','test_join_jobs','test_text_jobs','test_dll_and_empty','test_column_limit_edge_and_other_base'}),
+ 'test_rust_validate':frozenset({'test_rne_jobs','test_accdb_template_missing_and_no_login','test_login_states','test_join_jobs','test_text_jobs','test_dll_and_empty','test_column_limit_edge_and_other_base','test_query_jobs'}),
  'test_rust_releasestatus':frozenset({'test_status_full','test_variants','test_rel_root_follows_the_place_when_data_root_is_not_forced'}),
  'test_rust_config':frozenset({'test_functions'}),
  'test_rust_mfiles':None,   # ファイルの属性・リンク・作った時刻・時差は OS ごとの意味（Windows は隠し属性・作成時刻・リンクの作れるかが別）。Windows は生の Python と比べる

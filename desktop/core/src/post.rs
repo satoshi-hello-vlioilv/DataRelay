@@ -87,24 +87,20 @@ fn unbracket(t: &str) -> String {
     t
 }
 
-/// 列名の中の数字の連なり（`\d+`。Unicode の十進の数字）と、その値。64 ビットを超える値は Pass。
-fn runs(s: &str) -> R<Vec<(usize, usize, i64)>> {
+/// 列名の中の数字の連なり（`\d+`。Unicode の十進の数字）と、その値。64 ビットを超える値は、繰り返しの番号ではないので数えない。
+fn runs(s: &str) -> Vec<(usize, usize, i64)> {
     let mut out = Vec::new();
-    let mut cur: Option<(usize, i128)> = None;
+    let mut cur: Option<(usize, Option<i64>)> = None;
     for (i, c) in s.char_indices().chain(std::iter::once((s.len(), '\n'))) {
         if i < s.len() && pychar::isdecimal(c) {
-            let d = pychar::digit_value(c).ok_or(Pass)? as i128;
-            let (start, v) = cur.unwrap_or((i, 0));
-            let v = v * 10 + d;
-            if v > i64::MAX as i128 {
-                return Err(Pass);
-            }
-            cur = Some((start, v));
+            let (start, v) = cur.unwrap_or((i, Some(0)));
+            let d = i64::from(pychar::digit_value(c).unwrap_or(0));
+            cur = Some((start, v.and_then(|v| v.checked_mul(10)?.checked_add(d))));
         } else if let Some((start, v)) = cur.take() {
-            out.push((start, i, v as i64));
+            out.extend(v.map(|v| (start, i, v)));
         }
     }
-    Ok(out)
+    out
 }
 
 /// 型（番号を抜いた列名）→ まとめた列の名前。番号の跡の空の括弧・区切りを除く（品名(1) → 品名、明細_1_品名 → 明細_品名）。
@@ -222,7 +218,7 @@ fn find_repeats(columns: &[String], limit: usize) -> R<Vec<Value>> {
     let mut tpl: Vec<(String, Vec<(i64, usize)>)> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     for (ci, c) in columns.iter().enumerate() {
-        for (s, e, n) in runs(c)? {
+        for (s, e, n) in runs(c) {
             let t = format!("{}{MARK}{}", &c[..s], &c[e..]);
             let slot = *index.entry(t.clone()).or_insert_with(|| {
                 tpl.push((t, Vec::new()));
@@ -302,7 +298,7 @@ fn match_number(t: &str, c: &str) -> R<Option<i64>> {
     let (a, z) = t.split_once(MARK).ok_or(Pass)?;
     if c.starts_with(a) && c.ends_with(z) && c.chars().count() > a.chars().count() + z.chars().count() {
         let mid = c.get(a.len()..c.len().checked_sub(z.len()).ok_or(Pass)?).ok_or(Pass)?;
-        let r = runs(mid)?;
+        let r = runs(mid);
         if r.len() == 1 && r[0].0 == 0 && r[0].1 == mid.len() {
             return Ok(Some(r[0].2));
         }
@@ -324,7 +320,7 @@ fn repeat_by_layout(columns: &[String], start: i64, width: i64, count: i64) -> R
     for j in 0..w {
         let col: Vec<&String> = groups.iter().map(|g| &g[j]).collect();
         let mut name = col[0].clone();
-        for (rs, re, _) in runs(col[0])? {
+        for (rs, re, _) in runs(col[0]) {
             let t = format!("{}{MARK}{}", &col[0][..rs], &col[0][re..]);
             let got: Vec<Option<i64>> = col.iter().map(|x| match_number(&t, x)).collect::<R<_>>()?;
             if got.iter().all(Option::is_some) && got.iter().flatten().collect::<HashSet<_>>().len() == c {
@@ -429,9 +425,12 @@ fn answer_repeat(ask: &Ask) -> R<Reply> {
     }
     let mut out = json!({"ok": true, "candidates": find_repeats(&cols, 5)?, "layout": null, "problems": []});
     if let Some(Value::Object(lay)) = d.get("layout") {
-        // int() が読めない指定（Python の TypeError・ValueError の文）は Python が答える
-        let int = |k: &str| -> R<i64> { lay.get(k).and_then(|v| pyish::int_opt(v).ok().flatten()).ok_or(Pass) };
-        match repeat_by_layout(&cols, int("start")?, int("width")?, int("count")?)? {
+        let int = |k: &str| lay.get(k).and_then(|v| pyish::int_opt(v).ok().flatten());
+        let made = match (int("start"), int("width"), int("count")) {
+            (Some(start), Some(width), Some(count)) => repeat_by_layout(&cols, start, width, count)?,
+            _ => Err("始まりの列・列の数・回数は、数字で入れてください".into()),
+        };
+        match made {
             Ok(v) => out["layout"] = v,
             Err(msg) => out["layout_error"] = json!(msg),
         }

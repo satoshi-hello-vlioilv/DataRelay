@@ -10,6 +10,7 @@ Python（lib/navi_web.py の period_control_points）と同じ答えを返すか
 実行: python -m unittest tests.test_rust_inspectroutes -v
 """
 import base64,contextlib,csv,io,json,os,random,sqlite3,subprocess,sys,tempfile,unittest
+import openpyxl
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -41,13 +42,13 @@ class HeaderParityTest(unittest.TestCase):
  def py_headers(self,path,job):
   def live():
    import app
-   try:return {'names':[x if isinstance(x,(str,int,float,bool,type(None))) else repr(x) for x in app.read_header_names(path,job)]}   # 日付の見出しは写しに入らない形（Rust は答えず回す）
+   try:return {'names':['' if x is None else str(x) for x in app.read_header_names(path,job)]}   # 列の名前はいつも字（Rust は数・日付の見出しも字で返す）
    except Exception as e:return {'error':type(e).__name__}
   return golden.answer(__name__,'header',{'name':Path(path).name,'job':job,'data':file_mark(path)},None,live)
 
  def check(self,path,job):
   py=self.py_headers(path,job);rs=rust_headers(path,job)
-  if rs.get('pass'):return 'pass'
+  if rs.get('error'):return 'refused'   # Rust は理由の文、Python は例外の型の名前なので、理由があることだけを見る
   self.assertEqual(rs,py,f'{Path(path).name} {job}');return 'same'
 
  def test_csv_and_txt_in_many_encodings(self):
@@ -66,14 +67,14 @@ class HeaderParityTest(unittest.TestCase):
         try:data=(line+nl+body).encode(enc)
         except UnicodeEncodeError:continue
         p=t/f'f{n}.{ext}';n+=1;p.write_bytes(data)
-        if self.check(p,{'output_format':ext})=='pass':passes+=1
+        if self.check(p,{'output_format':ext})=='refused':self.assertIn('error',self.py_headers(p,{'output_format':ext}),'旧 Python が読めた見出しは読む');passes+=1
    # 壊れた並び・BOM だけ・空・符号化できない並び・長い見出し（1 回分を超える）
    for k,data in enumerate([b'',b'\xef\xbb\xbf',b'\xff\xfe\x00',b'a,b\n\x81',b'\x82\xa0\x82',bytes([0x80,0xa0,0xfd]),b'a,"b\n',b'"',b',',b'\n\n',
                             ('x,'*5000+'y\n').encode(),('"'+'あ'*5000+'",b\n').encode('utf-8')]):
     for ext in ('csv','txt'):
      p=t/f'e{k}.{ext}';p.write_bytes(data)
-     if self.check(p,{'output_format':ext})=='pass':passes+=1
-   self.assertGreater(n,200);self.assertLess(passes,40,'Rust が Python へ回すのは、見出しが 1 回分に収まらない例だけ')
+     if self.check(p,{'output_format':ext})=='refused':self.assertIn('error',self.py_headers(p,{'output_format':ext}),'旧 Python が読めた見出しは読む');passes+=1
+   self.assertGreater(n,200);self.assertLess(passes,40)
 
  def test_sqlite3_table_choice(self):
   with tempfile.TemporaryDirectory() as tmp:
@@ -92,19 +93,19 @@ class HeaderParityTest(unittest.TestCase):
    self.check(make('d.sqlite3',{'t"q':['a','b"c']}),{'output_format':'sqlite3','table':'t"q'})
    bad=t/'bad.sqlite3';bad.write_bytes(b'not a database'*20)
    py=self.py_headers(bad,{'output_format':'sqlite3'});self.assertIn('error',py)
-   self.assertTrue(rust_headers(bad,{'output_format':'sqlite3'}).get('pass'),'読めない DB は Python へ回す')
+   self.assertTrue(rust_headers(bad,{'output_format':'sqlite3'}).get('error'),'読めない DB は理由を返す')
 
  def test_other_formats(self):
   with tempfile.TemporaryDirectory() as tmp:
    p=Path(tmp)/'x.accdb';p.write_bytes(b'x')
    self.assertEqual(self.check(p,{'output_format':'accdb'}),'same')
    q=Path(tmp)/'x.xlsx';q.write_bytes(b'x')
-   self.assertTrue(rust_headers(q,{'output_format':'xlsx'}).get('pass'),'ZIP でない物は Python へ回す')
+   self.assertTrue(rust_headers(q,{'output_format':'xlsx'}).get('error'),'ZIP でない物は理由を返す')
    q.write_bytes(b'PK\x03\x04dummy')
-   self.assertTrue(rust_headers(q,{'output_format':'xlsx'}).get('pass'),'壊れた ZIP は Python へ回す')
+   self.assertTrue(rust_headers(q,{'output_format':'xlsx'}).get('error'),'壊れた ZIP は理由を返す')
 
  def test_xlsx_headers(self):
-  """XLSX の見出し（2.171.0）。文字だけの 1 行目を読め、Python（openpyxl の読み取り専用）と同じ答えを返す。数・日付などが混じる形・1 行目の無い形は Python へ回す。"""
+  """XLSX の見出し（2.171.0）。数・日付の見出しも含めて、Python（openpyxl の読み取り専用）と同じ名前を返す。"""
   from openpyxl import Workbook
   from openpyxl.cell.rich_text import CellRichText,TextBlock
   from openpyxl.cell.text import InlineFont
@@ -122,21 +123,21 @@ class HeaderParityTest(unittest.TestCase):
    def chk(p,job,expect):
     nonlocal same,pass_
     got=self.check(p,{'output_format':'xlsx',**job});self.assertEqual(got,expect,f'{p.name} {job}')
-    same+=got=='same';pass_+=got=='pass'
+    same+=got=='same';pass_+=got=='refused'
    two=book('two.xlsx',[('データ',{(1,1):'受注日',(1,2):'品番',(1,3):'数量',(2,1):'x'}),('S2',{(1,1):'別',(1,2):'シート'})])
    for job in ({},{'sheet':'S2'},{'sheet':'データ'},{'sheet':'無い'},{'sheet':None},{'sheet':5},{'sheet':['S2']},{'sheet':''}):chk(two,job,'same')
    special=['a b',' 先頭空白','末尾空白 ','改行\nあり','タブ\tあり','&<>"\'','😀','ｱｲｳ','Ａ１','日本語'*30,'a','a']
    chk(book('special.xlsx',[('s',{(1,i+1):v for i,v in enumerate(special)})]),{},'same')
    chk(book('gap.xlsx',[('s',{(1,3):'c',(1,5):'e',(2,1):'z'})]),{},'same')
    chk(book('blank1.xlsx',[('s',{(1,1):None,(2,1):'z'})]),{},'same')            # 1 行目は空のセルだけ（見出しは 0 個）
-   chk(book('row2.xlsx',[('s',{(2,1):'z'})]),{},'pass')                              # 1 行目そのものが無い
-   chk(book('none.xlsx',[('s',{})]),{},'pass')                                      # 空のシート
-   chk(book('num.xlsx',[('s',{(1,1):1,(1,2):'a'})]),{},'pass')                      # 数の見出し
-   chk(book('flt.xlsx',[('s',{(1,1):1.5,(1,2):'a'})]),{},'pass')
-   chk(book('bool.xlsx',[('s',{(1,1):True,(1,2):'a'})]),{},'pass')
-   chk(book('date.xlsx',[('s',{(1,1):datetime.date(2026,1,2),(1,2):'a'})]),{},'pass')
+   chk(book('row2.xlsx',[('s',{(2,1):'z'})]),{},'same')                              # 1 行目そのものが無い
+   chk(book('none.xlsx',[('s',{})]),{},'same')                                      # 空のシート
+   chk(book('num.xlsx',[('s',{(1,1):1,(1,2):'a'})]),{},'same')                      # 数の見出し
+   chk(book('flt.xlsx',[('s',{(1,1):1.5,(1,2):'a'})]),{},'same')
+   chk(book('bool.xlsx',[('s',{(1,1):True,(1,2):'a'})]),{},'same')
+   chk(book('date.xlsx',[('s',{(1,1):datetime.date(2026,1,2),(1,2):'a'})]),{},'same')
    chk(book('empty.xlsx',[('s',{(1,1):'',(1,2):'a'})]),{},'same')                 # 空の文字は openpyxl が書かない（空のセル）
-   chk(book('esc.xlsx',[('s',{(1,1):'a_x000D_b',(1,2):'a'})]),{},'pass')            # エスケープの読み方が分かれる文字
+   chk(book('esc.xlsx',[('s',{(1,1):'a_x000D_b',(1,2):'a'})]),{},'same')            # エスケープの読み方が分かれる文字
    chk(book('hid.xlsx',[('h',{(1,1):'隠れ'}),('v',{(1,1):'見える'})],{'h':'hidden'}),{},'same')
    chk(book('hid2.xlsx',[('h',{(1,1):'隠れ'}),('v',{(1,1):'見える'})],{'h':'hidden'}),{'sheet':'h'},'same')
    chk(book('dup.xlsx',[('d',{(1,1):'a'}),('e',{(1,1):'b'})]),{'sheet':'e'},'same')
@@ -154,7 +155,7 @@ class HeaderParityTest(unittest.TestCase):
    direct2=t/'direct2.xlsx';direct_book(direct2,'数',['n','d'],[[1,'2026-01-01']],{'n':'int','d':'date'})
    chk(direct2,{},'same')
    big=t/'wide.xlsx';chk(book('wide.xlsx',[('w',{(1,i):f'列{i}' for i in range(1,301)})]),{},'same')
-   self.assertGreaterEqual(same,16);self.assertGreaterEqual(pass_,7)
+   self.assertGreaterEqual(same,23);self.assertEqual(pass_,0)
 
 
 class RouteParityTest(M.RneMasterParityTest):
@@ -172,7 +173,7 @@ class RouteParityTest(M.RneMasterParityTest):
   if not (out/'j_sq.sqlite3').exists():
    with contextlib.closing(sqlite3.connect(out/'j_sq.sqlite3')) as c:
     c.execute('CREATE TABLE "出力" ("売上" TEXT,"数量" TEXT)');c.commit()
-  (out/'j_xlsx.xlsx').write_bytes(b'PK\x03\x04dummy')
+  book=openpyxl.Workbook();book.active.append(['受注日','品番']);book.active.append(['2026-01-05','A']);book.save(out/'j_xlsx.xlsx')
   def job(k,fmt,**kw):
    return dict({'id':f'j_{k}','name':f'名{k}','enabled':True,'rne_path':str(rne),'rne':rne.name,'output_format':fmt,'output_file':f'j_{k}.{fmt}',
                 'output_folder':str(out)},**kw)
@@ -216,7 +217,7 @@ class RouteParityTest(M.RneMasterParityTest):
   rs=self.rust('b2',reqs)
   b=[json.loads(x['body']) if x['status'] else None for x in rs]
   self.assertTrue(all(x and x['ok'] for x in b[:5]),[x and x.get('error') for x in b[:5]])
-  self.assertEqual(rs[5]['status'],0,'XLSX の出力は Python へ回す（Rust は答えない）')
+  self.assertTrue(b[5]['ok'],b[5]);self.assertEqual((b[5]['output_columns'],b[5]['output_column_error']),(['受注日','品番'],''),'XLSX の出力の見出し')
   self.assertEqual(b[0]['output_columns'],[]);self.assertEqual(b[0]['output_column_error'],'まだ出力ファイルがありません（1回実行すると列名が読めます）')
   self.assertEqual(b[1]['output_columns'],['受注日','品番','数量','得意先']);self.assertTrue(b[1]['output_column_source'].endswith('j_csv.csv'))
   self.assertEqual([d['name'] for d in b[2]['duplicates']],['a','c']);self.assertEqual([d['count'] for d in b[2]['duplicates']],[3,2])
@@ -232,8 +233,8 @@ class RouteParityTest(M.RneMasterParityTest):
   # 見出しが読めたので、列の控えが残っている（rne-master が読む）
   self.assertNotEqual(rs[6]['status'],0,'rne-master も Rust が答える')
   master=json.loads(rs[6]['body']);self.assertTrue(master.get('ok'),master)
-  cache=master['master']['columns']   # 控えは RNE ごとに 1 件。同じ RNE の最後の書き込み（SQLite の出力）が残る
-  self.assertEqual((cache['have'],cache['source'],cache['list']),(True,'output',['売上','数量']),cache)
+  cache=master['master']['columns']   # 控えは RNE ごとに 1 件。同じ RNE の最後の書き込み（XLSX の出力）が残る
+  self.assertEqual((cache['have'],cache['source'],cache['list']),(True,'output',['受注日','品番']),cache)
 
  @unittest.skipUnless(os.name=='nt','Python の NavigatorApi は Windows でしか動かない。DLL を通る場面の突き合わせは Windows の CI だけ')
  def test_matches_python_through_the_fake_dll(self):
@@ -413,8 +414,6 @@ class ColumnPlanParityTest(M.RneMasterParityTest):
   py=self.py(M.D.DIAG_ASK,'r1py',json.dumps(reqs,ensure_ascii=False),M.D.NOW);rs=self.rust('r1rs',reqs)
   seen=[]
   for i,(q,p,x) in enumerate(zip(reqs,py,rs)):
-   if q['body'].find('"probe"')>=0:
-    self.assertEqual(x['status'],0,'probe は Python へ回す');continue
    self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {i} {q["body"]}')
    pb=p['body'] if not isinstance(p['body'],str) else json.loads(p['body']);xb=json.loads(x['body'])
    self.assertEqual((x['status'],self.norm(xb)),(p['status'],self.norm(pb)),f'{i}: {q["body"]}')

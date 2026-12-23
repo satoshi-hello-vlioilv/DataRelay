@@ -309,8 +309,7 @@ pub(crate) fn current_output(
     let Some((value, path)) = files.into_iter().find(|(_, p)| is_file(p)) else { return Ok(None) };
     let copy = match localcopy::read_copy(&path, &|m| core.log(m)) {
         Ok(p) => p,
-        Err(CopyError::NotCopied(e)) => return Err(e.0),
-        Err(CopyError::Other) => return Err(format!("手元へ写せませんでした: {path}")),
+        Err(e) => return Err(e.reason(&path)),
     };
     read_file(&copy, format_of(job, &path), job, limit).map(|d| Some((value, path, d)))
 }

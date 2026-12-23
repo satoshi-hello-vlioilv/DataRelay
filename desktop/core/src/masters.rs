@@ -760,15 +760,20 @@ pub(crate) fn post_join_recipes_import(core: &Core, ask: &Ask, _: &[String]) -> 
 
 /// layouts_import・recipes_import（読めた物と、読めなかった理由）。
 pub(crate) fn read_import(text: &str, how: &Import) -> R<(Vec<Value>, Vec<String>)> {
-    read_import_value(parse_json(text)?, how)
+    match parse_json(text) {
+        Ok(v) => read_import_value(v, how),
+        Err(why) => Ok((vec![], vec![why])),
+    }
 }
 
-/// json.loads。JSON として読めない文は Python の json の例外の文を作れないので回す。16 桁を超える数も（Rust は小数で読む）。
-pub(crate) fn parse_json(text: &str) -> R<Value> {
-    if text.as_bytes().windows(16).any(|w| w.iter().all(u8::is_ascii_digit)) {
-        return Err(Pass);
-    }
-    serde_json::from_str(text).map_err(|_| Pass)
+/// UTF-8 の本文（BOM は外す。読めない字は置き換える）。
+pub(crate) fn utf8_sig(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
+    String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
+}
+
+/// JSON を読む。読めなければ理由の文。
+pub(crate) fn parse_json(text: &str) -> Result<Value, String> {
+    serde_json::from_str(text).map_err(|e| format!("JSONとして読めません: {}行{}文字目のあたりの書き方が違います", e.line(), e.column()))
 }
 
 /// read_import の本体（JSON を読んだあと）。持ち出しの ZIP の部品のように、すでに読んだ値から使う。
@@ -789,7 +794,9 @@ pub(crate) fn read_import_value(payload: Value, how: &Import) -> R<(Vec<Value>, 
     }
     let items = match payload.get(how.list) {
         Some(Value::Array(a)) => a.clone(),
-        Some(v) if pyish::truthy(v) => return Err(Pass), // 並びでない物は Python が落ちる（文字の並びとして読む）
+        Some(v) if pyish::truthy(v) => {
+            return Ok((vec![], vec![format!("{}の持ち出しファイルの「{}」が、並びになっていません", how.what, how.list)]))
+        }
         _ => vec![],
     };
     let (mut out, mut bad) = (Vec::new(), Vec::new());
@@ -797,7 +804,10 @@ pub(crate) fn read_import_value(payload: Value, how: &Import) -> R<(Vec<Value>, 
         let x = match x {
             Value::Object(m) => m.clone(),
             v if !pyish::truthy(v) => Map::new(),
-            _ => return Err(Pass), // dict(x) が落ちる・並びを辞書にする書き方は Python へ
+            _ => {
+                bad.push(format!("{}件目: 登録の形になっていません", i + 1));
+                continue;
+            }
         };
         let mut l = (how.normalize)(&x)?;
         l["id"] = json!("");
@@ -815,22 +825,18 @@ pub(crate) fn read_import_value(payload: Value, how: &Import) -> R<(Vec<Value>, 
     Ok((out, bad))
 }
 
-/// 持ち込まれたファイルを (本文, 名前) で受ける（navi_web._uploaded。画面は本文をそのまま送る。multipart（request.files）は Python が受ける）。
-pub(crate) fn upload<'a>(ask: &'a Ask) -> R<(&'a [u8], String)> {
-    if ask.headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("content-type") && v.to_ascii_lowercase().starts_with("multipart/")) {
-        return Err(Pass);
-    }
-    Ok((ask.body, ask.arg("filename").map_err(|_| Pass)?.unwrap_or_default()))
+/// 持ち込まれたファイルを (本文, 名前) で受ける（画面は本文をそのまま送る）。
+pub(crate) fn upload<'a>(ask: &'a Ask) -> (&'a [u8], String) {
+    (ask.body, ask.arg("filename").ok().flatten().unwrap_or_default())
 }
 
 fn answer_import(core: &Core, ask: &Ask, how: &Import) -> R<Reply> {
-    let (blob, fname) = upload(ask)?;
+    let (blob, fname) = upload(ask);
     let fname = fname.to_lowercase();
     if blob.starts_with(b"PK") || fname.ends_with(".xlsx") || fname.ends_with(".xlsm") {
         return crate::book::import_xlsx(core, blob, how);
     }
-    let text = std::str::from_utf8(blob.strip_prefix(b"\xef\xbb\xbf").unwrap_or(blob)).map_err(|_| Pass)?;
-    let (items, bad) = read_import(text, how)?;
+    let (items, bad) = read_import(&utf8_sig(blob), how)?;
     apply_import(core, items, bad, how)
 }
 
@@ -856,37 +862,23 @@ pub(crate) fn merge_items(core: &Core, items: Vec<Value>, how: &Import) -> R<(Ve
             None => have.push((n, id)),
         }
     }
-    if how.unique_new {
-        let mut fresh: Vec<&str> = Vec::new();
-        for l in &items {
-            let n = s(&l["name"]);
-            if have.iter().all(|(k, _)| k != n) && repeated(&mut fresh, n) {
-                return Err(Pass); // 新しい名前が重なる → 2件目の保存で Python が落ちる（途中まで書く）。そのまま Python に任せる
-            }
-        }
-    }
     let (mut added, mut replaced) = (Vec::new(), Vec::new());
     for mut l in items {
         let name = s(&l["name"]).to_string();
         match have.iter().find(|(k, _)| *k == name) {
             Some((_, id)) => {
                 l["id"] = json!(id);
-                replaced.push(name);
+                replaced.push(name.clone());
             }
-            None => added.push(name),
+            None => added.push(name.clone()),
         }
-        (how.save)(core, &l)?;
+        let (id, _) = (how.save)(core, &l)?;
+        // 同じ名前を 2 つ持てない登録（クエリ）は、同じファイルの中の 2 件目を、いま足した物の置き換えにする
+        if how.unique_new && have.iter().all(|(k, _)| *k != name) {
+            have.push((name, id));
+        }
     }
     Ok((added, replaced))
-}
-
-/// 名前を控え、すでにあれば true（重なり）。
-fn repeated<'a>(seen: &mut Vec<&'a str>, n: &'a str) -> bool {
-    if seen.contains(&n) {
-        return true;
-    }
-    seen.push(n);
-    false
 }
 
 /// 記録に書く str(list)（['a', 'b']）。

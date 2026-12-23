@@ -68,7 +68,7 @@ $$('nav button,#subnav button').forEach(b=>b.onclick=()=>showPane(b.dataset.p));
 Promise.all([loadLayouts(),loadJoins(),mqLoad()]).then(()=>{if(typeof cfg!=='undefined'&&cfg)render()});
 const paths={default_output_folder:['既定の出力先','folder'],rne_folder:['RNE の置き場','folder'],backup_folder:['控えの置き場','folder'],text_folder:['テキストの置き場','folder'],accdb_template:['ACCDB の雛形','file',[['Access Database','*.accdb'],['すべて','*.*']]],symnavim_conf:['symnavim.conf（接続情報の取り込み元）','file',[['CONFファイル','*.conf'],['すべて','*.*']]]};
 const PATH_HOME={symnavim_conf:'#pathform-conn'};   // ほかは「場所」の #pathform
-let waitingTimer=null,waitingStarted=0;function waitingEngineLabel(context='common'){return context==='api'||context==='engine'?'NAVIGATOR API':'COMMON OPERATION'}function showWaiting(title='確認中',detail='処理を続行しています...',context='common'){let d=$('#waiting-dialog');$('#waiting-engine').textContent=waitingEngineLabel(context);$('#waiting-title').textContent=title;$('#waiting-detail').textContent=detail;waitingStarted=Date.now();clearInterval(waitingTimer);let tick=()=>{let sec=Math.floor((Date.now()-waitingStarted)/1000);$('#waiting-elapsed').textContent=`経過 ${String(Math.floor(sec/60)).padStart(2,'0')}:${String(sec%60).padStart(2,'0')}`};tick();waitingTimer=setInterval(tick,1000);if(!d.open)d.showModal()}function updateWaiting(title,detail,context){if(title)$('#waiting-title').textContent=title;if(detail)$('#waiting-detail').textContent=detail;if(context)$('#waiting-engine').textContent=waitingEngineLabel(context)}function hideWaiting(){clearInterval(waitingTimer);waitingTimer=null;let d=$('#waiting-dialog');if(d?.open)d.close()}// パスの欄の下の行（2.2.4。案の比較は tests/ui-proposals/2026-10-path-kind）。基準の札（置き場 │ \rne）と書き換えのボタン、
+let waitingTimer=null,waitingStarted=0;function waitingEngineLabel(context='common'){return context==='api'||context==='engine'?'NAVIGATOR API':'COMMON OPERATION'}function showWaiting(title='確認中',detail='処理を続行しています...',context='common'){let d=$('#waiting-dialog');$('#waiting-engine').textContent=waitingEngineLabel(context);$('#waiting-title').textContent=title;$('#waiting-detail').textContent=detail;waitingStarted=Date.now();clearInterval(waitingTimer);let tick=()=>{let sec=Math.floor((Date.now()-waitingStarted)/1000);$('#waiting-elapsed').textContent=`経過 ${String(Math.floor(sec/60)).padStart(2,'0')}:${String(sec%60).padStart(2,'0')}`};tick();waitingTimer=setInterval(tick,1000);if(!d.open)d.showModal()}function hideWaiting(){clearInterval(waitingTimer);waitingTimer=null;let d=$('#waiting-dialog');if(d?.open)d.close()}// パスの欄の下の行（2.2.4。案の比較は tests/ui-proposals/2026-10-path-kind）。基準の札（置き場 │ \rne）と書き換えのボタン、
 // 置き場に無くてほかの場所の物を使っているときだけ黄色の帯。書き方の種類と在りかはサーバー（navi_paths.locate）だけが決める
 // （2.2.3 までは画面が「ドライブ名か \\ で始まらなければ相対」と見ていて、<PC>\… も %USERPROFILE%\… も相対と出ていた）。
 // 基準の言葉（置き場・データの基準・アプリの場所・このPC）もサーバー（navi_paths.BASE_LABEL）が w.label・w.primary_label で渡す
@@ -3335,12 +3335,6 @@ setInterval(loadAlerts,5000);loadAlerts();
    読み手にとっていちばん大事なのは「このファイルはいつのデータか」。これまでは
    対象一覧の実績欄に散っていて、まとめて見る場所が無かった。
    すべて予定どおりなら何も出さない（問題が無いときに場所を取らない）。 */
-function ageText(m){
- if(m==null)return '—';
- if(m<60)return `${m}分前`;
- if(m<1440)return `${Math.floor(m/60)}時間${m%60?`${m%60}分`:''}前`;
- return `${Math.floor(m/1440)}日${Math.floor(m%1440/60)?`${Math.floor(m%1440/60)}時間`:''}前`;
-}
 /* 閉じた帯の控え。同じ対象でも、状態か実行の回（last_run）が変われば別の問題として扱う。
    この PC の画面だけの好みなので localStorage に置く（読めない環境では、閉じてもその場限りになるだけ） */
 const FRESH_DISMISS_KEY='navi-fresh-dismissed';
@@ -5128,7 +5122,6 @@ function layFillSelect(el,items,value){
  if(!el)return;el.innerHTML=items.map(x=>`<option value="${E(x.value)}">${E(x.label)}</option>`).join('');el.value=value;
 }
 /* 読み方の印。一覧・切り替え・まとめの見出しで同じ言葉と色にする（固定長＝青緑、区切り＝紫）。 */
-function layModeTag(l){return layIsDelim(l)?'<i class="lay-tag dl">区切り</i>':'<i class="lay-tag fx">固定長</i>'}
 function layRenderList(){
  renderMasterList($('#lay-list'),{items:layoutCache,query:laySearch,current:layEditing?.id,
   text:x=>[x.name,x.description,...(x.columns||[]).map(c=>c.name)].join(' '),

@@ -57,7 +57,7 @@ class RowPlanParityTest(unittest.TestCase):
     a._viewer_output_path=lambda j,cfg,p=c['path']:Path(p)
     return a.axis_balance_scores(job,{},c['names'])
    if fn=='candidates':return a.row_split_candidates(c['path'],job,c['columns'],c['removable'],c['parts'])
-   if fn=='breakdown':return a.row_split_breakdown(c.get('timing'),None)
+   if fn=='breakdown':return a.row_split_breakdown(c.get('timing'),c.get('deferred'))
   except Exception:return {'pass':True}
   raise KeyError(fn)
 
@@ -121,6 +121,8 @@ class RowPlanParityTest(unittest.TestCase):
 
  def test_breakdown(self):
   cs=[{'timing':t} for t in (None,{},{'execute':0,'save':0},{'execute':12.5,'save':3.25},{'execute':'x'},{'execute':0.005,'save':0.004},{'execute':10})]
+  t={'execute':12.5,'save':3.25,'rows':1234,'bytes':5000000}
+  cs+=[{'timing':a,'deferred':d} for a in (t,{'execute':10,'save':0},{'execute':0.5,'save':2,'bytes':7},{},None) for d in ({'rows':0,'execute_seconds':4.1},{'rows':55,'execute_seconds':99},{'rows':7,'execute_seconds':0},{},None)]
   for c in cs:
    r=run_rust([dict(c,fn='breakdown')])[0]
    if c['timing']==({'execute':'x'}):continue

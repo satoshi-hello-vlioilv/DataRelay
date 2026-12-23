@@ -7,10 +7,10 @@
 //!   - POST /api/apply-path-suggestion … 見つけた候補を設定へ書く（置き場の中なら .\… の書き方で持つ）
 //!   - GET  /api/machine-paths         … 場所の設定が、このPCではどこを指し、いまの構成で要るのか（2.34.0〜）
 //!
-//! 見つからない物の近くを探す（find_nearby_file。フォルダーを深く歩く順が Python の版で違う）は Python へ回す。
+//! 見つからない物は、近くを名前で探して候補を添える（`nearby`）。
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
-use crate::{paths, pyish, routes::Core, schedule, writer};
+use crate::{nearby, paths, pyish, routes::Core, schedule, writer};
 use chrono::NaiveDateTime;
 use serde_json::{json, Map, Value};
 
@@ -23,71 +23,26 @@ fn jobs(cfg: &Map<String, Value>) -> &[Value] {
     cfg.get("jobs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
 }
 
-/// int(v)（読めなければ Python が落ちるので Pass）。
-fn int(v: &Value) -> R<i64> {
-    pyish::int_opt(v).ok().flatten().ok_or(Pass)
-}
-
-/// len(v)（数・真偽・None は Python が落ちるので Pass）。
-fn py_len(v: &Value) -> R<usize> {
-    match v {
-        Value::String(s) => Ok(s.chars().count()),
-        Value::Array(a) => Ok(a.len()),
-        Value::Object(m) => Ok(m.len()),
-        _ => Err(Pass),
-    }
-}
-
 /// schedule_gap_minutes（この対象が新しくなる間隔の目安。予定が無ければ None）。
-fn schedule_gap_minutes(job: &Map<String, Value>) -> R<Option<i64>> {
-    let rules = match job.get("schedules") {
-        None => return Ok(None),
-        Some(Value::Array(a)) => a,
-        Some(_) => return Err(Pass),
+fn schedule_gap_minutes(job: &Map<String, Value>) -> Option<i64> {
+    let rules = job.get("schedules").and_then(Value::as_array)?;
+    let gap = |r: &Value| match r.get("type").and_then(Value::as_str).unwrap_or("daily") {
+        "interval" => {
+            r.get("interval_minutes").filter(|v| pyish::truthy(v)).and_then(|v| pyish::int_opt(v).ok().flatten()).unwrap_or(60).max(1)
+        }
+        "weekdays" => {
+            let days = r.get("weekdays").and_then(Value::as_array).map_or(1, Vec::len).max(1);
+            1440 * (7 / days as i64).max(1)
+        }
+        "monthly" | "specific_dates" => 1440 * 30,
+        _ => 1440,
     };
-    let mut best: Option<i64> = None;
-    for r in rules {
-        let Value::Object(r) = r else { return Err(Pass) };
-        if !r.get("enabled").is_some_and(pyish::truthy) {
-            continue;
-        }
-        // 辞書の式は全部の種類のぶんを先に数える（読めない値は種類に関わらず Python が落ちる）
-        let interval = match r.get("interval_minutes").unwrap_or(&json!(60)) {
-            v if !pyish::truthy(v) => 60,
-            v => int(v)?,
-        }
-        .max(1);
-        let wd = match r.get("weekdays") {
-            Some(v) if pyish::truthy(v) => py_len(v)?,
-            _ => 1,
-        };
-        let weekdays = 1440 * (7 / wd.max(1) as i64).max(1);
-        let m = match r.get("type").unwrap_or(&json!("daily")) {
-            Value::String(k) => match k.as_str() {
-                "interval" => interval,
-                "daily" => 1440,
-                "weekdays" => weekdays,
-                "monthly" | "specific_dates" => 1440 * 30,
-                _ => 1440,
-            },
-            Value::Array(_) | Value::Object(_) => return Err(Pass), // 辞書の鍵にできない（Python は落ちる）
-            _ => 1440,
-        };
-        best = Some(best.map_or(m, |b| b.min(m)));
-    }
-    Ok(best)
+    rules.iter().filter(|r| r.get("enabled").is_some_and(pyish::truthy)).map(gap).min()
 }
 
-/// datetime.fromisoformat（Rust で同じに読めない形は Pass。暦に無い値と、年の4桁で始まらない字は None ―― Python も ValueError）。
-fn iso(s: &str) -> R<Option<NaiveDateTime>> {
-    if !s.as_bytes().get(..4).is_some_and(|b| b.iter().all(u8::is_ascii_digit)) {
-        return Ok(None);
-    }
-    match schedule::from_iso(s) {
-        Some(Ok(t)) => Ok(Some(t)),
-        Some(Err(())) => Ok(None),
-        None => Err(Pass),
-    }
+/// 記録の時刻（読めなければ None）。
+fn iso(s: &str) -> Option<NaiveDateTime> {
+    schedule::from_iso(s)?.ok()
 }
 
 /// (後 − 先) の分（int(td.total_seconds()//60)。小数の秒の切り捨ては負の側へ）。
@@ -101,13 +56,13 @@ fn observed_gap_minutes(c: &rusqlite::Connection, job_id: &Value) -> R<Option<i6
     let id = match job_id {
         Value::String(s) => rusqlite::types::Value::Text(s.clone()),
         Value::Number(n) if n.is_i64() => rusqlite::types::Value::Integer(n.as_i64().unwrap_or(0)),
-        _ => return Err(Pass),
+        _ => return Ok(None),
     };
     let rows = config::rows(c, "SELECT finished_at FROM run_history WHERE job_id=? ORDER BY id DESC LIMIT 12", &[id])?;
     let mut ts = Vec::new();
     for r in rows {
         let v = r.get("finished_at").cloned().unwrap_or(Value::Null);
-        if let Some(t) = iso(&pyish::py_str(&v))? {
+        if let Some(t) = iso(&pyish::py_str(&v)) {
             ts.push(t);
         }
     }
@@ -124,18 +79,6 @@ fn observed_gap_minutes(c: &rusqlite::Connection, job_id: &Value) -> R<Option<i6
     Ok(Some(gaps[gaps.len() / 2]))
 }
 
-/// list(v)（字は1字ずつ、辞書は鍵。数・真偽は Python が落ちる）。
-fn py_list(v: Option<&Value>) -> R<Vec<Value>> {
-    match v {
-        None => Ok(vec![]),
-        Some(v) if !pyish::truthy(v) => Ok(vec![]),
-        Some(Value::Array(a)) => Ok(a.clone()),
-        Some(Value::String(s)) => Ok(s.chars().map(|c| json!(c.to_string())).collect()),
-        Some(Value::Object(m)) => Ok(m.keys().map(|k| json!(k)).collect()),
-        Some(_) => Err(Pass),
-    }
-}
-
 // ==== 受け口 ================================================================
 
 /// GET /api/freshness
@@ -149,23 +92,20 @@ fn answer_freshness(core: &Core) -> R<Reply> {
         let runs = schedule::job_runs(conn)?;
         let mut items: Vec<(Value, i64, i64)> = Vec::new();
         for j in jobs(c) {
-            let Value::Object(job) = j else { return Err(Pass) };
+            let Value::Object(job) = j else { continue };
             if !job.get("enabled").is_some_and(pyish::truthy) {
                 continue;
             }
-            let (Some(id), Some(name)) = (job.get("id"), job.get("name")) else { return Err(Pass) };
-            if matches!(id, Value::Array(_) | Value::Object(_)) {
-                return Err(Pass); // 辞書の鍵にできない
-            }
+            let (Some(id), Some(name)) = (job.get("id"), job.get("name")) else { continue };
             let run = runs.iter().find(|(k, _)| k == id).map(|(_, r)| r).filter(|r| !r.is_empty());
-            let info = schedule::last_run_info(run)?;
+            let info = schedule::last_run_info(run);
             let last = info.get("last_run").filter(|v| pyish::truthy(v)).cloned().unwrap_or(json!(""));
             let age = match &last {
-                Value::String(s) if !s.is_empty() => iso(s)?.map(|t| minutes_between(now, t)),
+                Value::String(s) if !s.is_empty() => iso(s).map(|t| minutes_between(now, t)),
                 _ => None, // 字でない値は fromisoformat が落ち、Python は None にする
             };
-            let prev = schedule::job_schedule_preview(j, now)?;
-            let (gap, from) = match schedule_gap_minutes(job)? {
+            let prev = schedule::job_schedule_preview(j, now);
+            let (gap, from) = match schedule_gap_minutes(job) {
                 Some(g) => (g, "schedule"),
                 None => match observed_gap_minutes(conn, id)? {
                     Some(g) => (g, "observed"),
@@ -173,11 +113,7 @@ fn answer_freshness(core: &Core) -> R<Reply> {
                 },
             };
             let overdue = gap != 0 && age.is_some_and(|a| a > gap * 2);
-            let metrics = match run.and_then(|r| r.get("metrics")) {
-                Some(Value::Object(m)) => m.clone(),
-                Some(v) if pyish::truthy(v) => return Err(Pass),
-                _ => Map::new(),
-            };
+            let metrics = run.and_then(|r| r.get("metrics")).and_then(Value::as_object).cloned().unwrap_or_default();
             let held = metrics.get("published") == Some(&json!(false));
             let status = info.get("last_status").cloned().unwrap_or(json!(""));
             let state = if status == json!("failed") {
@@ -200,7 +136,7 @@ fn answer_freshness(core: &Core) -> R<Reply> {
                               "pending": text("pending"), "hold_reason": text("hold_reason"),
                               "hold_waited": metrics.get("hold_waited").cloned().unwrap_or(Value::Null),
                               "hold_attempts": metrics.get("hold_attempts").cloned().unwrap_or(Value::Null),
-                              "hold_advice": py_list(metrics.get("hold_advice"))?});
+                              "hold_advice": pyish::py_iter(metrics.get("hold_advice")).unwrap_or_default()});
             let rank = match state {
                 "failed" => 0,
                 "held" => 1,
@@ -228,14 +164,6 @@ fn answer_freshness(core: &Core) -> R<Reply> {
     Ok(Reply::json(200, &json!({"ok": bad == 0, "items": items, "attention": bad, "held": held, "summary": summary})))
 }
 
-/// request.get_json(force=True)（辞書でなければ Python が落ちるので Pass）。
-fn body(ask: &Ask) -> R<Map<String, Value>> {
-    match writer::body_json(ask, true)? {
-        Some(Value::Object(m)) => Ok(m),
-        _ => Err(Pass),
-    }
-}
-
 fn is_file(p: &str) -> bool {
     std::fs::metadata(p).map(|m| m.is_file()).unwrap_or(false)
 }
@@ -259,7 +187,7 @@ pub(crate) fn post_path_check(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 }
 
 fn answer_path_check(core: &Core, ask: &Ask) -> R<Reply> {
-    let d = body(ask)?;
+    let d = writer::body_object(ask, true)?;
     let c = config::read(core)?;
     let b = core.bases().ok_or(Pass)?;
     let item = d.get("item").cloned().unwrap_or(Value::Null);
@@ -269,10 +197,9 @@ fn answer_path_check(core: &Core, ask: &Ask) -> R<Reply> {
             let expected = if k == "symnavim_conf" { "symnavim.conf" } else { "empty.accdb" };
             let value = c.get(k).cloned().unwrap_or(json!(""));
             let p = resolved(&b, Some(&value));
-            if !is_file(&p) {
-                return Err(Pass); // 近くを探す（find_nearby_file）は Python が受け持つ
-            }
-            json!({"ok": true, "configured": py_text(Some(&value)), "resolved": p, "candidates": [], "needs_reselect": false,
+            let ok = is_file(&p);
+            let candidates = if ok { vec![] } else { nearby::find_one(core, expected) };
+            json!({"ok": ok, "configured": py_text(Some(&value)), "resolved": p, "needs_reselect": !ok && candidates.is_empty(), "candidates": candidates,
                    "item": k, "label": expected})
         }
         Some("rne") => {
@@ -289,15 +216,13 @@ fn answer_path_check(core: &Core, ask: &Ask) -> R<Reply> {
             let raw = j.get("rne_path").filter(|v| pyish::truthy(v)).or_else(|| j.get("rne")).cloned();
             let rp = config::rne_path(core, &j, &c).ok_or(Pass)?;
             let ok = is_file(&rp);
-            if !ok && j.get("rne").is_some_and(pyish::truthy) {
-                return Err(Pass); // 近くを探す（find_nearby_file）は Python が受け持つ
-            }
+            let candidates = if ok { vec![] } else { nearby::find_one(core, &pyish::text_or_empty(j.get("rne"))) };
             let folder = crate::naming::text_or(c.get("rne_folder"), r".\rne");
             let w = b.locate(&pyish::text_or_empty(raw.as_ref()), Some(&folder));
             let list = |k: &str| w.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
             let tried: Vec<Value> =
                 list("tried").into_iter().zip(list("tried_from")).map(|(p, lb)| json!({"path": p, "label": lb})).collect();
-            json!({"ok": ok, "configured": py_text(raw.as_ref()), "resolved": rp, "candidates": [], "needs_reselect": !ok,
+            json!({"ok": ok, "configured": py_text(raw.as_ref()), "resolved": rp, "needs_reselect": !ok && candidates.is_empty(), "candidates": candidates,
                    "item": "rne", "job_id": job_id, "label": j.get("rne").cloned().unwrap_or(Value::Null), "tried": tried})
         }
         _ => return Ok(Reply::json(400, &json!({"error": "確認対象が不正です"}))),
@@ -311,7 +236,7 @@ pub(crate) fn post_apply_path_suggestion(core: &Core, ask: &Ask, _: &[String]) -
 }
 
 fn answer_apply(core: &Core, ask: &Ask) -> R<Reply> {
-    let d = body(ask)?;
+    let d = writer::body_object(ask, true)?;
     let item = d.get("item").cloned().unwrap_or(Value::Null);
     let job_id = d.get("job_id").cloned().unwrap_or(Value::Null);
     let candidate = match d.get("candidate") {
@@ -321,14 +246,11 @@ fn answer_apply(core: &Core, ask: &Ask) -> R<Reply> {
         Some(_) => return Err(Pass), // Path(数) は Python が落ちる
     };
     let Some(candidate) = candidate.filter(|p| {
-        // 相対の道は Python の今いるフォルダーから読むので、Rust では決めない
-        !paths::is_absolute(p) || is_file(p)
+        // 候補は、いつも絶対の場所で渡している
+        paths::is_absolute(p) && is_file(p)
     }) else {
         return Ok(Reply::json(400, &json!({"error": "修正候補が存在しません"})));
     };
-    if !paths::is_absolute(&candidate) {
-        return Err(Pass);
-    }
     let b = core.bases().ok_or(Pass)?;
     // 相対パスの基準（置き場）の中なら .\… で持つ（読み直して同じ物に着くときだけ）。外なら絶対パス
     let stored = b.to_relative(&candidate, true).unwrap_or_else(|| paths::resolve(&candidate));
@@ -556,17 +478,11 @@ fn answer_machine_paths(core: &Core) -> R<Reply> {
                     note =
                         "接続情報はこのPCに登録済みです。このファイルには平文のパスワードが入っているので、共有から消してください".into();
                 } else {
-                    // 値そのものは出さない ―― どのセクションを使うかだけを言う。読めない理由の文（OS の例外）は Python へ
-                    let bytes = std::fs::read(&real).map_err(|_| Pass)?;
-                    // 書き方の誤り（configparser の例外の文）は Python と同じ文を作れないので Python へ回す
-                    let read = crate::secret::read_conf_text(&bytes).and_then(|t| match crate::secret::parse_conf(&t) {
-                        Ok(m) => Ok(m),
-                        Err(Err(m)) => Err(m),
-                        Err(Ok(_)) => Err(String::new()),
-                    });
-                    if read.as_ref().is_err_and(String::is_empty) {
-                        return Err(Pass);
-                    }
+                    // 値そのものは出さない ―― どのセクションを使うかだけを言う
+                    let read =
+                        std::fs::read(&real).map_err(|e| e.to_string()).and_then(|bytes| crate::secret::read_conf_text(&bytes)).and_then(
+                            |t| crate::secret::parse_conf(&t).map_err(|e| e.err().unwrap_or_else(|| "書き方に誤りがあります".into())),
+                        );
                     match read {
                         Ok(m) => {
                             note = format!(
@@ -646,24 +562,21 @@ mod tests {
     #[test]
     fn gap_from_rules() {
         let job = |v: Value| v.as_object().cloned().unwrap();
-        let g = |v: Value| schedule_gap_minutes(&job(v)).ok().flatten();
+        let g = |v: Value| schedule_gap_minutes(&job(v));
         assert_eq!(g(json!({"schedules": [{"enabled": true, "type": "interval", "interval_minutes": 0}]})), Some(60));
         assert_eq!(g(json!({"schedules": [{"enabled": true, "type": "weekdays", "weekdays": [1, 2, 3]}]})), Some(2880));
         assert_eq!(g(json!({"schedules": [{"enabled": true}, {"enabled": true, "type": "monthly"}]})), Some(1440));
         assert_eq!(g(json!({"schedules": [{"enabled": false, "type": "interval"}]})), None);
-        assert!(schedule_gap_minutes(&job(json!({"schedules": [{"enabled": true, "interval_minutes": "x"}]}))).is_err());
+        assert_eq!(
+            g(json!({"schedules": [{"enabled": true, "type": "interval", "interval_minutes": "x"}]})),
+            Some(60),
+            "読めない間隔は既定の 60 分"
+        );
     }
 
     #[test]
     fn minutes_floor_like_python() {
         assert_eq!(minutes_between(at("2026-11-02T09:05:07.1"), at("2026-11-02T09:00:00")), 5);
         assert_eq!(minutes_between(at("2026-11-02T09:00:00"), at("2026-11-02T09:00:30")), -1);
-    }
-
-    #[test]
-    fn list_like_python() {
-        assert_eq!(py_list(Some(&json!("ab"))).ok(), Some(vec![json!("a"), json!("b")]));
-        assert_eq!(py_list(Some(&json!({"k": 1}))).ok(), Some(vec![json!("k")]));
-        assert!(py_list(Some(&json!(3))).is_err());
     }
 }

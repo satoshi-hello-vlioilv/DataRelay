@@ -20,7 +20,7 @@
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
 use crate::routes::Core;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -52,12 +52,6 @@ pub fn schema_type(t: Option<&Value>) -> &'static str {
 /// 名前を [ ] で括るときの書き方（] は ]] にする）。
 fn bracket(name: &str) -> String {
     format!("[{}]", name.replace(']', "]]"))
-}
-
-/// テーブルを作る DDL（app.py の `CREATE TABLE [表] ([列] 型, ...)`）。types は列の名前ごとの型（無い列は文字）。
-pub fn create_table_sql(table: &str, headers: &[String], types: &Map<String, Value>) -> String {
-    let cols: Vec<String> = headers.iter().map(|h| format!("{} {}", bracket(h), column_type(types.get(h)))).collect();
-    format!("CREATE TABLE {} ({})", bracket(table), cols.join(", "))
 }
 
 /// schema.ini の列の 1 行（`Col<番号>="見出し" 型`。番号は 1 から。見出しの " は "" にする）。
@@ -1950,10 +1944,12 @@ mod tests {
 
     #[test]
     fn ddl_and_schema_lines() {
-        let types: Map<String, Value> = serde_json::from_value(json!({"件数": "integer", "日時": "datetime", "x]y": "numeric"})).unwrap();
+        let types: serde_json::Map<String, Value> =
+            serde_json::from_value(json!({"件数": "integer", "日時": "datetime", "x]y": "numeric"})).unwrap();
         let hs: Vec<String> = ["件数", "日時", "x]y", "名前"].iter().map(|s| s.to_string()).collect();
+        let cols: Vec<String> = hs.iter().map(|h| format!("{} {}", bracket(h), column_type(types.get(h)))).collect();
         assert_eq!(
-            create_table_sql("表]1", &hs, &types),
+            format!("CREATE TABLE {} ({})", bracket("表]1"), cols.join(", ")),
             "CREATE TABLE [表]]1] ([件数] LONG, [日時] DATETIME, [x]]y] DOUBLE, [名前] LONGTEXT)"
         );
         assert_eq!(schema_line(2, "a\"b", Some(&json!("date"))), "Col2=\"a\"\"b\" DateTime");

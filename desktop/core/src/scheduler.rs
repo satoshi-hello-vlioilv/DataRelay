@@ -148,7 +148,7 @@ pub fn missed(
 
 /// schedule_tick（予定の判定を1回まわす）。{'paused','enqueued','skipped','retries'}。st は予定の状態（鍵を進めると書き換える）。
 pub fn tick(core: &Core, runner: &Runner, cfg: &Map<String, Value>, st: &mut Map<String, Value>, now: NaiveDateTime) -> R<Value> {
-    let pause = schedule::schedule_pause(st, now)?;
+    let pause = schedule::schedule_pause(st, now);
     let paused = pause.get("paused").is_some_and(pyish::truthy);
     if pause.get("expired").is_some_and(pyish::truthy) {
         save_state(core, PAUSE_KEY, "{}")?;

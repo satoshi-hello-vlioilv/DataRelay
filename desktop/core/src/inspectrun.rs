@@ -5,6 +5,7 @@
 //! 渡す中身（payload.json）にパスワードは書かない。子が自分で置き場から読む（Python のワーカーと同じ）。
 use crate::inspect::{self, Ask};
 use crate::navi::{Codec, Navi};
+use crate::periodrun;
 use crate::routes::Core;
 use crate::{config, naviscan as ns, paths, pyish, secret};
 use serde_json::{json, Map, Value};
@@ -164,9 +165,23 @@ pub fn open_api_catalog(core: &Core, cfg: &Map<String, Value>, rne_path: &str) -
     Ok((api, handle))
 }
 
-/// まだ Rust で読めない種類（Python のワーカーへ回す）が混ざっているか。
-pub fn unsupported(want: &[String]) -> bool {
-    want.iter().any(|w| inspect::UNSUPPORTED.contains(&w.as_str()))
+/// 転送せずに問い合わせだけを実行し、サーバー側で結果を作るのにかかる時間を測る。通常の実行との差が、受信に費やされている時間になる。
+/// 期間指定が有効なら当ててから測る（当てられなければ、違う期間の時間を測らないよう失敗にする）。
+fn measure_deferred(
+    core: &Core,
+    api: &Navi,
+    h: i32,
+    job: &Map<String, Value>,
+    cfg: &Map<String, Value>,
+    log: &mut Vec<String>,
+) -> Result<Value, String> {
+    const LINE: &str = "内訳";
+    let conds = config::rne_path(core, job, cfg).and_then(|rp| crate::rnelayout::read_conditions(&rp));
+    let mut spec = periodrun::apply_dynamic_period(api, h, job, core.now(), conds.as_deref(), LINE, log).map_err(periodrun::error_text)?;
+    periodrun::ensure_period_before_execute(api, spec.as_mut(), LINE, log).map_err(periodrun::error_text)?;
+    let (rows, secs) = api.execute_deferred(h).map_err(|e| e.to_string())?;
+    api.terminate_download(h);
+    Ok(json!({"rows": rows, "execute_seconds": crate::splitmodel::round_n(secs, 2)}))
 }
 
 /// 子の中身（process_catalog_inspect）。→ {ok, error?, elapsed, …}。ログの行は `log` へ溜める。
@@ -212,6 +227,14 @@ pub fn process_catalog_inspect(
             match crate::variantscount::count_variant_values(core, &api, h, job, cfg, log) {
                 Ok(v) => {
                     d.out.insert("variant_count".into(), v);
+                }
+                Err(e) => done = Err(e),
+            }
+        }
+        if let (Ok(d), true) = (&mut done, want.iter().any(|w| w == "timing")) {
+            match measure_deferred(core, &api, h, job, cfg, log) {
+                Ok(v) => {
+                    d.out.insert("deferred".into(), v);
                 }
                 Err(e) => done = Err(e),
             }

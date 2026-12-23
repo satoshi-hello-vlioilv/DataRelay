@@ -133,16 +133,9 @@ fn truthy(v: Option<&Value>) -> bool {
     v.is_some_and(pyish::truthy)
 }
 
-/// `(v or [])[:n]`（並びは先頭 n 個、字は先頭 n 字を1字ずつ。辞書・数は切り出せない＝Python の TypeError）。
-fn slice_items(v: Option<&Value>, n: usize) -> R<Vec<Value>> {
-    match v {
-        Some(x) if pyish::truthy(x) => match x {
-            Value::Array(a) => Ok(a.iter().take(n).cloned().collect()),
-            Value::String(s) => Ok(s.chars().take(n).map(|c| Value::String(c.to_string())).collect()),
-            _ => Err(Pass),
-        },
-        _ => Ok(vec![]),
-    }
+/// `for x in (v or [])` の並び（数・真は並べられないので空）。
+fn items(v: Option<&Value>) -> Vec<Value> {
+    pyish::py_iter(v).unwrap_or_default()
 }
 
 /// `v if isinstance(v, list) else []`。
@@ -150,12 +143,9 @@ fn list_or_empty(v: Option<&Value>) -> &[Value] {
     v.and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
 }
 
-/// `dict(v or {})`。
-fn dict_of(v: Option<&Value>) -> R<Map<String, Value>> {
-    match v {
-        Some(x) if pyish::truthy(x) => crate::secret::py_dict(x).map_err(|_| Pass),
-        _ => Ok(Map::new()),
-    }
+/// `dict(v or {})`（辞書に読めない物は空）。
+fn dict_of(v: Option<&Value>) -> Map<String, Value> {
+    v.filter(|x| pyish::truthy(x)).and_then(|x| crate::secret::py_dict(x).ok()).unwrap_or_default()
 }
 
 /// `v in ALLOWED`（字で等しい物）なら v。
@@ -163,13 +153,19 @@ fn pick<'a>(v: Option<&Value>, allowed: &[&'a str]) -> Option<&'a str> {
     v.and_then(Value::as_str).and_then(|s| allowed.iter().find(|a| **a == s).copied())
 }
 
-/// `int(str(v).strip())`、読めなければ default（navi_text の _int）。大きすぎる数は Pass。
-fn int_text_or(v: Option<&Value>, default: i64) -> R<i64> {
+/// `int(str(v).strip())`、読めなければ default（navi_text の _int）。欄の数（位置・長さ・行数）なので、大きすぎる数は決めた端までにする。
+fn int_text_or(v: Option<&Value>, default: i64) -> i64 {
+    const EDGE: i64 = 999_999_999_999;
     let s = pyish::py_str(v.unwrap_or(&Value::Null));
     match pyish::int_text(&s) {
-        Ok(Some(i)) => Ok(i),
-        Ok(None) => Ok(default),
-        Err(_) => Err(Pass),
+        Ok(n) => n.unwrap_or(default).clamp(-EDGE, EDGE),
+        Err(_) => {
+            if pyish::strip(&s).starts_with('-') {
+                -EDGE
+            } else {
+                EDGE
+            }
+        }
     }
 }
 
@@ -207,7 +203,7 @@ pub fn normalize_variants(v: &Value) -> R<Value> {
     let empty = Map::new();
     let m = v.as_object().unwrap_or(&empty);
     let mut values: Vec<String> = Vec::new();
-    for x in pyish::py_iter(m.get("values")).ok_or(Pass)? {
+    for x in items(m.get("values")) {
         let s = if x.is_null() { String::new() } else { pyish::strip(&pyish::py_str(&x)).to_string() };
         if !s.is_empty() && !values.contains(&s) {
             values.push(s);
@@ -235,7 +231,7 @@ pub fn normalize_viewer(v: &Value) -> R<Value> {
     let m = v.as_object().unwrap_or(&empty);
     let mut cols = Vec::new();
     let mut seen: Vec<String> = Vec::new();
-    for c in slice_items(m.get("cols"), 500)? {
+    for c in items(m.get("cols")).into_iter().take(500) {
         let Some(c) = c.as_object() else { continue };
         let key = ptext(c.get("key"), 200);
         if key.is_empty() || seen.contains(&key) {
@@ -251,7 +247,7 @@ pub fn normalize_viewer(v: &Value) -> R<Value> {
     }
     let mut calc = Vec::new();
     let mut names: Vec<String> = Vec::new();
-    for c in slice_items(m.get("calc"), 50)? {
+    for c in items(m.get("calc")).into_iter().take(50) {
         let Some(c) = c.as_object() else { continue };
         let (name, formula) = (ptext(c.get("name"), 100), ptext(c.get("formula"), 2000));
         if name.is_empty() || formula.is_empty() || names.contains(&name) {
@@ -261,7 +257,7 @@ pub fn normalize_viewer(v: &Value) -> R<Value> {
         calc.push(json!({"name": name, "formula": formula}));
     }
     let mut filters = Vec::new();
-    for f in slice_items(m.get("filters"), 30)? {
+    for f in items(m.get("filters")).into_iter().take(30) {
         let Some(f) = f.as_object() else { continue };
         let column = ptext(f.get("column"), 200);
         let op = pyish::text_or_empty(f.get("op"));
@@ -307,7 +303,7 @@ fn post_names(v: Option<&Value>) -> Vec<String> {
 
 /// navi_post.normalize_step（知らない手順は None）。
 pub(crate) fn normalize_step(s: &Value) -> R<Option<Value>> {
-    let s = dict_of(Some(s))?;
+    let s = dict_of(Some(s));
     let op = ptext(s.get("op"), 200);
     if !POST_OPS.contains(&op.as_str()) {
         return Ok(None);
@@ -328,7 +324,7 @@ pub(crate) fn normalize_step(s: &Value) -> R<Option<Value>> {
         "group" => {
             let mut aggs = Vec::new();
             for a in list_or_empty(s.get("aggs")).iter().take(200) {
-                let a = dict_of(Some(a))?;
+                let a = dict_of(Some(a));
                 let f = ptext(a.get("func"), 200);
                 let (f, label) = GROUP_AGGS.iter().find(|(k, _)| *k == f).copied().unwrap_or(GROUP_AGGS[0]);
                 let col = if f == "count" { String::new() } else { ptext(a.get("column"), 200) };
@@ -409,7 +405,10 @@ fn normalize_repeat(s: &Map<String, Value>) -> R<Value> {
                 nums.clear();
                 break;
             }
-            Err(_) => return Err(Pass),
+            Err(_) => {
+                nums.clear();
+                break;
+            }
         }
     }
     if nums.len() != groups.len() || nums.windows(2).any(|w| w[1] <= w[0]) {
@@ -458,12 +457,12 @@ pub(crate) fn normalize_column_type(v: Option<&Value>) -> &'static str {
 
 /// navi_text.normalize_column（開始＋長さに寄せる。区切りでは何番目の項目か）。
 fn normalize_column(c: &Value, index: usize, mode: &str) -> R<Value> {
-    let c = dict_of(Some(c))?;
-    let start = int_text_or(c.get("start"), 1)?.max(1);
-    let mut length = int_text_or(c.get("length"), 0)?;
+    let c = dict_of(Some(c));
+    let start = int_text_or(c.get("start"), 1).max(1);
+    let mut length = int_text_or(c.get("length"), 0);
     if length < 1 {
-        let end = int_text_or(c.get("end"), 0)?;
-        length = if end >= start { end.checked_sub(start).and_then(|x| x.checked_add(1)).ok_or(Pass)? } else { 0 };
+        let end = int_text_or(c.get("end"), 0);
+        length = if end >= start { end - start + 1 } else { 0 };
     }
     let t = normalize_column_type(c.get("type"));
     let mut fmt = txt(c.get("format"));
@@ -476,12 +475,12 @@ fn normalize_column(c: &Value, index: usize, mode: &str) -> R<Value> {
     let name = txt(c.get("name"));
     let len = length.max(0);
     let field =
-        if mode == "delimited" { int_text_or(c.get("field"), index as i64 + 1)?.max(1) } else { int_text_or(c.get("field"), 0)?.max(0) };
+        if mode == "delimited" { int_text_or(c.get("field"), index as i64 + 1).max(1) } else { int_text_or(c.get("field"), 0).max(0) };
     Ok(json!({
         "name": if name.is_empty() { format!("列{}", index + 1) } else { name },
-        "start": start, "length": len, "end": start.checked_add(len).ok_or(Pass)? - 1,
+        "start": start, "length": len, "end": start + len - 1,
         "field": field, "type": t,
-        "scale": if t == "real" { int_text_or(c.get("scale"), 0)?.clamp(0, 9) } else { 0 },
+        "scale": if t == "real" { int_text_or(c.get("scale"), 0).clamp(0, 9) } else { 0 },
         "format": fmt, "note": txt(c.get("note")),
     }))
 }
@@ -511,7 +510,7 @@ pub fn normalize_layout(d: &Map<String, Value>) -> R<Value> {
     let quote = one("quote", &["double", "single", "none"], "double");
     let dtext = if delim == "custom" || delim == "regex" { pyish::text_or_empty(d.get("delimiter_text")) } else { String::new() };
     let mut cols = Vec::new();
-    for (i, c) in pyish::py_iter(d.get("columns")).ok_or(Pass)?.iter().enumerate() {
+    for (i, c) in items(d.get("columns")).iter().enumerate() {
         cols.push(normalize_column(c, i, mode)?);
     }
     let get_or = |k: &str, default: bool| d.get(k).map(pyish::truthy).unwrap_or(default);
@@ -520,8 +519,8 @@ pub fn normalize_layout(d: &Map<String, Value>) -> R<Value> {
         "mode": mode, "delimiter": delim, "delimiter_text": dtext, "quote": quote,
         "collapse": get_or("collapse", false),
         "encoding": enc, "unit": unit, "trim": trim,
-        "skip_head": int_text_or(d.get("skip_head"), 0)?.clamp(0, 999),
-        "skip_tail": int_text_or(d.get("skip_tail"), 0)?.clamp(0, 999),
+        "skip_head": int_text_or(d.get("skip_head"), 0).clamp(0, 999),
+        "skip_tail": int_text_or(d.get("skip_tail"), 0).clamp(0, 999),
         "skip_blank": get_or("skip_blank", true), "header_row": get_or("header_row", false),
         "columns": cols, "sample_path": txt(d.get("sample_path")),
         "updated_at": pyish::text_or_empty(d.get("updated_at")),
@@ -533,15 +532,15 @@ const ALIASES: [char; 8] = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
 
 /// navi_join.normalize_join（つなぎ目1つ）。
 fn normalize_join(d: Option<&Value>) -> R<Value> {
-    let d = dict_of(d)?;
+    let d = dict_of(d);
     let t = txt(d.get("type")).to_lowercase();
     let t = if ["inner", "left", "full"].contains(&t.as_str()) { t } else { "inner".into() };
     let mut keys = Vec::new();
-    for k in pyish::py_iter(d.get("keys")).ok_or(Pass)? {
+    for k in items(d.get("keys")) {
         let k = match &k {
             Value::Object(m) => m.clone(),
             x if !pyish::truthy(x) => Map::new(),
-            _ => return Err(Pass), // 'str'.get は AttributeError
+            _ => continue,
         };
         let (l, r) = (txt(k.get("left")), txt(k.get("right")));
         if !l.is_empty() || !r.is_empty() {
@@ -555,8 +554,8 @@ fn normalize_join(d: Option<&Value>) -> R<Value> {
 /// navi_join.normalize_recipe（結合マスタ1件。左から右へ1本の鎖）。
 pub fn normalize_recipe(d: &Map<String, Value>) -> R<Value> {
     let mut srcs = Vec::new();
-    for (i, x) in pyish::py_iter(d.get("sources")).ok_or(Pass)?.iter().enumerate().take(8) {
-        let s = dict_of(Some(x))?;
+    for (i, x) in items(d.get("sources")).iter().enumerate().take(8) {
+        let s = dict_of(Some(x));
         let fmt = txt(s.get("format")).to_lowercase();
         let fmt = match fmt.as_str() {
             "sqlite" | "db" => "sqlite3".to_string(),
@@ -582,7 +581,7 @@ pub fn normalize_recipe(d: &Map<String, Value>) -> R<Value> {
         }));
     }
     let mut joins = Vec::new();
-    for x in pyish::py_iter(d.get("joins")).ok_or(Pass)? {
+    for x in items(d.get("joins")) {
         joins.push(normalize_join(Some(&x))?);
     }
     let need = srcs.len().saturating_sub(1);
@@ -591,8 +590,8 @@ pub fn normalize_recipe(d: &Map<String, Value>) -> R<Value> {
     }
     joins.truncate(need);
     let mut cols = Vec::new();
-    for c in pyish::py_iter(d.get("columns")).ok_or(Pass)? {
-        let c = dict_of(Some(&c))?;
+    for c in items(d.get("columns")) {
+        let c = dict_of(Some(&c));
         let name = txt(c.get("name"));
         if name.is_empty() {
             continue;
@@ -1300,7 +1299,7 @@ mod tests {
         assert_eq!(v["values"], json!(["a", "b"]));
         assert_eq!(v["scope"], json!("all"));
         assert_eq!(v["method"], json!("default"));
-        assert_eq!(normalize_variants(&json!({"values": 5})), Err(Pass), "数は並べられない（Python は落ちる）");
+        assert_eq!(normalize_variants(&json!({"values": 5})).unwrap()["values"], json!([]), "数は並べられないので空");
     }
 
     #[test]

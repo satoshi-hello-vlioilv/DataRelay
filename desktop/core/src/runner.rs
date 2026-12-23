@@ -757,7 +757,7 @@ impl Runner {
             let running: BTreeSet<String> = running_now.borrow().iter().filter(|x| **x != me).cloned().collect();
             let next_run_of = |id: &str| {
                 let j = jobs_of(&cfg).into_iter().find(|j| id_of(j) == id)?;
-                let p = schedule::job_schedule_preview(&Value::Object(j), core.now()).ok()?;
+                let p = schedule::job_schedule_preview(&Value::Object(j), core.now());
                 NaiveDateTime::parse_from_str(p.get("next_run")?.as_str()?, "%Y-%m-%dT%H:%M").ok()
             };
             let inputs = joinplan::job_inputs(&b, &cfg, job);

@@ -81,6 +81,7 @@ class NonDictBodyTest(unittest.TestCase):
   py,rs=self.both(reqs,'z')
   for q,p,x in zip(reqs,py,rs):
    if x['status']==0:continue
+   if p['status']==500 and x['status']==400:self.assertTrue(json.loads(x['body'])['error'],q['path']);continue   # 旧 Python が落ちた本文を、理由つきで断る
    self.assertEqual(x['status'],p['status'],f'偽の本文は Python と同じ番号か、回す（0）: {q["path"]} {q["body"]}')
    self.assertNotEqual(json.loads(x['body']),DECIDED,f'{q["path"]} {q["body"]}')
 

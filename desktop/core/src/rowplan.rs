@@ -164,7 +164,7 @@ pub fn column_dists(path: &str, job: &Map<String, Value>, names: &[String]) -> R
         "csv" | "txt" => {
             let delim = if fmt == "csv" { ',' } else { '\t' };
             let buf = std::fs::read(path).map_err(|_| Pass)?;
-            let Some((enc, _, _)) = inspectroutes::pick_encoding(&buf, delim)? else { return Ok(None) };
+            let Some((enc, _, _)) = inspectroutes::pick_encoding(&buf, delim, true).unwrap_or_default() else { return Ok(None) };
             let text = decode_all(&buf, enc).ok_or(Pass)?;
             let Ok(recs) = crate::splitdata::csv_records(&text, delim) else { return Err(Pass) };
             let mut it = recs.into_iter();
@@ -446,13 +446,34 @@ pub fn row_split_candidates(
     Ok(Some(json!({"rows": rows, "parts": parts, "candidates": out, "examined": uniq.len()})))
 }
 
-/// 所要時間を「サーバー側で結果を作る時間」と「転送の時間」へ分ける（row_split_breakdown）。deferred（転送なしの実行）は Rust では測らない。
-pub fn row_split_breakdown(timing: Option<&Map<String, Value>>) -> Value {
+/// 所要時間を「サーバー側で結果を作る時間」と「転送の時間」へ分ける（row_split_breakdown）。`deferred` は転送なしの実行の実測。
+/// 通常の実行は結果を作って送るところまでを含むので、差が受信。保存は手元での整形。
+pub fn row_split_breakdown(timing: Option<&Map<String, Value>>, deferred: Option<&Value>) -> Value {
     let f = |k: &str| timing.and_then(|t| t.get(k)).filter(|v| pyish::truthy(v)).and_then(Value::as_f64).unwrap_or(0.0);
     let (ex, sv) = (f("execute"), f("save"));
     let total = ex + sv;
     if total == 0.0 {
         return json!({"known": false});
     }
-    json!({"known": false, "execute": round_n(ex, 2), "save": round_n(sv, 2)})
+    let Some(d) = deferred.filter(|d| pyish::truthy(d)) else {
+        return json!({"known": false, "execute": round_n(ex, 2), "save": round_n(sv, 2)});
+    };
+    let srv = d.get("execute_seconds").and_then(Value::as_f64).unwrap_or(0.0).min(ex).max(0.0);
+    let dl = (ex - srv).max(0.0);
+    let given = |v: Option<&Value>| v.filter(|v| pyish::truthy(v)).cloned();
+    let rows = given(timing.and_then(|t| t.get("rows"))).or_else(|| given(d.get("rows"))).unwrap_or(json!(0));
+    let mut out = json!({
+        "known": true, "execute": round_n(ex, 2), "save": round_n(sv, 2), "total": round_n(total, 2),
+        "server_seconds": round_n(srv, 2), "download_seconds": round_n(dl, 2), "format_seconds": round_n(sv, 2),
+        "server_share": round_n(srv / total, 3), "download_share": round_n(dl / total, 3), "format_share": round_n(sv / total, 3),
+        "rows": rows, "transfer_seconds": round_n(dl + sv, 2), "transfer_share": round_n((dl + sv) / total, 3),
+    });
+    let bytes = f("bytes");
+    if bytes != 0.0 {
+        let speed = |secs: f64| if secs > 0.0 { json!(round_n(bytes / 1024.0 / secs, 1)) } else { Value::Null };
+        out["bytes"] = json!(bytes as i64);
+        out["download_kbs"] = speed(dl);
+        out["format_kbs"] = speed(sv);
+    }
+    out
 }

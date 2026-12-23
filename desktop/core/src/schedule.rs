@@ -99,7 +99,7 @@ fn month_days(rule: &Value) -> R<Vec<Value>> {
     }
 }
 
-/// 特定日の1つ（"YYYY-MM-DD" を int() で読む。読めなければ飛ばす＝None。読めても日付にできなければ Pass）。
+/// 特定日の1つ（"YYYY-MM-DD"）。読めない・暦に無い日は飛ばす（None）。
 fn specific_date(ds: &Value, hh: i64, mm: i64) -> R<Option<NaiveDateTime>> {
     let s = pyish::py_str(ds);
     let parts: Vec<&str> = s.split('-').collect();
@@ -110,16 +110,14 @@ fn specific_date(ds: &Value, hh: i64, mm: i64) -> R<Option<NaiveDateTime>> {
     for (i, p) in parts.iter().enumerate() {
         match pyish::int_text(p) {
             Ok(Some(v)) => n[i] = v,
-            Ok(None) => return Ok(None),
-            Err(_) => return Err(Pass),
+            _ => return Ok(None),
         }
     }
     let d = i32::try_from(n[0])
         .ok()
         .filter(|y| (1..=9999).contains(y))
-        .and_then(|y| NaiveDate::from_ymd_opt(y, u32::try_from(n[1]).ok()?, u32::try_from(n[2]).ok()?))
-        .ok_or(Pass)?;
-    at(d, hh, mm).map(Some)
+        .and_then(|y| NaiveDate::from_ymd_opt(y, u32::try_from(n[1]).ok()?, u32::try_from(n[2]).ok()?));
+    d.map(|d| at(d, hh, mm)).transpose()
 }
 
 /// naive の日時を、この PC の時刻として通算秒にする（datetime.timestamp()）。
@@ -274,50 +272,50 @@ pub fn expand_rule_occurrences(
 }
 
 /// job_schedule_hint（一覧の「予定」の短い言い方）。
-fn schedule_hint(rules: &[&Value]) -> R<Value> {
-    let Some(r) = rules.first() else { return Ok(json!("手動のみ")) };
+fn schedule_hint(rules: &[&Value]) -> Value {
+    let Some(r) = rules.first() else { return json!("手動のみ") };
     if rules.len() > 1 {
-        return Ok(json!(format!("複数指定 ({}件)", rules.len())));
+        return json!(format!("複数指定 ({}件)", rules.len()));
     }
     let k = match r.get("type") {
         None => json!("daily"),
-        Some(v) if v.is_array() || v.is_object() => return Err(Pass), // 辞書の鍵にできない（Python は落ちる）
+        Some(v) if v.is_array() || v.is_object() => json!(""),
         Some(v) => v.clone(),
     };
-    Ok(match k.as_str() {
-        Some("interval") => json!(format!("定期 ({}分ごと)", interval_minutes(r)?)),
+    match k.as_str() {
+        Some("interval") => json!(interval_minutes(r).map_or("定期".into(), |n| format!("定期 ({n}分ごと)"))),
         Some("daily") => json!("毎日"),
         Some("weekdays") => json!("曜日指定"),
         Some("monthly") => json!("月日指定"),
         Some("specific_dates") => json!("特定日"),
         _ => k,
-    })
+    }
 }
 
 fn minutes_iso(dt: NaiveDateTime) -> String {
     dt.format("%Y-%m-%dT%H:%M").to_string()
 }
 
-/// job_schedule_preview（次に実行される日時と、予定の言い方）。
-pub fn job_schedule_preview(job: &Value, now: NaiveDateTime) -> R<Map<String, Value>> {
+/// job_schedule_preview（次に実行される日時と、予定の言い方）。日時を決められない規則（時刻が 25:00 など）は、自動実行と同じく来ない物として飛ばす。
+pub fn job_schedule_preview(job: &Value, now: NaiveDateTime) -> Map<String, Value> {
     let id = job.get("id").cloned().unwrap_or(Value::Null);
     let mut out = Map::new();
     out.insert("id".into(), id);
     if !enabled(job, false) {
         out.insert("next_run".into(), Value::Null);
         out.insert("hint".into(), json!("対象が無効"));
-        return Ok(out);
+        return out;
     }
     let rules: Vec<&Value> = schedules(job).iter().filter(|r| enabled(r, false)).collect();
     let mut next: Option<NaiveDateTime> = None;
     for r in &rules {
-        if let Some(c) = next_occurrence(r, now)? {
+        if let Ok(Some(c)) = next_occurrence(r, now) {
             next = Some(next.map_or(c, |n: NaiveDateTime| n.min(c)));
         }
     }
     out.insert("next_run".into(), next.map(|n| json!(minutes_iso(n))).unwrap_or(Value::Null));
-    out.insert("hint".into(), schedule_hint(&rules)?);
-    Ok(out)
+    out.insert("hint".into(), schedule_hint(&rules));
+    out
 }
 
 fn schedules(job: &Value) -> &[Value] {
@@ -335,7 +333,7 @@ pub(crate) const PAUSE_KEY: &str = "__pause__";
 /// datetime.fromisoformat のうち、一時停止の「再開する時刻」に書く形（YYYY-MM-DD・YYYYMMDD・…[T ]HH:MM・…:SS・…:SS.fff(fff)）。
 /// 形は字の並びで確かめる（chrono は 1 桁の月や 60 秒も読むので、形を見ずに任せると Python と食い違う）。
 /// 形が合って値が暦に無い（13 月・25 時など）物は Python も ValueError（Err）。
-/// ほかの形（時差付き・時だけなど）は Python と同じに読めると言えないので None（呼ぶ側が Pass にする）。
+/// ほかの形（時差付き・時だけなど）は None（呼ぶ側は、読めない時刻として扱う）。
 pub(crate) fn from_iso(s: &str) -> Option<Result<NaiveDateTime, ()>> {
     let b = s.as_bytes();
     let digits = |r: std::ops::Range<usize>| b.get(r).is_some_and(|x| x.iter().all(u8::is_ascii_digit));
@@ -391,7 +389,7 @@ pub(crate) fn from_iso(s: &str) -> Option<Result<NaiveDateTime, ()>> {
 }
 
 /// schedule_pause（いまの一時停止。再開する時刻を過ぎていれば paused=false・expired=true）。
-pub fn schedule_pause(state: &Map<String, Value>, now: NaiveDateTime) -> R<Map<String, Value>> {
+pub fn schedule_pause(state: &Map<String, Value>, now: NaiveDateTime) -> Map<String, Value> {
     let off = || {
         let mut m = Map::new();
         m.insert("paused".into(), json!(false));
@@ -402,26 +400,20 @@ pub fn schedule_pause(state: &Map<String, Value>, now: NaiveDateTime) -> R<Map<S
     };
     let raw = match state.get(PAUSE_KEY) {
         Some(v) if pyish::truthy(v) => v,
-        _ => return Ok(off()),
+        _ => return off(),
     };
-    let Value::String(text) = raw else { return Err(Pass) }; // json.loads(数) は TypeError（Python は落ちる）
-    let p = match config::py_json(text) {
-        config::Json::Ok(v) => v,
-        config::Json::Bad => return Ok(off()),
-        config::Json::Unsure => return Err(Pass),
-    };
-    let Some(p) = p.as_object().filter(|p| p.get("since").is_some_and(pyish::truthy)) else { return Ok(off()) };
+    let p = raw.as_str().and_then(|text| serde_json::from_str::<Value>(text).ok()).unwrap_or_default();
+    let Some(p) = p.as_object().filter(|p| p.get("since").is_some_and(pyish::truthy)) else { return off() };
     let mut until = pyish::text_or_empty(p.get("until"));
     let over = if until.is_empty() {
         false
     } else {
         match from_iso(&until) {
             Some(Ok(t)) => t <= now,
-            Some(Err(())) => {
+            _ => {
                 until.clear();
                 false
             }
-            None => return Err(Pass),
         }
     };
     let mut m = Map::new();
@@ -429,11 +421,11 @@ pub fn schedule_pause(state: &Map<String, Value>, now: NaiveDateTime) -> R<Map<S
     m.insert("since".into(), json!(pyish::py_str(&p["since"])));
     m.insert("until".into(), json!(until));
     m.insert("expired".into(), json!(over));
-    Ok(m)
+    m
 }
 
 /// last_run_info（一覧の「前回」の欄）。
-pub fn last_run_info(run: Option<&Map<String, Value>>) -> R<Map<String, Value>> {
+pub fn last_run_info(run: Option<&Map<String, Value>>) -> Map<String, Value> {
     let mut out = Map::new();
     let Some(run) = run else {
         for (k, v) in [
@@ -445,11 +437,11 @@ pub fn last_run_info(run: Option<&Map<String, Value>>) -> R<Map<String, Value>> 
         ] {
             out.insert(k.into(), v);
         }
-        return Ok(out);
+        return out;
     };
     let trig = pyish::text_or_empty(run.get("trigger"));
     let mut m = match run.get("metrics") {
-        Some(v) if pyish::truthy(v) => crate::secret::py_dict(v).map_err(|_| Pass)?,
+        Some(v) if pyish::truthy(v) => crate::secret::py_dict(v).unwrap_or_default(),
         _ => Map::new(),
     };
     for k in ["rows", "cols"] {
@@ -464,7 +456,7 @@ pub fn last_run_info(run: Option<&Map<String, Value>>) -> R<Map<String, Value>> 
     out.insert("last_output".into(), or_empty("output_file"));
     out.insert("last_detail".into(), or_empty("detail"));
     out.insert("last_metrics".into(), Value::Object(m));
-    Ok(out)
+    out
 }
 
 /// load_job_runs（対象ごとの最後の実行。鍵は job_id の値そのもの）。
@@ -487,7 +479,7 @@ pub(crate) fn job_runs(c: &Connection) -> R<Vec<(Value, Map<String, Value>)>> {
 pub(crate) fn scheduler_state(c: &Connection) -> R<Map<String, Value>> {
     let mut m = Map::new();
     for r in config::rows(c, "SELECT * FROM scheduler_state", &[])? {
-        let Some(Value::String(k)) = r.get("state_key") else { return Err(Pass) };
+        let Some(Value::String(k)) = r.get("state_key") else { continue };
         m.insert(k.clone(), r.get("state_value").cloned().unwrap_or(Value::Null));
     }
     Ok(m)
@@ -505,21 +497,21 @@ fn answer_preview(core: &Core) -> R<Reply> {
     let now = core.now();
     let mut items = Vec::new();
     for j in jobs(&cfg) {
-        let mut item = job_schedule_preview(j, now)?;
+        let mut item = job_schedule_preview(j, now);
         let run = runs.iter().find(|(k, _)| Some(k) == j.get("id")).map(|(_, r)| r);
-        item.extend(last_run_info(run)?);
+        item.extend(last_run_info(run));
         items.push(Value::Object(item));
     }
-    Ok(Reply::json(200, &json!({"items": items, "pause": pause_view(&cfg, &state, now)?})))
+    Ok(Reply::json(200, &json!({"items": items, "pause": pause_view(&cfg, &state, now)})))
 }
 
 /// schedule_pause_view（一時停止の状態と、止まっている物の数＝有効な対象の有効なルール）。
-pub fn pause_view(cfg: &Map<String, Value>, state: &Map<String, Value>, now: NaiveDateTime) -> R<Map<String, Value>> {
-    let mut pause = schedule_pause(state, now)?;
+pub fn pause_view(cfg: &Map<String, Value>, state: &Map<String, Value>, now: NaiveDateTime) -> Map<String, Value> {
+    let mut pause = schedule_pause(state, now);
     let live: Vec<&Value> = jobs(cfg).iter().filter(|j| enabled(j, false) && schedules(j).iter().any(|r| enabled(r, false))).collect();
     pause.insert("jobs".into(), json!(live.len()));
     pause.insert("rules".into(), json!(live.iter().map(|j| schedules(j).iter().filter(|r| enabled(r, false)).count()).sum::<usize>()));
-    Ok(pause)
+    pause
 }
 
 /// カレンダーの一定間隔の要約の1日分（日付, 回数の合計, (対象とルールの鍵, 内訳) の並び）。
@@ -532,19 +524,13 @@ pub(crate) fn get_calendar(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 
 fn answer_calendar(core: &Core, ask: &Ask) -> R<Reply> {
     let now = core.now();
-    // int(request.args.get('year'))・int(…('month'))。どちらかが読めなければ、両方とも今月
-    let num = |k: &str| -> R<Option<i64>> {
-        match applog::query_arg(ask.query, k) {
-            None => Ok(None),
-            Some(s) => pyish::int_text(&s).map_err(|_| Pass),
-        }
+    // どちらかが読めなければ、両方とも今月
+    let num = |k: &str| applog::query_arg(ask.query, k).and_then(|s| pyish::int_text(&s).ok().flatten());
+    let year = num("year").and_then(|y| i32::try_from(y).ok()).filter(|y| (1..=9999).contains(y));
+    let (year, month) = match (year, num("month")) {
+        (Some(y), Some(m)) => (y, m.clamp(1, 12) as u32),
+        _ => (now.year(), now.month()),
     };
-    let (year, month) = match (num("year")?, num("month")?) {
-        (Some(y), Some(m)) => (y, m),
-        _ => (i64::from(now.year()), i64::from(now.month())),
-    };
-    let month = month.clamp(1, 12) as u32;
-    let year = i32::try_from(year).ok().filter(|y| (1..=9999).contains(y)).ok_or(Pass)?;
     let first = NaiveDate::from_ymd_opt(year, month, 1).ok_or(Pass)?;
     let last_day = crate::period::last_day(i64::from(year), month);
     let start = first.and_hms_opt(0, 0, 0).ok_or(Pass)?;
@@ -568,7 +554,8 @@ fn answer_calendar(core: &Core, ask: &Ask) -> R<Reply> {
             if !enabled(r, false) {
                 continue;
             }
-            let (points, days) = expand_rule_occurrences(r, start, end, 400)?;
+            // 日時を決められない規則は、その規則だけを載せない
+            let Ok((points, days)) = expand_rule_occurrences(r, start, end, 400) else { continue };
             for p in points {
                 scheduled.push(json!({
                     "date": p.format("%Y-%m-%d").to_string(), "time": p.format("%H:%M").to_string(), "datetime": minutes_iso(p),
@@ -657,12 +644,11 @@ pub(crate) fn get_job_trend(core: &Core, ask: &Ask, params: &[String]) -> Reply 
 
 fn answer_trend(core: &Core, ask: &Ask, params: &[String]) -> R<Reply> {
     let job_id = params.first().cloned().unwrap_or_default();
-    // max(5, min(200, int(request.args.get('limit') or 30)))。読めない数は Python が落ちる（500）
     let limit = match applog::query_arg(ask.query, "limit").filter(|s| !s.is_empty()) {
         None => 30,
         Some(s) => match pyish::int_text(&s) {
             Ok(Some(v)) => v,
-            Ok(None) => return Err(Pass),
+            Ok(None) => 30,
             Err(_) => {
                 if pyish::strip(&s).starts_with('-') {
                     5

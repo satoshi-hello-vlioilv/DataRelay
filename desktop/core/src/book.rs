@@ -2,7 +2,7 @@
 //!
 //! 読む側: 1 行目の見出しの名前で拾い、画面の言葉でも中の言葉でも受ける（`from_label`）。
 //! 読めた物は JSON の取り込みと同じ門（normalize → validate → 同じ名前は置き換え）を通る。
-//! Python と同じ答えにできると言えない形（小数や日付のセル・読めない EXCEL など）は、Pass で Python へ回す。
+//! 読めないブックは、理由の文にして返す。
 
 use crate::config::Pass;
 use crate::http::{Ask, Reply};
@@ -71,30 +71,11 @@ fn txt(row: &Row, label: &str) -> String {
     row.get(label).map(|v| pyish::strip(v).to_string()).unwrap_or_default()
 }
 
-/// `_num`: `int(float(str(v).strip()))`。読めなければ既定。Python の float() の細かい書き方（桁区切りの _・指数・全角の数字）は決まらないので回す。
-fn num(row: &Row, label: &str, default: i64) -> R<i64> {
-    let Some(v) = row.get(label) else { return Ok(default) };
-    let t = pyish::strip(v);
-    if !t.is_ascii() {
-        return Err(Pass);
-    }
-    let body = t.strip_prefix(['+', '-']).unwrap_or(t);
-    if matches!(body.to_ascii_lowercase().as_str(), "inf" | "infinity" | "nan") {
-        return Ok(default);
-    }
-    if t.contains(['_', 'e', 'E']) {
-        return Err(Pass);
-    }
-    let (whole, frac) = body.split_once('.').unwrap_or((body, ""));
-    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
-    if body.is_empty() || !digits(whole) || !digits(frac) || (whole.is_empty() && frac.is_empty()) {
-        return Ok(default);
-    }
-    if whole.trim_start_matches('0').len() > 15 {
-        return Err(Pass);
-    }
-    let n: i64 = if whole.is_empty() { 0 } else { whole.parse().map_err(|_| Pass)? };
-    Ok(if t.starts_with('-') { -n } else { n })
+/// 数の欄。小数・指数・桁区切り・全角の数字も読み、読めなければ既定。
+fn num(row: &Row, label: &str, default: i64) -> i64 {
+    let Some(v) = row.get(label) else { return default };
+    // 書いてある数の端（i64）を超える物は端の値（数えた先の検査が断る）
+    crate::mlang::py_float(v).ok().flatten().filter(|f| f.is_finite()).map_or(default, |f| f as i64)
 }
 
 /// `_unb`（はい・true・1 …）。
@@ -124,12 +105,12 @@ fn group(rows: &[Row], key: &str) -> Vec<(String, Vec<Row>)> {
 }
 
 /// layouts_from_xlsx（読めた物と、読めなかった理由）。
-pub(crate) fn layouts_from_rows(heads: &[Row], cols: &[Row]) -> R<(Vec<Value>, Vec<String>)> {
+pub(crate) fn layouts_from_rows(heads: &[Row], cols: &[Row]) -> (Vec<Value>, Vec<String>) {
     if heads.is_empty() {
-        return Ok((
+        return (
             vec![],
             vec![format!("「{LAYOUT_SHEET}」シートが見つからないか、中身がありません（書き出したEXCELと同じ形にしてください）")],
-        ));
+        );
     }
     let mut bad = Vec::new();
     let by = group(cols, "マスタ名");
@@ -144,7 +125,7 @@ pub(crate) fn layouts_from_rows(heads: &[Row], cols: &[Row]) -> R<(Vec<Value>, V
         // 「順」があればその順、無ければ書いてある順（同じ値は元の順）
         let mut keyed = Vec::new();
         for c in mine {
-            keyed.push((num(c, "順", 1_000_000)?, c));
+            keyed.push((num(c, "順", 1_000_000), c));
         }
         keyed.sort_by_key(|(k, _)| *k);
         if keyed.is_empty() {
@@ -156,11 +137,11 @@ pub(crate) fn layouts_from_rows(heads: &[Row], cols: &[Row]) -> R<(Vec<Value>, V
             if cn.is_empty() {
                 continue;
             }
-            let field = num(c, "項目番号", columns.len() as i64 + 1)?;
+            let field = num(c, "項目番号", columns.len() as i64 + 1);
             columns.push(json!({
-                "name": cn, "start": num(c, "開始位置", 1)?, "length": num(c, "長さ", 1)?, "field": field,
+                "name": cn, "start": num(c, "開始位置", 1), "length": num(c, "長さ", 1), "field": field,
                 "type": from_label(&types, "text", &txt(c, "型"), Some(column_type)),
-                "scale": num(c, "小数桁", 0)?, "format": txt(c, "書式"), "note": txt(c, "メモ"),
+                "scale": num(c, "小数桁", 0), "format": txt(c, "書式"), "note": txt(c, "メモ"),
             }));
         }
         out.push(json!({
@@ -168,7 +149,7 @@ pub(crate) fn layouts_from_rows(heads: &[Row], cols: &[Row]) -> R<(Vec<Value>, V
             "encoding": from_label(&ENCODINGS, "cp932", &txt(h, "文字コード"), None),
             "unit": from_label(&UNITS, "byte", &txt(h, "単位"), None),
             "trim": from_label(&TRIMS, "both", &txt(h, "空白の扱い"), None),
-            "skip_head": num(h, "先頭を読み飛ばす", 0)?, "skip_tail": num(h, "末尾を読み飛ばす", 0)?,
+            "skip_head": num(h, "先頭を読み飛ばす", 0), "skip_tail": num(h, "末尾を読み飛ばす", 0),
             "skip_blank": flag(h, "空行を飛ばす", "はい"), "header_row": flag(h, "1行目は見出し", ""),
             "table": txt(h, "テーブル名"),
             // 読み方の列が無い EXCEL はこれまでどおり固定長（from_label の既定が fixed）
@@ -184,16 +165,16 @@ pub(crate) fn layouts_from_rows(heads: &[Row], cols: &[Row]) -> R<(Vec<Value>, V
     if out.is_empty() {
         bad.push("取り込める読取マスタが1件もありませんでした".to_string());
     }
-    Ok((out, bad))
+    (out, bad)
 }
 
 /// recipes_from_xlsx。`layout_ids` は読取マスタの名前 → id（名前が重なれば、あとの物）。
-pub(crate) fn recipes_from_rows([heads, srcs, joins, cols]: [&[Row]; 4], layout_ids: &[(String, String)]) -> R<(Vec<Value>, Vec<String>)> {
+pub(crate) fn recipes_from_rows([heads, srcs, joins, cols]: [&[Row]; 4], layout_ids: &[(String, String)]) -> (Vec<Value>, Vec<String>) {
     if heads.is_empty() {
-        return Ok((
+        return (
             vec![],
             vec![format!("「{RECIPE_SHEET}」シートが見つからないか、中身がありません（書き出したEXCELと同じ形にしてください）")],
-        ));
+        );
     }
     let mut bad = Vec::new();
     let key = "結合マスタ名";
@@ -222,7 +203,7 @@ pub(crate) fn recipes_from_rows([heads, srcs, joins, cols]: [&[Row]; 4], layout_
         // つなぎ目は「何番目か」でまとめる（キーを何組も書けるように）
         let mut byn: Vec<(i64, Value)> = Vec::new();
         for j in find(&gj, &name) {
-            let n = num(&j, "つなぎ目", 1)?;
+            let n = num(&j, "つなぎ目", 1);
             let at = match byn.iter().position(|(k, _)| *k == n) {
                 Some(i) => i,
                 None => {
@@ -253,7 +234,7 @@ pub(crate) fn recipes_from_rows([heads, srcs, joins, cols]: [&[Row]; 4], layout_
     if out.is_empty() && bad.is_empty() {
         bad.push("取り込める結合マスタが1件もありませんでした".to_string());
     }
-    Ok((out, bad))
+    (out, bad)
 }
 
 /// 取り込みの門（JSON と同じ検査）。はねた物の理由は EXCEL 側の言い方（「名前」: 中身）で bad に足す。
@@ -275,8 +256,12 @@ fn gate(items: Vec<Value>, bad: &mut Vec<String>, how: &Import) -> R<Vec<Value>>
 
 /// EXCEL の持ち込み（読取マスタ）。→ (読めた物, 読めなかった理由)
 pub(crate) fn import_layouts(blob: &[u8], how: &Import) -> R<(Vec<Value>, Vec<String>)> {
-    let sheets = crate::mlang::text_sheet_rows(Rc::new(blob.to_vec()), &[LAYOUT_SHEET, LAYOUT_COLS_SHEET]).ok_or(Pass)?;
-    let (layouts, mut bad) = layouts_from_rows(&sheets[0], &sheets[1])?;
+    let sheets = crate::mlang::text_sheet_rows(Rc::new(blob.to_vec()), &[LAYOUT_SHEET, LAYOUT_COLS_SHEET]);
+    let sheets = match sheets {
+        Ok(v) => v,
+        Err(why) => return Ok((vec![], vec![why])),
+    };
+    let (layouts, mut bad) = layouts_from_rows(&sheets[0], &sheets[1]);
     let checked = gate(layouts, &mut bad, how)?;
     Ok((checked, bad))
 }
@@ -284,9 +269,12 @@ pub(crate) fn import_layouts(blob: &[u8], how: &Import) -> R<(Vec<Value>, Vec<St
 /// EXCEL の持ち込み（結合マスタ）。読取マスタの名前から id を引く。
 pub(crate) fn import_recipes(blob: &[u8], layout_ids: &[(String, String)], how: &Import) -> R<(Vec<Value>, Vec<String>)> {
     let sheets =
-        crate::mlang::text_sheet_rows(Rc::new(blob.to_vec()), &[RECIPE_SHEET, RECIPE_SRC_SHEET, RECIPE_JOIN_SHEET, RECIPE_COL_SHEET])
-            .ok_or(Pass)?;
-    let (recipes, mut bad) = recipes_from_rows([&sheets[0], &sheets[1], &sheets[2], &sheets[3]], layout_ids)?;
+        crate::mlang::text_sheet_rows(Rc::new(blob.to_vec()), &[RECIPE_SHEET, RECIPE_SRC_SHEET, RECIPE_JOIN_SHEET, RECIPE_COL_SHEET]);
+    let sheets = match sheets {
+        Ok(v) => v,
+        Err(why) => return Ok((vec![], vec![why])),
+    };
+    let (recipes, mut bad) = recipes_from_rows([&sheets[0], &sheets[1], &sheets[2], &sheets[3]], layout_ids);
     let checked = gate(recipes, &mut bad, how)?;
     Ok((checked, bad))
 }
@@ -313,36 +301,24 @@ pub(crate) struct Sheet {
     pub(crate) bold: Vec<(usize, usize)>,
 }
 
-/// openpyxl が受け付けず（IllegalCharacterError）、読み戻しも決まらない字（制御文字・\r・`_x`・数式に化ける `=` 始まり）は Pass。
-fn plain(s: &str) -> R<()> {
-    let bad = s.chars().any(|c| {
-        (c.is_control() && !matches!(c, '\t' | '\n') && !('\u{7f}'..='\u{9f}').contains(&c))
-            || c == '\r'
-            || c == '\u{fffe}'
-            || c == '\u{ffff}'
-    });
-    if bad || s.contains("_x") || s.starts_with('=') {
-        return Err(Pass);
-    }
-    Ok(())
-}
-
-/// JSON の値 → セル（文字・整数・空だけ。真偽・小数・入れ子は Python の書き方に頼るので Pass）。
-pub(crate) fn cell_of(v: Option<&Value>) -> R<V> {
+/// JSON の値 → セル。文字は、XML に書けない制御文字だけを外す（改行は LF に揃える）。整数以外の数・真偽などは字で書く。
+fn cell_of(v: Option<&Value>) -> V {
     match v {
-        None | Some(Value::Null) => Ok(V::Empty),
-        Some(Value::String(s)) if s.is_empty() => Ok(V::Empty),
-        Some(Value::String(s)) => {
-            plain(s)?;
-            Ok(V::Text(s.clone()))
-        }
-        Some(Value::Number(n)) => n.as_i64().map(V::Int).ok_or(Pass),
-        Some(_) => Err(Pass),
+        None | Some(Value::Null) => V::Empty,
+        Some(Value::String(s)) => text(s),
+        Some(Value::Number(n)) if n.as_i64().is_some() => V::Int(n.as_i64().unwrap_or_default()),
+        Some(other) => text(&pyish::py_str(other)),
     }
 }
 
-fn text(s: &str) -> R<V> {
-    cell_of(Some(&Value::String(s.to_string())))
+fn text(s: &str) -> V {
+    let written = |c: &char| matches!(c, '\t' | '\n') || (*c >= ' ' && !matches!(c, '\u{fffe}' | '\u{ffff}'));
+    let t: String = s.replace("\r\n", "\n").replace('\r', "\n").chars().filter(written).collect();
+    if t.is_empty() {
+        V::Empty
+    } else {
+        V::Text(t)
+    }
 }
 
 fn col_letters(mut n: usize) -> String {
@@ -489,26 +465,26 @@ pub(crate) fn write_book(sheets: &[Sheet], stamp_iso: &str) -> R<Vec<u8>> {
 }
 
 /// 「このファイルについて」（navi_book._stamp_sheet）。
-fn stamp_sheet(kind: &str, count: usize, now: &str) -> R<Sheet> {
-    let pair = |a: &str, b: V| -> R<Vec<V>> { Ok(vec![text(a)?, b]) };
+fn stamp_sheet(kind: &str, count: usize, now: &str) -> Sheet {
+    let pair = |a: &str, b: V| vec![text(a), b];
     let rows = vec![
-        pair("種類", text(kind)?)?,
-        pair("書き出した日時", text(now)?)?,
-        pair("件数", V::Int(count as i64))?,
-        pair("", V::Empty)?,
-        pair("使い方", text("値を直してから、取り込みで読み込みます。")?)?,
-        pair("", text("見出しの名前で拾うので、列を並べ替えても、右へ列を足しても構いません。")?)?,
-        pair("", text("見出しの行そのものは消さないでください。")?)?,
-        pair("", text("このシートは読み込みでは見ません。")?)?,
+        pair("種類", text(kind)),
+        pair("書き出した日時", text(now)),
+        pair("件数", V::Int(count as i64)),
+        pair("", V::Empty),
+        pair("使い方", text("値を直してから、取り込みで読み込みます。")),
+        pair("", text("見出しの名前で拾うので、列を並べ替えても、右へ列を足しても構いません。")),
+        pair("", text("見出しの行そのものは消さないでください。")),
+        pair("", text("このシートは読み込みでは見ません。")),
     ];
-    Ok(Sheet {
+    Sheet {
         title: "このファイルについて",
         headers: vec![],
         rows,
         widths: vec![18, 76],
         table: false,
         bold: vec![(1, 1), (2, 1), (3, 1), (5, 1)],
-    })
+    }
 }
 
 fn shown<'a>(table: &[(&'a str, &'a str)], v: Option<&'a Value>) -> Value {
@@ -519,12 +495,12 @@ fn shown<'a>(table: &[(&'a str, &'a str)], v: Option<&'a Value>) -> Value {
     }
 }
 
-fn flag_cell(v: Option<&Value>) -> R<V> {
+fn flag_cell(v: Option<&Value>) -> V {
     text(if v.is_some_and(pyish::truthy) { "はい" } else { "いいえ" })
 }
 
 /// 読取マスタ → ブック（layouts_to_xlsx。画面の言葉に直した上で）。→ (本体, 列の総数)
-pub(crate) fn layouts_book(items: &[Value], now: &str) -> R<(Vec<Sheet>, usize)> {
+pub(crate) fn layouts_book(items: &[Value], now: &str) -> (Vec<Sheet>, usize) {
     use crate::masters::{DELIMITERS as DL, ENCODINGS as EN, MODES as MD, QUOTES as QU, TRIMS as TR, UNITS as UN};
     let types = label_pairs();
     let mut rows = Vec::new();
@@ -533,21 +509,21 @@ pub(crate) fn layouts_book(items: &[Value], now: &str) -> R<(Vec<Sheet>, usize)>
         let get = |k: &str| x.get(k);
         let labeled = |t: &[(&str, &str)], k: &str| cell_of(Some(&shown(t, get(k))));
         rows.push(vec![
-            cell_of(get("name"))?,
-            cell_of(get("description"))?,
-            labeled(&EN, "encoding")?,
-            labeled(&UN, "unit")?,
-            labeled(&TR, "trim")?,
-            cell_of(get("skip_head"))?,
-            cell_of(get("skip_tail"))?,
-            flag_cell(get("skip_blank"))?,
-            flag_cell(get("header_row"))?,
-            cell_of(get("table"))?,
-            labeled(&MD, "mode")?,
-            labeled(&DL, "delimiter")?,
-            cell_of(get("delimiter_text"))?,
-            labeled(&QU, "quote")?,
-            flag_cell(get("collapse"))?,
+            cell_of(get("name")),
+            cell_of(get("description")),
+            labeled(&EN, "encoding"),
+            labeled(&UN, "unit"),
+            labeled(&TR, "trim"),
+            cell_of(get("skip_head")),
+            cell_of(get("skip_tail")),
+            flag_cell(get("skip_blank")),
+            flag_cell(get("header_row")),
+            cell_of(get("table")),
+            labeled(&MD, "mode"),
+            labeled(&DL, "delimiter"),
+            cell_of(get("delimiter_text")),
+            labeled(&QU, "quote"),
+            flag_cell(get("collapse")),
         ]);
         // 使わない側の欄は空にする（区切りの開始位置・固定長の項目番号）
         let mode_text = match shown(&MD, get("mode")) {
@@ -556,36 +532,26 @@ pub(crate) fn layouts_book(items: &[Value], now: &str) -> R<(Vec<Sheet>, usize)>
         };
         let delimited = mode_text == "delimited" || mode_text.starts_with("区切り");
         let unused: &[&str] = if delimited { &["start", "length"] } else { &["field"] };
-        let cols = match get("columns") {
-            Some(Value::Array(a)) => a.as_slice(),
-            None | Some(Value::Null) => &[],
-            Some(_) => return Err(Pass),
-        };
+        let cols = get("columns").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
         for (i, c) in cols.iter().enumerate() {
-            let pick = |k: &str| -> R<V> {
-                if unused.contains(&k) {
-                    Ok(V::Empty)
-                } else {
-                    cell_of(c.get(k))
-                }
-            };
+            let pick = |k: &str| if unused.contains(&k) { V::Empty } else { cell_of(c.get(k)) };
             crows.push(vec![
-                cell_of(get("name"))?,
+                cell_of(get("name")),
                 V::Int(i as i64 + 1),
-                pick("name")?,
-                pick("start")?,
-                pick("length")?,
-                pick("field")?,
-                cell_of(Some(&shown(&types, c.get("type"))))?,
-                pick("scale")?,
-                pick("format")?,
-                pick("note")?,
+                pick("name"),
+                pick("start"),
+                pick("length"),
+                pick("field"),
+                cell_of(Some(&shown(&types, c.get("type")))),
+                pick("scale"),
+                pick("format"),
+                pick("note"),
             ]);
         }
     }
     let n = crows.len();
     let head = |t: &[&'static str]| t.to_vec();
-    Ok((
+    (
         vec![
             Sheet {
                 title: LAYOUT_SHEET,
@@ -619,66 +585,58 @@ pub(crate) fn layouts_book(items: &[Value], now: &str) -> R<(Vec<Sheet>, usize)>
                 table: true,
                 bold: vec![],
             },
-            stamp_sheet("読取マスタ", items.len(), now)?,
+            stamp_sheet("読取マスタ", items.len(), now),
         ],
         n,
-    ))
+    )
 }
 
 /// 結合マスタ → ブック（recipes_to_xlsx）。`layout_names` は読取マスタの id → 名前（名前が重なれば、あとの物）。
-pub(crate) fn recipes_book(items: &[Value], layout_names: &[(String, String)], now: &str) -> R<(Vec<Sheet>, usize, usize)> {
-    let list = |x: &Value, k: &str| -> R<Vec<Value>> {
-        match x.get(k) {
-            Some(Value::Array(a)) => Ok(a.clone()),
-            None | Some(Value::Null) => Ok(vec![]),
-            Some(_) => Err(Pass),
-        }
-    };
+pub(crate) fn recipes_book(items: &[Value], layout_names: &[(String, String)], now: &str) -> (Vec<Sheet>, usize, usize) {
+    let list = |x: &Value, k: &str| x.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
     let (mut heads, mut srows, mut jrows, mut crows) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for x in items {
-        heads.push(vec![cell_of(x.get("name"))?, cell_of(x.get("description"))?]);
-        for s in list(x, "sources")? {
+        heads.push(vec![cell_of(x.get("name")), cell_of(x.get("description"))]);
+        for s in list(x, "sources") {
             let id = s.get("layout_id").and_then(Value::as_str).unwrap_or("");
             let lname = layout_names.iter().rev().find(|(k, _)| k == id).map(|(_, n)| n.as_str()).unwrap_or("");
             srows.push(vec![
-                cell_of(x.get("name"))?,
-                cell_of(s.get("alias"))?,
-                cell_of(s.get("name"))?,
-                cell_of(s.get("path"))?,
-                cell_of(s.get("format"))?,
-                cell_of(s.get("table"))?,
-                cell_of(s.get("sheet"))?,
-                text(lname)?,
+                cell_of(x.get("name")),
+                cell_of(s.get("alias")),
+                cell_of(s.get("name")),
+                cell_of(s.get("path")),
+                cell_of(s.get("format")),
+                cell_of(s.get("table")),
+                cell_of(s.get("sheet")),
+                text(lname),
             ]);
         }
-        for (i, j) in list(x, "joins")?.iter().enumerate() {
-            let keys = match j.get("keys") {
-                Some(Value::Array(a)) if !a.is_empty() => a.clone(),
-                None | Some(Value::Null) => vec![json!({})],
-                Some(Value::Array(_)) => vec![json!({})],
-                Some(_) => return Err(Pass),
-            };
+        for (i, j) in list(x, "joins").iter().enumerate() {
+            let mut keys = list(j, "keys");
+            if keys.is_empty() {
+                keys.push(json!({}));
+            }
             let kind = match j.get("type") {
                 None => Value::String("inner".into()),
                 other => shown(&JOIN_LABELS, other),
             };
             for k in keys {
                 jrows.push(vec![
-                    cell_of(x.get("name"))?,
+                    cell_of(x.get("name")),
                     V::Int(i as i64 + 1),
-                    cell_of(Some(&kind))?,
-                    cell_of(k.get("left"))?,
-                    cell_of(k.get("right"))?,
+                    cell_of(Some(&kind)),
+                    cell_of(k.get("left")),
+                    cell_of(k.get("right")),
                 ]);
             }
         }
-        for c in list(x, "columns")? {
-            crows.push(vec![cell_of(x.get("name"))?, cell_of(c.get("source"))?, cell_of(c.get("name"))?, cell_of(c.get("as"))?]);
+        for c in list(x, "columns") {
+            crows.push(vec![cell_of(x.get("name")), cell_of(c.get("source")), cell_of(c.get("name")), cell_of(c.get("as"))]);
         }
     }
     let (ns, nj) = (srows.len(), jrows.len());
     let head = |t: &[&'static str]| t.to_vec();
-    Ok((
+    (
         vec![
             Sheet {
                 title: RECIPE_SHEET,
@@ -712,11 +670,11 @@ pub(crate) fn recipes_book(items: &[Value], layout_names: &[(String, String)], n
                 table: true,
                 bold: vec![],
             },
-            stamp_sheet("結合マスタ", items.len(), now)?,
+            stamp_sheet("結合マスタ", items.len(), now),
         ],
         ns,
         nj,
-    ))
+    )
 }
 
 /// Content-Disposition（flask の send_file と同じ。ASCII だけの名前と、UTF-8 の名前の両方）。
@@ -743,7 +701,7 @@ pub(crate) fn export_layouts(core: &Core, ask: &Ask) -> R<Reply> {
     let items = masters::renormalize(&masters::pick(masters::list(&cfg, "text_layouts"), &masters::wanted(ask)), config::normalize_layout)?;
     let now = core.now();
     let name = format!("読取マスタ_{}.xlsx", now.format("%Y%m%d_%H%M%S"));
-    let (sheets, columns) = layouts_book(&items, &now.format("%Y-%m-%d %H:%M:%S").to_string())?;
+    let (sheets, columns) = layouts_book(&items, &now.format("%Y-%m-%d %H:%M:%S").to_string());
     let reply = xlsx_reply(core, &name, &sheets)?;
     core.log(&format!("BOOK_EXPORT kind=読取マスタ count={} columns={columns} file={name}", items.len()));
     core.log(&format!("TEXT_LAYOUT_EXPORT format=xlsx count={} file={name}", items.len()));
@@ -757,7 +715,7 @@ pub(crate) fn export_recipes(core: &Core, ask: &Ask) -> R<Reply> {
     let names = layout_pairs(&cfg, "id", "name");
     let now = core.now();
     let name = format!("結合マスタ_{}.xlsx", now.format("%Y%m%d_%H%M%S"));
-    let (sheets, sources, joins) = recipes_book(&items, &names, &now.format("%Y-%m-%d %H:%M:%S").to_string())?;
+    let (sheets, sources, joins) = recipes_book(&items, &names, &now.format("%Y-%m-%d %H:%M:%S").to_string());
     let reply = xlsx_reply(core, &name, &sheets)?;
     core.log(&format!("BOOK_EXPORT kind=結合マスタ count={} ファイル={sources} つなぎ目={joins} file={name}", items.len()));
     core.log(&format!("JOIN_RECIPE_EXPORT format=xlsx count={} file={name}", items.len()));

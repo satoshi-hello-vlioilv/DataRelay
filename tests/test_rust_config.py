@@ -314,6 +314,10 @@ def canon(v):
  return json.dumps(v,sort_keys=True,ensure_ascii=False)
 
 
+# 登録 1 件の整え方。1 か所の変な値で、取り込み・一覧の全体が止まらないようにしてある（2.231.0）
+FORGIVING=('normalize_variants','normalize_viewer','normalize_post','normalize_layout','normalize_recipe','normalize_column','normalize_join')
+
+
 class ConfigFunctionParityTest(unittest.TestCase):
  def test_functions(self):
   qs=cases();py,rs=run_both(qs)
@@ -330,6 +334,7 @@ class ConfigFunctionParityTest(unittest.TestCase):
    if got=={'error':True}:
     if p['ok']:bad.append(f'{q["fn"]} {json.dumps(q["args"],ensure_ascii=False)[:300]}: Python={p["result"]!r} Rust=失敗')
     continue
+   if not p['ok'] and q['fn'] in FORGIVING:continue   # 並びや数にできない値は、Python は落ち、Rust は空・既定・決めた端の値にして読む
    if not p['ok']:bad.append(f'{q["fn"]} {json.dumps(q["args"],ensure_ascii=False)[:300]}: Python は落ちる（{p["error"]}）のに Rust が答えた {got!r}'[:600]);continue
    if canon(p['result'])!=canon(got):bad.append(f'{q["fn"]} {json.dumps(q["args"],ensure_ascii=False)[:300]}:\n  PY={canon(p["result"])[:400]}\n  RS={canon(got)[:400]}')
   self.assertEqual(bad,[],f'{len(bad)} 件の食い違い:\n'+'\n'.join(bad[:40]))

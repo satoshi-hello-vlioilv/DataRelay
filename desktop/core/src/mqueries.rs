@@ -8,6 +8,7 @@ use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
 use crate::masters::{self, Import};
 use crate::mlang::document::{DocErr, Document};
+use crate::mlang::pqfile;
 use crate::{pyish, routes::Core};
 use serde_json::{json, Map, Value};
 
@@ -80,16 +81,19 @@ fn answer_list(core: &Core) -> R<Reply> {
         let name = text(&x["name"]);
         match Document::from_text(text(&x["code"]), if name.is_empty() { DEFAULT_NAME } else { name }) {
             Ok(doc) => {
-                let main = doc.main_name().map_err(|_| Pass)?;
+                let main = doc.main_name().unwrap_or_default();
                 x.insert("queries".into(), json!(doc.names()));
                 x.insert("main".into(), json!(main));
             }
-            Err(DocErr::Syntax(m)) => {
+            Err(e) => {
+                let m = match e {
+                    DocErr::Syntax(m) => m,
+                    DocErr::Unsupported => crate::queryrun::NOT_HERE.to_string(),
+                };
                 x.insert("queries".into(), json!([]));
                 x.insert("main".into(), json!(""));
                 x.insert("broken".into(), json!(m));
             }
-            Err(DocErr::Unsupported) => return Err(Pass),
         }
         items.push(Value::Object(x));
     }
@@ -215,44 +219,54 @@ fn kind_of(blob: &[u8]) -> Kind {
     }
 }
 
-/// Path(name).stem（無ければ「クエリ」）。パスの区切り・ドライブの印を含む名前は、環境で読み方が変わるので None（Python へ回す）。
-fn file_stem(name: &str) -> Option<String> {
-    if name.is_empty() {
-        return Some("クエリ".into());
-    }
-    if name == "." || name.contains(['/', '\\', ':', '\0']) {
-        return None;
-    }
+/// ファイル名の幹（拡張子と、前に付いた場所を外す。無ければ「クエリ」）。
+fn file_stem(name: &str) -> String {
+    let name = name.rsplit(['/', '\\', ':']).next().unwrap_or("");
     let stem = match name.rfind('.') {
         Some(i) if i > 0 && i < name.len() - 1 => &name[..i],
         _ => name,
     };
-    Some(stem.to_string())
+    if matches!(stem, "" | ".") { "クエリ" } else { stem }.to_string()
 }
 
-/// POST /api/m-queries/import … JSON の持ち出しファイル（何件でも）と、式そのもののテキスト（1件）。EXCEL・.odc は Python が読む。
+/// POST /api/m-queries/import … JSON の持ち出しファイル（何件でも）・Excel のブックと .odc（中の式を 1 件にまとめる）・式そのもののテキスト（1 件）。
 pub(crate) fn post_m_queries_import(core: &Core, ask: &Ask, _: &[String]) -> Reply {
     answer_import(core, ask).unwrap_or_else(|_| Reply::pass())
 }
 
 fn answer_import(core: &Core, ask: &Ask) -> R<Reply> {
-    let (blob, fname) = masters::upload(ask)?;
+    let (blob, fname) = masters::upload(ask);
+    let stem = file_stem(&fname);
     let kind = kind_of(blob);
-    if matches!(kind, Kind::Workbook | Kind::Odc) {
-        return Err(Pass);
-    }
-    let body = std::str::from_utf8(blob.strip_prefix(b"\xef\xbb\xbf").unwrap_or(blob)).map_err(|_| Pass)?;
-    let (items, bad) = if kind == Kind::Json {
-        masters::read_import(body, &IMPORT)?
-    } else {
-        let stem = file_stem(&fname).ok_or(Pass)?;
-        let q = config::normalize_query(&Map::from_iter([("name".to_string(), json!(stem)), ("code".to_string(), json!(body))]));
+    let body = masters::utf8_sig(blob);
+    let one = |name: &str, d: Value| {
+        let q = config::normalize_query(d.as_object().unwrap_or(&Map::new()));
         let why = validate_reasons(&q);
         if why.is_empty() {
             (vec![q], vec![])
         } else {
-            (vec![], vec![format!("「{stem}」: {}", why.join("／"))])
+            (vec![], vec![format!("「{name}」: {}", why.join("／"))])
         }
+    };
+    let (items, bad) = match kind {
+        Kind::Json => masters::read_import(&body, &IMPORT)?,
+        Kind::Text => one(&stem, json!({"name": stem, "code": body})),
+        Kind::Workbook | Kind::Odc => match if kind == Kind::Odc { pqfile::from_odc(blob) } else { pqfile::from_workbook(blob) } {
+            Err(why) => (vec![], vec![format!("「{}」から式を取り出せませんでした: {why}", if fname.is_empty() { &stem } else { &fname })]),
+            Ok(found) => {
+                let (names, main): (Vec<&str>, &str) = (found.0.iter().map(|(n, _)| n.as_str()).collect(), &found.1);
+                let name = if kind == Kind::Odc && !main.is_empty() { main } else { &stem };
+                let output = if names.contains(&main) { main } else { "" };
+                let from = if fname.is_empty() { &stem } else { &fname };
+                core.log(&format!(
+                    "M_QUERY_FROM_FILE file={from} queries={} output={}",
+                    names.join("・"),
+                    if output.is_empty() { "(既定)" } else { output }
+                ));
+                let about = format!("{from} から取り込み（クエリ {}本）", names.len());
+                one(name, json!({"name": name, "code": pqfile::blocks(&found), "output": output, "description": about}))
+            }
+        },
     };
     masters::apply_import(core, items, bad, &IMPORT)
 }

@@ -1,6 +1,6 @@
 [package]
 name = "datarelay-desktop"
-version = "2.230.0"
+version = "2.231.0"
 description = "DataRelay デスクトップ版（Tauri の窓＋Python の中身・ポートなし）"
 edition = "2021"
 rust-version = "1.90"
@@ -32,7 +32,6 @@ tauri-plugin-single-instance = "2.5"
 tauri-plugin-opener = "2.7"
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
-serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # 中身（業務の処理）のうち Rust へ移したもの。答えられない問い合わせは Python へ回す
 datarelay-core = { path = "core" }

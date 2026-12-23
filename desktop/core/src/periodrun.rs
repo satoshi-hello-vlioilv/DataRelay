@@ -242,6 +242,14 @@ fn apply_cond_period(
     Ok(spec)
 }
 
+/// 期間を当てる・確かめ直す失敗を、ワーカーの失敗の文にする。
+pub(crate) fn error_text(e: ExportErr) -> String {
+    match e {
+        ExportErr::Fail(m) => m,
+        ExportErr::Unsure => "期間を当てられません".to_string(),
+    }
+}
+
 /// 対象に相対期間が設定されていれば、開いたカタログへ当てる（apply_dynamic_period）。→ 当てた期間（実行の直前の確かめに使う）。無効なら None。
 /// 期間が有効なのに当てられなかったとき（管理ポイントが無い・変更が断られた）は、誤った期間での公開を避けるため失敗にする。
 /// conds は、実行する RNE の条件欄（読めなければ None）。today は、基準の日。

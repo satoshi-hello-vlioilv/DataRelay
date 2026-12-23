@@ -53,11 +53,9 @@ class ValidateParityTest(unittest.TestCase):
   rs=self.rust(name+'rs',q)[0]
   return py,rs,name
 
- def same(self,case,expect_rust=True):
+ def same(self,case):
   py,rs,name=case
   mask=lambda body,n:json.loads(body.replace(json.dumps(str(self.t/n))[1:-1],'ENV').replace((self.t/n).as_posix(),'ENV'))   # 写しの道では、Python 側の置き場は / 区切りで戻る（Windows の Rust の答えは \\ 区切り）
-  if not expect_rust:
-   self.assertEqual(rs['status'],0,f'Rust が答えるはずでない: {name}');return json.loads(py['body'])
   self.assertNotEqual(rs['status'],0,f'Rust が答えなかった: {name}')
   self.assertEqual((rs['status'],mask(rs['body'],name+'rs')),(py['status'],mask(py['body'],name+'py')),name)
   return json.loads(py['body'])
@@ -150,10 +148,28 @@ class ValidateParityTest(unittest.TestCase):
   d=self.same(self.case('dd',[{'id':'r1','name':'RNE','rne':'在庫.RNE','rne_path':str(self.t/'dd'/'share'/'在庫.RNE')}],cfg={'rne_folder':'.\\rne'}))
   self.assertEqual(next(x['detail'] for x in d['checks'] if x['label']=='RNE参照構成').count(' / '),0)
 
- def test_python_only(self):
-  q=[SQL_QUERY,['Q1',0,'クエリ','','let a=1 in a','','2026-11-01T00:00:00']]
-  self.same(self.case('po1',[{'id':'q1','name':'クエリ','source':'mquery','query_id':'Q1'}],sql=[q]),expect_rust=False)
-  self.same(self.case('po2',[{'id':'r1','name':'無い','rne':'無い.RNE'}]),expect_rust=False)
+ def test_query_jobs(self):
+  """クエリの対象: 式が読めるか・出すクエリが決まるか・式に書いた場所が在るか。"""
+  sh=self.t/'qy'/'share';f=lambda n:str(sh/n)
+  Q=lambda i,name,code,out='':[SQL_QUERY,[i,0,name,'',code,out,'2026-11-01T00:00:00']]
+  ok=f'// 元\nlet a = Csv.Document(File.Contents("{f("a.csv")}")), b = Folder.Files("{f("out")}") in a\n// 結果\nlet c = 元 in c'
+  sql=[Q('Q1','読める',ok,'結果'),Q('Q2','場所なし',f'let a = File.Contents("{f("無い.xlsx")}"), b = Folder.Files("{f("無いフォルダー")}"), c = Folder.Contents("{f("out")}"), d = File.Contents("相対の無い.csv"), e = File.Contents("{f("4つ目.csv")}") in a'),
+       Q('Q3','壊れた','let a = (1 in a'),Q('Q4','出す物なし','let a = 1 in a','無い'),Q('Q5','','let a=1 in a'),Q('Q6','空','')]
+  jobs=[{'id':f'q{i}','name':f'対象{i}','source':'mquery','query_id':q,**k} for i,(q,k) in enumerate([('Q1',{}),('Q2',{}),('Q3',{}),('Q4',{}),('Q5',{}),('Q6',{}),('無い',{}),('',{}),('Q1',{'query_out':'元'}),('Q1',{'query_out':'どこ'})])]
+  d=self.same(self.case('qy',jobs,sql=sql));lb=self.labels_full(d)
+  self.assertEqual(lb['対象0 クエリ'],'読める / 出すクエリ 結果 / 読む場所 2か所');self.assertIn('見つからない場所: ',lb['対象1 クエリ']);self.assertIn('出すクエリ 元',lb['対象8 クエリ'])
+  self.assertEqual([x['ok'] for x in d['checks'] if x['label'].endswith(' クエリ')],[True,False,False,False,False,False,False,False,True,False])
+
+ def test_missing_rne_with_candidates(self):
+  """見つからない RNE には、探した場所と、近くで見つけた同じ名前のファイルを添える。"""
+  from pathlib import Path
+  p=self.t/'msbase'/'data'/'奥'/'もう1段';p.mkdir(parents=True);(p/'近くの見本9.RNE').write_bytes(b'x')
+  jobs=[{'id':'r1','name':'どこにも無い','rne':'どこにも無い見本9.RNE'},{'id':'r2','name':'近くにある','rne':'近くの見本9.RNE'},{'id':'r3','name':'在る','rne':'在庫.RNE'}]
+  _py,rs,name=self.case('msbase',jobs);self.assertEqual(rs['status'],200)
+  x={v['label']:v for v in json.loads(rs['body'])['checks']}
+  self.assertEqual([(x[k+' RNE']['ok'],x[k+' RNE']['needs_reselect']) for k in ('どこにも無い','近くにある','在る')],[(False,True),(False,False),(True,False)])
+  self.assertTrue([c for c in x['近くにある RNE']['candidates'] if Path(c).name=='近くの見本9.RNE' and 'もう1段' in c],x['近くにある RNE'])
+  self.assertIn('RNE',x['どこにも無い RNE']['detail'])
 
 
 if __name__=='__main__':unittest.main()

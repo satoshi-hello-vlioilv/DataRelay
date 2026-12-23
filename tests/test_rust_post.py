@@ -136,15 +136,17 @@ class PostParityTest(unittest.TestCase):
   self.assertGreater(sum(1 for p in py if json.loads(p['body']).get('problems')),50)
 
  def test_python_only_cases(self):
-  """Python でしか同じに決められない場合は、Rust は答えずに Python へ回す。"""
+  """読めない指定は、理由を返す（旧 Python は int() の英語の文）。"""
   base=['品名1','数量1','品名2','数量2']
   reqs=[post(REPEAT,{'columns':base,'layout':{'start':'x','width':2,'count':2}}),post(REPEAT,{'columns':base,'layout':{}}),post(REPEAT,{'columns':base,'layout':{'start':1,'width':2}}),
         post(REPEAT,{'columns':base,'layout':{'start':None,'width':2,'count':2}}),post(REPEAT,{'columns':base,'layout':{'start':1.5e30,'width':2,'count':2}}),
         post(REPEAT,{'columns':['a\0','a1','a2']}),post(REPEAT,{'columns':['a%s'%('9'*30),'a%s'%('8'*30)]}),post(REPEAT,{'columns':5}),
         post(REPEAT,'{bad'),post(REPEAT,{'columns':['a1','a2'],'step':{'numbers':[5e30]}})]
   py,rs=self.both('po',reqs)
-  self.assertEqual([x['status'] for x in rs],[0]*7+[500]+[0]*2,'columns が数のとき（8 番目）は決めた失敗の答え（tests/test_rust_fieldshape.py）。ほかは回す')
-  self.assertEqual([p['status'] for p in py][:5],[200]*5,'Python は int() が読めない指定を layout_error の文にして答える（回した先で答える）')
+  self.assertEqual([x['status'] for x in rs],[200]*5+[0,200,500,0,200],'columns が数のとき（8 番目）は決めた失敗の答え（tests/test_rust_fieldshape.py）。型の印を含む列名と、壊れた本文だけ回す')
+  self.assertEqual([p['status'] for p in py][:5],[200]*5,'Python も layout_error の文にして答える（文は int() の英語）')
+  for x in rs[:5]:self.assertIn('数字で入れてください',json.loads(x['body'])['layout_error'])
+  self.assertEqual(json.loads(rs[6]['body'])['candidates'],[],'20 桁を超える番号は、繰り返しの番号とみなさない')
   self.assertIn('layout_error',json.loads(py[0]['body']))
 
 

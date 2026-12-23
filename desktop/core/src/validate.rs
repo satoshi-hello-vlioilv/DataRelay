@@ -3,11 +3,10 @@
 //! 見る順（Python と同じ）: DLL・ランタイム → 接続情報 → RNE の基本フォルダー → RNE の対象（RNE・出力先）→ 結合 → クエリ → テキスト →
 //! 同時出力 → ACCDB の空テンプレート。
 //!
-//! Python へ回す（Pass）: クエリの対象がある（式に書いた場所を読むのは Python）・RNE が見つからない（近くを探す find_nearby_file の
-//! 歩く順が Python と違う）・読めない値（Python が落ちる）。
+//! 見つからない RNE は、近くを名前で探して候補を添える（`nearby`）。クエリは、式に書いた場所が在るかも見る。
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
-use crate::{export, login, masters, naming, navidiag, naviscan as ns, paths, pyish, routes::Core, settings};
+use crate::{export, login, masters, naming, navidiag, naviscan as ns, nearby, paths, pyish, routes::Core, settings};
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 
@@ -97,6 +96,30 @@ fn folder_check(core: &Core, cfg: &Map<String, Value>, j: &Map<String, Value>, o
     Ok(())
 }
 
+/// クエリ 1 つの確認（式が読めるか・出すクエリが決まるか・式に書いた場所が在るか）。→ (よいか, 文, 見つからない場所があるか)
+fn query_check(b: &paths::Bases, q: &Value, job: &Map<String, Value>) -> (bool, String, bool) {
+    let (mut bad, _) = crate::mqueries::validate(q);
+    let (files, folders) = crate::queryinputs::literal_paths(&pyish::text_or_empty(q.get("code"))).unwrap_or_default();
+    let at = |raw: &String| crate::queryinputs::place(b, raw);
+    let lost: Vec<String> =
+        files.iter().filter(|x| !is_file(&at(x))).chain(folders.iter().filter(|x| !is_dir(&at(x)))).take(3).cloned().collect();
+    let mut shown = String::new();
+    if bad.is_empty() {
+        match crate::queryrun::shown_name(q, job) {
+            Ok(n) => shown = n,
+            Err(m) => bad.push(m),
+        }
+    }
+    if bad.is_empty() && lost.is_empty() {
+        let places = files.len() + folders.len();
+        return (true, format!("{} / 出すクエリ {shown} / 読む場所 {places}か所", pyish::text_or_empty(q.get("name"))), false);
+    }
+    if !lost.is_empty() {
+        bad.push(format!("見つからない場所: {}", lost.join("、")));
+    }
+    (false, bad.join("／"), !lost.is_empty())
+}
+
 /// POST /api/validate
 pub(crate) fn post_validate(core: &Core, _: &Ask, _: &[String]) -> Reply {
     answer(core).unwrap_or_else(|_| Reply::pass())
@@ -113,10 +136,6 @@ fn answer(core: &Core) -> R<Reply> {
         Some(Value::Array(a)) => a.iter().map(|x| x.as_object().ok_or(Pass)).collect::<R<_>>()?,
         Some(_) => return Err(Pass),
     };
-    // クエリの対象は式に書いた場所を調べる（Python）
-    if jobs.iter().any(|j| source_of(j) == "mquery") {
-        return Err(Pass);
-    }
 
     // ---- Navigator API の DLL とランタイム ----
     let pybits = ns::process_bits();
@@ -220,10 +239,6 @@ fn answer(core: &Core) -> R<Reply> {
         }
         let rp = config::rne_path(core, j, &c).ok_or(Pass)?;
         let exists = is_file(&rp);
-        // 見つからないときは、近くを探す（find_nearby_file）を Python が受け持つ
-        if !exists {
-            return Err(Pass);
-        }
         job_results.push((j, rp, exists));
     }
     let all_ok = job_results.iter().all(|x| x.2);
@@ -245,22 +260,31 @@ fn answer(core: &Core) -> R<Reply> {
         Some(if root_ok { "ok" } else { "error" }),
         json!({"configured": c.get("rne_folder").cloned().unwrap_or(json!("")), "item": "rne_folder", "needs_reselect": !root_ok}),
     );
-    for (j, rp, _) in &job_results {
+    // 見つからない RNE の候補は、名前をまとめて 1 回で探す
+    let lost: Vec<String> = job_results
+        .iter()
+        .filter(|x| !x.2)
+        .map(|(j, rp, _)| Some(pyish::text_or_empty(j.get("rne"))).filter(|n| !n.is_empty()).unwrap_or_else(|| paths::py_name(rp)))
+        .collect();
+    let mut near = if lost.is_empty() { vec![] } else { nearby::find(core, &lost) }.into_iter();
+    for (j, rp, exists) in &job_results {
         let name = name_of(j)?;
         let raw = match j.get("rne_path").filter(|v| pyish::truthy(v)) {
             Some(v) => str_of(Some(v))?,
             None => str_of(j.get("rne"))?,
         };
         let folder = naming::text_or(c.get("rne_folder"), ".\\rne");
-        let (lv, note) = where_check(core, &raw, Some(&folder))?;
+        let (lv, note) =
+            if *exists { where_check(core, &raw, Some(&folder))? } else { (None, b.missing_message("RNE", &raw, Some(&folder))) };
+        let candidates = if *exists { vec![] } else { near.next().unwrap_or_default() };
         out.add(
             "RNE配置",
             &format!("{name} RNE"),
-            true,
+            *exists,
             if note.is_empty() { rp } else { &note },
             lv,
             json!({"configured": j.get("rne_path").cloned().unwrap_or(Value::Null), "item": "rne", "job_id": j.get("id").cloned().unwrap_or(Value::Null),
-                   "candidates": [], "needs_reselect": false}),
+                   "needs_reselect": !exists && candidates.is_empty(), "candidates": candidates}),
         );
         folder_check(core, &c, j, &mut out, &name)?;
     }
@@ -316,6 +340,24 @@ fn answer(core: &Core) -> R<Reply> {
                 );
             }
         }
+        folder_check(core, &c, j, &mut out, &name)?;
+    }
+
+    // ---- クエリ ----
+    for j in &jobs {
+        if source_of(j) != "mquery" {
+            continue;
+        }
+        let name = name_of(j)?;
+        let id = j.get("id").cloned().unwrap_or(Value::Null);
+        let (ok, detail, extra) = match find_by_id(masters::list(&c, "m_queries"), j.get("query_id"))? {
+            None => (false, "クエリが選ばれていません（または削除されています）".to_string(), json!({"job_id": id, "item": ""})),
+            Some(q) => {
+                let (ok, detail, lost) = query_check(&b, q, j);
+                (ok, detail, json!({"job_id": id, "item": "", "needs_reselect": lost}))
+            }
+        };
+        out.add("クエリ", &format!("{name} クエリ"), ok, &detail, None, extra);
         folder_check(core, &c, j, &mut out, &name)?;
     }
 
