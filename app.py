@@ -2198,7 +2198,7 @@ def last_run_info(run):
 # 同じ形式のファイルが複数あってもマスタは1つで足りるよう、対象とは別に管理する。
 # 固定長テキストの既定。置き場もテーブル名も、ここ1か所で決める
 # （画面・実行・診断が別々の既定を持つと、どれが本当なのか追えなくなる）。
-TEXT_FOLDER_DEFAULT='\\\\nlmfanago02d\\QPMS'
+TEXT_FOLDER_DEFAULT='.\\text'
 TEXT_TABLE_DEFAULT='DATA'
 JOB_SOURCES=('rne','text','join','mquery')
 JOB_SOURCE_LABEL={'rne':'RNE（Navigatorへ問い合わせ）','text':'テキスト（固定長・区切り。手元のファイル）',
