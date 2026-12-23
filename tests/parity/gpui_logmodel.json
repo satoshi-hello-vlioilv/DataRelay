@@ -1022,6 +1022,313 @@
      "text": "■ 実行指令 1 · 2026-11-02 09:00:00 · 手動（1件） · A（値ごと すべて）\n結果: 成功（注意あり） / 11秒\n  - A: 成功 3.5秒\n■ エラーと注意の行（1件・前後3行）\n2026-11-02 09:00:00,001 [INFO] 処理開始 trigger=manual-single jobs=1\n2026-11-02 09:00:01,000 [INFO] VARIANTS_START line=1 job=A method=combined item=BOX values=all\n2026-11-02 09:00:09,000 [INFO] JOB_RESULT job=A engine=text rows=12abc elapsed=3.5s target=x\n2026-11-02 09:00:10,000 [WARNING] 注意: 列が足りません\n2026-11-02 09:00:11,000 [INFO] 正常終了 | A"
     }
    ]
+  },
+  {
+   "name": "cancelled-and-crashed-worker",
+   "text": "2026-12-23 09:00:00,001 [INFO] [pid 1] 処理開始 trigger=manual jobs=2 対象=['A', 'B']\n2026-12-23 09:00:01,000 [INFO] [pid 1] WORKER_START line=ライン 1 pid=2 job=A queue_index=1/2\n2026-12-23 09:00:02,000 [INFO] [pid 1] WORKER_END line=ライン 1 pid=2 job=A returncode=3221225477 ok=False elapsed=1.00s\n2026-12-23 09:00:03,000 [INFO] [pid 1] WORKER_END line=ライン 1 pid=3 job=B returncode=1 ok=False elapsed=1.00s\n2026-12-23 09:00:04,000 [ERROR] [pid 1] 異常終了: 2件失敗しました\n・A: 落ちた\n・B: 落ちた\n2026-12-23 09:10:00,001 [INFO] [pid 1] 処理開始 trigger=schedule-batch:1 jobs=1 対象=['A']\n2026-12-23 09:10:01,000 [INFO] [pid 1] WORKER_START line=ライン 1 pid=4 job=A queue_index=1/1\n2026-12-23 09:10:02,000 [INFO] [pid 1] RUN_CANCELLED 中断されました: 0/1件完了後に中断されました\n2026-12-23 09:20:00,000 [INFO] [pid 1] 設定保存 job=A\n",
+   "runs": [
+    {
+     "kind": "other",
+     "no": 0,
+     "ts": "2026-12-23 09:20:00",
+     "end": "2026-12-23 09:20:00",
+     "trigger": "",
+     "state": "other",
+     "failed": 0,
+     "issues": 0,
+     "rows": 0,
+     "seconds": 0,
+     "variants": null,
+     "reason": null,
+     "key": "2026-12-23 09:20:00|other|2026-12-23 09:20:00,000 [INFO] [pid 1] 設定保存 job=A",
+     "title": "起動・設定の保存など（設定の保存 1回）",
+     "tone": "n",
+     "label": "その他",
+     "trigger_name": null,
+     "jobs": [],
+     "entries": [
+      [
+       "2026-12-23 09:20:00",
+       "000",
+       "INFO",
+       "1",
+       "設定保存 job=A",
+       "setting",
+       "info",
+       false
+      ]
+     ]
+    },
+    {
+     "kind": "run",
+     "no": 2,
+     "ts": "2026-12-23 09:10:00",
+     "end": "2026-12-23 09:10:02",
+     "trigger": "schedule-batch:1",
+     "state": "cancelled",
+     "failed": 0,
+     "issues": 0,
+     "rows": 0,
+     "seconds": 2,
+     "variants": null,
+     "reason": "0/1件完了後に中断されました",
+     "key": "2026-12-23 09:10:00|run|2026-12-23 09:10:00,001 [INFO] [pid 1] 処理開始 trigger=schedule-batch:1 jobs=1 対象=['A']",
+     "title": "A",
+     "tone": "warn",
+     "label": "中断",
+     "trigger_name": "自動",
+     "jobs": [
+      {
+       "name": "A",
+       "state": "running",
+       "rows": null,
+       "elapsed": null,
+       "error": ""
+      }
+     ],
+     "entries": [
+      [
+       "2026-12-23 09:10:00",
+       "001",
+       "INFO",
+       "1",
+       "処理開始 trigger=schedule-batch:1 jobs=1 対象=['A']",
+       "execution",
+       "info",
+       false
+      ],
+      [
+       "2026-12-23 09:10:01",
+       "000",
+       "INFO",
+       "1",
+       "WORKER_START line=ライン 1 pid=4 job=A queue_index=1/1",
+       "execution",
+       "info",
+       false
+      ],
+      [
+       "2026-12-23 09:10:02",
+       "000",
+       "INFO",
+       "1",
+       "RUN_CANCELLED 中断されました: 0/1件完了後に中断されました",
+       "execution",
+       "info",
+       false
+      ]
+     ]
+    },
+    {
+     "kind": "run",
+     "no": 1,
+     "ts": "2026-12-23 09:00:00",
+     "end": "2026-12-23 09:00:04",
+     "trigger": "manual",
+     "state": "ng",
+     "failed": 2,
+     "issues": 1,
+     "rows": 0,
+     "seconds": 4,
+     "variants": null,
+     "reason": "2件失敗しました",
+     "key": "2026-12-23 09:00:00|run|2026-12-23 09:00:00,001 [INFO] [pid 1] 処理開始 trigger=manual jobs=2 対象=['A', 'B']",
+     "title": "2件（A・B）",
+     "tone": "ng",
+     "label": "失敗 2",
+     "trigger_name": "手動",
+     "jobs": [
+      {
+       "name": "A",
+       "state": "ng",
+       "rows": null,
+       "elapsed": null,
+       "error": ""
+      },
+      {
+       "name": "B",
+       "state": "ng",
+       "rows": null,
+       "elapsed": null,
+       "error": ""
+      }
+     ],
+     "entries": [
+      [
+       "2026-12-23 09:00:00",
+       "001",
+       "INFO",
+       "1",
+       "処理開始 trigger=manual jobs=2 対象=['A', 'B']",
+       "execution",
+       "info",
+       false
+      ],
+      [
+       "2026-12-23 09:00:01",
+       "000",
+       "INFO",
+       "1",
+       "WORKER_START line=ライン 1 pid=2 job=A queue_index=1/2",
+       "execution",
+       "info",
+       false
+      ],
+      [
+       "2026-12-23 09:00:02",
+       "000",
+       "INFO",
+       "1",
+       "WORKER_END line=ライン 1 pid=2 job=A returncode=3221225477 ok=False elapsed=1.00s",
+       "performance",
+       "info",
+       false
+      ],
+      [
+       "2026-12-23 09:00:03",
+       "000",
+       "INFO",
+       "1",
+       "WORKER_END line=ライン 1 pid=3 job=B returncode=1 ok=False elapsed=1.00s",
+       "performance",
+       "info",
+       false
+      ],
+      [
+       "2026-12-23 09:00:04",
+       "000",
+       "ERROR",
+       "1",
+       "異常終了: 2件失敗しました\n・A: 落ちた\n・B: 落ちた",
+       "error",
+       "error",
+       true
+      ]
+     ]
+    }
+   ],
+   "reports": [
+    {
+     "run": 0,
+     "parts": {
+      "summary": true,
+      "env": true,
+      "issues": true,
+      "full": false
+     },
+     "env": {
+      "版": "2.1.3",
+      "同時実行ライン": 6,
+      "PC": ""
+     },
+     "ctx": 1,
+     "text": "■ その他 · 2026-12-23 09:20:00 · 起動・設定の保存など（設定の保存 1回）\n結果: その他 / 0秒\n■ 環境\n  版: 2.1.3\n  同時実行ライン: 6\n■ エラーと注意の行（ありません）"
+    },
+    {
+     "run": 0,
+     "parts": {
+      "summary": false,
+      "env": false,
+      "issues": false,
+      "full": true
+     },
+     "env": null,
+     "ctx": 3,
+     "text": "■ その他 · 2026-12-23 09:20:00 · 起動・設定の保存など（設定の保存 1回）\n■ この実行のログの全文\n2026-12-23 09:20:00,000 [INFO] [pid 1] 設定保存 job=A"
+    },
+    {
+     "run": 0,
+     "parts": {
+      "summary": true,
+      "env": false,
+      "issues": true,
+      "full": false
+     },
+     "env": null,
+     "ctx": 3,
+     "text": "■ その他 · 2026-12-23 09:20:00 · 起動・設定の保存など（設定の保存 1回）\n結果: その他 / 0秒\n■ エラーと注意の行（ありません）"
+    },
+    {
+     "run": 1,
+     "parts": {
+      "summary": true,
+      "env": true,
+      "issues": true,
+      "full": false
+     },
+     "env": {
+      "版": "2.1.3",
+      "同時実行ライン": 6,
+      "PC": ""
+     },
+     "ctx": 1,
+     "text": "■ 実行指令 2 · 2026-12-23 09:10:00 · 自動 · A\n結果: 中断 / 2秒 / 理由: 0/1件完了後に中断されました\n  - A: 途中\n■ 環境\n  版: 2.1.3\n  同時実行ライン: 6\n■ エラーと注意の行（ありません）"
+    },
+    {
+     "run": 1,
+     "parts": {
+      "summary": false,
+      "env": false,
+      "issues": false,
+      "full": true
+     },
+     "env": null,
+     "ctx": 3,
+     "text": "■ 実行指令 2 · 2026-12-23 09:10:00 · 自動 · A\n■ この実行のログの全文\n2026-12-23 09:10:00,001 [INFO] [pid 1] 処理開始 trigger=schedule-batch:1 jobs=1 対象=['A']\n2026-12-23 09:10:01,000 [INFO] [pid 1] WORKER_START line=ライン 1 pid=4 job=A queue_index=1/1\n2026-12-23 09:10:02,000 [INFO] [pid 1] RUN_CANCELLED 中断されました: 0/1件完了後に中断されました"
+    },
+    {
+     "run": 1,
+     "parts": {
+      "summary": true,
+      "env": false,
+      "issues": true,
+      "full": false
+     },
+     "env": null,
+     "ctx": 3,
+     "text": "■ 実行指令 2 · 2026-12-23 09:10:00 · 自動 · A\n結果: 中断 / 2秒 / 理由: 0/1件完了後に中断されました\n  - A: 途中\n■ エラーと注意の行（ありません）"
+    },
+    {
+     "run": 2,
+     "parts": {
+      "summary": true,
+      "env": true,
+      "issues": true,
+      "full": false
+     },
+     "env": {
+      "版": "2.1.3",
+      "同時実行ライン": 6,
+      "PC": ""
+     },
+     "ctx": 1,
+     "text": "■ 実行指令 1 · 2026-12-23 09:00:00 · 手動 · 2件（A・B）\n結果: 失敗 2 / 4秒 / 理由: 2件失敗しました\n  - A: 失敗\n  - B: 失敗\n■ 環境\n  版: 2.1.3\n  同時実行ライン: 6\n■ エラーと注意の行（1件・前後1行）\n2026-12-23 09:00:03,000 [INFO] [pid 1] WORKER_END line=ライン 1 pid=3 job=B returncode=1 ok=False elapsed=1.00s\n2026-12-23 09:00:04,000 [ERROR] [pid 1] 異常終了: 2件失敗しました\n・A: 落ちた\n・B: 落ちた"
+    },
+    {
+     "run": 2,
+     "parts": {
+      "summary": false,
+      "env": false,
+      "issues": false,
+      "full": true
+     },
+     "env": null,
+     "ctx": 3,
+     "text": "■ 実行指令 1 · 2026-12-23 09:00:00 · 手動 · 2件（A・B）\n■ この実行のログの全文\n2026-12-23 09:00:00,001 [INFO] [pid 1] 処理開始 trigger=manual jobs=2 対象=['A', 'B']\n2026-12-23 09:00:01,000 [INFO] [pid 1] WORKER_START line=ライン 1 pid=2 job=A queue_index=1/2\n2026-12-23 09:00:02,000 [INFO] [pid 1] WORKER_END line=ライン 1 pid=2 job=A returncode=3221225477 ok=False elapsed=1.00s\n2026-12-23 09:00:03,000 [INFO] [pid 1] WORKER_END line=ライン 1 pid=3 job=B returncode=1 ok=False elapsed=1.00s\n2026-12-23 09:00:04,000 [ERROR] [pid 1] 異常終了: 2件失敗しました\n・A: 落ちた\n・B: 落ちた"
+    },
+    {
+     "run": 2,
+     "parts": {
+      "summary": true,
+      "env": false,
+      "issues": true,
+      "full": false
+     },
+     "env": null,
+     "ctx": 3,
+     "text": "■ 実行指令 1 · 2026-12-23 09:00:00 · 手動 · 2件（A・B）\n結果: 失敗 2 / 4秒 / 理由: 2件失敗しました\n  - A: 失敗\n  - B: 失敗\n■ エラーと注意の行（1件・前後3行）\n2026-12-23 09:00:01,000 [INFO] [pid 1] WORKER_START line=ライン 1 pid=2 job=A queue_index=1/2\n2026-12-23 09:00:02,000 [INFO] [pid 1] WORKER_END line=ライン 1 pid=2 job=A returncode=3221225477 ok=False elapsed=1.00s\n2026-12-23 09:00:03,000 [INFO] [pid 1] WORKER_END line=ライン 1 pid=3 job=B returncode=1 ok=False elapsed=1.00s\n2026-12-23 09:00:04,000 [ERROR] [pid 1] 異常終了: 2件失敗しました\n・A: 落ちた\n・B: 落ちた"
+    }
+   ]
   }
  ]
 }

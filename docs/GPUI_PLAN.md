@@ -62,7 +62,7 @@ GPUI は Rust 1.100 以上が要り（手引き）、窓（`desktop/`）は `rus
 | 3 | 中規模の面（`logs`・`calendar`・`paths`） | PNG・自己診断（GPUI 版） |
 | 4 | 大きな面（`jobs`・`viewer`・`layouts`・`mqueries`・`joins`）と、跨る物（実行キュー・進み具合・速さを測る・RNE の調査・配布の帯） | PNG・自己診断 |
 | 5 | 窓: GPUI の窓（通知領域・1 つだけ起動・常駐・ファイル選択・保存・エクスプローラーで開く）と、起動画面（CLAUDE.md §3 の手順で作り直す） | 自己診断（Xvfb）・**実機** |
-| 6 | Tauri・WebView・`static/`・`templates/` の撤去（Python は 2.232.0 で済）、配る zip・更新・`install_local.cmd`・自己診断の作り替え | CI（Windows）・**実機** |
+| 6 | Tauri・WebView・`static/`・`templates/` の撤去（Python は 2.233.0 で済）、配る zip・更新・`install_local.cmd`・自己診断の作り替え | CI（Windows）・**実機** |
 
 ## 4. 今の窓が持つ物の置き換え先
 

@@ -111,6 +111,33 @@ RuntimeError: 条件の項目が見つかりません
 '''
 
 
+class CalendarFitTest(unittest.TestCase):
+ """カレンダーのマスに並べる札の配分（calFit）。どの組み合わせでも、マスに入る数を超えない"""
+ def fit(self,cases):
+  node=shutil.which('node')
+  if not node:self.skipTest('node がありません')
+  a=JS.index('function calFit(');block=JS[a:JS.index('\n}',a)+2]
+  r=subprocess.run([node,'-e',block+'\nconsole.log(JSON.stringify(JSON.parse(process.argv[1]).map(c=>calFit(...c))))',json.dumps(cases)],capture_output=True,text=True,encoding='utf-8',timeout=60)
+  self.assertEqual(r.returncode,0,r.stderr);return json.loads(r.stdout)
+
+ def test_never_overflows_and_never_hides_silently(self):
+  cases=[[s,i,[k%3==0 for k in range(e)],cap] for s in range(8) for i in (0,1) for e in range(8) for cap in range(2,8)]
+  for (s,i,bad,cap),f in zip(cases,self.fit(cases)):
+   shown=f['s']+f['i']+len(f['e']);rest=s+i+len(bad)-shown
+   self.assertLessEqual(shown+(1 if rest else 0),cap,(s,i,bad,cap,f))
+   if rest:self.assertEqual(shown,cap-1,('空いた行を残さない',s,i,bad,cap,f))
+   if bad:self.assertTrue(f['e'],('実績がある日は、実績を必ず 1 つは見せる',s,i,bad,cap,f))
+
+ def test_failures_come_first_in_the_original_order(self):
+  self.assertEqual(self.fit([[5,1,[False,True,False,False,True,False],5]])[0],{'s':1,'i':1,'e':[1,4]})
+  self.assertEqual(self.fit([[3,0,[False],9]])[0],{'s':3,'i':0,'e':[0]},'入りきる日は、そのまま全部')
+
+ def test_hidden_always_wins(self):
+  """hidden の付いた物が、部品の display（grid・flex）で出てしまわない。規則は全体に 1 つ"""
+  css=(ROOT/'static'/'app.css').read_text(encoding='utf-8')
+  self.assertRegex(css,r'(?m)^\[hidden\]\{display:none!important\}$')
+
+
 class LogParseTest(unittest.TestCase):
  """ログ・診断（2.1.3 案 K）のログの読み解き。app.js の logparse の塊だけを node で動かす"""
  @classmethod
@@ -138,6 +165,13 @@ class LogParseTest(unittest.TestCase):
   self.assertEqual(got[4],'設備単位実績（値ごと 3値）')
   self.assertEqual(got[5],'3件（設備単位実績・在庫一覧 ほか）')
   self.assertEqual(got[6],'起動・設定の保存など（設定の保存 1回）')
+
+ def test_cancel_and_a_crashed_worker_are_told_apart(self):
+  """中断は「中断」、結果を残せずに落ちたワーカーの対象は「失敗」。どちらも「終わりの記録なし」「途中」にしない。"""
+  got=self.run_js('''(()=>{const f=t=>buildLogRuns(parseLogEntries(t)).map(r=>[r.state,r.reason,r.jobs.map(j=>j.state)]);
+   return [f('2026-12-23 09:00:00,001 [INFO] [pid 1] 処理開始 trigger=manual jobs=1\\n2026-12-23 09:00:01,000 [INFO] [pid 1] WORKER_END line=1 job=A ok=False\\n2026-12-23 09:00:02,000 [ERROR] [pid 1] 異常終了: 1件失敗しました'),
+    f('2026-12-23 09:00:00,001 [INFO] [pid 1] 処理開始 trigger=manual jobs=1\\n2026-12-23 09:00:02,000 [INFO] [pid 1] RUN_CANCELLED 中断されました: 0/1件完了後に中断されました')]})()'''.replace('\n   ',' ').replace('\n    ',' '))
+  self.assertEqual(got,[[['ng','1件失敗しました',['ng']]],[['cancelled','0/1件完了後に中断されました',[]]]])
 
  def test_continuation_lines_join_the_error(self):
   got=self.run_js("runs[3].entries.filter(e=>e.level==='ERROR').map(e=>[e.raw.length,e.msg.split('\\n').length])")
