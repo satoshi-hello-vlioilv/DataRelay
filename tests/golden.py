@@ -48,12 +48,14 @@ OS_BOUND={'test_rust_diagworker':None,
  'test_rust_config':frozenset({'test_functions'}),
  'test_rust_mfiles':None,   # ファイルの属性・リンク・作った時刻・時差は OS ごとの意味（Windows は隠し属性・作成時刻・リンクの作れるかが別）。Windows は生の Python と比べる
  'test_rust_exit':frozenset({'test_dir_save'}),   # 配る入口のショートカットを作れるか（shortcut.available が Windows では True）
- 'test_rust_navistatus_route':frozenset({'test_failure_path_with_real_worker'}),   # 本物の探し方（DLL の候補・失敗の文）は OS で違う
  'test_rust_usersroot':None,   # ホームの場所の示し方（%USERPROFILE%）・届くかの確かめ方が OS で違う
  'test_rust_naviscan':None,   # 候補の並び（Windows は x64 が先）・VC ランタイムの有無・根の無い道の扱い
- 'test_rust_runner':frozenset({'test_rne_notes'}),   # rne_key 系（下）と同じ: RNE の鍵が、Windows では小文字・\\ になる
  'test_rust_releasedir':frozenset({'test_dry'}),   # `a\\..` のように無いフォルダーを経由する道を、Windows は解けない（reachable が False）
- **{m:None for m in ('test_rust_inspectroutes','test_rust_rnemaster','test_rust_splittrial','test_rust_runsplit','test_rust_axisblock','test_rust_variantscount','test_rust_rnelayout','test_rust_navidiag','test_rust_variantspreview')}}
+ **{m:None for m in ('test_rust_inspectroutes','test_rust_rnemaster','test_rust_splittrial','test_rust_runsplit','test_rust_axisblock','test_rust_variantscount','test_rust_rnelayout','test_rust_navidiag','test_rust_variantspreview')},
+ # 場所の書き方が答え・頼みの鍵に入る（`\\` と `/`・ドライブ名・一時フォルダーの長さ・根の無い道の扱い）。Windows の写しを録るまで、Windows は生の Python と比べる
+ # （PR #265 の Windows CI の実測: 写しでは 17 本が食い違い、同じ試験が生の Python とは一致した）
+ **{m:None for m in ('test_rust_diag','test_rust_inspecttask','test_rust_join','test_rust_login','test_rust_mfolder','test_rust_splitbatch','test_rust_text','test_rust_viewer',
+                     'test_rust_navistatus_route','test_rust_runner','test_rust_localrun','test_rust_mpreview','test_rust_mpostpreview')}}
 
 
 def use_gold(mod,store=EXPECTED,force=False):
