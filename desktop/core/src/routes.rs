@@ -386,7 +386,6 @@ impl Core {
         self.route(ask).ok()
     }
 
-    /// この問い合わせに当たる表のルート（`/api/docs/<doc_id>` の形）。無ければ None。
     /// handle に、Python へ回した理由をつけたもの。
     pub fn route(&self, ask: &Ask) -> Result<Reply, Reason> {
         let method = if ask.method == "HEAD" { "GET" } else { ask.method };
