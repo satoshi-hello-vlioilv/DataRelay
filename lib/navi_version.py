@@ -2,5 +2,5 @@
 
 置き場の版を見分ける決まり（2.0.0 から）がこのファイルを読むので、名前と 1 行目の書き方は変えない。更新履歴は changelog.toml。
 """
-APP_VERSION='2.235.0'; APP_VERSION_TITLE='使っている部品を新しくし、配るファイルの指紋を Release に載せた'; APP_RELEASED_AT='2026-12-23'
+APP_VERSION='2.236.0'; APP_VERSION_TITLE='対象ファイルの一覧を状態ごとに区切り、失敗の原因と次にすることを出した'; APP_RELEASED_AT='2026-12-23'
 BUILD_VERSION=f'{APP_VERSION}-web'

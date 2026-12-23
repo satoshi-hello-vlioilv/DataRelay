@@ -78,7 +78,7 @@ footer{grid-row:3;position:static;min-height:56px;padding-top:7px;padding-bottom
 /* 対象ファイル一覧は上ぞろえ。余りの高さを取るのは表だけ。
 
    以前は grid-template-rows で「何行目が auto で、どこが 1fr か」を数えて書いていた。
-   数える書き方は、要素が1つ増えた瞬間に崩れる ―― 実際、注意の帯（fresh-board）が
+   数える書き方は、要素が1つ増えた瞬間に崩れる ―― 実際、注意の帯（いまは一覧の区切り）が
    出ると1つずれて、余りの高さを実行キューが取り、その下に大きな空白ができていた。
 
    縦一列に積んで「伸びるのは表だけ」と書けば、上に何が増えても減っても何も起きない。 */
@@ -274,7 +274,8 @@ tr:has(.rowprogress.is-running) td{background:#f6fcfd}tr:has(.rowprogress.is-err
 .rp-age.ok{color:#0a7a54}
 .rp-age.warn{color:#a76100}
 .rp-age.ng{color:#b93b32}
-.rp-age.none{color:#8d9ba4;font-weight:700}
+.rp-age.none{color:#5f747e;font-weight:700}
+.rp-why{display:block;font-size:11px;color:#a4362c;text-overflow:ellipsis}
 .rp-when{font-size:11px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;color:#6f838d;font-variant-numeric:tabular-nums}
 .rp-flag{font-size:10.5px;font-weight:800;border-radius:4px;padding:1px 6px;flex:none;white-space:nowrap}
 .rp-flag.warn{background:#fbf1de;color:#8a5c10}
@@ -1569,9 +1570,10 @@ body:has(.autosave-state.is-saving) .autosave-mark{background:#0b8ea8;box-shadow
 .alert-badge[hidden]{display:none!important}
 .alert-badge .ab-ic{font-style:normal;font-weight:900;font-size:12px;width:19px;height:19px;flex:none;
  display:grid;place-items:center;border-radius:999px;background:#ffffff2e}
-.alert-badge .ab-text{display:grid;gap:1px;text-align:left;min-width:0}
-.alert-badge .ab-text b{font-size:11.5px;font-weight:800;white-space:nowrap}
-.alert-badge .ab-text span{font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px;opacity:.85}
+.alert-badge .ab-text{display:flex;align-items:baseline;gap:7px;text-align:left;min-width:0}
+.alert-badge .ab-text b{font-size:12.5px;font-weight:800;white-space:nowrap}
+.alert-badge .ab-text span:empty{display:none}
+.alert-badge .ab-text span{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px;opacity:.85}
 .alert-badge.ab-error{background:#c2503f;border-color:#e08776}
 .alert-badge.ab-error:hover{background:#d15c4a}
 .alert-badge.ab-warn{background:#a97a25;border-color:#d8ac60}
@@ -3227,12 +3229,11 @@ dialog #toast{bottom:auto;top:18px;right:50%;transform:translateX(50%);box-shado
 /* ============================================================
    2.9.0 上部を詰めて、一覧の表を広く見せる（案の比べ方は tests/ui-proposals/2026-10-topbar）。
    これまでは 帯 68px → タブ → 検索の段 → 件数と操作の2行 → 実行キューの段 と積まれ、
-   表の見出しが 1728×1152 で上から約24%、確認待ちの知らせが出ると約43% まで下がっていた。
+   表の見出しが 1728×1152 で上から約24%、知らせの帯が出ると約43% まで下がっていた。
      ・タブは帯の中へ（帯とタブで1段・46px）
      ・対象ファイルの道具は1段（40px）。ほとんど使わない検索・選ぶ欄は「絞り込み」のポップオーバーへ畳み、
        いまの条件はボタンに要約して出す。列の表示などは「表示」のメニューへ
      ・選んだときは、道具の段ごと「選んだ物への操作」に入れ替える（表は下へずれない）
-     ・確認待ちは1行の帯。どの行かは一覧の左の線で示す
      ・実行キューは、待ちや実行があるときだけ出す
    ============================================================ */
 /* 帯: アプリ名・タブ・状態・全件実行・終了 */
@@ -3257,7 +3258,7 @@ dialog #toast{bottom:auto;top:18px;right:50%;transform:translateX(50%);box-shado
 /* 共通設定の中の切り替え: 低く（説明はかざすと出る） */
 .subnav{margin:6px 0 6px;padding:3px}
 .subnav button{padding:4px 12px}
-/* 対象ファイル: 道具の段・表・（あれば）確認待ちの帯と実行キュー を縦に積み、余りの高さは表が取る */
+/* 対象ファイル: 道具の段・表・（あれば）実行キュー を縦に積み、余りの高さは表が取る */
 #jobs.on{display:flex;flex-direction:column}
 #jobs>.tablebox{flex:1 1 auto;min-height:0}
 #jobs>*:not(.tablebox){flex:none}
@@ -3281,7 +3282,7 @@ dialog #toast{bottom:auto;top:18px;right:50%;transform:translateX(50%);box-shado
 .jb-anchor{position:relative}
 .jb-pop{position:absolute;top:36px;left:0;z-index:30;background:#fff;border:1px solid #c8d6dc;border-radius:10px;
  box-shadow:0 14px 40px #15384d33;padding:10px}
-.jb-filter{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px 10px;width:520px}
+.jb-filter{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 10px;width:420px}
 .jb-filter label{display:grid;gap:4px;font-size:11.5px;font-weight:800;color:#4f6873}
 .jb-filter .jb-search{grid-column:1/-1}
 .jb-filter input,.jb-filter select{height:32px;font-size:12.5px}
@@ -3300,23 +3301,32 @@ dialog #toast{bottom:auto;top:18px;right:50%;transform:translateX(50%);box-shado
 .jb-sel .tbtn.go{background:#14a89f;border-color:transparent}
 .jb-sel .tbtn.go:hover{background:#17bdb2}
 .jb-sel .tbtn.x{margin-left:auto;background:transparent;border-color:transparent;color:#cfe3ea}
-/* 確認待ち: 1行の帯。色は一覧の左の線と同じ（橙＝遅れ・未実行、赤＝失敗・保留） */
-.fresh-line{--fl:#8a5a0c;--fl-bg:#fdf6e9;--fl-edge:#efd6a6;display:flex;align-items:center;gap:10px;height:34px;margin:0 0 6px;
- padding:0 6px 0 10px;border:1px solid var(--fl-edge);border-radius:8px;background:var(--fl-bg);color:var(--fl);font-size:12px;min-width:0}
-.fresh-line.is-ng{--fl:#a4463d;--fl-bg:#fdf1ef;--fl-edge:#f0c9c3}
-.fresh-line>svg{flex:none}
-.fresh-line>b{font-weight:900;white-space:nowrap}
-.fl-kinds{white-space:nowrap;font-weight:700}
-.fl-names{display:flex;align-items:center;gap:2px;min-width:0;flex:1;overflow:hidden;white-space:nowrap}
-.fl-name{height:24px;padding:0 6px;background:transparent;color:#22404d;font-size:12px;font-weight:700;border-radius:5px;text-decoration:underline;text-decoration-color:#0000;flex:none}
-.fl-name:hover{background:#ffffffa8;text-decoration-color:currentColor;filter:none}
-.fl-names small{font-size:11.5px;color:#7a6a52;overflow:hidden;text-overflow:ellipsis;padding-left:4px}
-.fl-only{height:26px;padding:0 10px;font-size:11.5px;background:#fff;color:var(--fl);border:1px solid var(--fl-edge);border-radius:6px;white-space:nowrap}
-.fresh-line .fb-close{height:26px;width:26px;padding:0;display:grid;place-items:center;background:transparent;color:var(--fl);opacity:.75;border-radius:6px}
-.fresh-line .fb-close:hover{opacity:1;background:#ffffffa8}
-/* 確認待ちの行の印: 左端の短い角丸の線（行の下地で描くので、カードの角でも曲がらず、落とす先の線とも重ならない） */
-.jobs-table tbody tr.is-stale>td:first-child{--mark:#e0a43a;background-image:linear-gradient(var(--mark),var(--mark));background-repeat:no-repeat;background-size:3px 24px;background-position:3px center}
-.jobs-table tbody tr.is-stale-ng>td:first-child{--mark:#c9574d}
+/* 対象の状態（2.236.0。案の比べ方は tests/ui-proposals/2026-12-notice）。
+   色はここで1度だけ決め、件数の切り替え・一覧の区切り・グループの見出し・行の札が同じ物を使う */
+.jt,.sec-head,.grp-chip{--st:#3c5561;--st-bg:#f1f5f7;--st-line:#dfe8ec;--dot:#b4c1c7}
+.jt.ng,.sec-head.ng,.grp-chip.ng{--st:#a4362c;--st-bg:#fdf1ef;--st-line:#f3d5d0;--dot:#c9574d}
+.jt.warn,.sec-head.warn,.grp-chip.warn{--st:#7a520f;--st-bg:#faf6ec;--st-line:#efe3c6;--dot:#e0a43a}
+/* 件数の切り替え: 溝の中で、選んだ物だけが白く浮く */
+.job-tabs{display:flex;align-items:center;gap:2px;height:36px;padding:3px;border-radius:9px;background:#e3eaee;flex:none}
+.jt{height:30px;padding:0 12px;display:inline-flex;align-items:center;gap:6px;border-radius:7px;background:transparent;color:var(--st);font-size:12.5px;font-weight:700;white-space:nowrap}
+.jt:hover{background:#ffffff8c;filter:none}
+.jt b{font-size:13.5px;font-variant-numeric:tabular-nums}
+.jt.on{background:#fff;box-shadow:0 1px 3px #15384d2e;color:#0b4f5c}
+.jt.on.ng,.jt.on.warn{color:var(--st)}
+.jt.ng:not(.is-zero) b{padding:0 7px;border-radius:999px;background:#a4362c;color:#fff;font-size:12px;line-height:18px}
+.jt.is-zero{color:#5f747e;font-weight:600}
+/* 状態ごとの区切り: 何件・なぜ・次にすること。表の見出しの下に残る */
+.jobs-table tr.sec-head td{position:sticky;top:var(--jobs-th,37px);z-index:1;height:42px;padding:0;background:var(--st-bg);border-bottom:1px solid var(--st-line)}
+.sec-bar{display:flex;align-items:center;gap:10px;height:42px;padding:0 14px;min-width:0;font-size:12.5px;color:#3c5561}
+.sec-bar svg{color:var(--st);flex:none}
+.sec-bar>b{font-size:14px;font-weight:800;color:var(--st);white-space:nowrap}
+.sec-note{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sec-file{font-weight:800;color:#17384e}
+.is-grouped tr.sec-head td{background:#f3f6f8;border-bottom:0}
+.is-grouped .sec-bar{background:var(--st-bg);border-radius:12px 12px 0 0;box-shadow:inset 0 0 0 1px var(--st-line)}
+.sec-path{font-size:11px;color:#5b6f79;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 人が直さないと進まない行の印: 左端の短い角丸の線（行の下地で描くので、カードの角でも曲がらず、落とす先の線とも重ならない） */
+.jobs-table tbody tr.is-ng>td:first-child{background-image:linear-gradient(#c9574d,#c9574d);background-repeat:no-repeat;background-size:3px 24px;background-position:3px center}
 /* 全行が同じ出力先のときは、見出しに1度だけ書く */
 .jobs-table th .th-sub{display:block;margin-top:1px;font-size:10.5px;font-weight:600;color:#7f929a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .jobs-table th .th-sub .output-link{display:inline;font-size:10.5px;color:#4f7f8e}
@@ -3327,9 +3337,6 @@ footer .autosave-state{margin-left:0;padding:0;background:transparent;border:0;f
 .foot-hint b{color:#4f6873}
 body[data-pane="jobs"] .foot-hint{display:inline}
 @media (max-height:720px){footer{min-height:0;height:28px}}
-.tbtn.warn{height:28px;border-radius:999px;background:#fdf3e1;border-color:#efd6a6;color:#8a5a0c}
-.tbtn.warn:hover{background:#fbebcc}
-.tbtn.warn.is-ng{background:#fdf1ef;border-color:#f0c9c3;color:#a4463d}
 
 /* ============================================================
    2.10.0 共通設定（読取マスタ・ファイル結合・Power Query）を、対象ファイル（2.9.0）と同じ形にし、
@@ -3408,9 +3415,8 @@ main:has(#layouts.on,#joins.on,#mqueries.on)>.subnav{margin-bottom:0}
 .grp-n{font-size:11.5px;font-weight:700;color:#6b7f88;white-space:nowrap}
 .grp-n small{font-size:11px;font-weight:600;margin-left:2px}
 .grp-chips{display:flex;gap:12px;align-items:center;min-width:0;overflow:hidden}
-.grp-chip{--st:#6e7880;display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:700;color:var(--st);white-space:nowrap}
-.grp-chip::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--dot,#b4c1c7)}
-.grp-chip.warn{--st:#8a5a0c;--dot:#e0a43a}.grp-chip.ng{--st:#a4463d;--dot:#c9574d}
+.grp-chip{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:700;color:var(--st);white-space:nowrap}
+.grp-chip::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--dot)}
 .grp-sp{flex:1}
 .grp-live{display:flex;align-items:center;gap:8px;font-size:11.5px;font-weight:800;color:#0b6577;white-space:nowrap}
 .grp-live i{display:block;width:170px;height:7px;border-radius:999px;background:#dce7ea;overflow:hidden}
@@ -3458,7 +3464,7 @@ main:has(#layouts.on,#joins.on,#mqueries.on)>.subnav{margin-bottom:0}
 .jobs-table th .th-sub{white-space:normal;word-break:normal;overflow-wrap:anywhere;line-height:1.3;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
 .jobs-table th .th-sub .output-link{white-space:normal}
 /* 選んだ行（2.12.0。案の比べ方は tests/ui-proposals/2026-10-job-groups2 の B）: 地色と濃い名前だけ。行ごとの枠を重ねない。
-   行の左の線（確認待ちの印）はそのまま残す */
+   行の左の線（失敗・未反映の印）はそのまま残す */
 .jobs-table tbody tr.selected{outline:0;background:#e6f4f7}
 .jobs-table tbody tr.selected .col-name .primarytext{color:#0b4f5c}
 .jb-sel .sel-groups{font-size:12px;color:#cfe3ea;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:360px;margin-right:4px}
