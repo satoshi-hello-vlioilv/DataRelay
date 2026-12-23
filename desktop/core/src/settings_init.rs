@@ -173,6 +173,10 @@ pub fn ensure(core: &Core) -> bool {
 /// 起動のはじめの手順を行う（app.init_settings_db）。失敗しても Python と同じく続けられる所は続け、記録に残す。
 pub fn init(core: &Core) -> E {
     let p = places(core).ok_or("置き場を決められません")?;
+    // 共有の users\<名前> は、本人だけのアクセス権で作る（中の Config を作る前に）
+    if let Some(b) = core.bases().filter(|b| b.data_source == "user") {
+        crate::privatedir::ensure_logged(Path::new(&b.data_root), "users").map_err(|e| e.to_string())?;
+    }
     if let Some(d) = p.master.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }

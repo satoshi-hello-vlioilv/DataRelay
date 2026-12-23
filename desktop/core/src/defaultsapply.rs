@@ -155,6 +155,10 @@ fn migrate(core: &Core, cfg: &Map<String, Value>, bases: &Bases, d: Option<&Defa
     }
     let id = d.and_then(|d| d.manifest.get("id")).cloned();
     let carry = mode != "overwrite";
+    // 移す先が共有の users\<名前> なら、本人だけのアクセス権で作ってから写す
+    if let Err(e) = crate::privatedir::ensure_logged(&dest, "users") {
+        return Ok(fail(400, &format!("手元へ移せません: {e}")));
+    }
     let copied = match carry_settings(core, cfg, bases, &dest, carry) {
         Ok(v) => v,
         Err(e) => return Ok(fail(400, &format!("手元へ移せません: {e}"))),

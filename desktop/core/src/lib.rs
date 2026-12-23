@@ -71,6 +71,7 @@ pub mod post;
 mod postpreview;
 pub mod postrun;
 mod poststeps;
+mod privatedir;
 pub mod probe;
 pub mod publish;
 pub mod pychar;

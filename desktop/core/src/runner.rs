@@ -114,20 +114,16 @@ impl Background {
 
 /// 抽出の途中のファイルを置く場所（app.dde_staging_folder）。Navigator は ASCII の道しか読めないので、ASCII で書ける場所を
 /// 順に探す（このPCの置き場の work → 一時置き場の DataRelay\work → Windows だけ C:\DataRelayWork）。
-/// C:\ の直下を本人だけのアクセス権にする手当て（2.5.3）は、まだ移していない（最後の手段なので、使うのはまれ）。
+/// C:\ の直下は、同じ PC のほかの利用者も読み書きできるので、作るときに本人だけのアクセス権にする（privatedir.rs）。
 pub fn staging_folder() -> Option<PathBuf> {
-    let mut cands = vec![crate::paths::local_root().join("work"), std::env::temp_dir().join("DataRelay").join("work")];
-    if cfg!(windows) {
-        cands.push(PathBuf::from("C:/DataRelayWork"));
+    use crate::privatedir as pd;
+    let ready =
+        |p: &PathBuf, make: &dyn Fn(&PathBuf) -> std::io::Result<()>| p.to_string_lossy().is_ascii() && make(p).is_ok() && pd::writable(p);
+    let cands = [crate::paths::local_root().join("work"), std::env::temp_dir().join("DataRelay").join("work")];
+    if let Some(p) = cands.into_iter().find(|p| ready(p, &|p| std::fs::create_dir_all(p))) {
+        return Some(p);
     }
-    cands.into_iter().find(|p| {
-        p.to_string_lossy().is_ascii() && std::fs::create_dir_all(p).is_ok() && {
-            let t = p.join(".write_test");
-            let ok = std::fs::write(&t, b"ok").is_ok();
-            let _ = std::fs::remove_file(&t);
-            ok
-        }
-    })
+    cfg!(windows).then(|| PathBuf::from("C:/DataRelayWork")).filter(|p| ready(p, &|p| pd::ensure_logged(p, "work")))
 }
 
 /// 画面の状態の最初の形（app.status の初期値）。

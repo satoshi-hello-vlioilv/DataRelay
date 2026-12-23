@@ -539,4 +539,157 @@ mod tests {
         let tips = busy_advice(Path::new("D:\\x\\out.csv"), Some(&io::Error::from_raw_os_error(5)));
         assert!(tips[0].starts_with("out.csv が読み取り専用になっていないか"), "{tips:?}");
     }
+
+    // ==== 書き手の約束（docs/SHARED_READ.md の W1〜W3） ====
+
+    use crate::gates::Held;
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+
+    /// 公開先と、公開するファイル（終わったら消す）。
+    struct Place {
+        root: PathBuf,
+        src: PathBuf,
+        dst: PathBuf,
+        roots: Roots,
+    }
+
+    impl Place {
+        fn new(name: &str) -> Place {
+            let root = std::env::temp_dir().join(format!("dr-publish-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir_all(root.join("share")).unwrap();
+            let me = Place {
+                src: root.join("built.csv"),
+                dst: root.join("share").join("out.csv"),
+                roots: Roots { local_root: root.join("local"), local_backup: root.join("backup") },
+                root,
+            };
+            fs::write(&me.src, "new").unwrap();
+            fs::write(&me.dst, "old").unwrap();
+            me
+        }
+
+        fn pending(&self) -> PathBuf {
+            let p = self.root.join("share").join("out.pending_20261011_120000.csv");
+            fs::write(&p, "pending").unwrap();
+            p
+        }
+
+        /// 公開先のフォルダーにある目印。
+        fn marks(&self) -> Vec<String> {
+            let names = fs::read_dir(self.root.join("share")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned());
+            names.filter(|n| n.starts_with(".out.csv.") && n.ends_with(".incoming")).collect()
+        }
+
+        fn text(&self) -> String {
+            fs::read_to_string(&self.dst).unwrap()
+        }
+
+        fn publish(&self, opts: &Opts, gate: Option<&dyn Hold>) -> R<Published> {
+            let now = chrono::NaiveDateTime::default();
+            publish(&self.src, &self.dst, &self.root.join("backup"), &self.roots, opts, false, now, gate, &mut Vec::new())
+        }
+
+        fn apply(&self, opts: &Opts, gate: Option<&dyn Hold>, found: Option<&dyn Fn()>) -> Option<PathBuf> {
+            let now = chrono::NaiveDateTime::default();
+            apply_pending(&self.dst, &self.root.join("backup"), &self.roots, opts, now, gate, found, &mut Vec::new()).unwrap()
+        }
+    }
+
+    impl Drop for Place {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn quick(grace: f64) -> Opts {
+        Opts { backup_enabled: false, timing: Timing { grace, deadline: 0.3, backoff: vec![0.05] }, ..Opts::new(3) }
+    }
+
+    /// 鍵を握るたびに、その時点で見えている物（目印の数・公開先の中身）を控える。
+    struct Watch<'a> {
+        place: &'a Place,
+        held: AtomicBool,
+        seen: Mutex<Vec<(usize, String, Instant)>>,
+    }
+
+    struct Release<'a>(&'a AtomicBool);
+    impl Drop for Release<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
+
+    impl Hold for Watch<'_> {
+        fn hold(&self) -> Box<dyn Held + '_> {
+            assert!(!self.held.swap(true, Ordering::SeqCst), "鍵を重ねて取らない");
+            self.seen.lock().unwrap().push((self.place.marks().len(), self.place.text(), Instant::now()));
+            Box::new(Release(&self.held))
+        }
+    }
+
+    impl<'a> Watch<'a> {
+        fn new(place: &'a Place) -> Self {
+            Watch { place, held: AtomicBool::new(false), seen: Mutex::new(Vec::new()) }
+        }
+    }
+
+    #[test]
+    fn the_real_grace_is_three_seconds_and_the_real_deadline_is_twenty() {
+        let t = Timing::default();
+        assert_eq!((t.grace, t.deadline), (3.0, 20.0), "docs/SHARED_READ.md の W2・W3 と同じ");
+    }
+
+    #[test]
+    fn the_mark_is_out_for_the_grace_before_the_file_is_replaced() {
+        let p = Place::new("mark");
+        let w = Watch::new(&p);
+        assert!(matches!(p.publish(&quick(0.4), Some(&w)).unwrap(), Published::Done { .. }));
+        let seen = w.seen.lock().unwrap();
+        // 1 回目に握るとき（目印へ写す前）と、2 回目に握るとき（置き換える前）
+        assert_eq!((seen.len(), seen[0].0), (2, 0));
+        assert_eq!((seen[1].0, seen[1].1.as_str()), (1, "old"), "W1: 置き換える前に目印が見える");
+        assert!(seen[1].2 - seen[0].2 >= Duration::from_millis(380), "W2: 目印を出してから猶予だけ空ける（待ちは鍵の外）");
+        assert_eq!((p.text().as_str(), p.marks().len()), ("new", 0));
+    }
+
+    #[test]
+    fn a_pending_version_also_goes_through_the_mark() {
+        let p = Place::new("pending");
+        let pending = p.pending();
+        let w = Watch::new(&p);
+        let found = Cell::new(0);
+        assert_eq!(p.apply(&quick(0.0), Some(&w), Some(&|| found.set(found.get() + i32::from(pending.exists())))), Some(pending.clone()));
+        assert_eq!(found.get(), 1, "入れ始める前に 1 回だけ知らせる");
+        // 一覧・目印へ移す・置き換える、の 3 回
+        let seen = w.seen.lock().unwrap();
+        assert_eq!(seen.iter().map(|x| x.0).collect::<Vec<_>>(), [0, 0, 1], "W1");
+        assert_eq!((p.text().as_str(), pending.exists(), p.marks().len()), ("pending", false, 0));
+    }
+
+    #[test]
+    fn nothing_is_said_when_there_is_no_pending_version() {
+        let p = Place::new("none");
+        assert_eq!(p.apply(&quick(0.0), None, Some(&|| panic!("保留が無いのに知らせた"))), None);
+    }
+
+    #[test]
+    fn a_pending_version_stays_when_the_target_is_still_busy() {
+        let p = Place::new("busy");
+        let pending = p.pending();
+        let busy = Opts { busy_first: u32::MAX, ..quick(0.0) };
+        assert_eq!(p.apply(&busy, None, None), None);
+        assert_eq!(fs::read_to_string(&pending).unwrap(), "pending", "W3: 保留の名前へ戻す");
+        assert_eq!((p.text().as_str(), p.marks().len()), ("old", 0), "目印は残さない");
+    }
+
+    #[test]
+    fn a_new_version_becomes_pending_when_the_target_is_busy() {
+        let p = Place::new("busy-new");
+        let busy = Opts { busy_first: u32::MAX, ..quick(0.0) };
+        let Published::Pending { pending, .. } = p.publish(&busy, None).unwrap() else { panic!("公開できた") };
+        assert_eq!((fs::read_to_string(pending).unwrap().as_str(), p.text().as_str(), p.marks().len()), ("new", "old", 0), "W3");
+    }
 }
