@@ -7,7 +7,8 @@
   bytes とタプルを往復できる・一時フォルダーの名前を直して戻す・同じ頼みで答えが割れたら取り直しを断る
 実行: python -m unittest tests.test_golden_expected -v
 """
-import base64,getpass,gzip,io,json,re,shutil,socket,sys,tempfile,unittest,zipfile
+import base64,getpass,gzip,io,json,os,re,shutil,socket,sys,tempfile,unittest,zipfile
+from unittest import mock
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -198,7 +199,7 @@ class ExpectedRecordingsTest(unittest.TestCase):
  def test_recordings_hold_no_environment_paths(self):
   """写しに、この PC・この作業フォルダー・この利用者に固有の文字（絶対パス・ホーム・一時フォルダー・利用者名・PC 名）が残っていない
   （残っていると、別の作業フォルダー・別の PC で試験を流したとき、写しとの差で必ず赤くなる）。OS に依らない: 固定の目印と、この環境の文字（JSON の書き方の違いも含む）を調べる。"""
-  patterns=[r'/home/',r'/root/',r'/Users/(?!other/)',r'\.claude',r'worktrees',r'agent-[0-9a-f]{6,}',r'/tmp/',r'/var/folders/']
+  patterns=[r'/home/',r'/root/',r'/Users/(?!other/)',r'runneradmin|runnervm|RUNNER~1',r'\.claude',r'worktrees',r'agent-[0-9a-f]{6,}',r'/tmp/',r'/var/folders/']
   literals=[]
   for _,r in golden.env_roots():literals+=[r,r.replace('\\','\\\\'),r.replace('\\','/')]
   for who in (getpass.getuser(),socket.gethostname()):
@@ -210,6 +211,20 @@ class ExpectedRecordingsTest(unittest.TestCase):
    text=gzip.decompress(f.read_bytes()).decode('utf-8')
    m=pat.search(text)
    self.assertIsNone(m,f'{f.name} に環境に固有の文字が残っています: {text[max(0,m.start()-30):m.end()+30]!r}' if m else '')
+
+ def test_windows_names_do_not_leak_into_keys_or_recordings(self):
+  """Windows の道: 直すのはこの PC 自身の名前だけ（試験が仮に付けた名前は、写しの鍵にそのまま入る）。利用者名は印にして残し、読むときにいまの利用者に戻す。"""
+  with mock.patch.object(golden,'NT',True),mock.patch.dict(golden.BASE_ENV,COMPUTERNAME='CIHOST1'),mock.patch.dict(os.environ,COMPUTERNAME='PCX'):
+   self.assertEqual(golden.tok({'env':'PCX','host':'CIHOST1'}),{'env':'PCX','host':'vm'})
+   with tempfile.TemporaryDirectory() as d,mock.patch.object(golden.getpass,'getuser',return_value='someone'):
+    st,mod=Path(d)/'expected','test_rust_diag';k=(str(st),mod)
+    self.addCleanup(lambda:[golden._STORES.pop(k,None),golden._DIRTY.discard(k)])
+    v={'user':'someone','profile':'C:\\Users\\someone','other':'someoneelse'}
+    with mock.patch.object(golden,'_STORES',{k:{'a':v}}),mock.patch.object(golden,'_DIRTY',{k}):golden.flush()
+    text=gzip.decompress(golden.nt_path(mod,st).read_bytes()).decode('utf-8')
+    self.assertEqual(json.loads(text)['a'],{'user':'<USER>','profile':'C:\\Users\\<USER>','other':'someoneelse'})
+    golden.getpass.getuser.return_value='another'
+    self.assertEqual(golden.load(mod,st)['a'],{'user':'another','profile':'C:\\Users\\another','other':'someoneelse'})
 
  def test_guard_catches_a_leaked_path(self):
   """見張りの目印そのものの確かめ（固定の見本）: 絶対パスの混ざった文字は目印に掛かる。"""
