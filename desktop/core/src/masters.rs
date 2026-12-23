@@ -412,7 +412,7 @@ pub(crate) fn s(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
-/// navi_text.validate_layout（整えた読取マスタを、このままでは使えない理由）。正規表現の区切りは Python の re で確かめるので Pass。
+/// navi_text.validate_layout（整えた読取マスタを、このままでは使えない理由）。
 pub(crate) fn validate_layout(l: &Value) -> R<Vec<String>> {
     let mut bad = Vec::new();
     let cols = columns(l);
@@ -437,7 +437,7 @@ pub(crate) fn validate_layout(l: &Value) -> R<Vec<String>> {
                 .into(),
             );
         } else if delim == "regex" {
-            return Err(Pass);
+            bad.extend(crate::textread::regex_problem(text));
         }
     }
     for (i, c) in cols.iter().enumerate() {

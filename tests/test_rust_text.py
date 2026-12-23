@@ -40,7 +40,25 @@ class TextReadParityTest(unittest.TestCase):
    rs=self.call([{'fn':'decode','args':{'enc':enc,'hex':b.hex()}} for b in bs])
    bad=[(b.hex(),b.decode(enc,errors='replace'),x) for b,x in zip(bs,rs) if b.decode(enc,errors='replace')!=x]
    self.assertEqual(bad,[],f'{enc}: {len(bad)}件違う')
-  self.assertEqual(self.call([{'fn':'decode','args':{'enc':e,'hex':'41'}} for e in ('euc_jp','shift_jis','utf-16')]),['pass']*3)
+
+ def test_decode_jis_and_utf16_like_python(self):
+  """euc_jp・shift_jis（標準）・utf-16。1 バイト・2 バイトの組の全部と、euc_jp の補助漢字（0x8F で始まる 3 バイト）の全部。
+  Python が読めない組のうち、NEC・IBM の拡張の字（①・髙など。標準の表には無いが、実際のファイルには混ざる）だけは、Rust が読む。"""
+  one=[bytes([c]) for c in range(256)]
+  pairs=lambda heads,tails:[bytes([a,b]) for a in heads for b in tails]
+  sets={'shift_jis':one+pairs([*range(0x81,0xa0),*range(0xe0,0xfd)],range(256)),
+        'euc_jp':one+pairs([0x8e,*range(0xa1,0xff)],range(256))+[b'\x8f'+x for x in pairs(range(0xa1,0xff),range(0xa1,0xff))]+[b'\x8f\xa2\x20x',b'\xa4\x20x',b'a\xa4']}
+  for enc,bs in sets.items():
+   rs=self.call([{'fn':'decode','args':{'enc':enc,'hex':b.hex()}} for b in bs]);more=0
+   for b,x in zip(bs,rs):
+    want=b.decode(enc,errors='replace')
+    if want==x:continue
+    more+=1;self.assertIn('\ufffd',want,f'{enc} {b.hex()}: Python は読めるのに違う字');self.assertLess(x.count('\ufffd'),want.count('\ufffd'),f'{enc} {b.hex()}: 読めない字の置き換え方が違う')
+   self.assertLess(more,3000,enc);self.assertGreater(len(bs)-more,6000,enc)
+  rnd=random.Random(12)
+  bs=[head+''.join(rnd.choice('aあ髙1😀\n') for _ in range(rnd.randrange(8))).encode(e)+rnd.choice([b'',b'\x41',b'\x00\xd8']) for head,e in ((b'\xff\xfe','utf-16-le'),(b'\xfe\xff','utf-16-be'),(b'','utf-16-le')) for _ in range(300)]
+  rs=self.call([{'fn':'decode','args':{'enc':'utf-16','hex':b.hex()}} for b in bs])
+  self.assertEqual([(b.hex(),b.decode('utf-16',errors='replace'),x) for b,x in zip(bs,rs) if b.decode('utf-16',errors='replace')!=x][:5],[])
 
  def files(self):
   d=self.t/'texts';d.mkdir(exist_ok=True)
@@ -153,19 +171,43 @@ class TextReadParityTest(unittest.TestCase):
   self.assertEqual([_to_number(v,0,i) for v in ('-','+,',' - ') for i in (True,False)],[None]*6)
   self.assertEqual(_to_number('12-',0,True),'-12')
 
- def test_python_only_cases(self):
-  """正規表現の区切り・euc_jp・数でない行数・float() が読むかもしれない字・見当付けで最も多い数が並ぶ場合は、Python へ回す。"""
+ def test_shapes_that_used_to_go_to_python(self):
+  """正規表現の区切り（囲みの組・行末・空の項目をまとめる・まちがった決まり）・euc_jp・utf-16・指数の形の数・見当付けで最も多い数が並ぶ場合。
+  2.229.0 までは Rust が答えず Python へ回していたので、Python を外した製品では使えなかった。"""
   self.py(MAKE,'tp',json.dumps({'cfg':{'jobs':[]}}))
-  d=self.files()
-  reqs=[post('/api/text-preview',{'layout':{'mode':'delimited','delimiter':'regex','delimiter_text':r'\s+','columns':[{'name':'a'}]},'path':str(d/'space.txt')}),
-        post('/api/text-preview',{'layout':{'encoding':'euc_jp','columns':[COL('a',1,2)]},'path':str(d/'fixed.txt')}),
-        post('/api/text-preview',{'layout':{'encoding':'cp932','columns':[COL('a',1,2)]},'path':str(d/'fixed.txt'),'lines':'x'}),
-        post('/api/text-preview',{'layout':{'mode':'delimited','encoding':'utf-8','delimiter':'semicolon','columns':[{'name':'n','type':'numeric'}]},'path':str(self.sci(d))}),
-        post('/api/text-sniff',{'layout':{'encoding':'utf-8'},'path':str(d/'tie.txt')})]
-  self.assertEqual([x['status'] for x in self.rust('tp',reqs)],[0]*len(reqs))
+  d=self.files();self.sci(d);f=lambda n:str(d/n)
+  (d/'euc.txt').write_bytes('品番東京都\nＡ１大阪〜\n'.encode('euc_jp'));(d/'u16.txt').write_bytes('品番\t数\r\nねじ\t12\r\n'.encode('utf-16'))
+  rx=lambda text,**k:dict({'mode':'delimited','delimiter':'regex','delimiter_text':text,'encoding':'cp932','columns':[{'name':'a'},{'name':'b'},{'name':'c'}]},**k)
+  C2=[{'name':'a'},{'name':'b','type':'integer'}]
+  reqs=[post('/api/text-preview',{'layout':rx(r'\s+'),'path':f('space.txt')}),
+        post('/api/text-preview',{'layout':rx(r'(\s)\s*',header_row=True),'path':f('space.txt')}),
+        post('/api/text-preview',{'layout':rx(r'[　 ]+$|\s+',collapse=True),'path':f('space.txt')}),
+        post('/api/text-preview',{'layout':rx(r'\s*'),'path':f('space.txt')}),
+        post('/api/text-sniff',{'layout':rx(r'\s+',header_row=True),'path':f('space.txt')}),
+        post('/api/text-preview',{'layout':{'encoding':'euc_jp','unit':'char','columns':[COL('a',1,2),COL('b',3,3)]},'path':f('euc.txt')}),
+        post('/api/text-preview',{'layout':{'encoding':'euc_jp','unit':'byte','columns':[COL('a',1,4),COL('b',5,3)]},'path':f('euc.txt')}),
+        post('/api/text-preview',{'layout':{'mode':'delimited','delimiter':'tab','encoding':'utf-16','header_row':True,'columns':C2},'path':f('u16.txt')}),
+        post('/api/text-sniff',{'layout':{'encoding':'utf-16','header_row':True},'path':f('u16.txt')}),
+        post('/api/text-preview',{'layout':{'encoding':'shift_jis','unit':'byte','columns':[COL('a',1,4),COL('b',5,8)]},'path':f('space.txt')}),
+        post('/api/text-preview',{'layout':{'mode':'delimited','encoding':'utf-8','delimiter':'semicolon','columns':[{'name':'n','type':'numeric'}]},'path':f('sci.txt'),'lines':50}),
+        post('/api/text-sniff',{'layout':{'encoding':'utf-8'},'path':f('tie.txt')})]
+  py=self.py(ASK,'tp',json.dumps(reqs,ensure_ascii=False),NOW);rs=self.rust('tp',reqs)
+  for q,p,x in zip(reqs,py,rs):self.assertEqual((x['status'],json.loads(x['body'] or 'null')),(p['status'],json.loads(p['body'])),q['body'][:200])
+  self.assertEqual([p['status'] for p in py],[200,200,200,400]+[200]*8)
+
+ def test_numbers_python_could_not_read(self):
+  """旧 Python と、わざと変えた読み方: 全角の数字は半角で書く・数でない字（nan・1_000・--5 など。旧 Python はそのまま書き出した）は読めない数に数える。
+  まちがった決まり（正規表現）は、下読みでも見当付けでも、理由つきで断る。"""
+  self.py(MAKE,'tn',json.dumps({'cfg':{'jobs':[]}}));d=self.files()
+  p=d/'odd.txt';p.write_bytes('１２\n１.５\nnan\n1_000\n--5\n²\nA\n1E5\n'.encode('utf-8'))
+  reqs=[post('/api/text-preview',{'layout':{'mode':'delimited','encoding':'utf-8','columns':[{'name':'n','type':'numeric'}]},'path':str(p),'lines':50})]
+  reqs+=[post(u,{'layout':{'mode':'delimited','delimiter':'regex','delimiter_text':'(','encoding':'utf-8','columns':[{'name':'n'}]},'path':str(p)}) for u in ('/api/text-preview','/api/text-sniff')]
+  a,b,c=[(x['status'],json.loads(x['body'])) for x in self.rust('tn',reqs)]
+  self.assertEqual([r[0] for r in a[1]['rows']],['12','1.5','','','','','','1E5']);self.assertEqual(a[1]['stat']['type_errors'],5)
+  for st,v in (b,c):self.assertEqual(st,400);self.assertIn('（正規表現）が読めません',v['error'])
 
  def sci(self,d):
-  p=d/'sci.txt';p.write_bytes(b'1e5\n2\n');return p
+  p=d/'sci.txt';p.write_bytes(b'1e5\n2\n-1.5E-3\n.5\n1e400\n');return p
 
 
 if __name__=='__main__':unittest.main()

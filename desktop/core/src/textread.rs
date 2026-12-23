@@ -1,16 +1,18 @@
 //! テキストの読み取り（2.26.0〜）。lib/navi_text.py の read_text_rows・preview_text・sniff_delimited と同じ結果にする。
 //!
-//! 読取マスタの画面の「下読み」（POST /api/text-preview）と「区切りの見当付け」（POST /api/text-sniff）に答える。
-//! 実行（中間 CSV を作る）は、まだ Python が受け持つ（出力の段で移す）。
+//! 読取マスタの画面の「下読み」（POST /api/text-preview）と「区切りの見当付け」（POST /api/text-sniff）に答え、
+//! 実行（localrun の中間 CSV・結合の材料）でも同じ読み方をする。
 //!
-//! Python と同じに読むための決まり:
+//! 読み方の決まり:
 //!   - 文字コードは Python の codecs と同じ字にする。cp932 は CPython の _codecs_jp.c と同じ順で読み、
-//!     読めないバイトは1バイトずつ U+FFFD にする（2バイトの字の対応は encoding_rs の Shift_JIS の表。
-//!     全部の組み合わせを tests/test_rust_text.py が Python と比べる）
+//!     読めないバイトは1バイトずつ U+FFFD にする（2バイトの字の対応は encoding_rs の表。
+//!     全部の組み合わせを tests/test_rust_text.py が Python と比べる）。
+//!     shift_jis（標準）は、Python が断る NEC・IBM の拡張の字（①・髙など）も読む
 //!   - 字で数える・区切りは、ファイルを字で開いたときと同じく \r・\n・\r\n で行を分ける。
 //!     バイトで数えるときは、バイトで開いたときと同じく \n だけで分ける
-//!   - Python と同じに読めると言えない物は Python へ回す: euc_jp・shift_jis・utf-16、正規表現の区切り、
-//!     数や日付の欄の全角の数字（isdigit が真で int が落ちることがある）、float() が読むかもしれない字
+//!   - 数の欄は、全角の数字も読んで半角で書く。数でない字（inf・nan・桁の _・符号の重なり）は「読めない」に数える
+//!     （旧 Python は、上付きの数字で落ち、nan・1_000・--5 はそのまま書き出していた）
+
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
 use crate::{masters, pyish, routes::Core, writer};
@@ -26,15 +28,21 @@ pub enum Enc {
     Utf8,
     Utf8Sig,
     Latin1,
+    ShiftJis,
+    EucJp,
+    Utf16,
 }
 
-/// 読取マスタの文字コード（normalize 済み）。Python と同じに読めると言えない物は None。
+/// 読取マスタの文字コード（normalize 済み。config の TEXT_ENCODINGS の全部）。
 pub fn enc_of(name: &str) -> Option<Enc> {
     match name {
         "cp932" => Some(Enc::Cp932),
         "utf-8" => Some(Enc::Utf8),
         "utf-8-sig" => Some(Enc::Utf8Sig),
         "latin-1" => Some(Enc::Latin1),
+        "shift_jis" => Some(Enc::ShiftJis),
+        "euc_jp" => Some(Enc::EucJp),
+        "utf-16" => Some(Enc::Utf16),
         _ => None,
     }
 }
@@ -50,9 +58,73 @@ fn cp932_pair(c: u8, c2: u8) -> Option<char> {
     }
 }
 
+/// JIS の「～」など 6 字。Windows の表（cp932）と、標準の表（shift_jis・euc_jp）で、当てる Unicode が違う。
+fn jis_standard(c: char) -> char {
+    match c {
+        '\u{ff5e}' => '\u{301c}',
+        '\u{2225}' => '\u{2016}',
+        '\u{ff0d}' => '\u{2212}',
+        '\u{ffe0}' => '\u{a2}',
+        '\u{ffe1}' => '\u{a3}',
+        '\u{ffe2}' => '\u{ac}',
+        c => c,
+    }
+}
+
+/// euc_jp の 1 字（使ったバイトの数つき。読めなければ None）。
+fn euc_char(b: &[u8]) -> Option<(char, usize)> {
+    let n = match b[0] {
+        0..=0x7f => return Some((b[0] as char, 1)),
+        0x8e => 2,
+        0x8f => 3,
+        _ => 2,
+    };
+    let (s, had) = encoding_rs::EUC_JP.decode_without_bom_handling(b.get(..n)?);
+    let mut it = s.chars();
+    match (had, it.next(), it.next()) {
+        // 補助漢字（3 バイト）の「~」だけは、標準の表では半角
+        (false, Some('\u{ff5e}'), None) if n == 3 => Some(('~', n)),
+        (false, Some(c), None) => Some((if n == 3 { c } else { jis_standard(c) }, n)),
+        _ => None,
+    }
+}
+
 /// bytes.decode(enc, errors='replace')。→ (字, 読めないバイトがあったか)。
 pub fn decode(enc: Enc, b: &[u8]) -> (String, bool) {
     match enc {
+        Enc::ShiftJis => {
+            let (mut bad, mut out) = (false, String::with_capacity(b.len()));
+            let (s, had) = decode(Enc::Cp932, b);
+            for c in s.chars() {
+                // cp932 だけが 1 バイトで読む 0x80・0xA0・0xFD〜0xFF は、標準の表に無い
+                let gone = matches!(c, '\u{80}' | '\u{f8f0}'..='\u{f8f3}');
+                bad |= gone;
+                out.push(if gone { '\u{fffd}' } else { jis_standard(c) });
+            }
+            (out, had || bad)
+        }
+        Enc::EucJp => {
+            let (mut out, mut bad, mut i) = (String::with_capacity(b.len()), false, 0);
+            while i < b.len() {
+                let (c, n) = euc_char(&b[i..]).unwrap_or_else(|| {
+                    bad = true;
+                    ('\u{fffd}', 1)
+                });
+                out.push(c);
+                i += n;
+            }
+            (out, bad)
+        }
+        Enc::Utf16 => {
+            // 先頭の印（BOM）で並びを決める。無ければ、この PC（x86・ARM）と同じ下位が先
+            let (e, rest) = match b {
+                [0xff, 0xfe, rest @ ..] => (encoding_rs::UTF_16LE, rest),
+                [0xfe, 0xff, rest @ ..] => (encoding_rs::UTF_16BE, rest),
+                _ => (encoding_rs::UTF_16LE, b),
+            };
+            let (s, had) = e.decode_without_bom_handling(rest);
+            (s.into_owned(), had)
+        }
         Enc::Latin1 => (b.iter().map(|&x| x as char).collect(), false),
         Enc::Utf8 => {
             let (s, had) = encoding_rs::UTF_8.decode_without_bom_handling(b);
@@ -166,8 +238,33 @@ fn trim(v: &str, mode: &str) -> String {
 
 // ==== 区切り ================================================================
 
-/// 1件を値の並びへ分ける（splitter。正規表現の区切りは Python の re で分けるので、呼ぶ側が Pass にする）。
+/// 正規表現の区切り。行末の `\Z` だけは、Rust の書き方（`\z`）に直す。
+fn regex_of(text: &str) -> Result<fancy_regex::Regex, String> {
+    fancy_regex::Regex::new(&text.replace("\\Z", "\\z")).map_err(|e| e.to_string())
+}
+
+/// 正規表現の区切りが使えない理由（使えれば None。読取マスタの検査と、下読み・実行の前に見る）。
+pub(crate) fn regex_problem(text: &str) -> Option<String> {
+    match regex_of(text).and_then(|rx| rx.is_match("").map_err(|e| e.to_string())) {
+        Ok(false) => None,
+        Ok(true) => Some("区切りの決まり（正規表現）が空の文字にも当たります。1文字以上に当たる形にしてください".into()),
+        Err(e) => Some(format!("区切りの決まり（正規表現）が読めません: {e}")),
+    }
+}
+
+/// この読取マスタの区切りが使えない理由（正規表現のときだけ見る）。
+fn delimiter_problem(l: &Value) -> Option<String> {
+    let used = l["mode"] == json!("delimited") && l["delimiter"] == json!("regex");
+    if used {
+        regex_problem(l["delimiter_text"].as_str().unwrap_or(""))
+    } else {
+        None
+    }
+}
+
+/// 1件を値の並びへ分ける（splitter）。正規表現は、当たった所で分ける（囲みは見ない）。
 struct Splitter {
+    regex: Option<fancy_regex::Regex>,
     sep: Vec<char>,
     quote: Option<char>,
     collapse: bool,
@@ -176,8 +273,10 @@ struct Splitter {
 impl Splitter {
     fn new(l: &Value) -> R<Splitter> {
         let delim = l["delimiter"].as_str().unwrap_or("comma");
+        let text = l["delimiter_text"].as_str().unwrap_or("");
+        let regex = if delim == "regex" { Some(regex_of(text).map_err(|_| Pass)?) } else { None };
         let sep: String = match delim {
-            "regex" => return Err(Pass),
+            "regex" => text.to_string(),
             "custom" => l["delimiter_text"].as_str().unwrap_or("").to_string(),
             "tab" => "\t".into(),
             "semicolon" => ";".into(),
@@ -194,7 +293,7 @@ impl Splitter {
             "none" => None,
             _ => Some('"'),
         };
-        Ok(Splitter { sep: sep.chars().collect(), quote, collapse: l["collapse"] == json!(true) })
+        Ok(Splitter { regex, sep: sep.chars().collect(), quote, collapse: l["collapse"] == json!(true) })
     }
 
     fn drop_empty(&self, xs: Vec<String>) -> Vec<String> {
@@ -209,8 +308,24 @@ impl Splitter {
         }
     }
 
+    /// re.split（当たった所で分ける。決まりの中の ( ) に当たった字も、値として間に入る）。
+    fn split_regex(&self, rx: &fancy_regex::Regex, s: &str) -> Vec<String> {
+        let (mut out, mut at) = (Vec::new(), 0);
+        for c in rx.captures_iter(s).map_while(Result::ok) {
+            let Some(all) = c.get(0) else { continue };
+            out.push(s[at..all.start()].to_string());
+            out.extend(c.iter().skip(1).map(|g| g.map(|g| g.as_str().to_string()).unwrap_or_default()));
+            at = all.end();
+        }
+        out.push(s[at..].to_string());
+        self.drop_empty(out)
+    }
+
     /// → (値の並び, 囲みが閉じないまま終わったか)。
     fn scan(&self, s: &str) -> (Vec<String>, bool) {
+        if let Some(rx) = &self.regex {
+            return (self.split_regex(rx, s), false);
+        }
         let c: Vec<char> = s.chars().collect();
         let n = self.sep.len();
         let starts = |i: usize| c.len() >= i + n && c[i..i + n] == self.sep[..];
@@ -305,19 +420,25 @@ fn records(lines: Vec<String>, sp: &Splitter) -> Vec<(String, usize)> {
 
 // ==== 型 ====================================================================
 
-/// _to_number（数として読む。読めなければ None、空なら ""）。Python と同じに読めると言えない字は Pass。
-fn to_number(text: &str, scale: usize, integer_only: bool) -> R<Option<String>> {
-    let s: String = pyish::strip(text).replace([',', '\u{3000}'], "");
+/// 全角などの数字を半角に直す（ほかの字はそのまま）。
+fn ascii_digits(s: &str) -> String {
+    s.chars().map(|c| pyish::digit(c).and_then(|d| char::from_digit(d, 10)).unwrap_or(c)).collect()
+}
+
+/// 指数の形の数か（1e5・1.5E-3・.5e2。符号は外してある）。
+fn is_exponent(s: &str) -> bool {
+    let digits = |x: &str| x.bytes().all(|b| b.is_ascii_digit());
+    let Some((head, exp)) = s.split_once(['e', 'E']) else { return false };
+    let (a, b) = head.split_once('.').unwrap_or((head, ""));
+    let exp = exp.strip_prefix(['+', '-']).unwrap_or(exp);
+    digits(a) && digits(b) && !(a.is_empty() && b.is_empty()) && !exp.is_empty() && digits(exp)
+}
+
+/// _to_number（数として読む。読めなければ None、空なら ""）。
+fn to_number(text: &str, scale: usize, integer_only: bool) -> Option<String> {
+    let s = ascii_digits(pyish::strip(text)).replace([',', '\u{3000}'], "");
     if s.is_empty() {
-        return Ok(Some(String::new()));
-    }
-    if !s.is_ascii() {
-        // 全角の数字・上付きの数字・全角の空白などは、isdigit・int・float が読むかどうかが字で違う → Python へ回す。
-        // それ以外の字（漢字など）が混じれば、isdigit も float も読めない
-        if s.chars().any(|c| !c.is_ascii() && (c.is_numeric() || pyish::is_space(c))) {
-            return Err(Pass);
-        }
-        return Ok(None);
+        return Some(String::new());
     }
     let mut s = s;
     let mut sign = "";
@@ -331,7 +452,7 @@ fn to_number(text: &str, scale: usize, integer_only: bool) -> R<Option<String>> 
         s.remove(0);
     }
     if s.is_empty() {
-        return Ok(None);
+        return None;
     }
     let digits = |x: &str| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit());
     // str(int(x))（前の 0 を落とす）
@@ -344,35 +465,31 @@ fn to_number(text: &str, scale: usize, integer_only: bool) -> R<Option<String>> 
         }
     };
     if integer_only {
-        return Ok(digits(&s).then(|| format!("{sign}{}", int_text(&s))));
+        return digits(&s).then(|| format!("{sign}{}", int_text(&s)));
     }
     if digits(&s) {
         if scale > 0 {
             let w = s.len().max(scale + 1);
             let p = format!("{s:0>w$}");
             let (a, b) = p.split_at(p.len() - scale);
-            return Ok(Some(format!("{sign}{}.{b}", int_text(a))));
+            return Some(format!("{sign}{}.{b}", int_text(a)));
         }
-        return Ok(Some(format!("{sign}{}", int_text(&s))));
+        return Some(format!("{sign}{}", int_text(&s)));
     }
     if let Some((head, tail)) = s.split_once('.') {
         if (head.is_empty() || digits(head)) && (tail.is_empty() || digits(tail)) {
             let h = if head.is_empty() { "0".to_string() } else { int_text(head) };
-            return Ok(Some(format!("{sign}{h}.{}", if tail.is_empty() { "0" } else { tail })));
+            return Some(format!("{sign}{h}.{}", if tail.is_empty() { "0" } else { tail }));
         }
     }
-    // float(s) が読むかもしれない字（指数・inf・nan・桁の _・空白）だけでできていれば、Python へ回す
-    if s.chars().all(|c| c.is_ascii_digit() || ".eE+-_ \t\n\r\x0b\x0cinfINFtyTYaA".contains(c)) {
-        return Err(Pass);
-    }
-    Ok(None)
+    is_exponent(&s).then(|| format!("{sign}{s}"))
 }
 
 /// _parse_stamp（書式どおりに読めたら (年,月,日,時,分,秒)）。
-fn parse_stamp(value: &str, pattern: &str, want_time: bool) -> R<Option<[u32; 6]>> {
-    let s: Vec<char> = pyish::strip(value).chars().collect();
+fn parse_stamp(value: &str, pattern: &str, want_time: bool) -> Option<[u32; 6]> {
+    let s: Vec<char> = ascii_digits(pyish::strip(value)).chars().collect();
     if s.is_empty() {
-        return Ok(None);
+        return None;
     }
     let (mut got, mut pos): (Vec<(char, u32)>, usize) = (Vec::new(), 0);
     for (role, n) in masters::stamp_plan(pattern) {
@@ -382,54 +499,51 @@ fn parse_stamp(value: &str, pattern: &str, want_time: bool) -> R<Option<[u32; 6]
         };
         let chunk: Vec<char> = s.iter().skip(pos).take(n).copied().collect();
         pos += n;
-        if chunk.iter().any(|c| !c.is_ascii() && c.is_numeric()) {
-            return Err(Pass); // 全角の数字（isdigit と int が字で違う）
-        }
         if chunk.len() != n || !chunk.iter().all(char::is_ascii_digit) {
-            return Ok(None);
+            return None;
         }
-        let v: u32 = chunk.iter().collect::<String>().parse().map_err(|_| Pass)?;
+        let v: u32 = chunk.iter().collect::<String>().parse().ok()?;
         match got.iter_mut().find(|(r, _)| *r == role) {
             Some(x) => x.1 = v, // 同じ役割が2度あれば後の値（辞書へ入れ直すのと同じ）
             None => got.push((role, v)),
         }
     }
     if pos < s.len() {
-        return Ok(None);
+        return None;
     }
     let get = |r: char| got.iter().find(|(x, _)| *x == r).map(|(_, v)| *v);
     let y = get('Y').or_else(|| get('y').map(|y| if y <= 69 { 2000 + y } else { 1900 + y }));
-    let Some(y) = y else { return Ok(None) };
+    let y = y?;
     let (mo, d, h, mi, se) =
         (get('M').unwrap_or(1), get('D').unwrap_or(1), get('h').unwrap_or(0), get('m').unwrap_or(0), get('s').unwrap_or(0));
     let ok = (1..=9999).contains(&y) && chrono::NaiveDate::from_ymd_opt(y as i32, mo, d).is_some() && h < 24 && mi < 60 && se < 60;
     if !ok {
-        return Ok(None);
+        return None;
     }
-    Ok(Some(if want_time { [y, mo, d, h, mi, se] } else { [y, mo, d, 0, 0, 0] }))
+    Some(if want_time { [y, mo, d, h, mi, se] } else { [y, mo, d, 0, 0, 0] })
 }
 
 /// 列1本ぶんの型のあてはめ（_converter）。→ Some(新しい値) / None（型に読めない）。
-fn convert(col: &Value, v: &str) -> R<Option<String>> {
+fn convert(col: &Value, v: &str) -> Option<String> {
     let t = col["type"].as_str().unwrap_or("text");
     match t {
-        "text" => Ok(Some(v.to_string())),
+        "text" => Some(v.to_string()),
         "integer" => to_number(v, 0, true),
         "numeric" => to_number(v, 0, false),
         "real" => to_number(v, col["scale"].as_u64().unwrap_or(0) as usize, false),
         _ => {
             let want_time = t == "datetime";
             if pyish::strip(v).is_empty() {
-                return Ok(Some(String::new()));
+                return Some(String::new());
             }
             let fmt = col["format"].as_str().filter(|f| !f.is_empty()).unwrap_or(if want_time { "YYYYMMDDHHMMSS" } else { "YYYYMMDD" });
-            Ok(parse_stamp(v, fmt, want_time)?.map(|[y, mo, d, h, mi, se]| {
+            parse_stamp(v, fmt, want_time).map(|[y, mo, d, h, mi, se]| {
                 if want_time {
                     format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{se:02}")
                 } else {
                     format!("{y:04}-{mo:02}-{d:02}")
                 }
-            }))
+            })
         }
     }
 }
@@ -576,7 +690,7 @@ fn read_rows(bytes: &[u8], l: &Value, limit: usize) -> R<Read> {
                 if c["type"].as_str().unwrap_or("text") == "text" {
                     continue;
                 }
-                match convert(c, &out[i])? {
+                match convert(c, &out[i]) {
                     Some(v) => out[i] = v,
                     None => {
                         type_errors += 1;
@@ -640,14 +754,18 @@ fn resolve_text(core: &Core, c: &Map<String, Value>, raw: &str) -> R<String> {
     Ok(core.bases().ok_or(Pass)?.resolve_in(raw, Some(&folder)))
 }
 
-/// ファイルの中身（無ければ None）。読めない（権限など）ときは Python の例外の字を作れないので Pass。
-fn file_bytes(path: &str) -> R<Option<Vec<u8>>> {
-    match std::fs::metadata(path) {
-        // 大きなファイルは Python へ回す（Python は必要な行まで読んで止まる。こちらは丸ごと読むため）
-        Ok(m) if m.is_file() && m.len() > 64 << 20 => Err(Pass),
-        Ok(m) if m.is_file() => std::fs::read(path).map(Some).map_err(|_| Pass),
-        _ => Ok(None),
-    }
+/// 下読みで読む大きさの上限。行は 100 行までしか使わないので、大きなファイルは頭だけを読む。
+const HEAD_BYTES: u64 = 64 << 20;
+
+/// 下読みに使うファイルの中身と、ファイルの大きさ。読めなければ、その理由の文。
+fn file_bytes(path: &str) -> Result<(Vec<u8>, u64), String> {
+    use std::io::Read;
+    let Some(size) = std::fs::metadata(path).ok().filter(|m| m.is_file()).map(|m| m.len()) else {
+        return Err(format!("ファイルがありません: {path}"));
+    };
+    let mut out = Vec::new();
+    let read = std::fs::File::open(path).and_then(|f| f.take(HEAD_BYTES).read_to_end(&mut out));
+    read.map(|_| (out, size)).map_err(|e| format!("ファイルを読めませんでした: {path}（{}）", crate::publish::busy_reason(Some(&e))))
 }
 
 /// POST /api/text-preview … 下読み（生の行と、切り出した結果を並べる）。
@@ -688,7 +806,10 @@ pub(crate) fn preview_text(l: &Value, path: &str, lines: i64) -> R<Value> {
     if !bad.is_empty() {
         return fail(out, bad.join("／"));
     }
-    let Some(bytes) = file_bytes(path)? else { return fail(out, format!("ファイルがありません: {path}")) };
+    let (bytes, size) = match file_bytes(path) {
+        Ok(x) => x,
+        Err(e) => return fail(out, e),
+    };
     let limit = lines.clamp(1, 100) as usize;
     let r = read_rows(&bytes, l, limit)?;
     let width = masters::layout_width(l);
@@ -742,7 +863,7 @@ pub(crate) fn preview_text(l: &Value, path: &str, lines: i64) -> R<Value> {
     out["rows"] = json!(r.body);
     out["raw"] = json!(r.raws);
     out["stat"] = Value::Object(r.stat);
-    out["size"] = json!(bytes.len());
+    out["size"] = json!(size);
     out["types"] = Value::Array(columns(l).iter().map(|c| c["type"].clone()).collect());
     if mode == "delimited" {
         if let Some(first) = out["raw"].as_array().and_then(|a| a.first()).and_then(Value::as_str) {
@@ -773,8 +894,9 @@ fn answer_sniff(core: &Core, ask: &Ask) -> R<Reply> {
     m.insert("mode".into(), json!("delimited"));
     let l = config::normalize_layout(&m)?;
     let enc = enc_of(l["encoding"].as_str().unwrap_or("")).ok_or(Pass)?;
-    let Some(bytes) = file_bytes(&path)? else {
-        return Ok(Reply::json(400, &json!({"ok": false, "error": format!("ファイルがありません: {path}")})));
+    let bytes = match delimiter_problem(&l).map_or_else(|| file_bytes(&path), Err) {
+        Ok((b, _)) => b,
+        Err(e) => return Ok(Reply::json(400, &json!({"ok": false, "error": e}))),
     };
     let skip_head = int(&l, "skip_head").max(0) as usize;
     let given = matches!(l["delimiter"].as_str(), Some("custom" | "regex")) && !l["delimiter_text"].as_str().unwrap_or("").is_empty();
@@ -799,20 +921,10 @@ fn answer_sniff(core: &Core, ask: &Ask) -> R<Reply> {
             cand["collapse"] = json!(false);
             let sp = Splitter::new(&cand)?;
             let counts: Vec<usize> = recs.iter().map(|r| sp.split(r).len()).collect();
-            // max(set(counts), key=counts.count): いちばん多い数（同じ回数の数が2つ以上あると、選ぶ数が set の並びで決まる → Python へ回す）
-            let mut freq: Vec<(usize, usize)> = Vec::new();
-            for &x in &counts {
-                match freq.iter_mut().find(|(v, _)| *v == x) {
-                    Some(f) => f.1 += 1,
-                    None => freq.push((x, 1)),
-                }
-            }
-            let most = freq.iter().map(|f| f.1).max().unwrap_or(0);
-            let tops: Vec<usize> = freq.iter().filter(|f| f.1 == most).map(|f| f.0).collect();
-            if tops.len() > 1 {
-                return Err(Pass);
-            }
-            let top = tops[0];
+            // いちばん多い数（同じ回数の数が 2 つ以上あれば、小さい方）
+            let times = |x: usize| counts.iter().filter(|&&c| c == x).count();
+            let top = counts.iter().copied().max_by_key(|&c| (times(c), std::cmp::Reverse(c))).unwrap_or(0);
+            let most = times(top);
             if top < 2 {
                 continue;
             }
@@ -894,7 +1006,10 @@ pub(crate) fn text_rows(path: &str, l: &Value, limit: usize) -> Result<Table, R<
     if columns(l).is_empty() {
         return Err(Ok("読取マスタに列がありません".into()));
     }
-    let Some(bytes) = file_bytes(path).map_err(Err)? else { return Err(Err(Pass)) };
+    if let Some(e) = delimiter_problem(l) {
+        return Err(Ok(e));
+    }
+    let (bytes, _) = file_bytes(path).map_err(Ok)?;
     let r = read_rows(&bytes, l, limit).map_err(Err)?;
     Ok((r.headers.iter().map(pyish::py_str).collect(), r.body))
 }
@@ -918,7 +1033,10 @@ pub(crate) fn read_all(path: &str, l: &Value) -> Result<Full, R<String>> {
     if columns(l).is_empty() {
         return Err(Ok("読取マスタに列がありません".into()));
     }
-    let bytes = std::fs::read(path).map_err(|e| Ok(format!("テキストファイルを読めません: {e}")))?;
+    if let Some(e) = delimiter_problem(l) {
+        return Err(Ok(e));
+    }
+    let bytes = std::fs::read(path).map_err(|e| Ok(format!("テキストファイルを読めません: {}", crate::publish::busy_reason(Some(&e)))))?;
     let r = read_rows(&bytes, l, usize::MAX).map_err(Err)?;
     Ok(Full { headers: r.headers.iter().map(pyish::py_str).collect(), body: r.body, stat: r.stat })
 }
@@ -944,7 +1062,7 @@ mod tests {
 
     #[test]
     fn numbers_like_python() {
-        let n = |s: &str, sc: usize, i: bool| to_number(s, sc, i).ok().flatten();
+        let n = |s: &str, sc: usize, i: bool| to_number(s, sc, i);
         assert_eq!(n(" 0012345 ", 2, false).as_deref(), Some("123.45"));
         assert_eq!(n("123-", 0, true).as_deref(), Some("-123"));
         assert_eq!(n("1,234", 0, true).as_deref(), Some("1234"));
@@ -952,15 +1070,33 @@ mod tests {
         assert_eq!(n(".5", 0, false).as_deref(), Some("0.5"));
         assert_eq!(n("5", 3, false).as_deref(), Some("0.005"));
         assert_eq!(n("abc", 0, false), None);
-        assert!(to_number("1e5", 0, false).is_err());
-        assert!(to_number("１２", 0, true).is_err());
+        assert_eq!(n("1e5", 0, false).as_deref(), Some("1e5"));
+        assert_eq!(n("-1.5E-3", 0, false).as_deref(), Some("-1.5E-3"));
+        assert_eq!(n("１２", 0, true).as_deref(), Some("12"));
+        assert_eq!(n("－５", 0, true), None);
+        assert_eq!(n("１，２３４．５", 0, false), None);
+        assert_eq!(n("１2.５", 0, false).as_deref(), Some("12.5"));
+        for bad in ["A", "nan", "inf", "1_000", "--5", "²", "e5", ".e5", "1e", "1e5.5"] {
+            assert_eq!(n(bad, 0, false), None, "{bad}");
+        }
         assert_eq!(n("", 0, true).as_deref(), Some(""));
     }
 
     #[test]
     fn quoted_split() {
-        let sp = Splitter { sep: vec![','], quote: Some('"'), collapse: false };
+        let sp = Splitter { regex: None, sep: vec![','], quote: Some('"'), collapse: false };
         assert_eq!(sp.split(r#"a,"b,""c""",x"y",d"#), vec!["a", "b,\"c\"", "x\"y\"", "d"]);
         assert!(sp.scan("a,\"open").1);
+    }
+
+    #[test]
+    fn regex_split_like_re() {
+        let sp = |text: &str, collapse: bool| Splitter { regex: regex_of(text).ok(), sep: vec![], quote: None, collapse };
+        assert_eq!(sp(r"\s+", false).split("a  b\u{3000}c "), vec!["a", "b", "c", ""]);
+        assert_eq!(sp(r"\s+", true).split(" a  b "), vec!["a", "b"]);
+        assert_eq!(sp(r"(;)|,", false).split("a;b,c"), vec!["a", ";", "b", "", "c"]);
+        assert!(regex_problem(r"\s*").is_some_and(|m| m.contains("空の文字にも当たります")));
+        assert!(regex_problem("(").is_some_and(|m| m.contains("読めません")));
+        assert!(regex_problem(r"\s+").is_none());
     }
 }
