@@ -47,13 +47,15 @@ print(json.dumps({'reply':r.get_json(),'status':c.get('/api/status').get_json(),
 '''
 
 MAKE_LOCAL=r'''
-import json,sys
+import json,sys,time
 sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib']
 import app
 spec=json.loads(sys.stdin.read());c=app.app.test_client()
 lid=c.post('/api/text-layouts',json={'name':'受注','mode':'delimited','delimiter':'comma','header_row':True,'encoding':'cp932',
            'columns':[{'name':'番号','field':1},{'name':'品名','field':2}]}).get_json()['layout']['id']
 cfg=app.load();cfg['jobs']=[dict(j,layout_id=lid) for j in spec['jobs']];cfg['settings'].update(spec.get('settings') or {});app.save(cfg)
+deadline=time.time()+60
+while app.settings_flush_pending() and time.time()<deadline:time.sleep(0.05)   # 共有への書き戻しを待つ（途中で終わると、写しの中身が決まらない）
 print(json.dumps({'ok':True}))
 '''
 
@@ -81,6 +83,8 @@ def ask(method,path,body=None):
 
 
 class ServeTest(unittest.TestCase):
+ gold_now=True   # 設定を作る台本の日時を決める
+ gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py','twin'))
@@ -148,7 +152,7 @@ import app
 r=app.app.test_client().post('/api/run',json={});print(json.dumps({'status':r.status_code,'body':r.get_json(),'queue':len(app.command_queue)},ensure_ascii=False))
 """
   os.environ['DATARELAY_RUNNER']='rust'
-  try:o=self.py(code,'refuse','')
+  try:o=test_rust_save.py_live(self)(code,'refuse','')   # Python 自身の動き（Rust との突き合わせではない。段 8 で app.py と一緒に消す）
   finally:os.environ.pop('DATARELAY_RUNNER',None)
   self.assertEqual((o['status'],o['queue']),(400,0));self.assertIn('Python の待機キューには積めません',o['body']['error'])
 

@@ -8,10 +8,11 @@ DLL を読み込む作業は別プロセスのワーカー（lib/api_worker.py�
 同じ設定の写しを 2 つ用意して、同じ問い合わせを同じ順で流し、答えと覚えの中身を比べる。
 実行: python -m unittest tests.test_rust_navistatus_route -v
 """
-import json,os,sys,tempfile,unittest
+import json,os,re,sys,tempfile,unittest
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import materials  # noqa: E402
 import test_rust_save  # noqa: E402
 import test_rust_writes as W  # noqa: E402
 from test_rust_config import MAKE,full_cfg  # noqa: E402
@@ -37,10 +38,25 @@ def get(path):return {'method':'GET','path':path,'body':''}
 
 
 class NaviStatusRouteTest(unittest.TestCase):
+ gold_files=('local/runtime/','local/logs/')   # 覚えの中身と記録の行も、Python の答え
+ gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  paths,py,rust,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('paths','py','rust','twin'))
  extra={}
+
+ @staticmethod
+ def gold_calm(out):
+  def f(b):
+   if isinstance(b,dict):b.update({k:0 for k in ('elapsed','cache_age_seconds','cached_at') if k in b})
+  return materials.calm_bodies(out,f)
+
+ @staticmethod
+ def gold_calm_file(rel,text):
+  """覚えの日時・秒と、記録の比べない行・時刻を落とす。"""
+  if rel.startswith('local/logs/'):return ''.join(re.sub(r'(elapsed|age)=[0-9.]+s','\\1=0s',x[x.index('API_DIAG'):]) for x in text.splitlines(keepends=True) if 'API_DIAG' in x and 'API_DIAG_WORKER' not in x)
+  if rel.endswith('api_diagnostic_cache.json'):d=json.loads(text);d.update({k:0 for k in ('elapsed','cached_at') if k in d});return json.dumps(d,ensure_ascii=False)
+  return text
 
  def env(self,name):
   e=test_rust_save.SaveParityTest.env(self,name)
@@ -133,7 +149,7 @@ class NaviStatusRouteTest(unittest.TestCase):
   c=self.t/'canned.json';c.write_text(json.dumps(canned,ensure_ascii=False),encoding='utf-8');return c
 
  def test_success_path_and_signature(self):
-  dll=self.t/'real'/'SymNaviA.dll';dll.parent.mkdir();dll.write_bytes(b'MZ'+b'\0'*100)
+  dll=self.t/'real'/'SymNaviA.dll';dll.parent.mkdir();dll.write_bytes(b'MZ'+b'\0'*100);materials.settime(dll)
   bits=64 if sys.maxsize>2**32 else 32
   canned={'ok':True,'dll':str(dll),'dll_bits':bits,'python_bits':bits,'mode':'Navigator API','attempts':[{'path':str(dll),'exists':True,'dll_bits':bits,'python_bits':bits,'result':'loaded'}],
           'selection_reason':'手動指定','exports':['NaviOpenCatalog','NaviA','NaviB'],'exports_total':5,'exports_bound':['NaviA'],'requirement':{'required_bits':bits,'preferred_folders':['dllVC14x64'],'search_roots':['C:\\\\NAVIAP'],'reason':'試験'},
@@ -146,7 +162,7 @@ class NaviStatusRouteTest(unittest.TestCase):
   self.assertTrue(r[0]['ok']);self.assertFalse(r[0]['cached']);self.assertTrue(r[1]['cached'],'成功した結果は DLL の署名が同じなら覚えを使う');self.assertFalse(r[2]['cached'])
   self.assertEqual(r[1]['search_roots'],r[1]['requirement'].get('search_roots') or r[1]['search_roots']);self.assertEqual(r[0]['search_roots'],['C:\\\\NAVIAP'],'成功の直後はワーカーが返した探し範囲、覚えからは今の設定の探し範囲')
   # DLL を書き換えたら（署名が変わる）覚えは無効
-  dll.write_bytes(b'MZ'+b'\0'*200)
+  dll.write_bytes(b'MZ'+b'\0'*200);materials.settime(dll)
   reqs=[get('/api/navigator-api-status'),get('/api/navigator-api-status')]
   py,rs=self.more(reqs,'ss',c,ASK_CANNED);self.compare(reqs,py,rs,'ss')
   r=[json.loads(x['body']) for x in py];self.assertFalse(r[0]['cached'],'DLL が変わったので探し直す');self.assertTrue(r[1]['cached'])

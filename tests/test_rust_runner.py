@@ -79,6 +79,8 @@ def rows_of(db):
 
 
 class RunnerParityTest(unittest.TestCase):
+ gold_now=True   # 設定を作る台本の日時を決める
+ gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py','twin'))
@@ -166,13 +168,15 @@ class RunnerParityTest(unittest.TestCase):
   self.base('lbase');self.twin('lbase','lpy','lrs')
   d=self.t/'lrs';src=d/'受注.csv';src.write_bytes('番号,品名\r\nA1,ボルト\r\nA2,ナット\r\n'.encode('cp932'))
   make=r'''
-import json,sys
+import json,sys,time
 sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib']
 import app
 spec=json.loads(sys.stdin.read());c=app.app.test_client()
 lid=c.post('/api/text-layouts',json={'name':'受注','mode':'delimited','delimiter':'comma','header_row':True,'encoding':'cp932',
            'columns':[{'name':'番号','field':1},{'name':'品名','field':2}]}).get_json()['layout']['id']
 cfg=app.load();cfg['jobs']=[dict(spec['job'],layout_id=lid)];app.save(cfg)
+deadline=time.time()+60
+while app.settings_flush_pending() and time.time()<deadline:time.sleep(0.05)   # 共有への書き戻しを待つ（途中で終わると、写しの中身が決まらない）
 print(json.dumps({'cfg':app.load()},ensure_ascii=False))
 '''
   job={'id':'L1','name':'受注','enabled':True,'source':'text','text_path':str(src),'rne':'','rne_path':'','output_folder':str(d/'out'),

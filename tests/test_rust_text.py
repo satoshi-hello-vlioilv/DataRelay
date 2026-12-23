@@ -20,6 +20,7 @@ COL=lambda name,start,length,**k:dict(name=name,start=start,length=length,**k)
 
 
 class TextReadParityTest(unittest.TestCase):
+ gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py,rust=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py','rust'))

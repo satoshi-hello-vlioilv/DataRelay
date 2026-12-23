@@ -52,6 +52,7 @@ def job(i,kind='rne',**fake):
 
 
 class RunTest(unittest.TestCase):
+ gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py'))
@@ -190,7 +191,7 @@ print(json.dumps({'rust':app.RUNNER_RUST,'run_active':app.run_active(),'pending'
     if d.get('running'):
      seen=d
      os.environ['DATARELAY_RUNNER']='rust'
-     try:mid=self.py(probe,name,'')
+     try:mid=test_rust_save.py_live(self)(probe,name,'')   # Python 自身の動き（段 8 で app.py と一緒に消す）
      finally:os.environ.pop('DATARELAY_RUNNER',None)
      break
     time.sleep(0.05)

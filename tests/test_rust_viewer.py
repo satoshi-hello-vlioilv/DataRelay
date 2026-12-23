@@ -19,6 +19,7 @@ import base64,csv,io,json,os,random,sqlite3,subprocess,sys,unittest,zipfile
 from contextlib import closing
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import materials  # noqa: E402
 import test_rust_save  # noqa: E402
 from test_rust_writes import ASK  # noqa: E402
 from test_rust_config import MAKE  # noqa: E402
@@ -32,6 +33,10 @@ def get(path):return {'method':'GET','path':path,'body':''}
 
 
 class ViewerParityTest(unittest.TestCase):
+ gold_drop=('local/work/read-cache/',)   # 手元の写しは、名前が一時フォルダーの道から決まる（materials.check_copies で確かめる）
+ gold_dirs=('viewer',)
+ gold_calm=staticmethod(lambda out:[dict(r,b64=materials.calm_zip(r['b64'])) if isinstance(r,dict) and r.get('b64') else r for r in out])   # EXCEL の集計表（zip の中の時刻は比べない）
+ gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py','twin'))
@@ -74,6 +79,7 @@ class ViewerParityTest(unittest.TestCase):
   if empty.exists():empty.unlink()
   with closing(sqlite3.connect(str(empty))) as c,c:c.execute('CREATE TABLE "_更新情報" (k TEXT)')
   (o/'途中.csv').write_bytes(b'a\n1\n');(o/'.途中.csv.123.incoming').write_bytes(b'')
+  materials.settle(o,lambda p:p.name.endswith('.incoming'))   # 書きかけの印は、新しいことが要る
   return o
 
  def make(self,name,extra_jobs=(),sql=()):
@@ -101,8 +107,7 @@ class ViewerParityTest(unittest.TestCase):
   self.assertEqual([b[i].get('error','')[:6] for i in (6,7)],['表示できるテ','文字コードを'])
   self.assertEqual(b[8].get('kind'),'copying')
   # 手元の写しの名前が同じ（同じ版の写しを使い回せる）
-  names=[sorted(os.listdir(self.t/n/'local'/'work'/'read-cache')) for n in ('vpy','vrs')]
-  self.assertEqual(names[0],names[1]);self.assertGreaterEqual(len(names[0]),5)
+  materials.check_copies(self,'vpy','vrs',[self.t/'viewer'],5)
   # Rust の写しを Python が使い回す（写しを作り直さない）
   before=sorted(os.listdir(self.t/'vrs'/'local'/'work'/'read-cache'))
   again=self.py(ASK,'vrs',json.dumps([get('/api/data-viewer/v1')],ensure_ascii=False),NOW)[0]

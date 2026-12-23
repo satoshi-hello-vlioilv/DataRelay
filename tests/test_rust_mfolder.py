@@ -5,7 +5,7 @@ Rust（desktop/core の folderquery.rs）で同じ結果になるか（2.79.0）
 フォルダー・シート・絞り込みの文字には、引用符・区切り・全角・空白・長い文字を入れ、旗は JSON の false と、false に似た値（0・null・"false"・空）を入れる。
 実行: python -m unittest tests.test_rust_mfolder -v
 """
-import itertools,json,os,shutil,sys,tempfile,unittest
+import itertools,json,os,sys,unittest
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
@@ -21,6 +21,8 @@ FLAGS=[True,False,0,None,'false','',1,'x']
 
 
 class MFolderParityTest(unittest.TestCase):
+ gold_dirs=('mfolderq',)   # 調べるフォルダーの中身も、Python の答えを決める頼み
+ gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py,rust,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py','rust','twin'))
@@ -67,7 +69,7 @@ class MFolderParityTest(unittest.TestCase):
 
  def tree(self):
   """フォルダーの中の Excel を調べる試験の木（一時のフォルダーに作る）。"""
-  tmp=Path(tempfile.mkdtemp(prefix='mfolderq_'));self.addCleanup(shutil.rmtree,tmp,ignore_errors=True)
+  tmp=self.t/f'mfolderq{self._testMethodName}';tmp.mkdir()
   def book(p,sheets,**kw):
    p.parent.mkdir(parents=True,exist_ok=True)
    xl.raw_book(p,{n:xl.sheet_xml([(1,[xl.cell('A1',1)])],dim='A1:A1') for n in sheets},package=True,**kw)

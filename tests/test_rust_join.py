@@ -14,10 +14,11 @@ POST /api/join-keys・POST /api/join-preview は、明細と台帳（2,000 行�
 空のファイル・読めない文字コード・無いファイル・ファイルが1つ・つなぎ目の番号の外・行数の上限で比べる。
 実行: python -m unittest tests.test_rust_join -v
 """
-import json,os,shutil,sqlite3,subprocess,sys,unittest
+import json,os,re,shutil,sqlite3,subprocess,sys,unittest
 from contextlib import closing
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import materials  # noqa: E402
 import test_rust_save  # noqa: E402
 from test_rust_writes import ASK,LAYOUT,DELIM,post  # noqa: E402
 from test_rust_config import MAKE  # noqa: E402
@@ -29,7 +30,22 @@ NOW='2026-11-02T09:05:07.123456'
 def get(path):return {'method':'GET','path':path,'body':''}
 
 
+COPY=re.compile(r'(?<![0-9a-f])[0-9a-f]{16}(?=\.)')   # 手元の写しの名前（道から決まるので、一時フォルダーごとに違う。失敗の文に入る）
+
+
+def calm_copies(b):
+ """写すのにかかった秒（比べない）を 0 にする。"""
+ if isinstance(b,dict):
+  for x in [b.get('copy'),*(b.get('copies') or [])]:
+   if isinstance(x,dict) and 'elapsed' in x:x['elapsed']=0
+  if isinstance(b.get('error'),str):b['error']=COPY.sub('<写し>',b['error'])
+
+
 class JoinPlanParityTest(unittest.TestCase):
+ gold_drop=('local/work/read-cache/',)   # 手元の写しは、名前が一時フォルダーの道から決まる（materials.check_copies で確かめる）
+ gold_dirs=('src','outA','outB','depA','depB')
+ gold_calm=staticmethod(lambda out:materials.calm_bodies(out,calm_copies))
+ gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py,rust,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py','rust','twin'))
@@ -137,7 +153,7 @@ print(json.dumps(out,ensure_ascii=False))
    with closing(sqlite3.connect(str(db))) as c,c:
     for t in tables:c.execute(f'CREATE TABLE "{t}" (品番 TEXT, 数 INTEGER)')
     if '在庫' in tables:c.executemany('INSERT INTO "在庫" VALUES(?,?)',[('A',1),('B',None),('C',3),('D',4)])
-  return o
+  materials.settle(o);return o
 
  def test_join_source(self):
   o=self.sources()
@@ -168,8 +184,7 @@ print(json.dumps(out,ensure_ascii=False))
   self.assertEqual([b[i]['ok'] for i in (11,12)],[True,True]);self.assertEqual(b[10]['error'],'読み取れませんでした: 文字コードを判定できません')
   self.assertEqual(b[9]['error'],'読み取れませんでした: 表示できるテーブルがありません')
   # 写しの名前が同じ（どちらが写しても使い回せる）
-  names=[sorted(os.listdir(self.t/n/'local'/'work'/'read-cache')) for n in ('spy','srs')]
-  self.assertEqual(names[0],names[1]);self.assertGreaterEqual(len(names[0]),12)
+  materials.check_copies(self,'spy','srs',[self.t/'src'],12,known=('0123456789abcdef.csv','fedcba9876543210.json','sub'))
   again=self.py(ASK,'srs',json.dumps([src(path=str(o/'受注.csv'))],ensure_ascii=False),NOW)[0]
   self.assertTrue(json.loads(again['body'])['copy']['cached'],'Rust の写しを Python が使い回す')
 
@@ -186,7 +201,7 @@ print(json.dumps(out,ensure_ascii=False))
   with closing(sqlite3.connect(str(db))) as c,c:
    c.execute('CREATE TABLE "倉庫" (品番 TEXT, 棚 TEXT, 数 INTEGER)')
    c.executemany('INSERT INTO "倉庫" VALUES(?,?,?)',[(f'P{i:03d}',f'棚{i%4}',i) for i in range(1,40,2)])
-  return o
+  materials.settle(o);return o
 
  def test_join_keys_and_preview(self):
   o=self.join_sources()
@@ -211,7 +226,7 @@ print(json.dumps(out,ensure_ascii=False))
   py=self.py(ASK,'kpy',json.dumps(reqs,ensure_ascii=False),NOW)
   rs=self.rust('krs',reqs)
   def same(body):
-   d=json.loads(body.replace('/kpy/','/K/').replace('/krs/','/K/').replace('\\\\kpy\\\\','\\\\K\\\\').replace('\\\\krs\\\\','\\\\K\\\\'))
+   d=json.loads(COPY.sub('<写し>',body).replace('/kpy/','/K/').replace('/krs/','/K/').replace('\\\\kpy\\\\','\\\\K\\\\').replace('\\\\krs\\\\','\\\\K\\\\'))
    for x in d.get('copies') or []:x['elapsed']=0   # 写すのにかかった秒は毎回違う
    return d
   for q,p,x in zip(reqs,py,rs):

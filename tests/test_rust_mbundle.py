@@ -7,10 +7,11 @@
 ZIP に作れない形・JSON として読めない文・multipart のような Rust が決められない形は、Rust は書かずに Python へ回す。
 実行: python -m unittest tests.test_rust_mbundle -v
 """
-import base64,io,json,os,re,sys,unittest,zipfile
+import base64,hashlib,io,json,os,re,sys,unittest,zipfile
 from urllib.parse import unquote
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import materials  # noqa: E402
 import test_rust_save,test_rust_writes  # noqa: E402
 from test_rust_save import MAKE,full_cfg,layout_sql  # noqa: E402
 from test_rust_writes import ASK,NOW,Masker,dump,post  # noqa: E402
@@ -34,8 +35,36 @@ def rules():
          {'type':'daily','time':'06:00\n'},{'type':'daily','time':' 6:00'},{'type':'interval','interval_minutes':True},{'type':'interval','interval_minutes':2.9}]
 
 
+def zip_as_text(stdin):
+ """頼みの中の zip（base64）を、中の名前と中身の並びに直す（zip の中の時刻は流すたびに変わるので、鍵には中身を入れる）。"""
+ if 'body_b64' not in stdin:return stdin
+ v=json.loads(stdin)
+ for q in v:
+  if base64.b64decode(q.get('body_b64') or '')[:2]==b'PK':
+   try:z=zipfile.ZipFile(io.BytesIO(base64.b64decode(q['body_b64'])))
+   except zipfile.BadZipFile:continue
+   q['body_b64']=[[i.filename,hashlib.sha256(z.read(i)).hexdigest()] for i in z.infolist()]
+ return json.dumps(v,ensure_ascii=False)
+
+
+def calm_part(name,raw):
+ """書き出した日時（比べるときも伏せる）を決めた値にする。"""
+ at=r'書き出した日時: .*' if name=='README.txt' else r'"exported_at": "[^"]*"'
+ return re.sub(at,lambda m:m.group(0)[:m.group(0).index(': ')+2]+('2026-01-01' if name=='README.txt' else '"2026-01-01T00:00:00"'),raw.decode('utf-8')).encode('utf-8')
+
+
+def calm_export(out):
+ """持ち出しの zip の答えを、中の時刻を決めた値にして写す（比べるのは中の名前と中身）。zip のときの body（読めない字の並び）は空にする。"""
+ for r in out:
+  if isinstance(r,dict) and base64.b64decode(r.get('body_b64') or '')[:2]==b'PK':r.update(body_b64=materials.calm_zip(r['body_b64'],calm_part),body='')
+ return out
+
+
 class MBundleParityTest(unittest.TestCase):
  maxDiff=None
+ gold_calm=staticmethod(calm_export)
+ gold_stdin=staticmethod(zip_as_text)
+ gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py,rust,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py','rust','twin'))
@@ -129,10 +158,15 @@ class MBundleParityTest(unittest.TestCase):
 JOBS,SCH,LAY,REC,QRY='datarelay-jobs','datarelay-schedules','symfonavi-text-layouts','symfonavi-join-recipes','datarelay-m-queries'
 
 
+def fixed_info(name):
+ """時刻と作った OS を決めた、zip の要素の札（流すたび・OS ごとにバイトが変わらないように）。"""
+ i=zipfile.ZipInfo(name,(2026,1,1,0,0,0));i.create_system=3;i.compress_type=zipfile.ZIP_DEFLATED;i.external_attr=0o600<<16;return i
+
+
 def zip_of(files):
  b=io.BytesIO()
  with zipfile.ZipFile(b,'w',zipfile.ZIP_DEFLATED) as z:
-  for n,v in files.items():z.writestr(n,v if isinstance(v,(str,bytes)) else json.dumps(v,ensure_ascii=False))
+  for n,v in files.items():z.writestr(fixed_info(n),v if isinstance(v,(str,bytes)) else json.dumps(v,ensure_ascii=False))
  return b.getvalue()
 
 
@@ -185,6 +219,9 @@ def stable(d):
 
 class MBundleImportTest(unittest.TestCase):
  maxDiff=None
+ gold_calm=staticmethod(calm_export)
+ gold_stdin=staticmethod(zip_as_text)
+ gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py,rust,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py','rust','twin'))

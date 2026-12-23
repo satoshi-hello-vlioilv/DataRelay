@@ -17,6 +17,7 @@ sys.path.insert(0,str(ROOT/'tests'))
 from test_rust_parity import core_exe,EXE  # noqa: E402
 from test_rust_paths import ref_python  # noqa: E402
 from test_rust_config import MAKE,full_cfg,layout_sql  # noqa: E402
+import golden  # noqa: E402
 import materials  # noqa: E402
 
 NOW='2026-11-02T09:05:07.123456'
@@ -68,7 +69,8 @@ def mask_ids(d,known):
 def py_live(self):
  """生の Python を流す関数（self の置き場・環境を使う）。"""
  def live(code,name,stdin,*args):
-  r=subprocess.run([ref_python(),'-c',code,str(ROOT),*args],input=stdin,env=self.env(name),cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
+  now=golden.py_env(type(self).__module__) if getattr(self,'gold_now',False) else {}   # 取り直すときの「いま」（tests/materials.py の gold_now）
+  r=subprocess.run([ref_python(),'-c',code,str(ROOT),*args],input=stdin,env=dict(self.env(name),**now),cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
   self.py_stderr=r.stderr  # 成功した実行でも、Python 側の 500 の原因を試験の失敗時に出せるよう残す
   if r.returncode:raise AssertionError(r.stderr[-3000:])
   return json.loads(r.stdout.strip().split('\n')[-1])
