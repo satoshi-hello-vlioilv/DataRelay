@@ -26,6 +26,8 @@ class DiffTest(unittest.TestCase):
    self.assertTrue(ok({'dir':'%USERPROFILE%\\AppData\\x'},{'dir':'C:/Users/ci/AppData/x'}) if not sys.platform.startswith('linux') or os.environ.get('DATARELAY_GOLDEN_COMPARE')=='tolerant' else True)
    self.assertTrue(ok({'by':'tester@CIHOST1'},{'by':'tester@vm'}))
    self.assertFalse(ok({'by':'tester@CIHOST1'},{'by':'tester@other'}),'別のホスト名は別物')
+   self.assertTrue(ok({'host':'CIHOST1'},{'host':'vm'}),'値がホスト名そのもの（実測: /api/machine-paths の host）')
+   self.assertFalse(ok({'host':'CIHOST1'},{'host':'other'}));self.assertFalse(ok({'x':'CIHOST1 の中'},{'x':'vm の中'}),'文の中のホスト名は許さない')
    self.assertFalse(ok({'dir':'%USERPROFILE%\\a'},{'dir':'C:/Users/ci/b'}),'道の中身が違えば別物')
   finally:
    for k,v in old.items():
