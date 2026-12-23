@@ -14,7 +14,7 @@
     rs=golden.rt(Rust 側の値)      # 写した答えと同じ形（タプル→配列・bytes→印つきの文字）にそろえて比べる
 `live` は、取り直すときだけ呼ばれる。
 """
-import atexit,base64,functools,gzip,hashlib,json,os,re,sys,time
+import atexit,base64,functools,getpass,gzip,hashlib,json,os,re,sys,time
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
@@ -25,6 +25,7 @@ EXPECTED=ROOT/'tests'/'parity'/'expected'
 RECORD=os.environ.get('DATARELAY_GOLDEN')=='record'
 _STORES={}   # (置き場, 試験の名前) → {鍵: 答え}
 _DIRTY=set()
+USER_MARK='<USER>'   # Windows の写しの中の、録った PC の利用者名（C:\\Users\\<名> と、答えの user）の印
 
 
 # Rust の M が、まだ計算できない形（desktop/core/src/queryrun.rs の NOT_HERE）。2.229.0 までは答えずに Python へ回していた。いまは理由として返す
@@ -84,7 +85,7 @@ def load(mod,store=EXPECTED):
   g={}
   if not RECORD:
    p=path_of(mod,store)
-   if p.exists():g=json.loads(gzip.decompress(p.read_bytes()).decode('utf-8'))
+   if p.exists():g=json.loads(gzip.decompress(p.read_bytes()).decode('utf-8').replace(USER_MARK,getpass.getuser() if NT else USER_MARK))
   _STORES[k]=g
  return g
 
@@ -93,7 +94,9 @@ def flush():
  for (store,mod),g in _STORES.items():
   if g and (store,mod) in _DIRTY:
    p=path_of(mod,store);p.parent.mkdir(parents=True,exist_ok=True)
-   p.write_bytes(gzip.compress(json.dumps(g,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode('utf-8'),9,mtime=0))
+   s=json.dumps(g,ensure_ascii=False,sort_keys=True,separators=(',',':'))
+   if NT:s=re.sub(r'(?<!\w)'+re.escape(getpass.getuser())+r'(?!\w)',USER_MARK,s,flags=re.I)
+   p.write_bytes(gzip.compress(s.encode('utf-8'),9,mtime=0))
 
 
 golden_cmp.install_if_needed()
@@ -237,7 +240,7 @@ def tok(v,*roots,env=None):
  for r in roots:
   for form in _root_forms(r):
    s=re.sub(re.escape(form),'<T>',s,flags=re.I) if NT else s.replace(form,'<T>')   # Windows は大小文字を区別しない
- if NT and (h:=os.environ.get('COMPUTERNAME')):s=re.sub(re.escape(h),'vm',s,flags=re.I)   # Windows の CI は PC の名前が毎回変わる。Linux の写しと同じ名前にそろえる（比べるときは golden_cmp の host の規則）
+ if NT and (h:=BASE_ENV.get('COMPUTERNAME')):s=re.sub(re.escape(h),'vm',s,flags=re.I)   # Windows の CI は PC の名前が毎回変わる。Linux の写しと同じ名前にそろえる（比べるときは golden_cmp の host の規則）。試験が仮に付けた名前は頼みの一部なので、直さない
  for mark,form in _env_pairs(env):
   s=re.sub(re.escape(form),mark,s,flags=re.I) if NT else s.replace(form,mark)
  return json.loads(s)
