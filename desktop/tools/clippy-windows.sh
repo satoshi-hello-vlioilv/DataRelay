@@ -17,5 +17,7 @@ cat > "$fake/llvm-lib" <<'SH'
 for a in "$@"; do case "$a" in /OUT:*|-out:*|/out:*|-OUT:*) : > "${a#*:}";; esac; done
 SH
 chmod +x "$fake/clang-cl" "$fake/llvm-lib"
-CC_x86_64_pc_windows_msvc="$fake/clang-cl" AR_x86_64_pc_windows_msvc="$fake/llvm-lib" \
-  cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+export CC_x86_64_pc_windows_msvc="$fake/clang-cl" AR_x86_64_pc_windows_msvc="$fake/llvm-lib"
+cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+# 中身（core）だけでも組めること。窓と一緒に組むと、Tauri の指定で `windows` クレートの機能が補われ、core の書き漏らしが見えない
+cargo clippy --locked --target x86_64-pc-windows-msvc -p datarelay-core -- -D warnings
