@@ -328,7 +328,7 @@ fn describe_found(path: &Path, root: &Path, bits: u32) -> Value {
     let reason = if usable {
         format!("このアプリ（{bits}bit）と一致するため、そのまま使えます。")
     } else if let Some(d) = dll_bits {
-        format!("DLLが{d}bit、Pythonが{bits}bitのため使えません。")
+        format!("DLLが{d}bit、このアプリが{bits}bitのため使えません。")
     } else {
         "PEヘッダーを読めませんでした。DLLとして壊れているか、読み取り権限がありません。".to_string()
     };

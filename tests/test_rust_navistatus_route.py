@@ -44,6 +44,11 @@ def here(b):
  if isinstance(s,dict) and s.get('path')=='.':s.update(size=0,mtime_ns=0)
 
 
+def old_words(text):
+ """診断の文は、答えを写し取ったあとで「Python」を「このアプリ」に言い換えた。頼みの鍵は写し取ったときの字で作ってあるので、鍵を作るときだけ戻す。"""
+ return text.replace('このアプリが64bitのため','このアプリを動かしているPythonが64bitのため').replace('このアプリは 64bit','このアプリのPythonは 64bit')
+
+
 class NaviStatusRouteTest(unittest.TestCase):
  gold_files=('local/runtime/','local/logs/')   # 覚えの中身と記録の行も、Python の答え
  gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
@@ -62,7 +67,7 @@ class NaviStatusRouteTest(unittest.TestCase):
  def gold_calm_file(rel,text):
   """覚えの日時・秒と、記録の比べない行・時刻を落とす。"""
   if rel.startswith('local/logs/'):return ''.join(re.sub(r'(elapsed|age)=[0-9.]+s','\\1=0s',x[x.index('API_DIAG'):]) for x in text.splitlines(keepends=True) if 'API_DIAG' in x and 'API_DIAG_WORKER' not in x)
-  if rel.endswith('api_diagnostic_cache.json'):d=json.loads(text);d.update({k:0 for k in ('elapsed','cached_at') if k in d});here(d);return json.dumps(d,ensure_ascii=False)
+  if rel.endswith('api_diagnostic_cache.json'):d=json.loads(text);d.update({k:0 for k in ('elapsed','cached_at') if k in d});here(d);return old_words(json.dumps(d,ensure_ascii=False))
   return text
 
  def env(self,name):
