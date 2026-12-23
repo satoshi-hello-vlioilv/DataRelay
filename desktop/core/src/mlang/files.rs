@@ -162,7 +162,7 @@ fn flags(path: &Path, name: &str, meta: &std::fs::Metadata) -> R<(bool, bool, bo
     #[cfg(not(any(windows, unix)))]
     {
         let _ = (path, name, meta);
-        unsupported()
+        Err(EvalErr::Unsupported)
     }
 }
 

@@ -271,7 +271,7 @@ print(json.dumps(out,ensure_ascii=False))
   def same(body):
    d=json.loads(COPY.sub('<写し>',body).replace('/xpy/','/X/').replace('/xrs/','/X/').replace('\\\\xpy\\\\','\\\\X\\\\').replace('\\\\xrs\\\\','\\\\X\\\\'))
    for v in [d.get('copy'),*(d.get('copies') or [])]:
-    if isinstance(v,dict):v['elapsed']=0
+    if isinstance(v,dict):v.update(elapsed=0,**{k:0 for k in ('bytes','total') if v.get(k)})   # ブックの大きさは、作った時刻が入るので録るたびに変わる
    return d
   for q,p,x in zip(reqs,py,rs):self.assertEqual((x['status'],same(x['body'])),(p['status'],same(p['body'])),q['body'][:300])
   b=[json.loads(x['body']) for x in rs]

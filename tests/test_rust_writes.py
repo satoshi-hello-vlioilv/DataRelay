@@ -255,9 +255,7 @@ class WritesParityTest(unittest.TestCase):
   """Python でしか同じに決められない場合は、Rust は書かずに Python へ回す。マスターが無い場合は Rust が作り直して答える。"""
   self.make('obase');self.twin('obase','opy','ors')
   before=dump(self.paths('ors')[0])
-  reqs=[post('/api/text-layouts',dict(DELIM,delimiter='regex',delimiter_text=r'\s+')),
-        post('/api/join-recipes',dict(RECIPE,sources=RECIPE['sources'][:2],joins=[{'type':'full','keys':[{'left':'k','right':'k'}]}])),
-        post('/api/schedule/quick-add',{'job_id':'j1','date':'２０２６-12-01'}),
+  reqs=[post('/api/schedule/quick-add',{'job_id':'j1','date':'２０２６-12-01'}),
         post('/api/schedule-pause',{'paused':True,'until':'2026-12-01T08:00+09:00'}),
         post('/api/schedule-pause',{'paused':True,'until':'2026-12-01T08'}),
         post('/api/text-layouts','{bad'),
@@ -270,8 +268,10 @@ class WritesParityTest(unittest.TestCase):
         post('/api/join-recipes/import',json.dumps({'kind':'symfonavi-join-recipes','recipes':'abc'}),type='application/octet-stream')]
   self.assertEqual([x['status'] for x in self.rust('ors',reqs)],[0]*len(reqs))
   self.assertEqual(dump(self.paths('ors')[0]),before,'回したときは何も書かない')
-  py=[p['status'] for p in self.py(ASK,'opy',json.dumps(reqs,ensure_ascii=False),NOW)]
-  self.assertEqual(py[:2],[200,200],'Python は正規表現の区切りも FULL JOIN も確かめて保存する')
+  # 正規表現の区切りと「どちらも全部残す」は、確かめて保存する。読めない正規表現は断る
+  save=[post('/api/text-layouts',dict(DELIM,delimiter='regex',delimiter_text=t)) for t in (r'\s+','(')]+[post('/api/join-recipes',dict(RECIPE,sources=RECIPE['sources'][:2],joins=[{'type':'full','keys':[{'left':'k','right':'k'}]}]))]
+  py=[p['status'] for p in self.py(ASK,'opy',json.dumps(save,ensure_ascii=False),NOW)]
+  self.assertEqual((py,[x['status'] for x in self.rust('ors',save)]),([200,400,200],[200,400,200]))
   os.remove(self.paths('ors')[1])
   self.assertNotIn(0,[x['status'] for x in self.rust('ors',[post('/api/settings/columns',{'layout':{}}),delete('/api/m-queries/Q2')])],'マスターが無くても、Rust が写しから作り直して答える')
   self.assertTrue(os.path.isfile(self.paths('ors')[1]))

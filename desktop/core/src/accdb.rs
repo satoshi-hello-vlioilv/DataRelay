@@ -1630,7 +1630,7 @@ mod com {
     }
 
     /// Recordset の見出しと、残りの行の全部を読む。
-    pub(super) fn recordset(rs: &Obj) -> Result<(Vec<String>, Vec<Vec<String>>), AdoError> {
+    fn recordset(rs: &Obj) -> Result<(Vec<String>, Vec<Vec<String>>), AdoError> {
         let bad = |what: &str| AdoError { method: what.to_string(), ..AdoError::default() };
         let fields = rs.child(&super::call("Fields", vec![]))?;
         let count = number(&fields.invoke(&super::call("Count", vec![]))?).ok_or_else(|| bad("Fields.Count（数に読めない）"))?;

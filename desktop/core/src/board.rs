@@ -455,7 +455,7 @@ impl Board {
     }
 
     /// 手元の対象を Rust のワーカーで動かすなら、その実行ファイル。既定は Rust（2.176.0〜）。環境変数 DATARELAY_LOCAL_WORKER=python の PC だけ Python（逃げ道）。
-    /// 同時出力・ACCESS・Rust の M が読めない後処理の対象、EXCEL・ACCESS の材料の結合、Rust の M が読めない式などは、いつも Python のワーカー（localrun::route）。
+    /// 残る断りは、出力の形式を決められない対象と、ACCESS を Rust に任せない PC だけ（localrun::route）。
     fn rust_local_worker(&self, core: &Core, job: &Map<String, Value>) -> Option<PathBuf> {
         if !crate::localrun::enabled() {
             return None;

@@ -386,10 +386,8 @@ fn answer_source(core: &Core, ask: &Ask) -> R<Reply> {
     let exists = is_file(&origin);
     let suffix = paths::py_suffix(&origin);
     let copy_fmt = if fmt.is_empty() { suffix.trim_start_matches('.').to_string() } else { fmt.clone() };
-    if fmt != "fixed" {
-        if !exists {
-            return bad(format!("ファイルがありません: {origin}"));
-        }
+    if fmt != "fixed" && !exists {
+        return bad(format!("ファイルがありません: {origin}"));
     }
     let log = |m: &str| core.log(m);
     let (read_path, copy) = if exists {
