@@ -310,7 +310,7 @@ Flask の無い Python だけの状態から、窓が部品を入れて起動し
 
 | WaveLog | DataRelay での形 | 置き換えた理由 |
 |---|---|---|
-| 置き場の既定は決まった共有の字（`\\nlmsrvngy03\…`） | **アプリのフォルダーそのもの**（共有の設定・`config\local.json` で変えられる） | 職場ごとの共有の字を持たずに済む。皆が使ってきた共有の `DataRelay.exe` がそのまま配る入口になり、アドレスを配り直さなくてよい |
+| 置き場の既定は決まった共有の字（`\\server\…`） | **アプリのフォルダーそのもの**（共有の設定・`config\local.json` で変えられる） | 職場ごとの共有の字を持たずに済む。皆が使ってきた共有の `DataRelay.exe` がそのまま配る入口になり、アドレスを配り直さなくてよい |
 | `db`・`config` を版から外す（最上位の項目ごと） | 最上位の項目ごと。ただし `config` は**1段下**で数える（`config/rne`・`config/NAVIAP` …） | DataRelay の `config\` は配る物（RNE の見本・DLL・requirements）と、その PC の控え（install.json など）が同居する |
 | `install.json` でマスター DB の置き場を渡す | `install.json` で**データの基準**（共有のアプリのフォルダー）を渡す。既定は置き場そのもの | 設定のマスター（`Config\app_settings.sqlite3`）も、設定に書いた相対パス（`.\config\symnavim.conf` など）も、共有のアプリのフォルダーを基準にしてきた。写しから動かしても同じ場所を指す必要がある（`navi_paths.data_root`） |
 | 版ごとの写し `desktop\<印>\WaveLog.exe` と入口 | 写しのフォルダーの `DataRelay.exe` を直に起動（版ごとの写しは作らない） | WaveLog の写しは共有の exe を掴まないための物。DataRelay はアプリごと写すので共有の exe を掴まない。動いている exe は名前を変えて退ける（Windows で許される） |
@@ -529,6 +529,7 @@ Windows は、ほかのプロセスが開いているファイルを置き換え
 | 7-96 | 段 7 の続き〈`DATARELAY_PYTHON_MODE=off` の形で自己診断を通した。原因は窓の不具合ではなく、期待値と表示だった。①中身が居ない形では `/api/desktop-status` が `python_off=true`・`alive=false` を答える ②画面の監視欄は「Python 無し」と出し、往復を測る問い合わせ・「応答なし」の知らせを出さない（`static/app.js`。環境変数なしの表示は変えない）③受け口 3 本は 503（`python_off`）が正しい答え ④後始末は `APP_EXIT_PREPARE`（Python が書く行）でなく窓の `CLEANUP done` で見る ⑤終了コード 1 は①〜③の不合格が原因。`selftest_runner.py` に `off`（full）・`off-close`・`off-local` を足し、CI の既定の型には `off` だけ足した。zip・Python のファイル・退避口は触っていない〉 |
 | 7-104 | 段 8a: 配る zip から Python を外した〈`.gitattributes` の export-ignore で app.py・sidecar.py・lib の Python・requirements.txt を外し、`release.py` が旧い exe 向けの 1 行の目印（stub）だけ足す。窓は `lib/navi_version.py`＋`templates/index.html` で見分ける（`locate.rs` の `PROGRAM_MARKERS`）。圧縮後 約 1.27 MB → 約 0.58 MB〉 | 2.199.0 |
 | 7-105 | 段 9a: M 言語の突き合わせ試験 20 本〈`tests/test_rust_m*.py`。66 試験〉を、Python を流さず、写し取った Python の答え〈`tests/parity/golden_m/*.json.gz`。`DATARELAY_GOLDEN=record` で取り直す〉で比べる形にした。Rust の答えを壊す変異で赤くなることを確かめた | 2.200.0 |
+| 7-133 | 共有サーバーの名前を外す（移行の外。利用者の依頼）: 使われる既定（`TEXT_FOLDER_DEFAULT`・設定のひな形の出力先）は、ほかの既定と同じ相対の場所（`.\text`・`.\output`）に、見本・文書・画面案は `\\server\share\…` にした。圧縮した写しとひな形の中まで見張る試験 `tests/test_no_site_names.py` を足した | 2.228.0 |
 | 7-132 | 入力の種類「フォルダー」（移行の外。利用者の依頼）: 指定したフォルダーを下の階層まで読み、1 件 1 行・13 列の表にして、既にある出力の道（形式・後処理・予定・控え）へ流す（`folderlist.rs`。8 本で並べて読む・リンクは追わない・読めない所は飛ばして数と場所を残す・置き場ごと切れたら失敗）。設定は `jobs.folder_json`。Rust だけが答える `POST /api/folder-peek`（保存前の試し読み。2 万件・4 秒まで） | 2.227.0 |
 | 7-131 | 版管理を LotScope の方式に（移行の外。利用者の依頼）: 新しい版を使っているあいだに裏で手元へ写す（`stage.rs`。窓の `release::apply` と同じ処理を中身へ移し、写してある物は写し直さない）。Rust だけが答える `GET /api/release/update`・`GET /api/release/titles`・`POST /api/release/recommend`（`releaseupdate.rs`）を足し、画面は版の横の「更新あり」と、置く → 選ぶ → そろう の 3 段にした | 2.226.0 |
 | 7-130 | グループの見た目の一新（移行の外。利用者の依頼）: 上の段のグループ 1 つを白いカード 1 枚にし、グループごとの色（`GROUP_COLORS`・GPUI の `group::color`）をやめた。見出しの状態の言葉を行の札（`freshWord`）と 1 つにした | 2.225.0 |

@@ -1,8 +1,8 @@
 {
  "kind": "datarelay-settings",
  "top": {
-  "default_output_folder": "\\\\Nlmsrvngy03\\Read\\【New】仕掛\\SQL",
-  "text_folder": "\\\\nlmfanago02d\\QPMS",
+  "default_output_folder": "\\\\server\\share\\output",
+  "text_folder": "\\\\server\\share\\text",
   "rne_folder": ".\\rne",
   "backup_folder": "<PC>\\backup",
   "accdb_template": ".\\assets\\empty.accdb",

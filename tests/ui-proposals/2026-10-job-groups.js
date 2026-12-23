@@ -193,7 +193,7 @@
  P.F = v => {
   const bar = $('#jobs .jb-idle'); bar?.querySelector('.jb-sp')?.insertAdjacentHTML('beforebegin', `<span class="tg-by"><span>まとめない</span><span class="on">出力先ごと</span><span>予定ごと</span><span>入力の種類ごと</span></span>`);
   // 出力先の代わりに仮のグループ（見た目は同じ）。名前は出力先らしく
-  const old = GROUPS.map(g => g.name); const rename = ['\\\\Nlmsrvngy03\\Read\\【New】仕掛\\SQL', '\\\\Nlmsrvngy03\\Read\\生産\\SQL', '\\\\Nlmsrvngy03\\Read\\出荷\\SQL', '\\\\Nlmsrvngy03\\Read\\管理\\SQL'];
+  const old = GROUPS.map(g => g.name); const rename = ['\\\\server\\share\\【New】仕掛\\SQL', '\\\\server\\share\\生産\\SQL', '\\\\server\\share\\出荷\\SQL', '\\\\server\\share\\管理\\SQL'];
   GROUPS.forEach((g, i) => g.name = rename[i]);
   inTable({ closed: v === 2 ? ['pr', 'mg'] : [], running: v === 3 ? 'sk' : '', menu: v === 4 ? 'sk' : '', runLabel: 'この出力先を実行' });
   GROUPS.forEach((g, i) => g.name = old[i]);
