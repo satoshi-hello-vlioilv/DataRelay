@@ -235,10 +235,10 @@ pub(crate) fn post_m_queries_import(core: &Core, ask: &Ask, _: &[String]) -> Rep
 }
 
 fn answer_import(core: &Core, ask: &Ask) -> R<Reply> {
-    let (blob, fname) = masters::upload(ask)?;
+    let (blob, fname) = masters::upload(ask);
     let stem = file_stem(&fname);
     let kind = kind_of(blob);
-    let body = String::from_utf8_lossy(blob.strip_prefix(b"\xef\xbb\xbf").unwrap_or(blob));
+    let body = masters::utf8_sig(blob);
     let one = |name: &str, d: Value| {
         let q = config::normalize_query(d.as_object().unwrap_or(&Map::new()));
         let why = validate_reasons(&q);

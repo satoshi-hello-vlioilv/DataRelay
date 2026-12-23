@@ -121,13 +121,8 @@ fn job_export_one(job: &Value, layout: &str, recipe: &str, query: &str, post_que
     Ok(Value::Object(out))
 }
 
-fn id_name(names: &std::collections::HashMap<String, String>, v: Option<&Value>) -> R<String> {
-    match v {
-        None | Some(Value::Null) => Ok(String::new()),
-        Some(Value::String(s)) => Ok(names.get(s).cloned().unwrap_or_default()),
-        Some(x) if !pyish::truthy(x) => Ok(String::new()),
-        Some(_) => Err(Pass), // 辞書の引き当てが決まらない型
-    }
+fn id_name(names: &std::collections::HashMap<String, String>, v: Option<&Value>) -> String {
+    v.and_then(Value::as_str).and_then(|s| names.get(s)).cloned().unwrap_or_default()
 }
 
 fn jobs_export(core: &Core, jobs: &[&Value], cfg: &Map<String, Value>) -> R<Value> {
@@ -135,14 +130,14 @@ fn jobs_export(core: &Core, jobs: &[&Value], cfg: &Map<String, Value>) -> R<Valu
     let mut items = Vec::new();
     for j in jobs {
         let post_qid = match j.get("post") {
-            Some(Value::Object(p)) => id_name(&qn, p.get("query_id"))?,
+            Some(Value::Object(p)) => id_name(&qn, p.get("query_id")),
             _ => String::new(),
         };
         items.push(job_export_one(
             j,
-            &id_name(&ln, j.get("layout_id"))?,
-            &id_name(&rn, j.get("recipe_id"))?,
-            &id_name(&qn, j.get("query_id"))?,
+            &id_name(&ln, j.get("layout_id")),
+            &id_name(&rn, j.get("recipe_id")),
+            &id_name(&qn, j.get("query_id")),
             &post_qid,
         )?);
     }
@@ -155,63 +150,48 @@ fn now_text(core: &Core) -> String {
 
 // ---- 自動実行の予定 -----------------------------------------------------------
 
-/// Python の int(x)（JSON の値）。読めなければ None（ValueError・TypeError）。決まらない物は Pass。
-fn py_int_of(v: &Value) -> R<Option<i128>> {
-    Ok(match v {
-        Value::Bool(b) => Some(i128::from(*b)),
-        Value::Number(n) => match n.as_i64() {
-            Some(i) => Some(i128::from(i)),
-            None => {
-                let f = n.as_f64().ok_or(Pass)?;
-                if !f.is_finite() || f.abs() > 1e15 {
-                    return Err(Pass);
-                }
-                Some(f.trunc() as i128)
-            }
-        },
-        Value::String(s) => mlang::py_int(s).map_err(|_| Pass)?,
-        _ => None,
-    })
-}
-
-/// str(x).lstrip('-').isdigit()（ASCII の数字だけ。非 ASCII は決まらないので Pass）。
-fn dashed_digits(v: &Value) -> R<bool> {
-    let s = pyish::py_str(v);
-    if !s.is_ascii() {
-        return Err(Pass);
-    }
-    let t = s.trim_start_matches('-');
-    Ok(!t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
-}
-
-/// 配列（または文字列〈1 字ずつ〉）の要素。Python の `x or []` を回す形。
-fn iter_items(v: Option<&Value>) -> R<Vec<Value>> {
+/// 整数として読む（JSON の数・真偽・数字の字〈全角も〉。小数は切り捨て）。読めなければ None。
+fn whole(v: &Value) -> Option<i64> {
     match v {
-        None | Some(Value::Null) => Ok(vec![]),
-        Some(Value::Array(a)) => Ok(a.clone()),
-        Some(Value::String(s)) => Ok(s.chars().map(|c| json!(c.to_string())).collect()),
-        Some(x) if !pyish::truthy(x) => Ok(vec![]),
-        Some(_) => Err(Pass),
+        Value::Bool(b) => Some(i64::from(*b)),
+        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
+        Value::String(s) => pyish::int_text(s).ok().flatten(),
+        _ => None,
     }
 }
 
-fn valid_time(tm: &str) -> R<bool> {
-    if !tm.is_ascii() {
-        return Err(Pass); // \d が非 ASCII の数字に当たる
+/// 日の番号の並び（曜日・月の日）。整数の字だけを読み、keep に合う物を小さい順に重なりなく返す。
+fn day_numbers(v: Option<&Value>, keep: impl Fn(i64) -> bool) -> Vec<i64> {
+    let digits = |x: &Value| pyish::ascii_number(&pyish::py_str(x)).trim_start_matches('-').bytes().all(|b| b.is_ascii_digit());
+    let days: std::collections::BTreeSet<i64> = iter_items(v).iter().filter(|x| digits(x)).filter_map(whole).filter(|n| keep(*n)).collect();
+    days.into_iter().collect()
+}
+
+/// 並び（文字列は 1 字ずつ。ほかの形は空）。
+fn iter_items(v: Option<&Value>) -> Vec<Value> {
+    match v {
+        Some(Value::Array(a)) => a.clone(),
+        Some(Value::String(s)) => s.chars().map(|c| json!(c.to_string())).collect(),
+        _ => vec![],
     }
-    let t = tm.strip_suffix('\n').unwrap_or(tm); // `$` は末尾の改行の手前にも当たる
-    let re = fancy_regex::Regex::new(r"^([01]?[0-9]|2[0-3]):([0-5][0-9])$").map_err(|_| Pass)?;
-    Ok(re.is_match(t).unwrap_or(false))
+}
+
+/// 時刻の書き方（H:MM・HH:MM）か。
+fn valid_time(tm: &str) -> bool {
+    let tm = tm.strip_suffix('\n').unwrap_or(tm);
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    let Some((h, m)) = tm.split_once(':') else { return false };
+    matches!(h.len(), 1 | 2)
+        && m.len() == 2
+        && digits(h)
+        && digits(m)
+        && h.parse::<u32>().is_ok_and(|h| h < 24)
+        && m.parse::<u32>().is_ok_and(|m| m < 60)
 }
 
 /// normalize_rule: 予定 1 件を整える（id は置いていく）。
-fn normalize_rule(rule: &Value) -> R<Value> {
-    let r = match rule {
-        Value::Object(m) => m.clone(),
-        Value::Null => Map::new(),
-        x if !pyish::truthy(x) => Map::new(),
-        _ => return Err(Pass),
-    };
+fn normalize_rule(rule: &Value) -> Value {
+    let r = rule.as_object().cloned().unwrap_or_default();
     let or = |k: &str, d: &str| {
         let v = r.get(k);
         if truthy(v) {
@@ -223,7 +203,7 @@ fn normalize_rule(rule: &Value) -> R<Value> {
     let kind = or("type", "daily");
     let kind = if SCHEDULE_TYPES.contains(&kind.as_str()) { kind } else { "daily".to_string() };
     let tm = or("time", "06:00");
-    let tm = if valid_time(&tm)? { tm } else { "06:00".to_string() };
+    let tm = if valid_time(&tm) { tm } else { "06:00".to_string() };
     let enabled = r.get("enabled").is_none_or(pyish::truthy);
     let name = pyish::head(&or("name", "実行ルール"), 80);
     let mut out = Map::new();
@@ -234,37 +214,20 @@ fn normalize_rule(rule: &Value) -> R<Value> {
     match kind.as_str() {
         "interval" => {
             let raw = if truthy(r.get("interval_minutes")) { r["interval_minutes"].clone() } else { json!(60) };
-            out.insert("interval_minutes".into(), json!(py_int_of(&raw)?.map_or(60, |n| n.max(1)) as i64));
+            out.insert("interval_minutes".into(), json!(whole(&raw).map_or(60, |n| n.max(1))));
         }
         "weekdays" => {
-            let mut days = std::collections::BTreeSet::new();
-            for x in iter_items(r.get("weekdays"))? {
-                if dashed_digits(&x)? {
-                    if let Some(n) = py_int_of(&x)?.filter(|n| (0..=6).contains(n)) {
-                        days.insert(n as i64);
-                    }
-                }
-            }
-            out.insert("weekdays".into(), json!(days));
+            out.insert("weekdays".into(), json!(day_numbers(r.get("weekdays"), |n| (0..=6).contains(&n))));
         }
         "monthly" => {
-            let mut days = std::collections::BTreeSet::new();
-            for x in iter_items(r.get("month_days"))? {
-                if dashed_digits(&x)? {
-                    if let Some(n) = py_int_of(&x)?.filter(|n| (1..=31).contains(n) || *n == -1) {
-                        days.insert(n as i64);
-                    }
-                }
-            }
+            // 月末は -1 で持つ
+            let days = day_numbers(r.get("month_days"), |n| (1..=31).contains(&n) || n == -1);
             out.insert("month_days".into(), if days.is_empty() { json!([1]) } else { json!(days) });
         }
         "specific_dates" => {
             let mut dates = Vec::new();
-            for x in iter_items(r.get("dates"))? {
+            for x in iter_items(r.get("dates")) {
                 let s = pyish::py_str(&x);
-                if !s.is_ascii() {
-                    return Err(Pass);
-                }
                 let b = s.as_bytes();
                 let ok = b.len() >= 10
                     && b[..4].iter().all(u8::is_ascii_digit)
@@ -281,14 +244,14 @@ fn normalize_rule(rule: &Value) -> R<Value> {
         }
         _ => {}
     }
-    Ok(Value::Object(out))
+    Value::Object(out)
 }
 
 fn schedules_export(core: &Core, jobs: &[&Value]) -> R<Value> {
     let mut items = Vec::new();
     let mut total = 0;
     for j in jobs {
-        let rules: Vec<Value> = iter_items(j.get("schedules"))?.iter().map(normalize_rule).collect::<R<_>>()?;
+        let rules: Vec<Value> = iter_items(j.get("schedules")).iter().map(normalize_rule).collect();
         if rules.is_empty() {
             continue;
         }
@@ -372,7 +335,7 @@ fn answer_info(core: &Core) -> R<Reply> {
     let jobs = masters::jobs(&cfg);
     let mut schedules = 0;
     for j in jobs {
-        schedules += iter_items(j.get("schedules"))?.len();
+        schedules += iter_items(j.get("schedules")).len();
     }
     let counts = json!({"jobs": jobs.len(), "schedules": schedules, "layouts": masters::list(&cfg, "text_layouts").len(),
                         "recipes": masters::list(&cfg, "join_recipes").len(), "queries": masters::list(&cfg, "m_queries").len()});
@@ -504,32 +467,38 @@ struct Read {
     bad: Vec<String>,
 }
 
-fn utf8_sig(bytes: &[u8]) -> R<&str> {
-    std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)).map_err(|_| Pass)
+/// ZIP の中の JSON の部品を読む。読めなければ理由の文。
+fn read_part(zip: &mlang::ZipView, f: &str) -> Result<Value, String> {
+    let raw = match zip.size(f) {
+        Some(n) if n > ZIP_PART_MAX => Err(format!("大きすぎます（展開すると {} MB。{} MB まで）", n >> 20, ZIP_PART_MAX >> 20)),
+        _ => zip.read(f, ZIP_PART_MAX).ok().flatten().ok_or_else(|| "壊れているか、対応していない形です".to_string()),
+    };
+    raw.and_then(|raw| masters::parse_json(&masters::utf8_sig(&raw))).map_err(|why| format!("{f} を読めません: {why}"))
 }
 
-/// looks_like_bundle + read_zip。ZIP として読めない形・JSON として読めない部品は、Python が例外の文を返すので Pass。
-fn read_zip(blob: &[u8]) -> R<Option<Read>> {
+/// 一式の ZIP を読む。DataRelay の部品が 1 つも無い ZIP（EXCEL など）と、ZIP でない物は None。読めない部品は理由を添えて飛ばす。
+fn read_zip(blob: &[u8]) -> Option<Read> {
     if !blob.starts_with(b"PK") {
-        return Ok(None);
+        return None;
     }
-    let zip = mlang::ZipView::open(blob).map_err(|_| Pass)?;
+    let refuse = |msg: String| Some(Read { bodies: vec![], manifest: Map::new(), bad: vec![msg] });
+    let Ok(zip) = mlang::ZipView::open(blob) else { return refuse("ZIPとして読めません".into()) };
     let names = zip.names();
     if !(names.contains(&"manifest.json") || PARTS.iter().any(|p| names.contains(&file_of(p)))) {
-        return Ok(None); // EXCEL など
+        return None; // EXCEL など
     }
     let (mut bodies, mut bad, mut manifest) = (Vec::new(), Vec::new(), Map::new());
     if names.contains(&"manifest.json") {
-        let raw = zip.read("manifest.json", ZIP_PART_MAX).map_err(|_| Pass)?.ok_or(Pass)?;
         // 辞書でなければ、空として扱う（kind の確かめも掛からない）
-        if let Value::Object(m) = masters::parse_json(utf8_sig(&raw)?)? {
-            manifest = m;
+        match read_part(&zip, "manifest.json") {
+            Ok(Value::Object(m)) => manifest = m,
+            Ok(_) => {}
+            Err(why) => bad.push(why),
         }
     }
     if let Some(k) = manifest.get("kind").filter(|k| pyish::truthy(k)) {
         if pyish::py_str(k) != "datarelay-bundle" {
-            let msg = format!("DataRelay の持ち出しファイルではありません（kind={}）", pyish::py_str(k));
-            return Ok(Some(Read { bodies: vec![], manifest: Map::new(), bad: vec![msg] }));
+            return refuse(format!("DataRelay の持ち出しファイルではありません（kind={}）", pyish::py_str(k)));
         }
     }
     for p in PARTS_IN_FILE_ORDER {
@@ -537,8 +506,13 @@ fn read_zip(blob: &[u8]) -> R<Option<Read>> {
         if !names.contains(&f) {
             continue;
         }
-        let raw = zip.read(f, ZIP_PART_MAX).map_err(|_| Pass)?.ok_or(Pass)?;
-        let body = masters::parse_json(utf8_sig(&raw)?)?;
+        let body = match read_part(&zip, f) {
+            Ok(v) => v,
+            Err(why) => {
+                bad.push(why);
+                continue;
+            }
+        };
         let ok = body.as_object().is_some_and(|m| pyish::text_or_empty(m.get("kind")) == kind_of(p));
         if !ok {
             bad.push(format!("{f} の中身が {} ではありません", label(p)));
@@ -549,7 +523,7 @@ fn read_zip(blob: &[u8]) -> R<Option<Read>> {
     if bodies.is_empty() && bad.is_empty() {
         bad.push("取り込めるものが1件も入っていません".into());
     }
-    Ok(Some(Read { bodies, manifest, bad }))
+    Some(Read { bodies, manifest, bad })
 }
 
 /// read_zip が部品を見る順（PART_FILE の並び）。
@@ -585,16 +559,16 @@ fn validate_job(job: &Map<String, Value>) -> Vec<String> {
 }
 
 /// 部分の中の「jobs」の並び（先頭から MAX_ITEMS 件）。
-fn first_items(payload: &Value) -> R<Vec<Value>> {
-    let mut v = iter_items(payload.get("jobs"))?;
+fn first_items(payload: &Value) -> Vec<Value> {
+    let mut v = iter_items(payload.get("jobs"));
     v.truncate(MAX_ITEMS);
-    Ok(v)
+    v
 }
 
 /// jobs_import（読めた対象と、読めなかった理由）。
 pub(crate) fn jobs_import(payload: &Value) -> R<Read2<Map<String, Value>>> {
     let (mut out, mut bad) = (Vec::new(), Vec::new());
-    for (i, x) in first_items(payload)?.iter().enumerate() {
+    for (i, x) in first_items(payload).iter().enumerate() {
         let i = i + 1;
         let Value::Object(x) = x else {
             bad.push(format!("{i}件目: 読める形ではありません"));
@@ -640,7 +614,7 @@ fn validate_rule(rule: &Value) -> Vec<String> {
 /// schedules_import（読めた予定と、読めなかった理由）。
 pub(crate) fn schedules_import(payload: &Value) -> R<Read2<SchedulePart>> {
     let (mut out, mut bad) = (Vec::new(), Vec::new());
-    for (i, x) in first_items(payload)?.iter().enumerate() {
+    for (i, x) in first_items(payload).iter().enumerate() {
         let i = i + 1;
         let Value::Object(x) = x else {
             bad.push(format!("{i}件目: 読める形ではありません"));
@@ -652,10 +626,10 @@ pub(crate) fn schedules_import(payload: &Value) -> R<Read2<SchedulePart>> {
             continue;
         }
         let mut rules = Vec::new();
-        let mut raw = iter_items(x.get("schedules"))?;
+        let mut raw = iter_items(x.get("schedules"));
         raw.truncate(200);
         for (n, r) in raw.iter().enumerate() {
-            let rule = normalize_rule(r)?;
+            let rule = normalize_rule(r);
             let problems = validate_rule(&rule);
             if !problems.is_empty() {
                 bad.push(format!("「{name}」の{}件目: {}", n + 1, problems.join("／")));
@@ -825,16 +799,19 @@ struct Plan {
 }
 
 fn answer_import(core: &Core, ask: &Ask) -> R<Reply> {
-    let (blob, _) = masters::upload(ask)?;
+    let (blob, _) = masters::upload(ask);
     if blob.is_empty() {
         return error(400, "ファイルが届いていません");
     }
     let want = wanted_parts(applog::query_arg(ask.query, "parts").as_deref());
-    let read = match read_zip(blob)? {
+    let read = match read_zip(blob) {
         Some(r) => r,
         None => {
-            // 部分の JSON が単体で来た。印を見て、どの部分かを決める（読めない文の例外は Python が答える）
-            let one = masters::parse_json(utf8_sig(blob)?)?;
+            // 部分の JSON が単体で来た。印を見て、どの部分かを決める
+            let one = match masters::parse_json(&masters::utf8_sig(blob)) {
+                Ok(v) => v,
+                Err(why) => return error(400, &format!("ZIPでもJSONでもありません（{why}）")),
+            };
             let kind = one.as_object().map(|m| pyish::text_or_empty(m.get("kind"))).unwrap_or_default();
             let Some(part) = PARTS.iter().find(|p| !kind.is_empty() && kind_of(p) == kind) else {
                 return error(400, "DataRelay の持ち出しファイルではありません");
@@ -931,7 +908,7 @@ mod tests {
         let cases: Vec<Vec<Value>> = serde_json::from_str(CASES).unwrap();
         assert!(cases.len() > 20);
         for pair in cases {
-            assert_eq!(normalize_rule(&pair[0]).ok(), Some(pair[1].clone()), "{}", pair[0]);
+            assert_eq!(normalize_rule(&pair[0]), pair[1], "{}", pair[0]);
         }
     }
 

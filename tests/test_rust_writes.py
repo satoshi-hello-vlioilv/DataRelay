@@ -259,15 +259,16 @@ class WritesParityTest(unittest.TestCase):
         post('/api/schedule-pause',{'paused':True,'until':'2026-12-01T08:00+09:00'}),
         post('/api/schedule-pause',{'paused':True,'until':'2026-12-01T08'}),
         post('/api/text-layouts','{bad'),
-        post('/api/schedule/quick-add',{'job_id':'j1','date':'2026-12-01','name':{'x':1}}),
-        # 取り込み: EXCEL（中身の PK・名前の .xlsx）・multipart・JSON として読めない・16 桁を超える数・並びでない一覧
-        post('/api/text-layouts/import','PK\x03\x04',type='application/octet-stream'),
-        post('/api/join-recipes/import',json.dumps([RECIPE]),type='multipart/form-data; boundary=x'),
-        post('/api/text-layouts/import','{bad',type='application/octet-stream'),
-        post('/api/text-layouts/import',json.dumps({'kind':'symfonavi-text-layouts','layouts':[dict(LAYOUT,skip_head=12345678901234567890)]}),type='application/octet-stream'),
-        post('/api/join-recipes/import',json.dumps({'kind':'symfonavi-join-recipes','recipes':'abc'}),type='application/octet-stream')]
+        post('/api/schedule/quick-add',{'job_id':'j1','date':'2026-12-01','name':{'x':1}})]
   self.assertEqual([x['status'] for x in self.rust('ors',reqs)],[0]*len(reqs))
-  self.assertEqual(dump(self.paths('ors')[0]),before,'回したときは何も書かない')
+  # 取り込み: 読めない物は理由を返す。桁の大きすぎる数は端の値にして読む
+  up=lambda k,body:post(f'/api/{k}/import',body,type='application/octet-stream')
+  rs=self.rust('ors',[up('text-layouts','PK\x03\x04'),up('text-layouts','{bad'),up('join-recipes',json.dumps({'kind':'symfonavi-join-recipes','recipes':'abc'}))])
+  self.assertEqual([x['status'] for x in rs],[400]*3)
+  for x,want in zip(rs,('EXCEL のブックとして読めません','JSONとして読めません','並びになっていません')):self.assertIn(want,json.loads(x['body'])['error'])
+  self.assertEqual(dump(self.paths('ors')[0]),before,'断ったときは何も書かない')
+  rs=self.rust('ors',[up('text-layouts',json.dumps({'kind':'symfonavi-text-layouts','layouts':[dict(LAYOUT,name='大きい数',skip_head=12345678901234567890)]})),{'method':'GET','path':'/api/text-layouts','body':''}])
+  self.assertEqual([x['skip_head'] for x in json.loads(rs[1]['body'])['items'] if x['name']=='大きい数'],[999])
   # 正規表現の区切りと「どちらも全部残す」は、確かめて保存する。読めない正規表現は断る
   save=[post('/api/text-layouts',dict(DELIM,delimiter='regex',delimiter_text=t)) for t in (r'\s+','(')]+[post('/api/join-recipes',dict(RECIPE,sources=RECIPE['sources'][:2],joins=[{'type':'full','keys':[{'left':'k','right':'k'}]}]))]
   py=[p['status'] for p in self.py(ASK,'opy',json.dumps(save,ensure_ascii=False),NOW)]

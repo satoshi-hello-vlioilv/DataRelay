@@ -2,7 +2,7 @@
 
 設定の写しの見本を Python 自身に作らせ（tests/test_rust_config.py と同じ作り方）、同じ問い合わせを両方へ送って比べる。
 一覧（JSON）は値で、書き出し（持ち出しのファイル）は中身のバイト列・Content-Type・Content-Disposition まで比べる。
-EXCEL の書き出し・取り込みは tests/test_rust_book.py が比べる（ここでは、書けない字を含む読取マスタが Python へ回り、結合マスタは Rust が答えることだけ確かめる）。
+EXCEL の書き出し・取り込みは tests/test_rust_book.py が比べる（ここでは、書けない字を含む読取マスタも答えることだけ確かめる）。
 実行: python -m unittest tests.test_rust_masters -v
 """
 import json,os,subprocess,sys,tempfile,unittest
@@ -93,9 +93,8 @@ class MastersParityTest(unittest.TestCase):
     for k,v in (('Content-Type',p['type']),('Content-Disposition',p['disposition'])):
      if head.get(k)!=v:bad.append(f'{path}: {k} Python={v!r} Rust={head.get(k)!r}')
   self.assertEqual(bad,[],'\n'.join(bad))
-  for path,x in zip(XLSX,rs[len(PATHS):]):
-   # この見本には制御文字を含む名前（L4）があり、openpyxl が書けない字なので Rust は答えず Python へ回す。答える形は test_rust_book が比べる
-   self.assertEqual(x['status'],0 if 'text-layouts' in path else 200,f'{path}: 書けない字を含む読取マスタは Python へ回し、結合マスタは Rust が答えるはず')
+  # EXCEL の中身は test_rust_book が比べる（この見本は、XML に書けない制御文字を含む名前 L4 を持つ）
+  self.assertEqual([x['status'] for x in rs[len(PATHS):]],[200]*len(XLSX))
   # 見本が中身を持っていること（空どうしを比べて合格にしない）
   first=json.loads(base64.b64decode(py[0]['body']))
   self.assertGreaterEqual(len(first['items']),4)

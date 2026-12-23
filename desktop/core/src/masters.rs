@@ -760,18 +760,20 @@ pub(crate) fn post_join_recipes_import(core: &Core, ask: &Ask, _: &[String]) -> 
 
 /// layouts_import・recipes_import（読めた物と、読めなかった理由）。
 pub(crate) fn read_import(text: &str, how: &Import) -> R<(Vec<Value>, Vec<String>)> {
-    match serde_json::from_str(text) {
+    match parse_json(text) {
         Ok(v) => read_import_value(v, how),
-        Err(e) => Ok((vec![], vec![format!("JSONとして読めません: {}行{}文字目のあたりの書き方が違います", e.line(), e.column())])),
+        Err(why) => Ok((vec![], vec![why])),
     }
 }
 
-/// json.loads。JSON として読めない文は Python の json の例外の文を作れないので回す。16 桁を超える数も（Rust は小数で読む）。
-pub(crate) fn parse_json(text: &str) -> R<Value> {
-    if text.as_bytes().windows(16).any(|w| w.iter().all(u8::is_ascii_digit)) {
-        return Err(Pass);
-    }
-    serde_json::from_str(text).map_err(|_| Pass)
+/// UTF-8 の本文（BOM は外す。読めない字は置き換える）。
+pub(crate) fn utf8_sig(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
+    String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
+}
+
+/// JSON を読む。読めなければ理由の文。
+pub(crate) fn parse_json(text: &str) -> Result<Value, String> {
+    serde_json::from_str(text).map_err(|e| format!("JSONとして読めません: {}行{}文字目のあたりの書き方が違います", e.line(), e.column()))
 }
 
 /// read_import の本体（JSON を読んだあと）。持ち出しの ZIP の部品のように、すでに読んだ値から使う。
@@ -823,22 +825,18 @@ pub(crate) fn read_import_value(payload: Value, how: &Import) -> R<(Vec<Value>, 
     Ok((out, bad))
 }
 
-/// 持ち込まれたファイルを (本文, 名前) で受ける（navi_web._uploaded。画面は本文をそのまま送る。multipart（request.files）は Python が受ける）。
-pub(crate) fn upload<'a>(ask: &'a Ask) -> R<(&'a [u8], String)> {
-    if ask.headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("content-type") && v.to_ascii_lowercase().starts_with("multipart/")) {
-        return Err(Pass);
-    }
-    Ok((ask.body, ask.arg("filename").map_err(|_| Pass)?.unwrap_or_default()))
+/// 持ち込まれたファイルを (本文, 名前) で受ける（画面は本文をそのまま送る）。
+pub(crate) fn upload<'a>(ask: &'a Ask) -> (&'a [u8], String) {
+    (ask.body, ask.arg("filename").ok().flatten().unwrap_or_default())
 }
 
 fn answer_import(core: &Core, ask: &Ask, how: &Import) -> R<Reply> {
-    let (blob, fname) = upload(ask)?;
+    let (blob, fname) = upload(ask);
     let fname = fname.to_lowercase();
     if blob.starts_with(b"PK") || fname.ends_with(".xlsx") || fname.ends_with(".xlsm") {
         return crate::book::import_xlsx(core, blob, how);
     }
-    let text = std::str::from_utf8(blob.strip_prefix(b"\xef\xbb\xbf").unwrap_or(blob)).map_err(|_| Pass)?;
-    let (items, bad) = read_import(text, how)?;
+    let (items, bad) = read_import(&utf8_sig(blob), how)?;
     apply_import(core, items, bad, how)
 }
 
