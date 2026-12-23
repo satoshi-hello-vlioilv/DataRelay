@@ -163,7 +163,8 @@ def _others(top,t,tc=None):
  for p in sorted(top.rglob('*'),key=lambda q:q.relative_to(top).parts):   # 大小文字を区別して部品で並べる（Windows の Path の並びは区別しない）
   if not p.is_file() or p.name.endswith(_SKIP_SUFFIX) or (drop and p.relative_to(top).as_posix().startswith(drop)):continue
   b=p.read_bytes();sha=None
-  if zipfile.is_zipfile(p):   # zip（xlsx など）は、中の名前と中身で控える（zip の中の時刻は流すたびに変わる）
+  if p.suffix=='.dll' and len(b)>100_000:sha='<偽の DLL>'   # 組み立てた偽の DLL は、組み立てるたびにバイトが変わる（ほかの PC・CI の写しと鍵が合わなくなる）。小さい作り物は中身のまま
+  elif zipfile.is_zipfile(p):   # zip（xlsx など）は、中の名前と中身で控える（zip の中の時刻は流すたびに変わる）
    with zipfile.ZipFile(p) as z:b=json.dumps([[i.filename,hashlib.sha256(_part(i.filename,z.read(i))).hexdigest()] for i in z.infolist()]).encode('utf-8')
   else:
    try:sha=golden.text_sha(golden.tok(_calm(tc,p.relative_to(top).as_posix(),b.decode('utf-8')),t))

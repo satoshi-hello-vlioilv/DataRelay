@@ -163,6 +163,12 @@ class RecordedMaterialsTest(unittest.TestCase):
   rec=golden.answer('test_rust_navidiag','mat',spec,None,lambda:self.fail('写しがあるはず'),store=materials.MATERIALS,force=True)
   self.assertEqual(rec,self.live_dump(spec))
 
+ def test_the_built_fake_dll_does_not_change_the_key(self):
+  """組み立てた偽の DLL は、組み立てるたびにバイトが変わる。鍵には印だけを入れる（ほかの PC・CI の写しと合わなくなる）。小さい作り物は中身で見分ける。"""
+  d=self.t/'dll';d.mkdir();f=d/'SymNaviA.dll'
+  def key(b):f.write_bytes(b);return materials._others(d,self.t)
+  self.assertEqual(key(b'\x7fELF'+b'a'*200_000),key(b'\x7fELF'+b'b'*200_000));self.assertNotEqual(key(b'MZ1'),key(b'MZ2'))
+
  def test_recorded_schema_has_the_tables_rust_makes(self):
   """Rust（datarelay-core init-settings）が作る設定の写しと、表・列の名前が同じ（写しは Python を介さず、標準の sqlite3 で組み立てた物が Rust の読む形と同じ）。"""
   exe=core_exe()
