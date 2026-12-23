@@ -237,6 +237,7 @@ def tok(v,*roots,env=None):
  for r in roots:
   for form in _root_forms(r):
    s=re.sub(re.escape(form),'<T>',s,flags=re.I) if os.name=='nt' else s.replace(form,'<T>')   # Windows は大小文字を区別しない
+ if NT and (h:=os.environ.get('COMPUTERNAME')):s=re.sub(re.escape(h),'vm',s,flags=re.I)   # Windows の CI は PC の名前が毎回変わる。Linux の写しと同じ名前にそろえる（比べるときは golden_cmp の host の規則）
  for mark,form in _env_pairs(env):
   s=s.replace(form,mark)
  return json.loads(s)

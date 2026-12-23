@@ -642,7 +642,7 @@ function render(){let a=filtered(),body=$('#jobs-body');let canReorder=(!$('#sea
    ・見出し: 畳む・名前・件数・いつもと違う状態（無効・確認待ち）・実行中の進み具合・グループを実行・操作。数と実行は子のグループも含む
    ・グループの並びは一覧の並びで最初に出てくる順。対象の並び（問い合わせ順）はいつも木の順にそろえて保存する
    ・畳んだかどうかはこの PC の画面だけの好み（localStorage）。検索している間は、当たった行のあるグループを開いて見せる
-   保存の決まり（段の区切り・階層の数・1段の長さ）は lib/navi_groups.py と同じ。 */
+   保存の決まり（段の区切り・階層の数・1段の長さ）は desktop/core/src/config.rs と同じ。 */
 const GROUP_CLOSED_KEY='datarelay-groups-closed',GROUP_SEP='/',GROUP_DEPTH=5,GROUP_PART_MAX=40;
 let groupClosed=new Set();
 try{groupClosed=new Set(JSON.parse(localStorage.getItem(GROUP_CLOSED_KEY)||'[]'))}catch{}
@@ -6318,7 +6318,7 @@ if($('#login-delete'))$('#login-delete').onclick=async()=>{
 };
 
 /* ==== 配布と更新（1.98.0） ===================================================
-   判断はすべて中身（lib/navi_release.py・navi_shortcut.py）。画面は答えを描くだけ。
+   判断はすべて中身（desktop/core の releaseset.rs・shortcut.rs）。画面は答えを描くだけ。
    見せ方は LotScope の方式（2.226.0。案と採点は tests/ui-proposals/2026-12-version-ui.*）
    - 使う人: 版の札の横の「更新あり」だけ。短い答え（/api/release/brief と update）を5分おきに読み、押すと開き直して入れ替わる。
      新しい版は裏で手元へ写してあるので、待つのは開き直しだけ。配る人が「推奨」にした版だけ、細い帯でも知らせる

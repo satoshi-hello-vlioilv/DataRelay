@@ -22,7 +22,7 @@ impl Backend {
         Backend { core: Core::new() }
     }
 
-    /// アプリのフォルダー（app.py のある場所）を持つ中身。設定・予定・実施の記録・ログなど、フォルダーを読む問い合わせが答えられる。
+    /// アプリのフォルダー（templates と lib\navi_version.py のある場所）を持つ中身。設定・予定・実施の記録・ログなど、フォルダーを読む問い合わせが答えられる。
     pub fn with_program(program_root: &std::path::Path) -> Self {
         Backend { core: Core::with_program(program_root) }
     }

@@ -149,8 +149,7 @@ fn apply(core: &Core, ask: &Ask) -> R<Reply> {
 fn migrate(core: &Core, cfg: &Map<String, Value>, bases: &Bases, d: Option<&Defaults>, mode: &str) -> R<Reply> {
     // 移す先は、共有のユーザーのフォルダー（届かなければアプリの data）
     let place = bases.place.as_ref().map(PathBuf::from);
-    let dest =
-        paths::user_dir(place.as_deref(), &paths::real_env).unwrap_or_else(|| Path::new(&bases.program_root).join(paths::DATA_DIR));
+    let dest = paths::user_dir(place.as_deref(), &paths::real_env).unwrap_or_else(|| Path::new(&bases.program_root).join(paths::DATA_DIR));
     if dest.join(paths::DATA_MARK).is_file() {
         return Ok(Reply::json(200, &json!({"ok": false, "error": "もう移してあります（開き直すと効きます）"})));
     }
