@@ -111,7 +111,9 @@ class ReleaseWatchParityTest(RS.ReleaseStatusParityTest):
   self.assertFalse(mirror.exists(),'確かめるまで、窓の読む控えへ写さない')
   r=[json.loads(x['body']) for x in self.rust('wk',[post('/api/release/dir',{'value':str(other)}),status],app)]
   self.assertEqual((r[0]['ok'],Path(r[1]['dir'])),(True,other));self.assertNotIn('dirAsked',r[1])
-  self.assertEqual(Path(json.loads(mirror.read_text(encoding='utf-8'))['update_dir']),other)
+  # 控えは、自分のプロファイルの下なら %USERPROFILE%\\… と書く（読む側が展開する）。Windows の一時フォルダーはプロファイルの下にある
+  home=os.environ.get('USERPROFILE') or os.path.expanduser('~');kept=json.loads(mirror.read_text(encoding='utf-8'))['update_dir']
+  self.assertEqual(Path(kept.replace('%USERPROFILE%',home).replace('\\','/')),other)
 
  def test_without_the_rust_runner_goes_to_python(self):
   (self.t/'wh').mkdir();app,place=self.app_tree('wh',installed=True);self.py_make('wh');self.fill(place)
