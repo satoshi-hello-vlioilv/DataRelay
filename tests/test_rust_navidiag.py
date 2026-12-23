@@ -22,11 +22,22 @@ post,NOW,ASK,dump,Masker=W.post,W.NOW,W.ASK,W.dump,W.Masker
 def get(path):return {'method':'GET','path':path,'body':''}
 
 
+def checkout_times(v):
+ """リポジトリの中の DLL（config/NAVIAP の実物。Windows だけが見つける）の更新時刻は、取り出した時刻で、写した PC と違う。印にする。"""
+ if isinstance(v,dict):
+  if 'modified' in v and str(v.get('path','')).lower().startswith(str(NS.ROOT).lower()+os.sep):v['modified']='<取り出した時刻>'
+  for x in v.values():checkout_times(x)
+ elif isinstance(v,list):
+  for x in v:checkout_times(x)
+ return v
+
+
 class NaviDiagParityTest(unittest.TestCase):
  gold_py=True   # 段 9f: 材料の設定の写し・Python の答え・Python が動いたあとの写しを、写し取った物から置く（tests/materials.py）
  def gold_calm(self,out):
   """写すとき、Python が測った時間（elapsed）を 0 にする（試験の比べでも elapsed は見ない）。"""
   def fn(b):
+   checkout_times(b)
    if isinstance(b,dict) and 'elapsed' in b:b['elapsed']=0
   return materials.calm_bodies(out,fn)
 
@@ -72,7 +83,7 @@ class NaviDiagParityTest(unittest.TestCase):
         post('/api/navigator-api/select',{'path':'SymNaviA.dll'}),post('/api/navigator-api/select',{'path':0})]
   py,rs=self.run_both(reqs,'nd')
   def norm(x,side):
-   b=json.loads(x['body'])
+   b=checkout_times(json.loads(x['body']))
    if isinstance(b,dict):b.pop('elapsed',None)
    return self.mask((x['status'],b),'nd',side)
   for q,p,x in zip(reqs,py,rs):

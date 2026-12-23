@@ -46,7 +46,7 @@ def here(b):
 
 def old_words(text):
  """診断の文は、答えを写し取ったあとで「Python」を「このアプリ」に言い換えた。頼みの鍵は写し取ったときの字で作ってあるので、鍵を作るときだけ戻す。"""
- return text.replace('このアプリが64bitのため','このアプリを動かしているPythonが64bitのため').replace('このアプリは 64bit','このアプリのPythonは 64bit')
+ return text.replace('このアプリが64bitのため','このアプリを動かしているPythonが64bitのため').replace('このアプリは 64bit','このアプリのPythonは 64bit').replace('bit / アプリ=','bit / Python=')   # 最後の形は、実物の config/NAVIAP を見つける Windows だけに出る
 
 
 class NaviStatusRouteTest(unittest.TestCase):

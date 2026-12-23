@@ -33,7 +33,7 @@ OS_TEXT_RULES=[
 def _dynamic_rules():
  """この PC 自身の名前を含む文言の規則（実測: PR #255 の Windows CI 3 回目）。
  - Windows の Rust は、プロファイルの下の道を `%USERPROFILE%\\…` と略して答える。写しの側は `C:/Users/<名>/…` の字。どちらも <USERPROFILE> にする
- - 名乗り `tester@<ホスト名>`: 写しは Linux で取ったホスト名、いまの答えはこの PC の名前（COMPUTERNAME）。ホスト名の部分だけを <host> にする"""
+ - 名乗り `tester@<ホスト名>`: 写しは Linux で取ったホスト名、いまの答えはこの PC の名前（COMPUTERNAME）。ホスト名の部分だけを <host> にする。値がホスト名そのもの（/api/machine-paths の host）のときも同じ"""
  out=[]
  up=os.environ.get('USERPROFILE','')
  if up and not sys.platform.startswith('linux') or os.environ.get('DATARELAY_GOLDEN_COMPARE')=='tolerant' and up:
@@ -43,7 +43,8 @@ def _dynamic_rules():
   import socket;hosts.add(socket.gethostname())
  except OSError:pass
  hosts={h for h in hosts if h}
- out.append(('host','(?<=\\w@)(?:'+'|'.join(re.escape(h) for h in sorted(hosts,key=len,reverse=True))+')(?![\\w.-])','<host>',0))
+ h='(?:'+'|'.join(re.escape(h) for h in sorted(hosts,key=len,reverse=True))+')'
+ out.append(('host','(?<=\\w@)'+h+'(?![\\w.-])|\\A'+h+'\\Z','<host>',0))
  return out
 
 
