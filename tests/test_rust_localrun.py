@@ -130,13 +130,6 @@ class LocalRunParityTest(unittest.TestCase):
   r=self.same(text=b'',settings={'reject_zero_rows':True})
   self.assertFalse(r['ok'])
 
- def test_refusals(self):
-  """Rust のワーカーで取れない対象は、Rust が断る（親は Python のワーカーへ回す）"""
-  for job in ({'extra_formats':['accdb']},{'extra_formats':5}):   # 形式を決められない対象も。ACCESS は Access（COM）を起こす。Rust が起こさない PC では Python のワーカー
-   o=self.run_both(job=job)
-   self.assertFalse(o['rs'][2]['ok'],job)
-   self.assertIn('Rust のワーカーでは取れません',o['rs'][2]['error'],job)
-
  # ---- 同時出力（finish.rs の publish_extras。2.186.0〜）----------------------------
  def test_extra_formats_on_text(self):
   """手元のテキストの同時出力: 主の形式を公開したあと、同じ中間 CSV から残りの形式も作って公開する。公開先・控えの中身と、結果の 1 行まで Python と同じ"""
@@ -278,10 +271,6 @@ class LocalRunParityTest(unittest.TestCase):
    o=self.run_both(job={'source':'mquery','query_id':'Q1'},**kw)
    self.assertEqual(o['rs'][0],o['py'][0],kw)
    self.assertFalse(o['py'][2]['ok'],kw)
-
- def test_query_refusals(self):
-  o=self.run_both(job={'source':'mquery','query_id':'Q1','extra_formats':['accdb']},queries=[self.query('let S=#table({"A"},{{"1"}}) in S')])
-  self.assertIn('Rust のワーカーでは取れません',o['rs'][2]['error'])
 
  # ---- 後処理（postrun.rs）---------------------------------------------------
  def test_post_steps_on_text(self):

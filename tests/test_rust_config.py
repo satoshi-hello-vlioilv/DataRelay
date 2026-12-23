@@ -587,23 +587,4 @@ print(json.dumps(out))
 """
 
 
-class ReplaceRetryTest(unittest.TestCase):
- """Windows は開いているファイルを置き換えられない。Rust の中身が設定の写し・マスターを読んでいる数ミリ秒と、Python の取り込み・
- 書き戻しが重なっても、置き換えを落とさず待つ（2.19.0。Linux では起きないので、置き換えが断られる場合を作って確かめる）。"""
- def test_waits_while_the_file_is_open(self):
-  with tempfile.TemporaryDirectory() as t:
-   e=dict(os.environ,DATARELAY_NO_BOOT='1',PYTHONIOENCODING='utf-8',NAVI_LOCAL_ROOT=str(Path(t)/'l'),NAVI_DATA_ROOT=str(Path(t)/'d'),
-          NAVI_CONFIG_DIR=str(Path(t)/'d'/'C'),NAVI_SECRET_FILE=str(Path(t)/'s.json'))
-   r=subprocess.run([ref_python(),'-c',RETRY,str(ROOT)],env=e,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
-  self.assertEqual(r.returncode,0,r.stderr[-2000:])
-  out=json.loads(r.stdout.strip().split('\n')[-1])
-  self.assertEqual(out['retried'],[3,'new'],'2回断られても、3回目で置き換える')
-  self.assertEqual(out['gave_up'],3,'ずっと断られるなら、決めた回数でやめて知らせる')
-
- def test_pull_and_flush_use_it(self):
-  src=(ROOT/'app.py').read_text(encoding='utf-8')
-  self.assertIn("shutil.copy2(MASTER_SETTINGS_DB,tmp); replace_retry(tmp,SETTINGS_DB)",src,'マスター → 写しの取り込み')
-  self.assertIn("shutil.copy2(stage,tmp); replace_retry(tmp,MASTER_SETTINGS_DB)",src,'写し → マスターの書き戻し')
-
-
 if __name__=='__main__':unittest.main()

@@ -110,7 +110,7 @@ class JobRunParityTest(unittest.TestCase):
   return dict({'id':'j1','name':'見本','source':'rne','rne':'cats.RNE','output_format':fmt,'output_file':'out'+ext,'table':'仕掛','sheet':'S',
                'naming_mode':'fixed','type':'詳細データ','split_mode':'off','enabled':True},**kw)
 
- def run_one(self,job,runs=1,pre=None,make_rne=True,tweak=None,expect_rust_refusal=False,save_csv=None,rne_items=('受注日',),peek=None,parallel=False,os_native=False):
+ def run_one(self,job,runs=1,pre=None,make_rne=True,tweak=None,save_csv=None,rne_items=('受注日',),peek=None,parallel=False,os_native=False):
   """pre(side_dir) で前もってのファイルを置く。runs 回、続けて流す。→ (結果の並び, 公開先の中身)
   段 9j: Python 側の答え（結果・公開先と控えの中身・進み具合の板・偽の DLL の呼び出し）は、写し取った答えを使う（tests/parity/expected/test_rust_jobrun.json.gz。後処理の試験も同じ）。
   os_native: 答えが OS の動きで変わる試験（公開先をフォルダーにして断つ、など）。写しは Linux の答えなので、Linux 以外では生の Python の答えと比べる。"""""
@@ -194,8 +194,6 @@ class JobRunParityTest(unittest.TestCase):
     else:
      res[side]=golden.rt(execute())
    py,rs=res['py'],res['rs']
-   if expect_rust_refusal:
-    self.assertFalse(rs['norm'][0]['ok']);self.assertIn('Rust のワーカーでは取れません',rs['norm'][0]['error']);return py['norm'],rs['norm']
    self.assertEqual(rs['norm'],py['norm'],'結果')
    self.assertEqual(rs['tree'],py['tree'],'公開先と控えのファイル')
    self.assertEqual(rs['board'],py['board'],'進み具合の板の最後')
@@ -279,10 +277,9 @@ class JobRunParityTest(unittest.TestCase):
    self.assertEqual((w['code'],w['result']['ok'],w['result']['rows'],w['result']['columns']),(0,True,3,2),w)
    self.assertTrue((t/'rs'/'out'/'out.csv').is_file())
 
- def test_not_for_rust(self):
-  for job in (self.job('accdb'),):
-   self.run_one(job,expect_rust_refusal=True)
-
+ def test_accdb_without_a_template(self):
+  """ACCESS のひな形が無いときの止め方（書き出しそのものは tests/test_rust_accdb.py・実機）"""
+  py,_=self.run_one(self.job('accdb'));self.assertFalse(py[0]['ok']);self.assertIn('ACCDB空テンプレートがありません',py[0]['error'])
 
  def seed_split(self,mode='row',parts=2,axis='得意先',timing=True):
   """分割の裏付け（列定義の控えと、結果の一致を確かめ済みの割り当て）を、Python 側・Rust 側のそれぞれの設定の置き場へ入れる"""

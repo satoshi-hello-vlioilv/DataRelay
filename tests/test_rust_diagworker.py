@@ -134,14 +134,4 @@ class QueryInputsTest(unittest.TestCase):
    self.assertTrue(any(c['files'] for c in py) and any(c['folders'] for c in py),'材料の場所が 1 つも出ない試験は意味が無い')
 
 
-class ParentSwitchTest(unittest.TestCase):
- """親が環境変数で Rust の入り口へ切り替える。作り物の窓の実行ファイルを置くことはせず、payload の組み立てだけ別の試験（test_rust_navidiag・test_rust_runner）が見る。"""
- def test_default_is_rust_and_python_is_the_way_back(self):
-  src=(ROOT/'desktop'/'core'/'src'/'worker.rs').read_text(encoding='utf-8')
-  self.assertIn('pub fn rust_worker_exe',src)
-  self.assertIn('pub fn rust_chosen',src,'種類ごとの選び方は 1 つの関数だけが持つ（既定は Rust、python と書いた時だけ Python）')
-  for name,f in (('DATARELAY_DIAG_WORKER','navidiag.rs'),('DATARELAY_QUERY_WORKER','runner.rs')):
-   self.assertIn(f'rust_worker_exe("{name}")',(ROOT/'desktop'/'core'/'src'/f).read_text(encoding='utf-8'))
-
-
 if __name__=='__main__':unittest.main()

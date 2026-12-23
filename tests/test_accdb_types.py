@@ -53,14 +53,6 @@ def diffs():
 
 
 class PythonRustBytesTest(unittest.TestCase):
- def test_no_differences(self):
-  cases,got,out=diffs()
-  if os.environ.get('DATARELAY_ACCDB_REPORT'):
-   for (h,b,k,t),g in zip(cases,got):
-    print(k,'->',g.get('ddl') or g.get('error'))
-  self.assertGreater(sum('error' not in g for g in got),120)
-  self.assertEqual(out,[],f'{len(out)} 件、Python と Rust が Access へ渡す物が違う')
-
  def test_csv_is_cp932_without_bom_and_crlf(self):
   cases=[(['a','b'],[['x','東京'],['y','1,5']],['text','text'],'t')]
   c=bytes.fromhex(run(cases)[0]['csv'])

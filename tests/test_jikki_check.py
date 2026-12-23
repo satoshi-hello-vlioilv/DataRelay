@@ -19,17 +19,6 @@ sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
 from test_rust_parity import core_exe  # noqa: E402
 from test_rust_navi import fake_dll  # noqa: E402
 
-# 設定の手元の写しへ、DLL の置き場だけ書く（本番の設定の入れ方と同じ道）
-SEED=r"""
-import json,sys
-sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib']
-import app
-spec=json.loads(sys.stdin.read())
-cfg=app.load();cfg.update(spec)
-app.save(cfg);app.flush_local_to_master('test')
-print(json.dumps({'ok':True}))
-"""
-
 # ワーカーの代役。診断（diag）は本物へ回し、テキストの対象（local）だけ MODE で振る舞いを変える
 FAKE_WORKER=r'''#!{py}
 import json,os,subprocess,sys
@@ -78,9 +67,14 @@ class JikkiCheckTest(unittest.TestCase):
  def tearDown(self):self.tmp.cleanup()
 
  def seed(self,cfg):
-  r=subprocess.run([sys.executable,'-c',SEED,str(ROOT)],input=json.dumps(cfg,ensure_ascii=False),env=self.env,
-                   capture_output=True,text=True,encoding='utf-8',timeout=300)
-  if r.returncode:raise AssertionError(r.stderr[-3000:])
+  """設定へ DLL の置き場などを書く（画面の保存と同じ受け口）。"""
+  def ask(*reqs):
+   r=subprocess.run([str(core_exe()),'answer','--base',str(ROOT)],input=''.join(json.dumps(q,ensure_ascii=False)+'\n' for q in reqs),env=self.env,
+                    capture_output=True,text=True,encoding='utf-8',timeout=300)
+   if r.returncode:raise AssertionError(r.stderr[-3000:])
+   return [json.loads(x) for x in r.stdout.splitlines()]
+  now=json.loads(ask({'method':'GET','path':'/api/config'})[0]['body'])
+  a,=ask({'method':'PUT','path':'/api/config','body':json.dumps(dict(now,**cfg),ensure_ascii=False)});self.assertEqual(a['status'],200,a)
 
  def fake_worker(self):
   p=self.t/'fakeworker.py';p.write_text(FAKE_WORKER.replace('{py}',sys.executable),encoding='utf-8');p.chmod(p.stat().st_mode|stat.S_IEXEC)

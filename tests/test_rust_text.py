@@ -164,13 +164,6 @@ class TextReadParityTest(unittest.TestCase):
     self.fail(f'{q["path"]} {q["body"][:400]}\n{p["status"]} {x["status"]} {json.dumps(diff,ensure_ascii=False)[:1500]}')
   print(f'\n  乱数の下読み: {len(reqs)} 件（Python へ回した {passed}）');self.assertLess(passed,len(reqs)//2,f'{passed}件を Python へ回した（多すぎる）')
 
- def test_sign_only_number_is_not_a_crash(self):
-  """数の列の値が符号だけ（「-」「+,」）でも落ちない。以前は IndexError で下読みも実行も止まっていた（2.26.0 で直した）。"""
-  sys.path[:0]=[str(test_rust_save.ROOT/'lib')]
-  from navi_text import _to_number
-  self.assertEqual([_to_number(v,0,i) for v in ('-','+,',' - ') for i in (True,False)],[None]*6)
-  self.assertEqual(_to_number('12-',0,True),'-12')
-
  def test_shapes_that_used_to_go_to_python(self):
   """正規表現の区切り（囲みの組・行末・空の項目をまとめる・まちがった決まり）・euc_jp・utf-16・指数の形の数・見当付けで最も多い数が並ぶ場合。
   2.229.0 までは Rust が答えず Python へ回していたので、Python を外した製品では使えなかった。"""

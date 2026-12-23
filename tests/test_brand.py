@@ -29,7 +29,7 @@ def ico_sizes(path):
 class SplashTest(unittest.TestCase):
  def test_steps_sent_by_the_window_exist(self):
   sent=set(re.findall(r'step\(&?app, "([a-z]+)"',MAIN.read_text(encoding='utf-8')))
-  self.assertGreaterEqual(sent,{'update','python','backend','open'})
+  self.assertGreaterEqual(sent,{'update','backend','open'})
   html=SPLASH.read_text(encoding='utf-8')
   have=set(re.findall(r"\{ id: '([a-z]+)', label:",html))
   self.assertEqual(sent-have,set(),'窓が送るのに、起動画面に無い工程')
@@ -66,7 +66,7 @@ class SplashTest(unittest.TestCase):
   self.assertIn('fn fail(&self, app: &AppHandle, title: &str, detail: &str, next: &str)',main)
   # shell.fail( の呼び出しは、どれも引数が 4 つ（app・title・detail・next）。数が合わなければコンパイルも通らないが、字面でも見張る
   calls=re.findall(r'shell\.fail\(',main)
-  self.assertGreaterEqual(len(calls),7)
+  self.assertGreaterEqual(len(calls),3)
   self.assertNotIn('splash.fail(...{})", json!([title, detail])',main)
 
 

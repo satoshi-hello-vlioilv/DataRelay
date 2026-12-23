@@ -8,25 +8,25 @@
 
 zip の中身は git archive に任せる。入れないものは .gitattributes にだけ書く（ここで別に並べると、片方だけ直して食い違う）。
 export-ignore は GitHub の「Download ZIP」とこの zip の両方から、release-ignore はこの zip からだけ外す（ソースの desktop/ など）。
-2.199.0 から Python のアプリ（app.py・sidecar.py・lib の .py・requirements.txt）は入れない。
-例外は版の目印 lib/navi_version.py だけ。旧い exe（2.198.0 まで）は app.py・sidecar.py が並ぶ所を「アプリのフォルダー」と見分けるので、
-**中身の無い目印**（STUB_MARK の 1 行）だけをこの zip へ足す。新しい exe は要らない（locate.rs の PROGRAM_MARKERS）。
+アプリは Rust だけで動く（Python のアプリは 2.232.0 で消した）。旧い exe（2.198.0 まで）は app.py・sidecar.py が並ぶ所を
+「アプリのフォルダー」と見分けるので、**中身の無い目印**（STUB_MARK の 1 行）だけをこの zip へ足す。版は lib/navi_version.py が持つ。
 zip の名前には版を必ず入れる（zip_name）。exe は差し替え用なので、置き換える相手と同じ DataRelay.exe のまま。
 """
-import argparse,html,re,shutil,subprocess,sys,zipfile
+import argparse,html,re,shutil,subprocess,sys,tomllib,zipfile
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[2]
 PREFIX='DataRelay/'
-# 旧い exe がアプリのフォルダーと見分けるための目印だけの app.py・sidecar.py。1 行目は desktop/src/locate.rs の STUB_MARK と同じ（試験が突き合わせる）
+# 旧い exe がアプリのフォルダーと見分けるための目印だけの app.py・sidecar.py。この 1 行は変えない（2.199.0〜2.231.0 の exe が、この字で Python の有る無しを見分ける）
 STUB_MARK='# DataRelay: 旧い exe がアプリのフォルダーと見分けるための目印です。Python のアプリは入っていません。'
 STUB_FILES=('app.py','sidecar.py')
 
 
 def version_info():
  sys.path.insert(0,str(ROOT/'lib'))
- import navi_version,navi_changelog
- entry=next((x for x in navi_changelog.CHANGELOG if x['version']==navi_version.APP_VERSION),None)
+ import navi_version
+ log=tomllib.loads((ROOT/'lib'/'changelog.toml').read_text(encoding='utf-8'))['release']
+ entry=next((x for x in log if x['version']==navi_version.APP_VERSION),None)
  return navi_version.APP_VERSION,navi_version.APP_VERSION_TITLE,navi_version.APP_RELEASED_AT,entry
 
 
@@ -47,7 +47,7 @@ def to_markdown(text):
 
 def notes(version,title,released,entry,sha):
  lines=[f'## {version} {title}','',f'リリース日: {released or "（記録なし）"}　／　作ったコミット: {sha[:12]}','',
-        f'**配り方**: `{zip_name(version)}` を展開したフォルダーごと置き、`DataRelay.exe` をダブルクリックします。この版は Python を同梱していません。'
+        f'**配り方**: `{zip_name(version)}` を展開したフォルダーごと置き、`DataRelay.exe` をダブルクリックします。Python は要りません。'
         'exe だけを差し替えるときは、窓を閉じて（通知領域の「終了」まで）から `DataRelay.exe` を置き換えます。','']
  for n in (entry or {}).get('notes',[]):lines+=[f'- {to_markdown(n)}']
  return '\n'.join(lines)+'\n'

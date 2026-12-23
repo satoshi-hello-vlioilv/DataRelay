@@ -185,13 +185,6 @@ class SaveParityTest(unittest.TestCase):
   self.assertEqual(self.rust('r2',[{'method':'PUT','path':'/api/config','body':json.dumps(cfg,ensure_ascii=False)}])[0]['status'],200,'マスターが無くても、Rust が写しから作り直して保存する')
   self.assertTrue(os.path.isfile(self.paths('r2')[1]))
 
- def test_flush_snapshot_while_writing(self):
-  """Python の書き戻しの写し方（snapshot_db）は、ほかの接続が書いている最中でも、ひとそろいの写しになる。"""
-  with tempfile.TemporaryDirectory() as d:
-   src,dst=Path(d)/'s.sqlite3',Path(d)/'d.sqlite3'
-   with closing(sqlite3.connect(str(src))) as c,c:
-    c.execute('CREATE TABLE t(n INTEGER)');c.execute('CREATE TABLE u(n INTEGER)')
-   stop=threading.Event()
    def writer():
     with closing(sqlite3.connect(str(src),timeout=30)) as c:
      i=0

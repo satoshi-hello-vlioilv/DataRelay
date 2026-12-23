@@ -159,10 +159,10 @@
     w2 = await post('/api/run-history/delete', { date: '1999-01-01' });
     const rh = await w2.json();
     ok('画面の API（ファイル名の試し表示・実施記録の削除）は中身が答える', r.status === 200 && by(r) === 'core' && /^日次_\d{8}\.csv$/.test(pf.filename) && pf.is_variable && pf.segments.length === 3 && w2.status === 200 && by(w2) === 'core' && rh.ok && rh.removed === 0, `${r.status} ${by(r)} ${pf.filename} / 削除 ${w2.status} ${by(w2)} ${rh.removed}件`);
-    // テキストの読み取り（2.26.0〜 Rust の中身）。アプリに入っている部品の一覧（config\\requirements.txt）を下読みする
-    r = await post('/api/text-preview', { path: '.\\config\\requirements.txt', layout: { encoding: 'utf-8', unit: 'char', columns: [{ name: '名前', start: 1, length: 5 }] }, lines: 3 });
+    // テキストの読み取り（2.26.0〜 Rust の中身）。アプリに入っている説明書き（config\\README.md）を下読みする
+    r = await post('/api/text-preview', { path: '.\\config\\README.md', layout: { encoding: 'utf-8', unit: 'char', columns: [{ name: '名前', start: 1, length: 5 }] }, lines: 3 });
     const tp = await r.json();
-    w2 = await post('/api/text-sniff', { path: '.\\config\\requirements.txt', layout: { encoding: 'utf-8' } });
+    w2 = await post('/api/text-sniff', { path: '.\\config\\README.md', layout: { encoding: 'utf-8' } });
     const ts = await w2.json();
     ok('画面の API（テキストの下読み・区切りの見当付け）は中身が答える', r.status === 200 && by(r) === 'core' && tp.ok && tp.rows.length >= 1 && tp.headers[0] === '名前' && w2.status === 200 && by(w2) === 'core' && ts.ok && ts.columns.length >= 1, `${r.status} ${by(r)} ${tp.rows && tp.rows.length}行 / 見当付け ${w2.status} ${by(w2)} ${ts.label}`);
     // 結合マスタの組み立ての助け（2.27.0〜 Rust の中身）。候補・材料の持ち主・写しの片づけ
@@ -342,14 +342,14 @@
     const fdAll = fdSeen();
     document.querySelector('#m-folder-conds [data-k="pattern"]').click();
     const fdIn = document.querySelector('#m-folder-edit input');
-    fdIn.value = 'requirements*.txt';
+    fdIn.value = 'README*.md';
     fdIn.dispatchEvent(new Event('input'));
     document.querySelector('#m-folder-include [data-v="file"]').click();
-    for (let i = 0; i < 60 && !(folderPeek && folderPeek.ok && fdSeen().length && fdSeen().every((x) => x.startsWith('requirements'))); i++) await sleep(150);
+    for (let i = 0; i < 60 && !(folderPeek && folderPeek.ok && fdSeen().length && fdSeen().every((x) => x.startsWith('README'))); i++) await sleep(150);
     const fdJob = collectJob(), fdFiles = fdSeen();
     $('#editor').close();
     ok('フォルダーの一覧（場所を入れると中が出る・名前で絞れる・新しい対象は SQLite3 で名前も入る）',
-      fdFirst && fdAll[0] === 'config' && fdAll.includes('requirements.txt') && fdFiles.includes('requirements.txt') && fdJob.source === 'folder' && fdJob.folder.include === 'file' && fdJob.folder.pattern.join() === 'requirements*.txt'
+      fdFirst && fdAll[0] === 'config' && fdAll.includes('README.md') && fdFiles.includes('README.md') && fdJob.source === 'folder' && fdJob.folder.include === 'file' && fdJob.folder.pattern.join() === 'README*.md'
         && fdJob.output_format === 'sqlite3' && fdJob.output_file === 'configの一覧.sqlite3' && fdJob.name === 'configの一覧' && fdJob.table === 'DATA',
       `${fdFirst} / ${fdAll.slice(0, 4).join(',')}（${fdAll.length}行） / ${fdFiles.join(',')} / ${fdJob.output_file}・${fdJob.name}・${fdJob.table} ${folderPeek && folderPeek.error || ''}`);
     document.querySelector('nav button[data-p="jobs"]').click();

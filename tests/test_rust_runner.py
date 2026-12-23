@@ -121,7 +121,7 @@ class RunnerParityTest(unittest.TestCase):
  def fake_worker(self):return fakeworker.make(self.t/'fake',FAKE_WORKER)
 
  def test_rne_result_like_python_batch(self):
-  root=self.fake_root()
+  root=self.t/'fake'
   answers=[('r1',{'ok':True,'job':'受注','result':'受注: 120件/8列','rows':120,'columns':8,'elapsed':12.345,'target':'C:\\out\\受注.csv',
                   'execute_seconds':3.2,'save_seconds':1.1,'format':'csv','split_parts':None,'published':True,'pending':''},0),
            ('r2',{'ok':True,'job':'保留','result':'保留: 5件','rows':5,'columns':2,'elapsed':0.25,'target':'/srv/保留.sqlite3','published':False,
@@ -225,8 +225,8 @@ print(json.dumps(navi_order.wait_reasons({'id':'j'},{},datetime(2026,11,1),deps=
   self.assertGreaterEqual(at[('start','T1')],at[('end','R1')],'材料（R1）ができてから T1 を流す')
   self.assertNotIn(('start','T2'),at);self.assertNotIn(('start','J1'),at)
   keys={i:p[0] for k,i,_x,*p in t if k=='start'}
-  self.assertEqual(keys['R1'],['backup','cfg','dde_work','job','job_index','line','server','total_jobs','user'])
-  self.assertEqual(keys['T1'],['backup','cfg','job','job_index','local','total_jobs','work'])
+  self.assertEqual(keys['R1'],['backup','cfg','dde_work','job','job_index','line','program','server','total_jobs','user'])
+  self.assertEqual(keys['T1'],['backup','cfg','job','job_index','local','program','total_jobs','work'])
   runs={x['job_id']:x for x in rows_of(self.paths('bord')[0])[0]}
   self.assertEqual({k:v['status'] for k,v in runs.items()},{'R1':'ok','R2':'failed','T1':'ok','T2':'failed','J1':'failed'})
   self.assertEqual(runs['T2']['detail'],'材料の名R2が失敗したため実行しませんでした')

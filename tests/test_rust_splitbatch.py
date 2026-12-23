@@ -65,12 +65,12 @@ class SplitBatchParityTest(I.RouteParityTest):
   self.assertEqual((b[1]['ok'],b[1]['running'],b[1]['phase']),(True,False,''))
   self.assertEqual(b[2],{'ok':False,'error':'速さの測定は動いていません'})
 
- def test_start_goes_to_python_when_not_the_runner(self):
+ def test_start_needs_the_runner(self):
   reqs=[post('/api/split-trial-batch',{'job_id':'j_csv','kind':'methods','shapes':['column']}),get('/api/split-trial-batch/status'),
         get('/api/column-split-trial/status'),post('/api/split-trial-batch/stop',{})]
   self.base('s2',with_dll=False)
   rs=self.rust_run('s2',reqs)
-  self.assertEqual([x['status'] for x in rs],[0,0,0,0],'始めたのが Python なら、状態も止めるのも Python が答える')
+  self.assertEqual([x['status'] for x in rs],[0,200,200,200],'実行役が居なければ始めない。状態と止める頼みには答える')
 
 
 if __name__=='__main__':

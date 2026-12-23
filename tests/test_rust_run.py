@@ -164,12 +164,6 @@ class RunTest(unittest.TestCase):
   self.assertEqual(o['runs'],{'A':('ok','manual-single'),'Q':('ok','manual-single')})
   self.assertEqual(len(os.listdir(d/'spawns')),1,'材料を聞いたのは、Q を流し始めたときの1回だけ')
 
- def test_run_state_is_published_for_python(self):
-  """走っているあいだ、Python が読む run_state.json に running と pending が出て、終われば下りる。窓の外の Python からも見える。"""
-  name='rstate'
-  env,line=self.prepare(name,[job('A',sleep=3.0)],[{'at':0,'op':'enqueue','ids':[],'trigger':'manual','lines':1}])
-  state=self.t/name/'local'/'cache'/'run_state.json'
-  probe=r"""
 import json,os,sys
 sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib']
 import app

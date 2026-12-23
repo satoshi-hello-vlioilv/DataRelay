@@ -14,8 +14,9 @@ import navi_version
 # 窓（desktop/src/locate.rs の is_program）がアプリのフォルダーと認める印と、起動に要るもの
 NEEDED=['DataRelay.exe','install_local.cmd','app.py','sidecar.py','lib/navi_version.py','static/app.js','static/viewer-model.js','templates/index.html',
         'config/app_settings.template.sqlite3','assets/empty.accdb','README.md']
-# 8a: Python は配らない。旧い exe（2.198.0 以前）がアプリのフォルダーと見分ける app.py・sidecar.py だけ、1行の見張り（stub）で置く
+# Python は配らない。旧い exe（2.198.0 以前）がアプリのフォルダーと見分ける app.py・sidecar.py だけ、1行の見張り（stub）で置く
 STUBS=['app.py','sidecar.py']
+STUB_MARK='# DataRelay: 旧い exe がアプリのフォルダーと見分けるための目印です。Python のアプリは入っていません。'   # 2.199.0〜2.231.0 の exe が見分ける字
 # 窓と中身のソース。GitHub の「Download ZIP」には入れ、配る zip には入れない（.gitattributes の release-ignore）
 SOURCE=['desktop/'+x for x in ('Cargo.toml','Cargo.lock','build.rs','tauri.conf.json','src/main.rs','core/Cargo.toml','core/src/lib.rs','ui/Cargo.toml','splash/index.html')]+['lib/changelog.toml']
 # 作る側・確かめる側だけが使うもの（.gitattributes の export-ignore・release-ignore）と、1.96.0 で外したブラウザ版の入口
@@ -51,10 +52,8 @@ class PackageTest(unittest.TestCase):
  def test_python_is_not_shipped(self):
   py=sorted(n for n in self.names if n.endswith('.py'))
   self.assertEqual(py,['DataRelay/app.py','DataRelay/lib/navi_version.py','DataRelay/sidecar.py'])
-  mark=re.search(r'STUB_MARK: &str = "([^"]+)"',(ROOT/'desktop'/'src'/'locate.rs').read_text(encoding='utf-8')).group(1)
   for s in STUBS:
-   self.assertEqual(self.stubs[s],mark,'stub の1行は窓（locate.rs）の STUB_MARK と同じ')
-  self.assertNotIn('DataRelay/config/requirements.txt',self.names)
+   self.assertEqual(self.stubs[s],STUB_MARK)
 
  def test_build_and_test_files_are_not_shipped(self):
   shipped=[x for x in NOT_SHIPPED if any(n.startswith('DataRelay/'+x) for n in self.names)]

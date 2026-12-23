@@ -46,7 +46,3 @@ class ChangelogTest(unittest.TestCase):
   titles=[e['title'] for e in self.items]
   dup=sorted({t for t in titles if titles.count(t)>1})
   self.assertEqual(dup,[])
-
- def test_python_reads_the_same_data(self):
-  import navi_changelog
-  self.assertEqual((navi_changelog.CHANGELOG,navi_changelog.DOCS),(self.items,self.data['doc']))
