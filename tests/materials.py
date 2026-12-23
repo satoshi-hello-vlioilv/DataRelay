@@ -19,7 +19,7 @@
   ・`gold_stdin(stdin)`: 鍵に入れる頼みの形（頼みの中の zip の時刻など、流すたびに変わる物を中身に直す）。
   ・`gold_now`: 取り直すときの Python の「いま」を固定する（台本が自分で時刻を決めていない試験。`tests/test_rust_save.py` の `py_live`）。Rust の側へは `golden.now_env` を渡す。
 """
-import base64,contextlib,hashlib,io,json,os,re,sqlite3,sys,zipfile
+import base64,contextlib,hashlib,io,json,os,re,sqlite3,sys,tempfile,types,zipfile
 from pathlib import Path
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
@@ -108,6 +108,20 @@ def restore_pair(tc,name,pair):
   st=local.stat();os.utime(master,ns=(st.st_atime_ns,st.st_mtime_ns))
 
 
+def seeded(mod,case,t,side,rne,live,salt):
+ """RNE の覚え（速さ・項目・割り当て）を入れた設定の写しを、置き場 side（local・data/Config）へ置く。写しがあれば、Python を起こさない（段 9l）。
+ live(d): 生の Python で、置き場 d（まっさらなフォルダー）の中に作る。RNE の鍵（rne_key）は OS で形が違う（Windows は小文字・\\）ので、置いたあと、この OS の鍵に直す。"""
+ side=Path(side);tc=types.SimpleNamespace(paths=lambda n:(Path(n)/'local'/'cache'/'app_settings.sqlite3',Path(n)/'data'/'Config'/'app_settings.sqlite3'))
+ def make():
+  with tempfile.TemporaryDirectory() as d:live(Path(d));return pair_of(tc,d)
+ restore_pair(tc,side,golden.answer(mod,'seed',case,t,make,store=MATERIALS,salt=salt))
+ key=os.path.normcase(os.path.normpath(str(Path(rne).resolve())))
+ for p in tc.paths(side):
+  if not p.is_file():continue
+  with contextlib.closing(sqlite3.connect(str(p))) as c,c:
+   for tb, in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND sql LIKE '%rne_key%'").fetchall():c.execute(f'UPDATE "{tb}" SET rne_key=?,rne_path=?',(key,str(rne)))
+
+
 def pair_of(tc,name):
  local,master=tc.paths(name)
  return {'local':dump_db(local),'master':dump_db(master)}
@@ -173,7 +187,7 @@ def calm_bodies(out,fn):
 def calm_zip(b64,edit=None):
  """base64 の zip を、中の時刻を決めた値にして固め直す（写すときだけ。中の名前・並び・中身は同じ）。edit(名前,中身) は、中身の流すたびに変わる値を直す。zip でなければそのまま。"""
  raw=base64.b64decode(b64)
- if raw[:2]!=b'PK':return b64
+ if not zipfile.is_zipfile(io.BytesIO(raw)):return b64   # zip でない・壊れた物は、そのまま
  out=io.BytesIO()
  with zipfile.ZipFile(io.BytesIO(raw)) as z,zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as w:
   for i in z.infolist():

@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'tests'))
+import golden,materials  # noqa: E402
 from test_rust_parity import core_exe,EXE  # noqa: E402
 
 PY="import sys;sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib'];import app;app.migrate_legacy_settings()"
@@ -19,10 +20,12 @@ def env_for(d):
 
 def good_db(path,rev=None,settings=None,markers=(),extra=None):
  """Python 自身に作らせた、いまの形の写し。版・設定値・移行済みの印を足す。"""
- with tempfile.TemporaryDirectory() as t:
-  t=Path(t);e=env_for(t)
-  subprocess.run([sys.executable,'-c',PY,str(ROOT)],env=e,cwd=str(ROOT),check=True,capture_output=True)
-  shutil.copy2(t/'local'/'cache'/'app_settings.sqlite3',path)
+ def live():
+  with tempfile.TemporaryDirectory() as t:
+   t=Path(t);e=dict(env_for(t),**golden.py_env(__name__))
+   subprocess.run([sys.executable,'-c',PY,str(ROOT)],env=e,cwd=str(ROOT),check=True,capture_output=True)
+   return materials.dump_db(t/'local'/'cache'/'app_settings.sqlite3')
+ materials.restore_db(golden.answer(__name__,'good',{},None,live,store=materials.MATERIALS,salt=PY),path)
  c=sqlite3.connect(path)
  if rev is not None:c.execute("INSERT OR REPLACE INTO schema_info VALUES('settings_revision',?)",(str(rev),))
  for m in markers:c.execute("INSERT OR REPLACE INTO schema_info VALUES(?, '1')",(m,))
@@ -96,11 +99,15 @@ class SettingsInitParityTest(unittest.TestCase):
   build(src)
   a=self.t/name/'py';b=self.t/name/'rs'
   shutil.copytree(src,a);shutil.copytree(src,b)
-  r=subprocess.run([sys.executable,'-c',PY,str(ROOT)],env=env_for(a),cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8')
-  self.assertEqual(r.returncode,0,r.stderr[-1500:])
+  def live():
+   r=subprocess.run([sys.executable,'-c',PY,str(ROOT)],env=env_for(a),cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8')
+   self.assertEqual(r.returncode,0,r.stderr[-1500:])
+   return dump(a,ROOT)
+  # Python がそろえたあとの形は写しから引く（段 9l）。鍵は、初めの状態のファイルの名前と中身（写しは表の中身）
+  x=golden.answer(__name__,'init',{'name':name,'files':[[p.relative_to(src).as_posix(),golden.file_sha(p)] for p in sorted(src.rglob('*'),key=lambda q:q.relative_to(src).parts) if p.is_file()]},self.t,live,salt=PY)
   r=subprocess.run([str(self.exe),'init-settings','--base',str(ROOT)],env=env_for(b),cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8')
   self.assertEqual(r.returncode,0,r.stderr[-1500:])
-  x,y=dump(a,ROOT),dump(b,ROOT)
+  y=dump(b,ROOT)
   self.assertEqual(x,y,name)
   return x
 

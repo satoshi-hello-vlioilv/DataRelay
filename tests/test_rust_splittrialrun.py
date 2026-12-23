@@ -6,11 +6,12 @@
 比べるもの: 答えの辞書（秒数と、秒数から決まる値を除く）・記録した影実行（split_trials）・保存した割り当て。
 実行: python -m unittest tests.test_rust_splittrialrun -v
 """
-import json,os,re,sqlite3,subprocess,sys,tempfile,unittest
+import contextlib,json,os,re,sqlite3,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
+import golden,materials  # noqa: E402
 from test_rust_axisnow import AxisNowParityTest,norm  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 from test_rust_splitrun import SHIM  # noqa: E402
@@ -65,36 +66,39 @@ class SplitTrialRunParityTest(AxisNowParityTest):
  COLS=['得意先','区分','支店','備考']
  REM=['区分','支店','備考']
 
+ def seed_cache(self,t,side,rp):
+  """列の覚え（外せる列の印つき）と速さの控えを、側 side の置き場へ入れる。"""
+  args=[rp,json.dumps(self.COLS,ensure_ascii=False),json.dumps(self.REM,ensure_ascii=False)]
+  live=lambda d:subprocess.run([sys.executable,'-c',SEED,str(ROOT),*args],env=dict(self.env(d.parent,d.name),**golden.py_env(__name__)),cwd=str(ROOT),check=True,capture_output=True)
+  materials.seeded(__name__,{'args':args},t,t/side,rp,live,SEED)
+
  def run_trial(self,t,cfg,job,rp,data,seed=True):
-  case=dict(job=job,cfg=cfg,data=data);res={};db={}
-  (t/'shim.py').write_text(SHIM,encoding='utf-8')
-  for side in ('py','rs'):
+  case=dict(job=job,cfg=cfg,data=data);files=golden.fs_state(t,skip=('dll','py','rs','shim.py'))
+  def run_side(side):
    (t/side/'local').mkdir(parents=True,exist_ok=True);(t/side/'data'/'Config').mkdir(parents=True,exist_ok=True)
-   e=dict(self.env(t,side),SHIM_ROOT=str(ROOT))
-   if seed:subprocess.run([sys.executable,'-c',SEED,str(ROOT),rp,json.dumps(self.COLS,ensure_ascii=False),json.dumps(self.REM,ensure_ascii=False)],env=e,cwd=str(ROOT),check=True,capture_output=True)
+   if seed:self.seed_cache(t,side,rp)
    if side=='py':
-    r=subprocess.run([sys.executable,'-c',PY_TRIAL,str(ROOT),str(t/'shim.py')],input=json.dumps(case,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=900,env=e,cwd=str(ROOT))
+    (t/'shim.py').write_text(SHIM,encoding='utf-8')
+    r=subprocess.run([sys.executable,'-c',PY_TRIAL,str(ROOT),str(t/'shim.py')],input=json.dumps(case,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=900,env=dict(self.env(t,side),SHIM_ROOT=str(ROOT)),cwd=str(ROOT))
     if r.returncode:raise AssertionError(r.stderr[-2500:])
-    res[side]=json.loads(r.stdout.strip().splitlines()[-1])
+    res=json.loads(r.stdout.strip().splitlines()[-1])
    else:
     q={'fn':'split_trial','args':dict(case,base=str(ROOT),python=sys.executable)}
-    r=subprocess.run([str(core_exe()),'call'],input=json.dumps(q,ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=900,env=e,cwd=str(ROOT))
+    r=subprocess.run([str(core_exe()),'call'],input=json.dumps(q,ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=900,env=dict(self.env(t,side),DATARELAY_SPLIT_WORKER='rust'),cwd=str(ROOT))   # 片のワーカーは製品の既定（Rust）
     self.assertEqual(r.returncode,0,r.stderr[-2000:])
     o=json.loads(r.stdout.strip().splitlines()[-1]);self.assertTrue(o['ok'],o);self.assertFalse(o['result'].get('unsure'),o)
-    res[side]=o['result']
-   dbp=next((Path(p)/f for p,_,fs in os.walk(t/side) for f in fs if f.endswith('.db') or f.endswith('.sqlite')),None)
+    res=o['result']
    rows={}
-   if dbp:
-    c=sqlite3.connect(str(dbp))
-    for tb,sel in (('split_trials','parts,rows,cols,identical,detail'),('split_plans','parts,mode,identical_rows,identical_cols,source')):
-     try:rows[tb]=[list(x) for x in c.execute(f'SELECT {sel} FROM {tb} ORDER BY 1')]
-     except sqlite3.Error:rows[tb]=None
-    c.close()
-   db[side]=rows
-  py,rs=scrub(norm(res['py'],t)),scrub(norm(res['rs'],t))
-  self.assertEqual(rs,py,data)
-  self.assertEqual(db['rs'],db['py'],'記録した影実行')
-  return res['py'],res['rs']
+   with contextlib.closing(sqlite3.connect(str(t/side/'local'/'cache'/'app_settings.sqlite3'))) as c:
+    have={n for n, in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}   # 記録する前に止まる場面では、表がまだ無いことがある（無い表は、行が無いのと同じ）
+    for tb,sel in (('split_trials','parts,rows,cols,identical,detail'),('split_plans','parts,mode,columns_json,plan_json,keys_json,row_json,rows,cols,source')):
+     rows[tb]=scrub([list(x) for x in c.execute(f'SELECT {sel} FROM {tb} ORDER BY 1')]) if tb in have else []
+   return {'res':scrub(norm(res,t)),'db':rows}
+  # Python の側（答えと、残した記録）は、写しから引く（段 9l）。秒数・大きさなど流すたびに違う値は、比べるときと同じに落としてある
+  py=golden.answer(__name__,'trial',{'case':case,'seed':seed,'files':files},t,lambda:run_side('py'),salt=PY_TRIAL+SHIM+SEED,restore=False);rs=run_side('rs')
+  self.assertEqual(rs['res'],py['res'],data)
+  self.assertEqual(rs['db'],py['db'],'記録した影実行')
+  return py['res'],rs['res']
 
  def test_normal(self):
   with tempfile.TemporaryDirectory() as tmp:

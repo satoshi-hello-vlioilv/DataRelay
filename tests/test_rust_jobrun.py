@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
-import golden  # noqa: E402
+import golden,materials  # noqa: E402
 import test_rust_rnelayout as L  # noqa: E402
 from test_rust_navi import fake_dll,read_trace  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
@@ -113,11 +113,10 @@ class JobRunParityTest(unittest.TestCase):
   return dict({'id':'j1','name':'見本','source':'rne','rne':'cats.RNE','output_format':fmt,'output_file':'out'+ext,'table':'仕掛','sheet':'S',
                'naming_mode':'fixed','type':'詳細データ','split_mode':'off','enabled':True},**kw)
 
- def run_one(self,job,runs=1,pre=None,make_rne=True,tweak=None,expect_rust_refusal=False,save_csv=None,rne_items=('受注日',),peek=None,rs_env=None,parallel=False,live_py=False,os_native=False):
+ def run_one(self,job,runs=1,pre=None,make_rne=True,tweak=None,expect_rust_refusal=False,save_csv=None,rne_items=('受注日',),peek=None,rs_env=None,parallel=False,os_native=False):
   """pre(side_dir) で前もってのファイルを置く。runs 回、続けて流す。→ (結果の並び, 公開先の中身)
   段 9j: Python 側の答え（結果・公開先と控えの中身・進み具合の板・偽の DLL の呼び出し）は、写し取った答えを使う（tests/parity/expected/test_rust_jobrun.json.gz。後処理の試験も同じ）。
-  os_native: 答えが OS の動きで変わる試験（公開先をフォルダーにして断つ、など）。写しは Linux の答えなので、Linux 以外では生の Python の答えと比べる。
-  live_py: Python が居ないと作れない前もて（分割の裏付けの設定）を使う試験は、これまでどおり生の Python を流す（写しの道に載せていない）。"""
+  os_native: 答えが OS の動きで変わる試験（公開先をフォルダーにして断つ、など）。写しは Linux の答えなので、Linux 以外では生の Python の答えと比べる。"""""
   with tempfile.TemporaryDirectory() as tmp:
    t=Path(tmp).resolve();(t/'dll').mkdir();(t/'rne').mkdir()
    dll=t/'dll'/'SymNaviA.dll';dll.write_bytes(fake_dll().read_bytes())
@@ -159,7 +158,7 @@ class JobRunParityTest(unittest.TestCase):
    res={}
    for side in ('py','rs'):
     b=t/side;(b/'out').mkdir(parents=True);(b/'work').mkdir();(b/'backup').mkdir();(b/'local').mkdir();(b/'data'/'Config').mkdir(parents=True)
-    if pre:pre(b)
+    seed=pre(b) if pre else None   # 設定の写しを置く前もて（seed_split）は、作り方を返す
     j=dict(job,rne_path=str(rp),output_folder=str(b/'out'))
     cfg={'rne_folder':str(t/'rne'),'default_output_folder':str(b/'out'),'navigator_api_dll':str(dll),'accdb_template':str(t/'x.accdb'),
          'settings':{'backup_generations':3,'backup_enabled':True,'backup_retention_days':30,'backup_mode':'generations','reject_zero_rows':False},'jobs':[]}
@@ -183,10 +182,12 @@ class JobRunParityTest(unittest.TestCase):
        subprocess.run([str(core_exe()),'--navi-worker',str(payload)],capture_output=True,text=True,encoding='utf-8',timeout=300,env=e)
        results.append(json.loads(rf.read_text(encoding='utf-8')))
      return derive(side,b,results)
-    if side=='py' and not live_py and not (os_native and not sys.platform.startswith('linux')):
+    if side=='py' and not (os_native and not sys.platform.startswith('linux')):
      # Python 側の答えの頼み = 対象・設定・読ませる RNE と保存 CSV の中身・前もての置き場（ファイルの中身・バックアップの古さは「何日前」）・流す回数・偽の DLL の元・流す台本
      ask={'job':j,'cfg':cfg,'runs':runs,'parallel':parallel,'rne':golden.bytes_sha(rp.read_bytes()) if rp.is_file() else None,
           'save':golden.bytes_sha(save_csv) if save_csv is not None else None,'pre':golden.tree_state(b,mtime='age'),'fake':fake_source()}
+     if seed:   # 写しのファイルのバイトは流すたびに違い、RNE の鍵は OS で違うので、ファイルの控えの代わりに作り方を鍵に入れる
+      ask['seed']=seed;ask['pre']=[x for x in ask['pre'] if '/app_settings.' not in x[0]]
      mod=getattr(self,'gold_mod',__name__)   # 後処理の試験（test_rust_postrun）は、自分の名前の写しを持つ
      v=golden.answer(mod,'run',ask,t,lambda:execute(),salt=PY_RUNNER+SHIM,restore=False,dirs=False)
      # 公開先・控えの読める形の中身は、Python を流さない道では置き直す（peek が直に読む）
@@ -304,9 +305,12 @@ class JobRunParityTest(unittest.TestCase):
   """分割の裏付け（列定義の控えと、結果の一致を確かめ済みの割り当て）を、Python 側・Rust 側のそれぞれの設定の置き場へ入れる"""
   def pre(b):
    rp=b.parent/'rne'/'cats.RNE'
-   e=dict(os.environ,NAVI_LOCAL_ROOT=str(b/'local'),NAVI_DATA_ROOT=str(b/'data'),NAVI_CONFIG_DIR=str(b/'data'/'Config'),DATARELAY_NO_BOOT='1',PYTHONIOENCODING='utf-8')
-   r=subprocess.run([sys.executable,'-c',SEED,str(ROOT),str(rp),mode,str(parts),axis,'1' if timing else '0'],env=e,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=120)
-   if r.returncode:raise AssertionError(r.stderr[-2500:])
+   materials.settime(rp);args=[str(rp),mode,str(parts),axis,'1' if timing else '0']
+   def live(d):
+    e=dict(os.environ,NAVI_LOCAL_ROOT=str(d/'local'),NAVI_DATA_ROOT=str(d/'data'),NAVI_CONFIG_DIR=str(d/'data'/'Config'),DATARELAY_NO_BOOT='1',PYTHONIOENCODING='utf-8',**golden.py_env(__name__))
+    r=subprocess.run([sys.executable,'-c',SEED,str(ROOT),*args],env=e,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=120)
+    if r.returncode:raise AssertionError(r.stderr[-2500:])
+   materials.seeded(__name__,{'args':args},b.parent,b,rp,live,SEED);return args
   return pre
 
  def split_job(self,**kw):
@@ -315,7 +319,7 @@ class JobRunParityTest(unittest.TestCase):
  def test_split_run(self):
   """分割で取る対象（DATARELAY_SPLIT_WORKER は明示する）。片を同時に動かして 1 本へ結合し、仕上げへ渡す。結果・出力ファイル・結果の 1 行・偽の DLL の呼び出しの顔ぶれまで Python と同じ"""
   for mode,parts,axis in (('row',2,'得意先'),('row',3,'得意先')):
-   py,rs=self.run_one(self.split_job(),pre=self.seed_split(mode,parts,axis),rs_env=SPLIT_ENV,parallel=True,live_py=True)
+   py,rs=self.run_one(self.split_job(),pre=self.seed_split(mode,parts,axis),rs_env=SPLIT_ENV,parallel=True)
    r=py[0];self.assertTrue(r['ok'],r)
    how=f'行{parts}分割' if mode=='row' else f'列{parts}分割'
    self.assertEqual((r['split_shape'],r['split_parts'],r['row_axis'],r['split_how']),(mode,parts,axis if mode=='row' else '',how),r)
@@ -323,7 +327,7 @@ class JobRunParityTest(unittest.TestCase):
 
  def test_split_fallback(self):
   """分割で転んだら、分割なしで取り直す（公開するファイルを落とさない）。全体の行数の控えが無く、行で分ける前の確認ができない割り当て（OS を問わず必ず転ぶ）で、Python と同じ結果になる"""
-  py,rs=self.run_one(self.split_job(),pre=self.seed_split('row',2,timing=False),rs_env=SPLIT_ENV,parallel=True,live_py=True)
+  py,rs=self.run_one(self.split_job(),pre=self.seed_split('row',2,timing=False),rs_env=SPLIT_ENV,parallel=True)
   r=py[0];self.assertTrue(r['ok'],r);self.assertEqual((r['split_shape'],r['split_parts'],r['rows']),('',0,3),r);self.assertNotIn('分割',r['result'])
 
  def test_split_goes_to_python_unless_chosen(self):

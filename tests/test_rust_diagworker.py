@@ -9,12 +9,12 @@ PE の bit 数・Windows の道の書き方は Windows の CI が実物で確か
 親の側（環境変数で Rust の入り口へ切り替えること）は、作り物の実行ファイルで確かめる。
 実行: python -m unittest tests.test_rust_diagworker -v
 """
-import json,os,subprocess,sys,tempfile,unittest
+import json,os,subprocess,sys,tempfile,types,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
-import golden  # noqa: E402
+import golden,materials  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 from test_rust_navi import fake_dll  # noqa: E402
 
@@ -117,9 +117,13 @@ class QueryInputsTest(unittest.TestCase):
    jobs=[{'name':n,'query_id':i} for i,n in enumerate(names)]+[{'name':'無し','query_id':''},{'name':'迷子','query_id':'nope'},{'name':'空白','query_id':'  '}]
    (t/'data').mkdir()
    e=dict(os.environ,DATARELAY_NO_BOOT='1',NAVI_LOCAL_ROOT=str(t/'local'),NAVI_DATA_ROOT=str(t/'data'),NAVI_CONFIG_DIR=str(t/'data'/'Config'),PYTHONIOENCODING='utf-8',TEMP=str(t/'tmpdir'),TMP=str(t/'tmpdir'))
-   r=subprocess.run([sys.executable,'-c',QUERY_PY,str(ROOT)],input=json.dumps({'queries':queries,'jobs':jobs},ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=180,env=e,cwd=str(ROOT))
-   if r.returncode:raise AssertionError(r.stderr[-2500:])
-   py=json.loads(r.stdout.strip().splitlines()[-1])   # 段 9d の対象外: Python が設定の写し（SQLite・クエリの ID）を作り、Rust がそれを読む。材料を Python が作る物（PYTHON_REMOVAL.md 11.5 の ②）は、生の Python のまま
+   stdin=json.dumps({'queries':queries,'jobs':jobs},ensure_ascii=False);tc=types.SimpleNamespace(paths=lambda n:(t/'local'/'cache'/'app_settings.sqlite3',t/'data'/'Config'/'app_settings.sqlite3'))
+   def live():
+    r=subprocess.run([sys.executable,'-c',materials.frozen(QUERY_PY,False,'query'),str(ROOT)],input=stdin,capture_output=True,text=True,encoding='utf-8',timeout=180,env=dict(e,**golden.py_env(__name__)),cwd=str(ROOT))
+    if r.returncode:raise AssertionError(r.stderr[-2500:])
+    return {'out':json.loads(r.stdout.strip().splitlines()[-1]),'pair':materials.pair_of(tc,'')}
+   # Python の答えと、Python が作ったクエリ入りの設定の写し（Rust が読む）は、どちらも写しから置く（段 9l）
+   v=golden.answer(__name__,'query',{'stdin':stdin},t,live,salt=QUERY_PY);py=v['out'];materials.restore_pair(tc,'',v['pair'])
    for case in py:
     p=t/'payload.json';p.write_text(json.dumps({'query_inputs':True,'job':case['job'],'program':str(ROOT)},ensure_ascii=False),encoding='utf-8');res=t/'result.json'
     if res.exists():res.unlink()

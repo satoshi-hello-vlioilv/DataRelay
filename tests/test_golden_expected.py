@@ -95,14 +95,13 @@ class ExpectedRecordingsTest(unittest.TestCase):
 
  def test_9j_run_one_gets_python_only_through_golden(self):
   """段 9j: 対象 1 件の実行（jobrun・postrun）は、Python の答えを golden.answer の道だけで取る。Python の部品は先頭で読み込まず、
-  分割の裏付け（Python が設定の写しを作る）を使う試験だけが live_py で生の Python を流す。"""
+  分割の裏付け（Python が作る設定の写し）も、写しから置く（段 9l。materials.seeded）。"""
   import ast
   src=(ROOT/'tests'/'test_rust_jobrun.py').read_text(encoding='utf-8')
   top=[(x.module if isinstance(x,ast.ImportFrom) else a.name) for x in ast.parse(src).body if isinstance(x,(ast.Import,ast.ImportFrom)) for a in (x.names if isinstance(x,ast.Import) else [x])]
   self.assertEqual([m for m in top if m and (m.split('.')[0] in ('app','navigator_api') or m.startswith('navi_'))],[])
   self.assertIn("golden.answer(mod,'run'",src)
-  uses=[l for l in src.splitlines() if 'seed_split(' in l and 'run_one(' in l]
-  self.assertTrue(uses and all('live_py=True' in l for l in uses),'分割の裏付けを使う run_one は live_py=True')
+  self.assertNotIn('live_py',src,'生の Python だけで流す道は、もう無い');self.assertIn('materials.seeded(',src)
 
  def test_tree_state_age_is_days_not_times(self):
   """段 9j: 「いまから N 日前」の更新時刻は、流す日が変わっても同じ控えになる（日数で控える）。"""

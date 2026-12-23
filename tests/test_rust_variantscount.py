@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
-import navi_variants  # noqa: E402
+import golden  # noqa: E402
 import test_rust_rnelayout as L  # noqa: E402
 import test_rust_rnemaster as M  # noqa: E402
 from test_rust_config import MAKE  # noqa: E402
@@ -34,8 +34,11 @@ def rust_count(path,item):
 
 
 def py_count(path,item):
- try:return navi_variants.count_csv(path,item)
- except Exception as e:return {'error':str(e)}
+ def live():
+  import navi_variants
+  try:return navi_variants.count_csv(path,item)
+  except Exception as e:return {'error':str(e)}
+ return golden.answer(__name__,'count',{'name':Path(path).name,'item':item,'data':golden.file_sha(path)},Path(path).parent,live)
 
 
 class CountCsvParityTest(unittest.TestCase):
@@ -92,7 +95,6 @@ def build_rne(path,**kw):
 
 
 class VariantsCountRouteTest(M.RneMasterParityTest):
- gold_py=False   # 段 9f の道具（tests/materials.py）は、まだこの試験には使わない（基底の gold_py を打ち消す）
  """ルート。控えの置き場は両側で別（手元の置き場は名前ごと）。"""
  for _n in [n for n in dir(M.RneMasterParityTest) if n.startswith('test_')]:locals()[_n]=None
  del _n
