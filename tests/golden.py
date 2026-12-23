@@ -68,7 +68,9 @@ def use_gold(mod,store=EXPECTED):
  """写した答えで比べるか（取り直すとき〈RECORD〉と、写しの無い試験ファイルは False）。
  Linux 以外では、浮動小数の最後の桁・errno の文言・パス区切りが写し（Linux）と違いうるので、写しを使った試験の assertEqual は
  tests/golden_cmp.py の「許し付きの比べ方」になる（Linux は厳密）。"""
- if RECORD:return False
+ if RECORD:
+  golden_cmp.mark_gold()   # 写し取る値は置き場を記号に直してから戻すので、Windows では区切りが混ざる。写しを使うときと同じ比べ方にする
+  return False
  if not path_of(mod,store).exists():
   if (Path(store)/f'{mod}.json.gz').exists():raise AssertionError(f'Windows の写しがありません: {path_of(mod,store)}')
   return False
@@ -90,8 +92,8 @@ def load(mod,store=EXPECTED):
 def flush():
  for (store,mod),g in _STORES.items():
   if g and (store,mod) in _DIRTY:
-   Path(store).mkdir(parents=True,exist_ok=True)
-   path_of(mod,store).write_bytes(gzip.compress(json.dumps(g,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode('utf-8'),9,mtime=0))
+   p=path_of(mod,store);p.parent.mkdir(parents=True,exist_ok=True)
+   p.write_bytes(gzip.compress(json.dumps(g,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode('utf-8'),9,mtime=0))
 
 
 golden_cmp.install_if_needed()
