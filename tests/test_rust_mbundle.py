@@ -11,7 +11,7 @@ import base64,hashlib,io,json,os,re,sys,unittest,zipfile
 from urllib.parse import unquote
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
-import materials  # noqa: E402
+import golden,materials  # noqa: E402
 import test_rust_save,test_rust_writes  # noqa: E402
 from test_rust_save import MAKE,full_cfg,layout_sql  # noqa: E402
 from test_rust_writes import ASK,NOW,Masker,dump,post  # noqa: E402
@@ -48,9 +48,9 @@ def zip_as_text(stdin):
 
 
 def calm_part(name,raw):
- """書き出した日時（比べるときも伏せる）を決めた値にする。"""
+ """書き出した日時（比べるときも伏せる）を決めた値に、アプリの版を <V> にする（版を上げても写しが古くならない。比べる側は norm）。"""
  at=r'書き出した日時: .*' if name=='README.txt' else r'"exported_at": "[^"]*"'
- return re.sub(at,lambda m:m.group(0)[:m.group(0).index(': ')+2]+('2026-01-01' if name=='README.txt' else '"2026-01-01T00:00:00"'),raw.decode('utf-8')).encode('utf-8')
+ return re.sub(at,lambda m:m.group(0)[:m.group(0).index(': ')+2]+('2026-01-01' if name=='README.txt' else '"2026-01-01T00:00:00"'),raw.decode('utf-8')).replace(golden.app_version(),'<V>').encode('utf-8')
 
 
 def calm_export(out):
@@ -98,7 +98,7 @@ class MBundleParityTest(unittest.TestCase):
   assert z.testzip() is None
   out={}
   for n in z.namelist():
-   raw=z.read(n).decode('utf-8')
+   raw=z.read(n).decode('utf-8').replace(golden.app_version(),'<V>')   # いまの版だけを直すので、違う版を書けば割れる
    if n=='README.txt':raw=re.sub(r'書き出した日時: .*','書き出した日時: X',raw)
    else:
     d=json.loads(raw)

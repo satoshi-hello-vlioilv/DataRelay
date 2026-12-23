@@ -7,7 +7,7 @@
   bytes とタプルを往復できる・一時フォルダーの名前を直して戻す・同じ頼みで答えが割れたら取り直しを断る
 実行: python -m unittest tests.test_golden_expected -v
 """
-import getpass,gzip,json,re,socket,sys,tempfile,unittest
+import base64,getpass,gzip,io,json,re,socket,sys,tempfile,unittest,zipfile
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -296,6 +296,12 @@ class ExpectedRecordingsTest(unittest.TestCase):
    text=gzip.decompress(f.read_bytes()).decode('utf-8')
    m=pat.search(text)
    self.assertIsNone(m,f'{f.name} に版・環境の文字が直書きされています: {text[max(0,m.start()-30):m.end()+30]!r}' if m else '')
+   # zip（持ち出し・ブック）の答えは base64 なので、上の見方では中が見えない。ほどいて、いまの版が無いことを見る
+   for b in re.findall(r'UEsDB[A-Za-z0-9+/]+=*',text):
+    raw=io.BytesIO(base64.b64decode(b))
+    if not zipfile.is_zipfile(raw):continue   # 試験がわざと壊した物
+    with zipfile.ZipFile(raw) as z:
+     for n in z.namelist():self.assertNotIn(v.encode(),z.read(n),f'{f.name} の zip の {n} に、いまの版が直書きされています（版を上げると写しが古くなる）')
 
 
 class GoldenToolTest(unittest.TestCase):
