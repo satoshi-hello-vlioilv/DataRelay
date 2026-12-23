@@ -22,12 +22,10 @@ use std::sync::Arc;
 pub struct Monitor {
     pub alive: bool,
     pub pid: Option<u64>,
-    pub python: Option<String>,
-    pub bits: Option<u32>,
     pub version: Option<String>,
     pub latency_ms: Option<u64>,
-    pub restarts: u64,
-    pub last_restart: String,
+    /// 窓が起動した時刻（画面の字）
+    pub started: String,
     /// exe の置き場（言葉にした物。`MON_PLACE`）
     pub place: String,
     /// 小窓の足元の説明（`mon-detail`）
@@ -60,11 +58,13 @@ fn mon_time(s: &str) -> String {
     }
 }
 
+/// 答えが無いときの説明（`mon-detail`）。
+const DOWN_DETAIL: &str = "アプリが答えていません。10秒おきに確かめ直しています。";
+
 impl Monitor {
     /// `/api/desktop-status` の答えと、往復時間（ms。測れなければ None）と、いまの時刻（`HH:MM:SS`）から。
     pub fn from_status(st: &serde_json::Value, latency_ms: Option<u64>, now: &str) -> Monitor {
-        let b = &st["backend"];
-        let alive = st["alive"].as_bool().unwrap_or(false) && latency_ms.is_some();
+        let alive = latency_ms.is_some();
         let mut place = place_name(st["place"].as_str().unwrap_or(""));
         if let Some(f) = st["updated_from"].as_str().filter(|x| !x.is_empty()) {
             place += &format!("・{f} から入れ替え済み");
@@ -75,45 +75,41 @@ impl Monitor {
         let detail = if alive {
             match st["resident_reason"].as_str().filter(|x| !x.is_empty()) {
                 Some(r) => format!("通知領域に常駐しています（{r}）。"),
-                None => "窓が中身を見張っています。止まったときは自動で起こし直します。".into(),
+                None => "アプリは正常に動いています。".into(),
             }
         } else {
-            "中身が答えていません。窓が起こし直しています。".into()
+            DOWN_DETAIL.into()
         };
         Monitor {
             alive,
-            pid: b["pid"].as_u64(),
-            python: b["python"].as_str().filter(|x| !x.is_empty()).map(str::to_string),
-            bits: b["bits"].as_u64().map(|x| x as u32),
-            version: b["version"].as_str().filter(|x| !x.is_empty()).map(str::to_string),
+            pid: st["pid"].as_u64(),
+            version: st["version"].as_str().filter(|x| !x.is_empty()).map(str::to_string),
             latency_ms,
-            restarts: st["restarts"].as_u64().unwrap_or(0),
-            last_restart: st["last_restart"].as_str().unwrap_or("").to_string(),
+            started: mon_time(st["started"].as_str().unwrap_or("")),
             place,
             detail,
             checked: now.to_string(),
         }
     }
 
-    /// (札の色の名前, 札の字)。`alive` なら正常、そうでなければ起こし直し中。
+    /// (札の色の名前, 札の字)。`alive` なら正常、そうでなければ確認中。
     pub fn status(&self) -> (Tone, &'static str) {
         if self.alive {
             (Tone::Ok, "正常")
         } else {
-            (Tone::Warn, "起こし直し中")
+            (Tone::Warn, "確認中")
         }
     }
 
     /// 帯の字（`mon-facts`）。
     pub fn facts(&self) -> String {
         if !self.alive {
-            return "中身が答えていません。窓が起こし直しています。".into();
+            return DOWN_DETAIL.into();
         }
         [
-            self.pid.map(|p| format!("中身 pid {p}")),
-            self.python.as_ref().map(|_| format!("Python {}bit", self.bits.map_or("?".to_string(), |b| b.to_string()))),
+            Some(format!("版 {}", self.version.as_deref().unwrap_or("—"))),
             self.latency_ms.map(|l| format!("往復 {l}ms")),
-            Some(format!("起こし直し {}回", self.restarts)),
+            Some(format!("起動 {}", self.started)),
         ]
         .into_iter()
         .flatten()
@@ -121,21 +117,16 @@ impl Monitor {
         .join(" · ")
     }
 
-    /// 小窓の 8 つの欄（見出し, 値）。`#mon-more` の `hb-grid` の並びのまま。
-    pub fn cells(&self) -> Vec<(&'static str, String)> {
-        let python = self.python.as_ref().map_or("—".to_string(), |p| {
-            let tail = p.rsplit(['\\', '/']).take(3).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\\");
-            format!("{tail}（{} bit）", self.bits.map_or("?".to_string(), |b| b.to_string()))
-        });
+    /// 小窓の 6 つの欄（見出し, 値, 2 つぶんの幅か）。`#mon-more` の `hb-grid` の並びのまま。
+    pub fn cells(&self) -> Vec<(&'static str, String, bool)> {
+        let or_dash = |s: &str| if s.is_empty() { "—".to_string() } else { s.to_string() };
         vec![
-            ("中身の pid", self.pid.map_or("—".to_string(), |p| p.to_string())),
-            ("Python", python),
-            ("中身の版", self.version.clone().unwrap_or_else(|| "—".into())),
-            ("往復時間", self.latency_ms.map_or("—".to_string(), |l| format!("{l}ms"))),
-            ("起こし直し", format!("{}回", self.restarts)),
-            ("最後の起こし直し", mon_time(&self.last_restart)),
-            ("exe の置き場", if self.place.is_empty() { "—".into() } else { self.place.clone() }),
-            ("最終確認", if self.checked.is_empty() { "—".into() } else { self.checked.clone() }),
+            ("版", or_dash(self.version.as_deref().unwrap_or("")), false),
+            ("往復時間", self.latency_ms.map_or("—".to_string(), |l| format!("{l}ms")), false),
+            ("起動した時刻", or_dash(&self.started), false),
+            ("プロセス番号（pid）", self.pid.map_or("—".to_string(), |p| p.to_string()), false),
+            ("exe の置き場", or_dash(&self.place), true),
+            ("最終確認", or_dash(&self.checked), true),
         ]
     }
 }
@@ -892,12 +883,12 @@ impl LogsView {
                 cx.notify();
             }));
         let card = (self.pop == Some(Pop::Monitor)).then(|| {
-            let cell = |(label, value): (&'static str, String)| {
+            let cell = |(label, value, wide): (&'static str, String, bool)| {
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
-                    .w(px(177.0))
+                    .w(px(if wide { 362.0 } else { 177.0 }))
                     .px(px(9.0))
                     .py(px(7.0))
                     .rounded(px(8.0))
@@ -914,7 +905,7 @@ impl LogsView {
                         .text_size(px(11.5))
                         .line_height(px(17.8))
                         .text_color(c(0x647581))
-                        .child("窓（DataRelay.exe）と中身（Python）のつながり。中身が止まったときは、窓が自動で起こし直します。"),
+                        .child("窓（DataRelay.exe）が問い合わせに答えているかを、10秒おきに確かめています。"),
                 )
                 .child(div().flex().flex_wrap().gap(px(8.0)).mt(px(3.0)).children(self.monitor.cells().into_iter().map(cell)))
                 .child(
@@ -1282,14 +1273,11 @@ fn healthy() -> Monitor {
     Monitor {
         alive: true,
         pid: Some(5124),
-        python: Some("C:\\Users\\user\\AppData\\Local\\DataRelay\\python\\python.exe".into()),
-        bits: Some(64),
         version: Some("2.176.0".into()),
         latency_ms: Some(8),
-        restarts: 0,
-        last_restart: String::new(),
+        started: "12/13 06:05:09".into(),
         place: "このPCの写し（配布）".into(),
-        detail: "窓が中身を見張っています。止まったときは自動で起こし直します。".into(),
+        detail: "アプリは正常に動いています。".into(),
         checked: "06:12:40".into(),
     }
 }
@@ -1412,9 +1400,9 @@ mod tests {
     fn monitor_and_diag_texts_follow_the_web() {
         let m = healthy();
         assert_eq!(m.status().1, "正常");
-        assert_eq!(m.facts(), "中身 pid 5124 · Python 64bit · 往復 8ms · 起こし直し 0回");
+        assert_eq!(m.facts(), "版 2.176.0 · 往復 8ms · 起動 12/13 06:05:09");
         let down = Monitor { alive: false, ..m };
-        assert_eq!(down.status().1, "起こし直し中");
+        assert_eq!(down.status().1, "確認中");
         assert_eq!(DiagChip::from_counts(true, 0, 0).label, "事前診断 OK");
         assert_eq!(DiagChip::from_counts(true, 2, 0).label, "事前診断 注意 2");
         assert_eq!(DiagChip::from_counts(false, 0, 3).label, "事前診断 要修正 3");
@@ -1530,21 +1518,15 @@ mod tests {
     #[test]
     fn monitor_cells_follow_the_web_pop() {
         let st = serde_json::json!({
-            "alive": true, "restarts": 2, "last_restart": "2026-12-13 06:05:09", "place": "installed",
-            "updated_from": "2.175.0",
-            "backend": {"pid": 77, "python": "C:\\a\\b\\c\\python.exe", "bits": 64, "version": "2.176.0"}
+            "place": "installed", "updated_from": "2.175.0", "pid": 77, "version": "2.176.0", "started": "2026-12-13 06:05:09"
         });
         let m = Monitor::from_status(&st, Some(12), "06:12:40");
         let cells = m.cells();
-        assert_eq!(cells.len(), 8);
-        assert_eq!(cells[0], ("中身の pid", "77".to_string()));
-        assert_eq!(cells[1].1, "b\\c\\python.exe（64 bit）", "{:?}", cells[1]);
-        assert_eq!(cells[3].1, "12ms");
-        assert_eq!(cells[5].1, "12/13 06:05:09");
-        assert_eq!(cells[6].1, "このPCの写し（配布）・2.175.0 から入れ替え済み");
+        let texts: Vec<&str> = cells.iter().map(|c| c.1.as_str()).collect();
+        assert_eq!(texts, ["2.176.0", "12ms", "12/13 06:05:09", "77", "このPCの写し（配布）・2.175.0 から入れ替え済み", "06:12:40"]);
         // 往復が測れなければ、生きているとはみなさない（paintMonitor の alive）
         let down = Monitor::from_status(&st, None, "06:12:41");
-        assert!(!down.alive && down.status().1 == "起こし直し中");
+        assert!(!down.alive && down.status().1 == "確認中");
     }
 
     #[test]

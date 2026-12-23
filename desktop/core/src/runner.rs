@@ -31,10 +31,11 @@ type Inputs = (Vec<String>, Vec<String>);
 pub const NO_LOGIN_MESSAGE: &str =
     "Navigator の接続情報が登録されていません。共通設定 →「接続」の「Navigator の接続情報」で登録してください";
 
-/// 実行の外から決まる物（ワーカーを動かす Python・アプリの場所・作業の置き場）。
+/// 実行の外から決まる物（ワーカーを動かす実行ファイル・アプリの場所・作業の置き場）。
 #[derive(Clone)]
 pub struct Env {
-    pub python: PathBuf,
+    /// ワーカーを動かす実行ファイル（ふだんは `worker::own_exe`。試験は代役を渡す）
+    pub worker: PathBuf,
     pub program_root: PathBuf,
     /// 作業の置き場（app.dde_staging_folder）
     pub work: PathBuf,
@@ -177,22 +178,15 @@ fn kind_of(j: &Map<String, Value>) -> String {
     crate::settings::job_source(&pyish::text_or_empty(j.get("source"))).to_string()
 }
 
-/// クエリ（Power Query）の対象が読む材料を、ワーカーに聞く（M の式を読むのは Python の側だけ）。聞く対象を同時に起こして待つ。
+/// クエリ（Power Query）の対象が読む材料を、ワーカーに聞く（式の読み取りで落ちても、本体を巻き込まない）。聞く対象を同時に起こして待つ。
 /// 式を読めなかった・クエリが無いときは、Python と同じく材料なし（navi_orderrun の except）。ワーカーを起こせなければ None。
 fn mquery_inputs(env: &Env, jobs: &[Map<String, Value>]) -> Option<HashMap<String, Inputs>> {
     let mut running = Vec::new();
-    // 既定は、材料の場所も Rust のワーカーに聞く（2.176.0〜）。環境変数 DATARELAY_QUERY_WORKER=python を申し出た PC だけ Python（逃げ道）
-    let rust = crate::worker::rust_worker_exe("DATARELAY_QUERY_WORKER");
     for j in jobs.iter().filter(|j| kind_of(j) == "mquery") {
         let dir = env.work.join("query_inputs").join(uuid::Uuid::new_v4().simple().to_string());
-        let mut payload = json!({"query_inputs": true, "job": j});
-        if let Some(exe) = &rust {
-            payload["rust_worker"] = json!(exe.to_string_lossy());
-            payload["program"] = json!(env.program_root.to_string_lossy());
-        }
+        let payload = json!({"query_inputs": true, "job": j, "program": env.program_root.to_string_lossy()});
         let w =
-            Worker::spawn(&Spawn { python: &env.python, program_root: &env.program_root, dir: &dir, payload: &payload, line: "材料" })
-                .ok()?;
+            Worker::spawn(&Spawn { exe: &env.worker, program_root: &env.program_root, dir: &dir, payload: &payload, line: "材料" }).ok()?;
         running.push((id_of(j), w, dir));
     }
     let mut out = HashMap::new();
@@ -729,7 +723,7 @@ impl Runner {
         let wait = joinplan::wait_settings_of(&cfg).unwrap_or(json!({"enabled": true, "max_wait": 600, "poll": 5, "lookahead": 60}));
         let limit = num_zero(&s, "api_worker_timeout_minutes", 120.0);
         let settings = Settings {
-            python: env.python.clone(),
+            worker: env.worker.clone(),
             program_root: env.program_root.clone(),
             work: env.work.join("parallel_runtime").join(format!("run_{}", pyish::py_str(item.get("id").unwrap_or(&json!("x"))))),
             backup: PathBuf::from(b.resolve_path(cfg.get("backup_folder").map(pyish::py_str).as_deref(), None)),

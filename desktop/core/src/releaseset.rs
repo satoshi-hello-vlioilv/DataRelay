@@ -148,10 +148,8 @@ fn finish(core: &Core, version: &str, out: &Value) -> Reply {
         pyish::py_str(&json!(ok))
     ));
     if ok {
-        // 配る版を読み直す（「最後に読んだ配る版」を新しくする）。実行役が Rust でなければ、Watch は Python が持つ
-        if crate::releasewatch::check(core).is_err() {
-            let _ = core.ask_peer("POST", "/api/release/check");
-        }
+        // 配る版を読み直す（「最後に読んだ配る版」を新しくする）。読めなくても、10 分おきの読み直しが拾う
+        let _ = crate::releasewatch::check(core);
     }
     Reply::json(if ok { 200 } else { 400 }, out)
 }
@@ -232,9 +230,6 @@ fn dir_view(program: &Path, data: &Map<String, Value>) -> R<DirView> {
 fn dir_answer(core: &Core, ask: &Ask) -> R<Reply> {
     let data = crate::writer::body_object(ask, false)?;
     let dry = data.get("dry").is_some_and(pyish::truthy);
-    if !dry && core.peer_alive() {
-        return Err(Pass);
-    }
     let program = core.program_root().ok_or(Pass)?;
     let view = dir_view(program, &data)?;
     let mut out = Map::new();
@@ -328,28 +323,6 @@ fn remove_version(version: &str, base: &Path) -> R<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, Mutex};
-
-    type Calls = Arc<Mutex<Vec<(String, String)>>>;
-
-    fn core_with_calls() -> (Core, Calls) {
-        let calls = Arc::new(Mutex::new(Vec::new()));
-        let c2 = calls.clone();
-        let core = Core::new();
-        core.set_peer(Box::new(move |m, p, _| {
-            c2.lock().unwrap().push((m.to_string(), p.to_string()));
-            None
-        }));
-        (core, calls)
-    }
-
-    #[test]
-    fn a_successful_set_asks_python_to_read_the_release_again() {
-        let (core, calls) = core_with_calls();
-        let r = finish(&core, "1.0.0", &json!({"ok": true, "version": "1.0.0", "notes": []}));
-        assert_eq!(r.status, 200);
-        assert_eq!(*calls.lock().unwrap(), vec![("POST".to_string(), "/api/release/check".to_string())]);
-    }
 
     #[test]
     fn os_error_text_reads_like_pythons() {
@@ -359,38 +332,5 @@ mod tests {
         assert!(t.ends_with(": \"a'b\""), "道は repr（引用符を含むときは二重引用符）: {t}");
         assert!(!t.contains("os error"), "{t}");
         assert_eq!(os_text(&std::io::Error::other("x"), Path::new("p")), "x");
-    }
-
-    #[test]
-    fn a_failed_set_does_not_ask() {
-        let (core, calls) = core_with_calls();
-        let r = finish(&core, "1.0.0", &json!({"ok": false, "error": "x"}));
-        assert_eq!(r.status, 400);
-        assert!(calls.lock().unwrap().is_empty());
-    }
-}
-
-#[cfg(test)]
-mod peer_tests {
-    use super::*;
-
-    /// 保存（dry でない）は、中身（Python）が居るあいだは Python が答える。確かめ（dry）は居ても Rust が答える。
-    #[test]
-    fn save_goes_to_python_while_it_is_alive() {
-        let dir = std::env::temp_dir().join(format!("dr-dirsave-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("config")).unwrap();
-        let core = Core::with_program(&dir);
-        core.set_peer_alive(Box::new(|| true));
-        let ask = |body: &'static [u8]| Ask {
-            method: "POST",
-            path: "/api/release/dir",
-            query: "",
-            headers: vec![("Content-Type".into(), "application/json".into())],
-            body,
-        };
-        assert!(core.handle(&ask(br#"{"value": ""}"#)).is_none(), "Python が居れば保存は回す");
-        let dry = core.handle(&ask(br#"{"value": "", "dry": true}"#));
-        assert!(dry.is_some_and(|r| r.status == 200), "確かめは常に Rust が答える");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

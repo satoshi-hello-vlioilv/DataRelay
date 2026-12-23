@@ -88,49 +88,17 @@ fn text(v: Option<&Value>) -> String {
     pyish::text_or_empty(v)
 }
 
-/// この対象を、Rust のワーカーで取れるか。取れなければ理由（親は Python のワーカーへ回す）。
-/// ACCESS で出す（DATARELAY_ACCDB=python の PC のとき）・Rust の M が読めない後処理・同時出力の形式を決められない、のどれかなら取れない（値ごとに分ける回・後処理・同時出力は取れる）。
-/// 分割の要否は、親が保存済みの裏付けから決める（plan_run_split）ので、ここでは見ない（呼ぶ側が、先に見る）。
+/// この対象を取れるか。取れなければ理由（値ごとの取り方・同時出力の形式を決められないとき）。
 pub fn eligible(job: &Map<String, Value>, cfg: &Map<String, Value>) -> Result<(), &'static str> {
-    let fmt = naming::normalize_output_format(job.get("output_format"), job.get("output_file"));
-    if fmt == "accdb" && !crate::accdb::rust_enabled() {
-        return Err("ACCESS は Access（COM）を起動するので、Python のワーカー");
-    }
     if variants::active(job).unwrap_or(false) {
         let settings = cfg.get("settings").and_then(Value::as_object).cloned().unwrap_or_default();
         if !matches!(variants::method(job, &settings), Ok("combined") | Ok("parallel")) {
-            return Err("値ごとに分けて出す取り方を決められない対象は、Python のワーカー");
+            return Err("値ごとに分けて出す取り方を決められません");
         }
     }
     // 同時出力: 主の形式の公開のあと、同じ中間データから残りの形式も作る（値ごとに分けて出す回も、値ごとに作る）
-    match naming::job_extra_formats(job) {
-        None => return Err("同時出力の形式を決められない対象は、Python のワーカー"),
-        Some(e) if !e.is_empty() => {
-            if e.contains(&"accdb") && !crate::accdb::rust_enabled() {
-                return Err("ACCESS は Access（COM）を起動するので、Python のワーカー");
-            }
-        }
-        Some(_) => {}
-    }
-    Ok(())
-}
-
-/// 親が、この対象を Rust のワーカーへ回してよいかを、起こす前に決める。回せなければ理由（親は Python のワーカーへ回す）。
-/// `eligible` に加えて、分割で取るかどうかも、ワーカーの中と同じ決め方（plan_run_split）で先に見る。分割で取る回は、分割の担当を Python にしていない PC だけ（`jobsplit::accepts`）。
-pub fn route(core: &Core, cfg: &Map<String, Value>, job: &Map<String, Value>) -> Result<(), String> {
-    eligible(job, cfg).map_err(String::from)?;
-    let rp = config::rne_path(core, job, cfg).ok_or("RNEの場所を決められません")?;
-    if variants::active(job).unwrap_or(false) && prelude(core, job, cfg, chrono::Local::now().naive_local()).is_err() {
-        return Err("値ごとの出し先を決められない対象は、Python のワーカー".into());
-    }
-    let fmt = naming::normalize_output_format(job.get("output_format"), job.get("output_file"));
-    let budget = job.get("_split_budget").filter(|v| pyish::truthy(v)).and_then(Value::as_i64).unwrap_or(1);
-    let (_, (plan, _)) = config::read_with(core, |c, conn| {
-        crate::runsplit::plan_run_split(core, conn, &rp, job, c, fmt, budget).map_err(|_| crate::config::Pass)
-    })
-    .map_err(|_| "分割の要否を決められません".to_string())?;
-    if plan.is_some() {
-        crate::jobsplit::accepts(crate::jobsplit::rust_worker_chosen())?;
+    if naming::job_extra_formats(job).is_none() {
+        return Err("同時出力の形式を決められません");
     }
     Ok(())
 }
@@ -247,7 +215,7 @@ fn in_parallel(run: &Run, board: &Board, j: &Map<String, Value>, p: &Prelude, rp
     let program = run.core.program_root().ok_or("アプリの場所が分かりません")?;
     let work = run.work.join(format!("variants_{}", run.now.format("%Y%m%d_%H%M%S_%6f")));
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
-    let racers = crate::racers::Run { python: Path::new(""), program_root: program, work: &work, timeout: 0, limit: None };
+    let racers = crate::racers::Run { exe, program_root: program, work: &work, timeout: 0, limit: None };
     let line = |u: &crate::variantsrun::LineUpdate| {
         board.update_with(u.state, u.percent, u.detail, u.phase, u.elapsed, Some(u.variants.clone()));
     };
@@ -266,7 +234,6 @@ fn in_parallel(run: &Run, board: &Board, j: &Map<String, Value>, p: &Prelude, rp
         &backup,
         &board.line,
         rp,
-        Some(exe),
         &|| false,
         &line,
     )
@@ -396,10 +363,6 @@ fn inner(
     match &chosen {
         None => log.push(format!("SPLIT_RUN_SKIP line={} job={name} rne={rp} 理由={split_reason}", board.line)),
         Some(c) => {
-            // 受け持てない対象（分割の担当を Python にした PC）は、親が先に Python へ回している。ここへ来たら断る（防御）
-            if crate::jobsplit::accepts(crate::jobsplit::rust_worker_chosen()).is_err() {
-                return Err("分割で取る対象は Rust のワーカーでは取れません".into());
-            }
             let exe = run.exe.clone().or_else(|| std::env::current_exe().ok()).ok_or("窓の実行ファイルが分かりません")?;
             let split_work = run.work.join(format!("split_{}_{stamp}", run.job_index));
             let api_csv = run.work.join(format!("navi_{}_{stamp}.csv", run.job_index));
@@ -526,7 +489,7 @@ fn inner(
         return match crate::finishvariants::finish_variants(&env, &mut variant_note, &line, log) {
             Ok(m) => Ok(m),
             Err(Some(e)) => Err(e),
-            Err(None) => Err("値ごとの仕上げは Rust のワーカーでは取れません".into()),
+            Err(None) => Err("値ごとの仕上げができません".into()),
         };
     }
     // ---- 仕上げ ----

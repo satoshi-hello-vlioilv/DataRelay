@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// 起こす 1 本。payload はそのままワーカーへ渡す（rust_worker を入れれば Rust のワーカーで動く）。
+/// 起こす 1 本。payload はそのままワーカーへ渡す。
 pub struct RacerSpec {
     pub index: i64,
     pub label: String,
@@ -38,7 +38,8 @@ pub struct Tick<'a> {
 
 #[derive(Clone, Copy)]
 pub struct Run<'a> {
-    pub python: &'a Path,
+    /// ワーカーを動かす実行ファイル（worker.rs の Spawn と同じ）
+    pub exe: &'a Path,
     pub program_root: &'a Path,
     pub work: &'a Path,
     /// 1 本ごとの時間制限（秒。60 未満は 60 に直す）
@@ -112,7 +113,7 @@ impl Run<'_> {
                 let spec = waiting.pop_front().ok_or("no spec")?;
                 let dir = self.work.join(format!("part{}", spec.index));
                 let worker = Worker::spawn(&Spawn {
-                    python: self.python,
+                    exe: self.exe,
                     program_root: self.program_root,
                     dir: &dir,
                     payload: &spec.payload,
@@ -251,14 +252,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_silent_worker_is_cut_off_at_the_limit() {
-        // 偽の Python のワーカーを起こす試験。既定（Python が居ない形）は Python のワーカーを断るので、Python が居る形（逃げ道）を明示する
-        std::env::set_var(crate::worker::PYTHON_SWITCH, "python");
         let t = std::env::temp_dir().join(format!("racers_t_{}", std::process::id()));
-        std::fs::create_dir_all(t.join("lib")).unwrap();
-        std::fs::write(t.join("lib/api_worker.py"), "import time\ntime.sleep(60)\n").unwrap();
+        std::fs::create_dir_all(&t).unwrap();
+        let exe = t.join("silent");
+        std::fs::write(&exe, "#!/bin/sh\nexec sleep 60\n").unwrap();
+        std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         let spec = [RacerSpec { index: 1, label: "ライン1".into(), group: "g".into(), payload: json!({}) }];
         let work = t.join("w");
-        let run = Run { python: Path::new("python3"), program_root: &t, work: &work, timeout: 1800, limit: None };
+        let run = Run { exe: &exe, program_root: &t, work: &work, timeout: 1800, limit: None };
         let t0 = Instant::now();
         let r = run.run_for(Duration::from_millis(600), &spec, &|_| false, &|| false, None).unwrap();
         assert!(t0.elapsed() < Duration::from_secs(20));

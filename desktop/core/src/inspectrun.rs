@@ -347,7 +347,7 @@ fn job_main(core: &Core, payload: &Value, result_path: &Path) -> i32 {
             let mut m = Map::new();
             m.insert("ok".into(), json!(false));
             m.insert("job".into(), json!(pyish::text_or_empty(job.get("name"))));
-            m.insert("error".into(), json!(format!("この対象は Rust のワーカーでは取れません（{why}）")));
+            m.insert("error".into(), json!(format!("この対象は実行できません（{why}）")));
             m
         }
         Ok(()) => {
@@ -396,7 +396,7 @@ fn local_main(core: &Core, payload: &Value, lc: &Value, result_path: &Path) -> i
             let mut m = Map::new();
             m.insert("ok".into(), json!(false));
             m.insert("job".into(), json!(pyish::text_or_empty(job.get("name"))));
-            m.insert("error".into(), json!(format!("この対象は Rust のワーカーでは取れません（{why}）")));
+            m.insert("error".into(), json!(format!("この対象は実行できません（{why}）")));
             m
         }
         Ok(()) => {

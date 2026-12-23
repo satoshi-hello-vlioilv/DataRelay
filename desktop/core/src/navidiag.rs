@@ -370,19 +370,14 @@ fn log_exports(core: &Core, dll: Option<&Value>, exports: Option<&Value>, bound:
 /// DLL の診断を独立のプロセスで行う（`run_api_diag_worker`）。DLL の読み込みで落ちても本体は生き残る。
 fn run_worker(core: &Core, cfg: &Map<String, Value>) -> R<Map<String, Value>> {
     let runner = core.runner().ok_or(Pass)?;
-    let (python, program_root) = (runner.env.python.clone(), runner.env.program_root.clone());
+    let (exe, program_root) = (runner.env.worker.clone(), runner.env.program_root.clone());
     let dir = paths::local_root().join("runtime").join(format!(
         "apidiag_{:08x}",
         std::process::id() ^ (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos()))
     ));
-    let mut payload = json!({"diag": true, "cfg": Value::Object(cfg.clone())});
-    // 既定は Rust のワーカーで診断する（2.176.0〜）。環境変数 DATARELAY_DIAG_WORKER=python を申し出た PC だけ Python（逃げ道）
-    if let Some(exe) = crate::worker::rust_worker_exe("DATARELAY_DIAG_WORKER") {
-        payload["rust_worker"] = json!(exe.to_string_lossy());
-        payload["program"] = json!(program_root.to_string_lossy());
-    }
+    let payload = json!({"diag": true, "cfg": Value::Object(cfg.clone()), "program": program_root.to_string_lossy()});
     let started = std::time::Instant::now();
-    let spawn = crate::worker::Spawn { python: &python, program_root: &program_root, dir: &dir, payload: &payload, line: "API診断" };
+    let spawn = crate::worker::Spawn { exe: &exe, program_root: &program_root, dir: &dir, payload: &payload, line: "API診断" };
     let mut worker = match crate::worker::Worker::spawn(&spawn) {
         Ok(w) => w,
         Err(e) => {

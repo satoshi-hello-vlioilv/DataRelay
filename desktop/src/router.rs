@@ -1,95 +1,43 @@
 //! 画面（WebView）からの問い合わせの振り分け。得意なほうが答える:
-//!   - /・/static/…        … Rust がディスクから直接返す（画面のひな形・JS・CSS。Python の起動を待たずに画面が出る）
+//!   - /・/static/…        … Rust がディスクから直接返す（画面のひな形・JS・CSS）
 //!   - 窓そのものの操作      … Rust（終了・ファイル選択・フォルダーを開く・自己診断。main.rs が native として渡す）
-//!   - Rust へ移した API     … 中身の Rust の側（datarelay-core。Rust を主にする移行で1本ずつ増やす）
-//!   - それ以外（画面・API） … Python（サイドカー）へそのまま渡す。答えはいまと同じ
-//!   - Python の答えが「保存してください」（Content-Disposition: attachment）なら、窓の保存ダイアログで受ける
+//!   - それ以外（画面の API）… 中身（datarelay-core）
+//!   - 答えが「保存してください」（Content-Disposition: attachment）なら、窓の保存ダイアログで受ける
 //!
 //! Defect-Pitch-Analyzer の desktop/src/router.rs（版 2.0.0）を土台に、ダウンロードの受け止めを足した。
 //!
 //! 画面の JS は fetch("/api/...") のまま（同じ置き場への問い合わせ）で、ポートも CORS も要らない。
 
-use crate::sidecar::{Ask, Reply, RequestError, Supervisor};
+use datarelay_core::{Ask, Reply};
 use serde_json::json;
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
 use tauri::http::{Request, Response};
-
-/// 問い合わせを答えに変える係（試験では作り物に差し替える）。
-pub trait Backend: Send + Sync {
-    fn ask(&self, ask: &Ask) -> Reply;
-}
-
-/// 長い問い合わせ（RNEの調査・影実行の開始など）を待てる長さ。抽出そのものは裏で走り、画面は進み具合を聞きに来る。
-const ASK_WAIT: Duration = Duration::from_secs(600);
-
-impl Backend for Supervisor {
-    fn ask(&self, ask: &Ask) -> Reply {
-        // 送る前に止まっていた（Dead）なら起こし直して1度だけ送り直す。送った後に止まったものは送り直さない（二重に書かない）
-        for attempt in 0..2 {
-            let side = match self.get() {
-                Ok(s) => s,
-                Err(e) => {
-                    let kind = match e.kind.as_str() {
-                        "busy" => "busy",
-                        crate::sidecar::PYTHON_OFF_KIND => crate::sidecar::PYTHON_OFF_KIND,
-                        _ => "backend_unavailable",
-                    };
-                    return error_reply(503, kind, &e.message);
-                }
-            };
-            match side.request(ask, ASK_WAIT) {
-                Ok(r) => return r,
-                Err(RequestError::Dead) if attempt == 0 => continue,
-                Err(RequestError::Timeout) => {
-                    return error_reply(504, "backend_timeout", &format!("アプリの中身が {} 秒たっても答えません。", ASK_WAIT.as_secs()))
-                }
-                Err(_) => {
-                    return error_reply(
-                        503,
-                        "backend_stopped",
-                        "アプリの中身（Python）が途中で止まりました。もう一度お試しください（自動で起こし直します）。",
-                    )
-                }
-            }
-        }
-        error_reply(503, "backend_stopped", "アプリの中身（Python）を起こし直せませんでした。")
-    }
-}
-
-/// 窓は監督を見張りの糸とも分け合うので、Arc に包んだまま渡せるようにする。
-impl<T: Backend> Backend for std::sync::Arc<T> {
-    fn ask(&self, ask: &Ask) -> Reply {
-        (**self).ask(ask)
-    }
-}
 
 pub fn error_reply(status: u16, kind: &str, message: &str) -> Reply {
     Reply {
         status,
         headers: vec![("Content-Type".into(), "application/json".into())],
-        body: serde_json::to_vec(&json!({"error": message, "kind": kind})).unwrap_or_default(),
+        body: serde_json::to_vec(&json!({"ok": false, "error": message, "kind": kind})).unwrap_or_default(),
     }
 }
 
-/// 窓そのものが答える問い合わせ（method, path, 本文）→ 答え。None ならほかへ回す。
+/// 窓そのものが答える問い合わせ（method, path, 本文）→ 答え。None なら中身が答える。
 pub type Native = Box<dyn Fn(&str, &str, &[u8]) -> Option<Reply> + Send + Sync>;
 
 /// ダウンロードの受け止め（保存名, 中身）→ 保存した場所。None は利用者が取り消した。
 pub type Saver = Box<dyn Fn(&str, &[u8]) -> Result<Option<PathBuf>, String> + Send + Sync>;
 
-pub struct Router<B: Backend> {
+pub struct Router {
     pub static_dir: PathBuf,
     /// 画面のひな形（templates/index.html）。差し込みが1つも無い静的な HTML なので Rust が返す
     pub index_file: PathBuf,
-    pub backend: B,
-    /// 中身の Rust の側。答えられない問い合わせは backend（Python）へ回す
+    /// 中身（業務の処理）
     pub core: std::sync::Arc<datarelay_core::Core>,
     pub native: Native,
     pub saver: Saver,
 }
 
-impl<B: Backend> Router<B> {
+impl Router {
     pub fn handle(&self, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
         let uri = req.uri();
         let path = uri.path();
@@ -104,10 +52,7 @@ impl<B: Backend> Router<B> {
         } else {
             let headers = req.headers().iter().filter_map(|(k, v)| Some((k.as_str().to_string(), v.to_str().ok()?.to_string()))).collect();
             let ask = Ask { method, path, query, headers, body: req.body() };
-            match self.core.handle_noted(&ask) {
-                Some(reply) => (self.save_if_attachment(reply), "core"),
-                None => (self.save_if_attachment(self.backend.ask(&ask)), "python"),
-            }
+            (self.save_if_attachment(self.core.answer(&ask)), "core")
         };
         to_response(reply, by)
     }
@@ -150,7 +95,7 @@ fn to_response(r: Reply, by: &str) -> Response<Vec<u8>> {
     b.body(r.body).unwrap_or_else(|_| Response::builder().status(500).body(Vec::new()).unwrap())
 }
 
-/// 画面のひな形。Flask の / と同じく、毎回読み直させる（版を入れ替えた直後に古い画面を見せない）。
+/// 画面のひな形。毎回読み直させる（版を入れ替えた直後に古い画面を見せない）。
 pub fn index_page(file: &Path) -> Reply {
     match std::fs::read(file) {
         Ok(body) => Reply {
@@ -256,21 +201,10 @@ fn percent_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
-    struct Echo(Mutex<Vec<String>>);
-    impl Backend for Echo {
-        fn ask(&self, a: &Ask) -> Reply {
-            self.0.lock().unwrap().push(format!("{} {}?{} {}", a.method, a.path, a.query, String::from_utf8_lossy(a.body)));
-            Reply { status: 201, headers: vec![("Content-Type".into(), "text/plain".into())], body: b"py".to_vec() }
-        }
-    }
-
-    fn router(dir: &Path) -> Router<Echo> {
+    fn router(dir: &Path) -> Router {
         Router {
             static_dir: dir.to_path_buf(),
             index_file: dir.join("index.html"),
-            backend: Echo(Mutex::default()),
             core: std::sync::Arc::new(datarelay_core::Core::new()),
             native: Box::new(|m, p, _| (m == "POST" && p == "/api/shutdown").then(|| error_reply(200, "stopping", "終了します"))),
             saver: Box::new(|name, body| Ok(Some(PathBuf::from(format!("/saved/{name}/{}", body.len()))))),
@@ -301,9 +235,10 @@ mod tests {
             assert_eq!(r.handle(&req("GET", &format!("datarelay://localhost{bad}"), b"")).status(), 404, "{bad}");
         }
 
-        let p = r.handle(&req("POST", "http://datarelay.localhost/api/calculate?a=1", "本文".as_bytes()));
-        assert_eq!((p.status().as_u16(), p.headers()["x-dr-by"].to_str().unwrap()), (201, "python"));
-        assert_eq!(r.backend.0.lock().unwrap().last().unwrap(), "POST /api/calculate?a=1 本文", "本文・問い合わせ文字はそのまま");
+        let none = r.handle(&req("POST", "http://datarelay.localhost/api/calculate?a=1", b"{}"));
+        assert_eq!((none.status().as_u16(), none.headers()["x-dr-by"].to_str().unwrap()), (404, "core"), "無い窓口は、中身が 404 で断る");
+        let body: serde_json::Value = serde_json::from_slice(none.body()).unwrap();
+        assert!(body["ok"] == false && body["error"].as_str().is_some_and(|m| !m.is_empty()), "{body}");
 
         let n = r.handle(&req("POST", "datarelay://localhost/api/shutdown", b""));
         assert_eq!((n.status().as_u16(), n.headers()["x-dr-by"].to_str().unwrap()), (200, "shell"), "窓の操作は Rust");
@@ -311,57 +246,9 @@ mod tests {
         let top = r.handle(&req("GET", "datarelay://localhost/", b""));
         assert_eq!((top.status().as_u16(), top.headers()["x-dr-by"].to_str().unwrap()), (200, "shell"), "画面のひな形は Rust");
         assert!(top.headers()["cache-control"].to_str().unwrap().contains("no-store"), "毎回読み直させる");
-        assert_eq!(
-            r.handle(&req("GET", "datarelay://localhost/api/config", b"")).headers()["x-dr-by"],
-            "python",
-            "移していない API は Python"
-        );
-        let before = r.backend.0.lock().unwrap().len();
         let v = r.handle(&req("GET", "datarelay://localhost/api/version", b""));
-        assert_eq!((v.status().as_u16(), v.headers()["x-dr-by"].to_str().unwrap()), (200, "core"), "Rust へ移した API は中身の Rust の側");
-        assert_eq!(r.backend.0.lock().unwrap().len(), before, "Rust が答えたものは Python へ送らない");
+        assert_eq!((v.status().as_u16(), v.headers()["x-dr-by"].to_str().unwrap()), (200, "core"), "画面の API は中身");
         std::fs::remove_dir_all(&dir).ok();
-    }
-
-    /// Python が居ない形（DATARELAY_PYTHON_MODE=off）: 中身へ回る道は、決めた失敗（503 python_off）で返る。静的ファイル・Rust が答える道は変わらない
-    #[test]
-    fn without_python_the_paths_that_need_it_fail_with_a_decided_503() {
-        let dir = std::env::temp_dir().join(format!("dr-router-off-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("js")).unwrap();
-        std::fs::write(dir.join("js").join("app.js"), "x=1").unwrap();
-        let r = Router {
-            static_dir: dir.to_path_buf(),
-            index_file: dir.join("index.html"),
-            backend: Supervisor::without_python(dir.join("app"), dir.join("logs")),
-            core: std::sync::Arc::new(datarelay_core::Core::new()),
-            native: Box::new(|_, _, _| None),
-            saver: Box::new(|_, _| Ok(None)),
-        };
-        let py = r.handle(&req("GET", "datarelay://localhost/api/config", b""));
-        assert_eq!(py.status(), 503);
-        let body: serde_json::Value = serde_json::from_slice(py.body()).unwrap();
-        assert_eq!(body["kind"], "python_off", "{body}");
-        assert!(body["error"].as_str().unwrap_or_default().contains("Python 無し"), "{body}");
-        assert_eq!(r.handle(&req("GET", "datarelay://localhost/static/js/app.js", b"")).status(), 200, "静的ファイルは Rust");
-        assert_eq!(r.handle(&req("GET", "datarelay://localhost/api/version", b"")).status(), 200, "Rust が答える道は変わらない");
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    struct Attach;
-    impl Backend for Attach {
-        fn ask(&self, _a: &Ask) -> Reply {
-            Reply {
-                status: 200,
-                headers: vec![
-                    ("Content-Type".into(), "application/zip".into()),
-                    (
-                        "Content-Disposition".into(),
-                        "attachment; filename=DataRelay.zip; filename*=UTF-8''DataRelay_%E4%B8%80%E5%BC%8F.zip".into(),
-                    ),
-                ],
-                body: vec![1, 2, 3],
-            }
-        }
     }
 
     #[test]
@@ -372,17 +259,17 @@ mod tests {
         let page = to_response(index_page(&dir.join("index.html")), "shell");
         assert_eq!(page.headers()["content-security-policy"], CSP, "窓が返す画面に CSP");
         assert!(CSP.contains("script-src 'self';") && CSP.contains("connect-src 'self'") && CSP.contains("object-src 'none'"));
-        let py = to_response(
+        let core = to_response(
             Reply { status: 200, headers: vec![("Content-Type".into(), "text/html; charset=utf-8".into())], body: vec![] },
-            "python",
+            "core",
         );
-        assert_eq!(py.headers()["content-security-policy"], CSP, "中身が返す HTML にも CSP");
+        assert_eq!(core.headers()["content-security-policy"], CSP, "中身が返す HTML にも CSP");
         let own = Reply {
             status: 200,
             headers: vec![("Content-Type".into(), "text/html".into()), ("Content-Security-Policy".into(), "default-src 'none'".into())],
             body: vec![],
         };
-        assert_eq!(to_response(own, "python").headers()["content-security-policy"], "default-src 'none'", "中身が付けた物はそのまま");
+        assert_eq!(to_response(own, "core").headers()["content-security-policy"], "default-src 'none'", "中身が付けた物はそのまま");
         let js =
             to_response(Reply { status: 200, headers: vec![("Content-Type".into(), "text/javascript".into())], body: vec![] }, "shell");
         assert!(js.headers().get("content-security-policy").is_none(), "画面以外には付けない");
@@ -392,15 +279,18 @@ mod tests {
 
     #[test]
     fn attachment_goes_to_save_dialog() {
-        let r = Router {
-            static_dir: PathBuf::from("."),
-            index_file: PathBuf::from("index.html"),
-            backend: Attach,
-            core: std::sync::Arc::new(datarelay_core::Core::new()),
-            native: Box::new(|_, _, _| None),
-            saver: Box::new(|name, body| Ok(Some(PathBuf::from(format!("/saved/{name}/{}", body.len()))))),
+        let zip = Reply {
+            status: 200,
+            headers: vec![
+                ("Content-Type".into(), "application/zip".into()),
+                (
+                    "Content-Disposition".into(),
+                    "attachment; filename=DataRelay.zip; filename*=UTF-8''DataRelay_%E4%B8%80%E5%BC%8F.zip".into(),
+                ),
+            ],
+            body: vec![1, 2, 3],
         };
-        let s = r.handle(&req("GET", "http://datarelay.localhost/api/bundle/export", b""));
+        let s = to_response(router(Path::new(".")).save_if_attachment(zip), "core");
         assert_eq!(s.status(), 204, "画面は移動しない");
         assert_eq!(percent_decode(s.headers()["x-dr-saved"].to_str().unwrap()), "/saved/DataRelay_一式.zip/3", "日本語の保存名と中身");
     }

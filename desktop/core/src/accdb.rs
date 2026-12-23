@@ -59,11 +59,6 @@ pub fn schema_line(index: usize, header: &str, t: Option<&Value>) -> String {
     format!("Col{}=\"{}\" {}", index, header.replace('"', "\"\""), schema_type(t))
 }
 
-/// Rust で ACCESS を書くか。既定は Rust（2.197.0〜）。環境変数 `DATARELAY_ACCDB=python`（大小・前後の空白は問わない）と書いた PC だけ Python。
-pub fn rust_enabled() -> bool {
-    !std::env::var("DATARELAY_ACCDB").is_ok_and(|v| v.trim().eq_ignore_ascii_case("python"))
-}
-
 /// 列の型の呼び名（正規化済みの text・integer・…）から、DDL の型。
 fn ddl_type(kind: &str) -> &'static str {
     column_type(Some(&Value::String(kind.to_string())))

@@ -1,10 +1,7 @@
 //! 中身の名乗り（GET /api/instance。lib/navi_web.py の instance_info）。
 //!
 //! 窓の自己診断（desktop/src/selftest.js）が、`instance_id` の変わるのを見て「中身が起こし直された」と見分ける。
-//! instance_id は、この Rust の中身（プロセス）が起きるたびに変わる値を持つ。
-//!
-//! 中身の Python が居るあいだは Python が答える（Python の中身だけが起こし直されるとき、その instance_id が変わらないと見分けがつかないため）。
-//! Python が居なければ、Rust が答える。
+//! instance_id は、このプロセスが起きるたびに変わる値を持つ。
 
 use crate::http::{Ask, Reply};
 use crate::routes::Core;
@@ -20,9 +17,6 @@ fn instance_id() -> &'static str {
 
 /// GET /api/instance
 pub(crate) fn get_instance(core: &Core, _: &Ask, _: &[String]) -> Reply {
-    if core.peer_alive() {
-        return Reply::pass();
-    }
     let Some(root) = core.program_root() else { return Reply::pass() };
     let running = version::running(core);
     let mut r = Reply::json(
@@ -52,13 +46,11 @@ mod tests {
     }
 
     #[test]
-    fn answers_only_when_python_is_gone() {
+    fn tells_the_id_of_this_process() {
         let core = Core::with_program(Path::new("."));
-        let r = core.handle(&ask()).expect("中身（Python）が居なければ Rust が答える");
+        let r = core.handle(&ask()).expect("名乗る");
         let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
         assert_eq!(v["instance_id"], json!(instance_id()));
         assert!(r.headers.iter().any(|(k, v)| k == "Cache-Control" && v == "no-store"));
-        core.set_peer_alive(Box::new(|| true));
-        assert!(core.handle(&ask()).is_none(), "Python が居るあいだは Python が答える（Python だけの起こし直しを見分けるため）");
     }
 }

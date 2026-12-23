@@ -106,8 +106,8 @@ fn answer() -> ExitCode {
     let background = (std::env::var("DATARELAY_RUNNER").is_ok_and(|v| v.eq_ignore_ascii_case("rust"))).then(|| {
         let base = args.iter().position(|a| a == "--base").and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| ".".into());
         let env = datarelay_core::runner::Env {
-            python: std::env::var_os("DATARELAY_PYTHON").map(Into::into).unwrap_or_else(|| "python3".into()),
-            // ワーカー（lib/api_worker.py）のあるアプリの場所。試験は偽のワーカーの置き場を指す
+            // 試験は、ワーカーの代役を指せる
+            worker: std::env::var_os("DATARELAY_WORKER").map(Into::into).or_else(datarelay_core::worker::own_exe).unwrap_or_default(),
             program_root: std::env::var_os("DATARELAY_WORKER_ROOT").map(Into::into).unwrap_or_else(|| base.clone().into()),
             work: datarelay_core::paths::local_root().join("work"),
             tick: std::time::Duration::from_millis(100),

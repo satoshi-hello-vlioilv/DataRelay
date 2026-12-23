@@ -571,8 +571,8 @@ pub fn export_data(
                 return Err(e);
             }
         }
-        // ACCESS は COM（ADODB）で書く。既定は Rust が書く（DATARELAY_ACCDB=python の PC だけ Python へ回す）
-        "accdb" if crate::accdb::rust_enabled() => {
+        // ACCESS は COM（ADODB）で書く
+        "accdb" => {
             let template = match job.get("_accdb_template") {
                 Some(Value::String(t)) if !t.is_empty() => t.clone(),
                 _ => return Err(ExportErr::Unsure),

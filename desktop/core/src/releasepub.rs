@@ -366,7 +366,7 @@ fn publish(core: &Core, ask: &Ask) -> R<Reply> {
     if path.is_empty() {
         return Ok(Reply::error(400, "ZIP が選ばれていません"));
     }
-    if publishing() || crate::releasepub::python_publishing(core) {
+    if publishing() {
         return Ok(Reply::json(
             409,
             &json!({"ok": false, "busy": true, "error": "いま別の版を置いています。置き終わってから選んでください。"}),
@@ -407,16 +407,14 @@ fn publish(core: &Core, ask: &Ask) -> R<Reply> {
     Ok(Reply::json(200, &json!({"ok": true})))
 }
 
-/// Python が置いている最中か（口があれば聞く）。
-pub(crate) fn python_publishing(core: &Core) -> bool {
-    core.ask_peer("GET", "/api/release/progress")
-        .and_then(|v| v.get("state").and_then(Value::as_str).map(|s| s == "running"))
-        .unwrap_or(false)
+/// いまの進み具合。この起動で何も置いていなければ idle。
+pub(crate) fn progress_or_idle() -> Map<String, Value> {
+    progress().unwrap_or_else(|| Map::from_iter([("state".to_string(), json!("idle"))]))
 }
 
-/// GET /api/release/progress … Rust の側で置いた物があればその進み具合。無ければ Python が答える（Python が置いた物はあちらにある）。
+/// GET /api/release/progress
 pub(crate) fn get_progress(core: &Core, _: &Ask, _: &[String]) -> Reply {
-    let Some(mut p) = progress() else { return Reply::pass() };
+    let mut p = progress_or_idle();
     if matches!(p.get("state").and_then(Value::as_str), Some("done" | "failed")) && p.contains_key("endedAt") && !p.contains_key("logged") {
         let r = p.get("result").cloned().unwrap_or(Value::Null);
         core.log(&format!(

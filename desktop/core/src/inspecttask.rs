@@ -6,12 +6,9 @@
 //!   GET  /api/inspect-task/<kind>  … 進み具合（kind は上の 4 つと all）
 //!
 //! 調べる中身は、登録済みの口（/api/period-control-points・/api/column-plan・/api/row-split-plan・/api/variants/count）を、
-//! この Core の表から呼んで得る。Python と同じで、ふるまいを二重に持たない。その口が「Rust では決められない」と Python へ回す形のときは、
-//! 中身（Python）の同じ口へ本文ごと聞き直す（Core の `ask_peer_body`）。
+//! この Core の表から呼んで得る。Python と同じで、ふるまいを二重に持たない。その口が答えを決められなければ、決めた失敗の文がそのまま結果になる。
 //!
-//! 状態（走っているか・進み・結果）は、この Core が持つ（Python のメモリの `inspect_tasks` に当たる）。
-//! 裏の糸が Core を借りて動くので、Core が `bind` されていないとき（試験の一部）は、始める受け口を Python へ回す。
-//! 始めるのを Python へ回した種類は、Python の状態を読む必要があるので、次に始めるまで読む受け口も Python へ回す。
+//! 状態（走っているか・進み・結果）は、この Core が持つ。裏の糸が Core を借りて動く（`Core::bind`）。
 //! `/api/background-tasks`（別の段で Rust へ移す）が「いま裏で走っている調べもの」を読めるよう、`running_entries` を出す。
 
 use crate::config::{self, Pass};
@@ -20,7 +17,7 @@ use crate::rnemaster;
 use crate::routes::Core;
 use crate::{paths, pyish};
 use serde_json::{json, Map, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -44,8 +41,6 @@ struct Inner {
     tasks: HashMap<String, Task>,
     /// 種類ごとの直近の所要秒（見込みの分母にだけ使う）
     seconds: HashMap<String, f64>,
-    /// 始めるのを Python へ回した種類（その状態は Python が持つ）
-    python: HashSet<String>,
 }
 
 /// 調べものの状態（Core が持つ）。
@@ -164,12 +159,11 @@ fn target(core: &Core, data: &Map<String, Value>) -> Result<(String, String, Str
     Ok((jid, name, rne))
 }
 
-/// 調べもの 1 件を、登録済みの口で走らせる。口が Python へ回すと決めたら、中身（Python）の同じ口へ聞く。→ 答えの辞書
+/// 調べもの 1 件を、登録済みの口で走らせる。→ 答えの辞書
 fn run_inner(core: &Core, path: &str, body: &[u8]) -> Task {
     let ask = Ask { method: "POST", path, query: "", headers: vec![("Content-Type".into(), "application/json".into())], body };
-    let out = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| core.route(&ask))) {
-        Ok(Ok(r)) => serde_json::from_slice::<Value>(&r.body).ok(),
-        Ok(Err(_)) => core.ask_peer_body("POST", path, body),
+    let out = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| core.answer(&ask))) {
+        Ok(r) => serde_json::from_slice::<Value>(&r.body).ok(),
         Err(_) => return err_task("内部のエラーで調べられませんでした"),
     };
     match out {
@@ -233,7 +227,6 @@ fn begin(core: &Core, kind: &str, title: &str, detail: &str, default_secs: f64, 
         st.insert("steps".into(), json!([]));
     }
     g.tasks.insert(kind.into(), st);
-    g.python.remove(kind);
     (expected, measured)
 }
 
@@ -254,28 +247,17 @@ fn estimate_note(measured: bool) -> &'static str {
     }
 }
 
-/// 始める受け口に共通の前置き。→ 本文の辞書。Err は、そのまま返す答え（Pass は Python へ回す）
+/// 始める受け口に共通の前置き。→ 本文の辞書。Err は、そのまま返す答え
 fn prelude(core: &Core, ask: &Ask, kind: &str, title: &str) -> Result<Map<String, Value>, Reply> {
-    // 裏の糸が Core を借りるので、借りられないとき（試験の一部）は Python へ回し、その種類は Python の状態を読む
+    // 裏の糸が Core を借りるので、借りられないとき（試験の一部）は始めない
     if core.me().is_none() {
-        core.inspect.lock().python.insert(kind.into());
         return Err(Reply::pass());
     }
-    let data = data_of(ask).inspect_err(|r| {
-        if r.status == 0 {
-            core.inspect.lock().python.insert(kind.into());
-        }
-    })?;
+    let data = data_of(ask)?;
     if let Some(r) = busy(core, kind, title) {
         return Err(r);
     }
     Ok(data)
-}
-
-/// 走っているあいだに割り込めない種類を Python へ回すとき、その種類の状態は Python が持つ。
-fn to_python(core: &Core, kind: &str) -> Reply {
-    core.inspect.lock().python.insert(kind.into());
-    Reply::pass()
 }
 
 /// POST /api/inspect-task/<kind>
@@ -288,14 +270,14 @@ pub(crate) fn post_kind(core: &Core, ask: &Ask, params: &[String]) -> Reply {
         Ok(d) => d,
         Err(r) => return r,
     };
-    let Ok(who) = target(core, &data) else { return to_python(core, kind) };
+    let Ok(who) = target(core, &data) else { return Reply::pass() };
     // 目印を調べてから始めるまでのあいだに、別の問い合わせが始めていたら断る
     if let Some(r) = busy(core, kind, title) {
         return r;
     }
     let (expected, measured) = begin(core, kind, title, detail, default_secs, who, false);
     let body = serde_json::to_vec(&Value::Object(data)).unwrap_or_default();
-    let Some(me) = core.me() else { return to_python(core, kind) };
+    let Some(me) = core.me() else { return Reply::pass() };
     let kind_s = kind.to_string();
     std::thread::spawn(move || {
         let t = Instant::now();
@@ -334,12 +316,12 @@ pub(crate) fn post_all(core: &Core, ask: &Ask, _: &[String]) -> Reply {
         Ok(d) => d,
         Err(r) => return r,
     };
-    let Ok(who) = target(core, &data) else { return to_python(core, kind) };
+    let Ok(who) = target(core, &data) else { return Reply::pass() };
     if let Some(r) = busy(core, kind, ALL_TITLE) {
         return r;
     }
     let (expected, measured) = begin(core, kind, ALL_TITLE, ALL_DETAIL, expected_default, who, true);
-    let Some(me) = core.me() else { return to_python(core, kind) };
+    let Some(me) = core.me() else { return Reply::pass() };
     let job_name = data.get("job_name").map_or("None".to_string(), pyish::py_str);
     std::thread::spawn(move || all_worker(&me, data));
     core.log(&format!("INSPECT_ALL_START job={job_name} 見込み={expected:.0}秒{}", estimate_note(measured)));
@@ -430,11 +412,7 @@ fn master_of(me: &Core, data: &Map<String, Value>) -> Option<Value> {
     });
     match read {
         Ok((_, view)) => view,
-        // Rust では決められない形は、中身（Python）の同じ答えから取る
-        Err(Pass) => {
-            let body = serde_json::to_vec(&json!({"job_id": data.get("job_id").cloned().unwrap_or(Value::Null)})).ok()?;
-            me.ask_peer_body("POST", "/api/rne-master", &body)?.get("master").cloned()
-        }
+        Err(Pass) => None,
     }
 }
 
@@ -445,11 +423,6 @@ pub(crate) fn get_kind(core: &Core, _: &Ask, params: &[String]) -> Reply {
         return Reply::json(200, &json!({"ok": false, "error": format!("知らない調べもの: {kind}")}));
     }
     let g = core.inspect.lock();
-    let running = g.tasks.get(kind).is_some_and(|st| st.get("running").is_some_and(pyish::truthy));
-    // 始めるのを Python へ回した種類は、Python が状態を持つ
-    if g.python.contains(kind) && !running {
-        return Reply::pass();
-    }
     let mut st = g.tasks.get(kind).cloned().unwrap_or_else(|| blank(kind));
     drop(g);
     if st.get("running").is_some_and(pyish::truthy) {
@@ -532,15 +505,10 @@ mod tests {
     }
 
     #[test]
-    fn unbound_core_passes_the_start_to_python_and_then_reads_from_python() {
+    fn unbound_core_does_not_start() {
         let c = core();
         assert_eq!(post_kind(&c, &ask("POST", "/", b"{}"), &["read".into()]).status, 0, "自分を借りられない Core は始めない");
-        assert_eq!(
-            get_kind(&c, &ask("GET", "/", b""), &["read".into()]).status,
-            0,
-            "Python が始めたかもしれない種類は、Python の状態を読む"
-        );
-        assert_eq!(get_kind(&c, &ask("GET", "/", b""), &["column".into()]).status, 200, "始めていない種類は、空の状態を Rust が答える");
+        assert_eq!(body(&get_kind(&c, &ask("GET", "/", b""), &["read".into()]))["running"], json!(false));
     }
 
     #[test]
@@ -560,6 +528,6 @@ mod tests {
             assert!(g["percent"].as_f64().unwrap() < 1.0);
         }
         assert_eq!(post_kind(&c, &ask("POST", "/", b"not json"), &["read".into()]).status, 400);
-        assert_eq!(post_kind(&c, &ask("POST", "/", b"[1]"), &["column".into()]).status, 0, "辞書でない本文は Python が答える");
+        assert_eq!(post_kind(&c, &ask("POST", "/", b"[1]"), &["column".into()]).status, 0, "辞書でない本文は、答えを決めない");
     }
 }

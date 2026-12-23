@@ -1958,7 +1958,7 @@ async function useDllPath(path){
  if(cfg)cfg.navigator_api_dll=d.path;
  let inp=$('#navigator-api-dll');if(inp)inp.value=d.path;
  if(state){state.hidden=false;state.className='dll-manual-state '+(d.match?'ok':'ng');
-  state.textContent=d.match?`使用するDLLに設定しました（${d.dll_bits}bit / Python ${d.python_bits}bit・一致）: ${d.path}`:d.warning}
+  state.textContent=d.match?`使用するDLLに設定しました（${d.dll_bits}bit / アプリ ${d.python_bits}bit・一致）: ${d.path}`:d.warning}
  toast(d.match?'このDLLを使用する設定にしました':'指定しましたが、bit数が一致していません');
  await testNavigatorApi();
 }
@@ -1980,7 +1980,7 @@ async function testNavigatorApi(){
   let attempts=d.attempts||[];
   if(box){
    let visible=attempts.filter(x=>x.exists||x.error),
-       problem=x=>x.result==='loaded'?'これを使用しています':x.result==='bit_mismatch'?`bit数が合いません（DLL ${x.dll_bits}bit / Python ${x.python_bits}bit）`
+       problem=x=>x.result==='loaded'?'これを使用しています':x.result==='bit_mismatch'?`bit数が合いません（DLL ${x.dll_bits}bit / アプリ ${x.python_bits}bit）`
          :x.error?'読み込めません（依存DLLまたはランタイムを確認）':'ファイルはあります';
    box.innerHTML=`<div class="api-attempt-head"><b>候補ごとの確認結果</b><span>探した ${attempts.length}件 / 実在 ${attempts.filter(x=>x.exists).length}件</span></div>`
     +(visible.length?visible.map(x=>`<div class="api-attempt ${x.result==='loaded'?'chosen':'found'}">`
@@ -2202,9 +2202,9 @@ function paintLogRun(){
 function gotoNextIssue(){let rows=[...$$('#log .lg-ln.is-issue:not([hidden])')];if(!rows.length)return;logIssueAt=(logIssueAt+1)%rows.length;let el=rows[logIssueAt];
  $$('#log .lg-ln.is-focus').forEach(x=>x.classList.remove('is-focus'));el.classList.add('is-focus');el.scrollIntoView({block:'center'})}
 function logEnv(){
- let st=mon.last||{},b=st.backend||{},s=cfg?.settings||{};
+ let st=mon.last||{},s=cfg?.settings||{};
  let ar=apiReadinessLast;
- return {'版':b.version||$('#version-badge')?.textContent||'','PC':machinePathsLast?.host||'','exe の置き場':MON_PLACE[st.place]||st.place||'','Python':b.python?`${b.python}（${b.bits||'?'} bit）`:'',
+ return {'版':st.version||$('#version-badge')?.textContent||'','PC':machinePathsLast?.host||'','exe の置き場':MON_PLACE[st.place]||st.place||'',
   'Navigator API':ar?(ar.headline||(ar.ok?'使えます':'使えません'))+(ar.detail?`（${ar.detail}）`:''):'','同時実行ライン':s.api_parallel_lines,'値ごとの既定の取り方':VAR_METHOD_NAME[s.variant_method]||s.variant_method};
 }
 const logReportParts=()=>Object.fromEntries($$('#log-report-pop input[data-part]').map(x=>[x.dataset.part,x.checked]));
@@ -2739,24 +2739,19 @@ function paintRowProgress(){
 document.addEventListener('click',e=>{let el=e.target.closest('.rowprogress');if(!el)return;if(el.classList.contains('is-running')||el.classList.contains('is-wait')||el.classList.contains('is-done')||el.classList.contains('is-error'))openProgressModal()});
 setInterval(loadSchedulePreview,60000);loadSchedulePreview();
 
-/* アプリ監視: 窓と中身（Python）のつながり。窓（/api/desktop-status）は中身が止まっていても答える。
-   往復時間は中身まで届く問い合わせ（/api/residency）で測る。中身が3回続けて答えないときだけ知らせを出す
-   （起こし直しは数秒で済むので、1回の取りこぼしでは出さない）。 */
+/* アプリ監視: 窓（DataRelay.exe）が答えているか。中身は窓と同じプロセスで動くので、窓の答え（/api/desktop-status）と、
+   中身まで届く問い合わせ（/api/residency）の往復時間で分かる。3回続けて答えないときだけ知らせを出す（1回の取りこぼしでは出さない）。 */
 let mon={fails:0,busy:false,last:null};
 const MON_PLACE={local:'手元（共有の中身を読む）',beside:'アプリのフォルダー',env:'指定の場所',installed:'このPCの写し（配布）'};
 function monTime(s){if(!s)return '—';let d=new Date(String(s).replace(' ','T'));return isNaN(d)?String(s):d.toLocaleString('ja-JP',{hour12:false,month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'})}
 function paintMonitor(st,latency){
  let state=$('#mon-state');if(!state)return;
- let off=!!(st&&st.python_off),alive=!!(st&&st.alive&&latency!=null),label=off?'Python 無し':alive?'正常':(mon.fails<3?'起こし直し中':'応答なし'),cls=(off||alive)?'healthy':(mon.fails<3?'reconnecting':'disconnected');
+ let alive=!!(st&&latency!=null),label=alive?'正常':(mon.fails<3?'確認中':'応答なし'),cls=alive?'healthy':(mon.fails<3?'reconnecting':'disconnected');
  state.textContent=label;state.className='hb-status '+cls;
- let b=st&&st.backend||{};
- $('#mon-pid').textContent=b.pid||'—';
- $('#mon-python').textContent=b.python?`${b.python.split(/[\\/]/).slice(-3).join('\\')}（${b.bits||'?'} bit）`:'—';
- $('#mon-python').title=b.python||'';
- $('#mon-version').textContent=b.version||'—';
+ $('#mon-pid').textContent=st&&st.pid||'—';
+ $('#mon-version').textContent=st&&st.version||'—';
  $('#mon-latency').textContent=latency==null?'—':`${latency}ms`;
- $('#mon-restarts').textContent=`${st?st.restarts||0:0}回`;
- $('#mon-last-restart').textContent=monTime(st&&st.last_restart);
+ $('#mon-started').textContent=monTime(st&&st.started);
  // exe の置き場: 手元（共有のアプリの中身を読む）か、アプリのフォルダーの中か。問い合わせのとき最初に聞くことなので、言葉で出す
  let place=MON_PLACE[st&&st.place]||'—';
  if(st&&st.updated_from)place+=`・${st.updated_from} から入れ替え済み`;
@@ -2765,22 +2760,20 @@ function paintMonitor(st,latency){
  $('#mon-place').title=st?[st.exe,st.pointer&&`指し先: ${st.pointer}`].filter(Boolean).join('\n'):'';
  $('#mon-checked').textContent=new Date().toLocaleTimeString('ja-JP',{hour12:false});
  mon.last=st;
- let facts=$('#mon-facts');if(facts)facts.textContent=off?'Python 無しの形で動いています（中身の見張りはありません）':alive?[b.pid&&`中身 pid ${b.pid}`,b.python&&`Python ${b.bits||'?'}bit`,latency!=null&&`往復 ${latency}ms`,`起こし直し ${st?st.restarts||0:0}回`].filter(Boolean).join(' · '):$('#mon-detail').textContent;
- $('#mon-detail').textContent=off?'Python 無しの形で動いています。中身（Python）を使う機能は、使えない旨を知らせます。':alive
-  ?(st.resident_reason?`通知領域に常駐しています（${st.resident_reason}）。`:'窓が中身を見張っています。止まったときは自動で起こし直します。')
-  :'中身が答えていません。窓が起こし直しています。';
+ let detail=!alive?'アプリが答えていません。10秒おきに確かめ直しています。':st.resident_reason?`通知領域に常駐しています（${st.resident_reason}）。`:'アプリは正常に動いています。';
+ $('#mon-detail').textContent=detail;
+ let facts=$('#mon-facts');if(facts)facts.textContent=alive?[`版 ${st.version||'—'}`,`往復 ${latency}ms`,`起動 ${monTime(st.started)}`].join(' · '):detail;
 }
 async function checkMonitor(){
  if(mon.busy||appExiting)return;mon.busy=true;
  let st=null,latency=null;
  try{
   st=await fetch('/api/desktop-status',{cache:'no-store'}).then(r=>r.json());
-  if(!st.python_off){   // Python 無しの形には、往復を測る相手（中身）が居ない
-   let t=performance.now(),r=await fetch('/api/residency',{cache:'no-store'});
-   if(r.ok)latency=Math.round(performance.now()-t);
-  }
+  let t=performance.now(),r=await fetch('/api/residency',{cache:'no-store'});
+  // 断りの答え（設定の置き場に届かない など）でも、答えていれば動いている。直すべき所は、それを使う画面が知らせる
+  if(r)latency=Math.round(performance.now()-t);
  }catch{}
- mon.fails=(st&&(st.python_off||(st.alive&&latency!=null)))?0:mon.fails+1;
+ mon.fails=st&&latency!=null?0:mon.fails+1;
  paintMonitor(st,latency);
  if(mon.fails>=3)showServerLost();else if(mon.fails===0)hideServerLost();
  mon.busy=false;

@@ -131,4 +131,4 @@ pub mod worker;
 pub mod writer;
 
 pub use http::{Ask, Reply};
-pub use routes::{Core, Peer, ROUTES};
+pub use routes::{Core, ROUTES};

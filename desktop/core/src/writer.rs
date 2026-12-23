@@ -599,6 +599,11 @@ impl Writes {
         self.pending.lock().unwrap_or_else(|e| e.into_inner()).push(h);
     }
 
+    /// まだ書き戻していない変更があるか。
+    pub fn waiting(&self) -> bool {
+        self.dirty.load(Ordering::SeqCst)
+    }
+
     /// 裏の書き戻しの終わりを待ち、残っている変更があればもう一度書き戻す（終わるとき）。
     pub fn settle(&self, local: &Path, master: Option<&Path>, reason: &str) {
         let hs: Vec<JoinHandle<()>> = std::mem::take(&mut *self.pending.lock().unwrap_or_else(|e| e.into_inner()));

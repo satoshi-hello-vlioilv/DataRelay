@@ -484,7 +484,7 @@ fn spawn(
         let (eb, es) = if phase == "race" { (expect_bytes, expect_seconds.map(|s| s * 1.6)) } else { (expect_bytes, expect_seconds) };
         splitbatch::tick(core, phase, &label2, &paths, eb, elapsed, es, &note, &states);
     };
-    let run = Run { python: env.python, program_root: env.program_root, work: ctx.work, timeout, limit: None };
+    let run = Run { exe: env.exe, program_root: env.program_root, work: ctx.work, timeout, limit: None };
     run.run(&racers, &|_| false, &|| false, Some(&on_tick))
 }
 

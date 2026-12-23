@@ -160,18 +160,9 @@ fn fleet(base: &Path, want: &str) -> R<Vec<Value>> {
     Ok(rows.into_iter().map(|r| r.1).collect())
 }
 
-/// いま置いている版の進み具合（Rust で置いた物があればそれ、無ければ中身〈Python〉が持つ物。口が無ければ何も置いていない）。
-fn progress(core: &Core) -> Value {
-    if let Some(p) = releasepub::progress() {
-        return Value::Object(p);
-    }
-    match core.ask_peer("GET", "/api/release/progress") {
-        Some(Value::Object(mut m)) => {
-            m.remove("ok");
-            Value::Object(m)
-        }
-        _ => json!({"state": "idle"}),
-    }
+/// いま置いている版の進み具合（何も置いていなければ idle）。
+fn progress() -> Value {
+    Value::Object(releasepub::progress_or_idle())
 }
 
 /// 置いている最中か（進み具合の state が running）。
@@ -207,7 +198,7 @@ fn status(core: &Core) -> R<Reply> {
     let place = release::place_kind(prog);
     let installed = paths::installed(prog);
     let prog_s = paths::py_path(&prog.to_string_lossy());
-    let prog_json = progress(core);
+    let prog_json = progress();
     let publishing = is_running(&prog_json);
     let out = json!({
         "ok": true,

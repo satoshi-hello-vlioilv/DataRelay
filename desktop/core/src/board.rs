@@ -20,7 +20,8 @@ use std::time::{Duration, Instant};
 
 /// 黒板の決め事（1回の実行で変わらない物）。
 pub struct Settings {
-    pub python: PathBuf,
+    /// ワーカーを動かす実行ファイル（worker.rs の Spawn と同じ）
+    pub worker: PathBuf,
     pub program_root: PathBuf,
     /// 作業の置き場（ワーカーごとのフォルダーをこの下に作る）と、控えの置き場
     pub work: PathBuf,
@@ -424,49 +425,11 @@ impl Board {
             let index = self.seq;
             let dir = self.s.work.join(format!("line_{slot}_{index}"));
             let line = format!("ライン {slot}");
-            let mut payload = json!({"job": job, "job_index": index, "total_jobs": self.plan.len(), "cfg": self.s.cfg, "user": user,
+            let payload = json!({"program": self.s.program_root.to_string_lossy(), "job": job, "job_index": index, "total_jobs": self.plan.len(), "cfg": self.s.cfg, "user": user,
                                  "server": server, "dde_work": dir.join("work"), "backup": self.s.backup, "line": line});
-            if let Some(exe) = self.rust_worker(core, &job) {
-                payload["rust_worker"] = json!(exe.to_string_lossy());
-                payload["program"] = json!(self.s.program_root.to_string_lossy());
-            }
             let _ = std::fs::create_dir_all(dir.join("work"));
             self.launch(core, slot, &id, "rne", index, &dir, &payload);
             self.next_rne_at = Instant::now() + self.s.stagger;
-        }
-    }
-
-    /// この対象を Rust のワーカーで動かすなら、その実行ファイル（窓の exe。--navi-worker を持つ）。
-    /// 既定は Rust のワーカー（2.176.0〜）。環境変数 DATARELAY_JOB_WORKER=python を申し出た PC だけ、Python のワーカー（逃げ道）。
-    /// 分割・ACCESS・Rust の M が読めない後処理の対象は、いつも Python のワーカー（jobrun::route）。
-    fn rust_worker(&self, core: &Core, job: &Map<String, Value>) -> Option<PathBuf> {
-        if !crate::worker::rust_chosen("DATARELAY_JOB_WORKER") {
-            return None;
-        }
-        let exe = std::env::current_exe().ok().filter(|p| p.is_file())?;
-        let cfg = self.s.cfg.as_object()?;
-        match crate::jobrun::route(core, cfg, job) {
-            Ok(()) => Some(exe),
-            Err(why) => {
-                core.log(&format!("JOB_WORKER_PYTHON job={} 理由={why}", name_of(job)));
-                None
-            }
-        }
-    }
-
-    /// 手元の対象を Rust のワーカーで動かすなら、その実行ファイル。既定は Rust（2.176.0〜）。環境変数 DATARELAY_LOCAL_WORKER=python の PC だけ Python（逃げ道）。
-    /// 残る断りは、出力の形式を決められない対象と、ACCESS を Rust に任せない PC だけ（localrun::route）。
-    fn rust_local_worker(&self, core: &Core, job: &Map<String, Value>) -> Option<PathBuf> {
-        if !crate::localrun::enabled() {
-            return None;
-        }
-        let exe = std::env::current_exe().ok().filter(|p| p.is_file())?;
-        match crate::localrun::route(job) {
-            Ok(()) => Some(exe),
-            Err(why) => {
-                core.log(&format!("LOCAL_WORKER_PYTHON job={} 理由={why}", name_of(job)));
-                None
-            }
         }
     }
 
@@ -575,19 +538,15 @@ impl Board {
         let index = self.seq;
         let dir = self.s.work.join(format!("local_{slot}_{index}"));
         let trig = self.trigger_of(id);
-        let mut payload = json!({"local": {"trigger": trig, "slot": slot, "held": {"waited": held}}, "job": job, "cfg": self.s.cfg,
+        let payload = json!({"program": self.s.program_root.to_string_lossy(), "local": {"trigger": trig, "slot": slot, "held": {"waited": held}}, "job": job, "cfg": self.s.cfg,
                              "job_index": index, "total_jobs": self.plan.len(), "work": self.s.work, "backup": self.s.backup});
-        if let Some(exe) = self.rust_local_worker(core, &job) {
-            payload["rust_worker"] = json!(exe.to_string_lossy());
-            payload["program"] = json!(self.s.program_root.to_string_lossy());
-        }
         self.launch(core, slot, id, "local", index, &dir, &payload);
     }
 
     #[allow(clippy::too_many_arguments)]
     fn launch(&mut self, core: &Core, slot: usize, id: &str, kind: &str, index: usize, dir: &std::path::Path, payload: &Value) {
         let line = format!("ライン {slot}");
-        let spawn = Spawn { python: &self.s.python, program_root: &self.s.program_root, dir, payload, line: &line };
+        let spawn = Spawn { exe: &self.s.worker, program_root: &self.s.program_root, dir, payload, line: &line };
         let name = self.entry(id).map(|e| e.name.clone()).unwrap_or_default();
         match Worker::spawn(&spawn) {
             Ok(worker) => {

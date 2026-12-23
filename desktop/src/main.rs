@@ -2,28 +2,25 @@
 //!
 //! 役割の分け方（migration/FEASIBILITY.md）:
 //!   - Rust（この exe）: 窓・通知領域のアイコン・常駐（隠す・出す）・1つだけ起動・起動と終了・画面のひな形と静的ファイル・
-//!     ファイル/フォルダーの選択・保存ダイアログ・エクスプローラーで開く・中身（Python）の監督と起こし直し
-//!   - 中身の Rust の側（desktop/core・datarelay-core）: Rust へ移した業務の処理（2.15.0 から1本ずつ。§14）
-//!   - Python（sidecar.py → app.py）: まだ移していない業務の処理（いまの Flask のまま。WSGI を標準入出力で呼ぶ）
-//!   - 画面（WebView2）: いまの HTML/JS/CSS。問い合わせは自前の仕組み（datarelay）で Rust が受ける
+//!     ファイル/フォルダーの選択・保存ダイアログ・エクスプローラーで開く
+//!   - 中身（desktop/core・datarelay-core）: 業務の処理。この exe の中で動く
+//!   - 画面（WebView2）: HTML/JS/CSS。問い合わせは自前の仕組み（datarelay）で窓が受ける
 //!
-//! × を押すと、Python に「常駐を続ける理由」（実行中・キュー・自動実行の予定・影実行）を聞き、
+//! × を押すと、中身に「常駐を続ける理由」（実行中・キュー・自動実行の予定・影実行）を聞き、
 //! 理由があれば窓を隠して通知領域に残る（自動実行はそのまま動く）。理由が無ければ後始末をして終わる。
 //! Defect-Pitch-Analyzer のデスクトップ版（版 2.0.0）と同じ枠・同じ振り分けを使う。
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod frame;
 mod install;
 mod locate;
 mod release;
 mod router;
-mod sidecar;
 mod update;
 
-use router::{error_reply, Backend, Native, Router, Saver};
+use datarelay_core::{Ask, Reply};
+use router::{error_reply, Native, Router, Saver};
 use serde_json::{json, Value};
-use sidecar::{runner_wanted, Ask, Reply, Supervisor, Watch};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,7 +37,7 @@ const SCHEME: &str = "datarelay";
 const TITLE: &str = "DataRelay";
 const SELFTEST_JS: &str = include_str!("selftest.js");
 const SELFTEST_LIMIT: Duration = Duration::from_secs(150);
-/// 後始末（実行中なら中断・ワーカーを止める・設定を書き出す）を待つ長さ。Python 側は 30 秒まで待つ。
+/// 後始末（実行中なら中断・ワーカーを止める・設定を書き出す）を待つ長さ。
 const CLEANUP_WAIT: u64 = 30;
 
 fn app_url(path: &str) -> Url {
@@ -93,36 +90,28 @@ fn utc_now() -> String {
     format!("{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
-type AppRouter = Router<Arc<Supervisor>>;
-
 #[derive(Default)]
 struct Shell {
-    router: OnceLock<AppRouter>,
+    router: OnceLock<Router>,
     tray: Mutex<Option<TrayIcon>>,
     resident_reason: Mutex<String>,
     saved: Mutex<Vec<String>>,
     quitting: AtomicBool,
     splash_loaded: AtomicBool,
     splash_queue: Mutex<Vec<String>>,
-    /// 最後に中身を起こし直した時刻（UTC）。画面の「アプリ監視」に出す
-    last_restart: Mutex<String>,
-    /// 窓と中身の名乗り（版・置き場・Python）。準備できたら入る
+    /// 窓と中身の名乗り（版・置き場）。準備できたら入る
     info: OnceLock<Value>,
     /// 起動のときに配る版へそろえたなら「前の版 → 新しい版」（画面の「アプリ監視」と通知に出す）
     release_note: Mutex<String>,
 }
 
 impl Shell {
-    fn backend(&self) -> Option<&Arc<Supervisor>> {
-        self.router.get().map(|r| &r.backend)
-    }
-
-    /// 窓から中身へ聞く。画面と同じく、Rust へ移した問い合わせは中身の Rust の側が答え、ほかは Python が答える。
+    /// 窓から中身へ聞く。
     fn ask_json(&self, method: &str, path: &str, body: &[u8]) -> Result<Value, String> {
         let router = self.router.get().ok_or("起動中です")?;
         let headers = if body.is_empty() { vec![] } else { vec![("Content-Type".into(), "application/json".into())] };
         let ask = Ask { method, path, query: "", headers, body };
-        let r = router.core.handle(&ask).unwrap_or_else(|| router.backend.ask(&ask));
+        let r = router.core.answer(&ask);
         if r.status != 200 {
             return Err(format!("{path} が {} を返しました", r.status));
         }
@@ -130,7 +119,7 @@ impl Shell {
     }
 
     /// 設定に書かれたパス（アプリフォルダー基準の相対・<PC>・環境変数）を実際の場所へ直す。
-    /// 直し方の決まりは中身の resolve_path だけが持つ（/api/path-convert。2.16.0 から Rust の側・datarelay-core の paths）。
+    /// 直し方の決まりは中身の resolve_path だけが持つ（/api/path-convert。datarelay-core の paths）。
     /// 中身がまだ答えられないときは、書かれたまま使う。
     fn resolve_path(&self, raw: &str) -> PathBuf {
         let body = json!({"value": raw, "mode": "absolute"}).to_string();
@@ -140,7 +129,7 @@ impl Shell {
             .unwrap_or_else(|| PathBuf::from(raw))
     }
 
-    /// 常駐を続ける理由（Python の residency_reason）。無ければ空文字。
+    /// 常駐を続ける理由（/api/residency）。無ければ空文字。
     fn residency_reason(&self) -> Result<String, String> {
         Ok(self.ask_json("GET", "/api/residency", b"")?["reason"].as_str().unwrap_or("").to_string())
     }
@@ -228,14 +217,10 @@ fn show_main(app: &AppHandle, shell: &Shell) {
 }
 
 /// 実行役を載せて、裏の係（実行を流す・予定の巡回）を起こす。
-fn start_runner(core: &Arc<datarelay_core::Core>, py: Option<&locate::Python>, program: &Path) -> Result<(), String> {
+fn start_runner(core: &Arc<datarelay_core::Core>, program: &Path) -> Result<(), String> {
     let work = datarelay_core::runner::staging_folder().ok_or("作業用の一時フォルダーを作れません")?;
-    let env = datarelay_core::runner::Env {
-        python: py.map(|p| p.exe.clone()).unwrap_or_default(),
-        program_root: program.to_path_buf(),
-        work,
-        tick: Duration::from_millis(100),
-    };
+    let env =
+        datarelay_core::runner::Env { worker: locate::exe()?, program_root: program.to_path_buf(), work, tick: Duration::from_millis(100) };
     let runner = datarelay_core::runner::Runner::new(&format!("{}-web", datarelay_core::version::version()), env);
     core.set_runner(runner.clone());
     // 裏の係は、プロセスが終わるまで動かす（終わる前の後始末は quit_or_restart の prepare_exit）
@@ -259,8 +244,7 @@ fn on_close_requested(app: &AppHandle, shell: &Arc<Shell>) {
     }
 }
 
-/// 終了。先に Python へ後始末を頼み（実行中なら中断・ワーカーと非表示の SymfoNavi を止める・設定を書き出す）、
-/// 答えが返ってから終わる。終われば Python の入力が閉じ、Python は自分で終わる。
+/// 終了。先に中身へ後始末を頼み（実行中なら中断・ワーカーを止める・設定を書き出す）、済んでから終わる。
 fn quit_app(app: &AppHandle, shell: &Arc<Shell>, source: &str) {
     quit_or_restart(app, shell, source, false)
 }
@@ -275,19 +259,12 @@ fn quit_or_restart(app: &AppHandle, shell: &Arc<Shell>, source: &str, restart: b
     shell.set_tooltip(&format!("{TITLE}（{}しています…）", if restart { "開き直" } else { "終了" }));
     let (app, shell, source) = (app.clone(), shell.clone(), source.to_string());
     std::thread::spawn(move || {
-        // 後始末は Rust の中身が一括で行う（実行役を止め・分け方を試す測りを止め・中身（Python）が居ればその分を頼み・設定の書き戻しを待つ）
+        // 後始末は中身が一括で行う（実行役を止め・分け方を試す測りを止め・設定の書き戻しを待つ）
         if let Some(r) = shell.router.get() {
             let still = r.core.cleanup(&format!("desktop-{source}"), CLEANUP_WAIT as f64);
             rlog(&format!("CLEANUP done still_running={still}"));
             if r.core.runner().is_some() {
                 rlog(&format!("RUNNER_CLEANUP done still_running={still}"));
-            }
-        } else if shell.backend().map(|b| b.is_alive()).unwrap_or(false) {
-            // 窓がまだ振り分けを組む前（起動の途中）に終わるときは、これまでどおり中身（Python）へ頼む
-            let body = json!({"source": format!("desktop-{source}"), "wait_seconds": CLEANUP_WAIT}).to_string();
-            match shell.ask_json("POST", "/api/app-cleanup", body.as_bytes()) {
-                Ok(v) => rlog(&format!("CLEANUP done still_running={}", v["still_running"])),
-                Err(e) => rlog(&format!("CLEANUP failed error={e}")),
             }
         }
         if restart {
@@ -455,17 +432,10 @@ fn native(app: AppHandle, shell: Arc<Shell>, info: Value) -> Native {
             });
             Some(json_reply(&json!({"ok": true, "tray_available": true, "reason": reason, "desktop": true})))
         }
-        // 画面の「アプリ監視」: 窓と中身（Python）のつながり。中身が止まっていても窓が答える
+        // 画面の「アプリ監視」: 窓の様子（中身は窓と同じプロセスで動くので、窓が答えれば中身も動いている）
         ("GET", "/api/desktop-status") => {
-            let mut v = shell.backend().map(|b| b.status()).unwrap_or_else(|| json!({"alive": false, "spawned": 0, "restarts": 0}));
-            v["shell_version"] = json!(env!("CARGO_PKG_VERSION"));
-            // Python が居ない形（DATARELAY_PYTHON_MODE=off）。中身が答えないのは故障ではないと、画面が分かるように
-            v["python_off"] = json!(datarelay_core::worker::python_off());
-            v["python"] = shell.info.get().map(|i| i["python"].clone()).unwrap_or(Value::Null);
-            v["program"] = shell.info.get().map(|i| i["program"].clone()).unwrap_or(Value::Null);
-            v["last_restart"] = json!(*shell.last_restart.lock().unwrap());
-            v["release_note"] = json!(*shell.release_note.lock().unwrap());
-            for k in ["exe", "place", "pointer", "updated_from"] {
+            let mut v = json!({"pid": std::process::id(), "shell_version": env!("CARGO_PKG_VERSION"), "release_note": *shell.release_note.lock().unwrap()});
+            for k in ["version", "started", "program", "exe", "place", "pointer", "updated_from"] {
                 v[k] = shell.info.get().map(|i| i[k].clone()).unwrap_or(Value::Null);
             }
             v["resident_reason"] = json!(*shell.resident_reason.lock().unwrap());
@@ -476,7 +446,6 @@ fn native(app: AppHandle, shell: Arc<Shell>, info: Value) -> Native {
             Some(json_reply(&json!({
                 "info": info,
                 "mode": std::env::var("DATARELAY_SELFTEST_MODE").unwrap_or_default(),
-                "runner": if runner_wanted() { "rust" } else { "python" },
                 "input": std::env::var("DATARELAY_SELFTEST_INPUT").unwrap_or_default(),
                 "relaunched": install::relaunched(),
                 "tray": shell.tray.lock().unwrap().is_some(),
@@ -573,143 +542,32 @@ fn window(app: &AppHandle, shell: Arc<Shell>) -> tauri::Result<WebviewWindow> {
         .build()
 }
 
-/// Flask を読める Python を探す。どれにも無ければ部品（config\requirements.txt）を入れて探し直す
-/// （1.95.0 までは start.vbs がしていたこと。初回だけ）。見つからなければ起動画面に理由を出して None。
-fn find_python(app: &AppHandle, shell: &Shell, program: &Path, local: &Path) -> Option<locate::Python> {
-    let e = match locate::python() {
-        Ok(p) => return Some(p),
-        Err(e) => e,
-    };
-    let (Some(target), Some(req)) = (e.candidate.clone().filter(|_| e.lacking), locate::requirements_file(program)) else {
-        shell.step(app, "python", "bad", if e.lacking { "必要な部品が入っていません" } else { "見つかりません" });
-        let next = if e.lacking {
-            "下の「くわしい内容」のコマンドで部品を入れるか、管理者に頼んで、アプリを開き直してください。"
-        } else {
-            "Python 3（python.org の版）を入れて、アプリを開き直してください。"
-        };
-        shell.fail(app, e.title(), &e.message, next);
-        return None;
-    };
-    shell.step(app, "python", "now", "必要な部品を入れています（初回だけ。数分かかることがあります）");
-    let log = local.join("logs").join("pip_install.log");
-    rlog(&format!("INSTALL_REQUIREMENTS python={} requirements={}", target.exe.display(), req.display()));
-    let t = std::time::Instant::now();
-    let done =
-        locate::install_requirements(&target, &req, &log, Duration::from_secs(900)).and_then(|_| locate::python().map_err(|e| e.message));
-    rlog(&format!("INSTALL_REQUIREMENTS_DONE ok={} elapsed={:.1}s", done.is_ok(), t.elapsed().as_secs_f64()));
-    match done {
-        Ok(p) => Some(p),
-        Err(why) => {
-            shell.step(app, "python", "bad", "部品を入れられませんでした");
-            let detail = format!(
-                "{why}\n\n社内のネットワークから PyPI に届かないと入りません。次を実行してください:\n  \"{}\" -m pip install --user -r \"{}\"\n\npip の記録（最後の部分）: {}\n{}",
-                target.exe.display(),
-                req.display(),
-                log.display(),
-                sidecar::tail(&log, 12)
-            );
-            shell.fail(
-                app,
-                "必要な部品（Flask）を入れられませんでした",
-                &detail,
-                "ネットワークにつないでから、アプリを開き直してください。届かない社内では、管理者に「くわしい内容」のコマンドを頼んでください。",
-            );
-            None
-        }
-    }
-}
-
-/// 中身（Python）を探して起こし、準備できたら画面へ切り替える（裏の糸で。窓とアイコンは先に出しておく）。
+/// 中身を用意して、画面へ切り替える（裏の糸で。窓とアイコンは先に出しておく）。
 fn start(app: AppHandle, shell: Arc<Shell>) {
     if align_release(&app, &shell) {
         return;
     }
-    shell.step(&app, "python", "now", "実行に必要な部品を探しています…");
+    shell.step(&app, "backend", "now", "アプリのフォルダーを探しています…");
     let (program, place) = match locate::program_dir() {
         Ok(p) => p,
-        Err(e) => return shell.fail(&app, "アプリのフォルダが見つかりません", &e, "アプリを入れ直すか、管理者に頼んでください。"),
+        Err(e) => {
+            shell.step(&app, "backend", "bad", "見つかりません");
+            return shell.fail(&app, "アプリのフォルダが見つかりません", &e, "アプリを入れ直すか、管理者に頼んでください。");
+        }
     };
-    let local = locate::local_root();
-    // この版に Python のアプリが同梱されていなければ（2.199.0〜の配る形）、逃げ道（DATARELAY_PYTHON_MODE=python）を頼まれても、居ない形で動く
-    if !datarelay_core::worker::python_off() && !locate::python_shipped(&program) {
-        rlog(&format!(
-            "PYTHON_NOT_SHIPPED program={}（この版は Python のアプリを同梱していません。Python が居ない形で動きます。必要なら配る版を前の版へ選び直してください）",
-            program.display()
-        ));
-        datarelay_core::worker::force_python_off();
-    }
-    // Python が居ない形（既定。環境変数 DATARELAY_PYTHON_MODE=python の PC だけ居る形）では、探さず・部品を入れず・中身を起こさない
-    let python_off = datarelay_core::worker::python_off();
-    let py = if python_off {
-        rlog("BACKEND_RUNTIME python=off");
-        shell.step(&app, "python", "ok", "使いません（Python 無しの形）");
-        None
-    } else {
-        let Some(py) = find_python(&app, &shell, &program, &local) else { return };
-        rlog(&format!("BACKEND_RUNTIME exe={}", py.exe.display()));
-        shell.step(&app, "python", "ok", "見つかりました");
-        Some(py)
-    };
-    let py_exe = py.as_ref().map(|p| p.exe.display().to_string()).unwrap_or_default();
-    shell.step(&app, "backend", "now", "アプリの中身を読み込んでいます…");
     let pointer = match &place {
         locate::Place::Local { pointer } => pointer.display().to_string(),
         _ => String::new(),
     };
-    rlog(&format!("START program={} place={} pointer={pointer} python={py_exe}", program.display(), place.label()));
-    let sup = Arc::new(match &py {
-        Some(py) => Supervisor::new(py.clone(), program.clone(), local.join("logs")),
-        None => Supervisor::without_python(program.clone(), local.join("logs")),
-    });
-    // 中身を起こすたびに残す。2回目からは起こし直し（見張りが起こしても、画面の問い合わせが起こしても同じ）
-    {
-        let (app, shell) = (app.clone(), shell.clone());
-        sup.on_spawn(Box::new(move |ready, n| {
-            rlog(&format!("BACKEND_READY version={} pid={} elapsed={}s spawn={n}", ready["version"], ready["pid"], ready["elapsed"]));
-            if n > 1 {
-                *shell.last_restart.lock().unwrap() = utc_now();
-                rlog(&format!("BACKEND_RESTARTED spawn={n}"));
-                notify(&app, TITLE, "アプリの中身（Python）が止まったため、起こし直しました。");
-            }
-        }));
-    }
-    let ready = match if python_off {
-        // 中身は起こさない。画面の見せる情報だけ、窓の持つ値で作る
-        Ok(json!({"version": datarelay_core::version::version(), "pid": 0, "elapsed": 0.0, "bits": 64, "python": "off"}))
-    } else {
-        sup.get().map(|s| s.ready.clone())
-    } {
-        Ok(ready) => ready,
-        Err(e) if e.kind == "busy" => {
-            shell.step(&app, "backend", "bad", "ほかの DataRelay が動いています");
-            return shell.fail(
-                &app,
-                "もう1つの DataRelay が動いています",
-                &format!("{}\n\n古い版のブラウザ版（start.vbs で起動するもの）の画面右上の「終了」か、通知領域のアイコンの「終了」でも終わらせられます。", e.message),
-                "動いている DataRelay を終わらせてから、アプリを開き直してください。",
-            );
-        }
-        Err(e) => {
-            shell.step(&app, "backend", "bad", "起動できません");
-            return shell.fail(
-                &app,
-                "アプリの中身（Python）が起動できません",
-                &format!("{}\n\n記録: {}", e.message, local.join("logs").join("sidecar_stderr.log").display()),
-                "アプリを開き直してください。直らないときは、「くわしい内容」を写して管理者に伝えてください。",
-            );
-        }
-    };
-    let elapsed = ready["elapsed"].as_f64().unwrap_or(0.0);
-    shell.step(
-        &app,
-        "backend",
-        "ok",
-        &format!("版 {} ・ {} bit ・ {:.1} 秒", ready["version"].as_str().unwrap_or("?"), ready["bits"], elapsed),
-    );
+    rlog(&format!("START program={} place={} pointer={pointer}", program.display(), place.label()));
     let exe = locate::exe().map(|p| p.display().to_string()).unwrap_or_default();
     let updated_from = std::env::var("DATARELAY_UPDATED").unwrap_or_default();
-    let info = json!({"shell": "tauri", "shell_version": env!("CARGO_PKG_VERSION"), "program": program, "python": if python_off { Value::Null } else { json!(py_exe) }, "backend": ready, "local": local,
-                      "exe": exe, "place": place.label(), "pointer": pointer, "updated_from": updated_from});
+    let core = Arc::new(datarelay_core::Core::with_program(&program));
+    core.bind();
+    let (version, started) = (datarelay_core::version::running(&core), core.stamp());
+    let info = json!({"shell": "tauri", "shell_version": env!("CARGO_PKG_VERSION"), "version": version, "started": started,
+                      "program": program, "local": locate::local_root(), "exe": exe, "place": place.label(), "pointer": pointer,
+                      "updated_from": updated_from});
     let release_note = shell.release_note.lock().unwrap().clone();
     if !release_note.is_empty() {
         notify(&app, TITLE, &format!("配られた版にそろえました（{release_note}）。"));
@@ -725,67 +583,29 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
         );
     }
     let _ = shell.info.set(info.clone());
-    // 止まったらすぐ起こし直す（常駐中は問い合わせが来ないので、待っていると自動実行が止まったままになる）
-    {
-        let (app, shell) = (app.clone(), shell.clone());
-        // Python が居ない形では、見張る中身が無い
-        if !python_off {
-            sup.watch(move |w| match w {
-                Watch::Failed { error, retry_in } => {
-                    rlog(&format!("BACKEND_RESTART_FAILED kind={} retry_in={}s error={}", error.kind, retry_in.as_secs(), error.message));
-                    if error.is_permanent() {
-                        shell.set_tooltip(&format!("{TITLE}（中身を起こせません）"));
-                        notify(&app, &format!("{TITLE}: 中身を起こせません"), &error.message);
-                    }
-                }
-            });
+    // 実行を流す係・予定の巡回
+    match start_runner(&core, &program) {
+        Ok(()) => {
+            rlog("RUNNER started");
+            datarelay_core::releasewatch::spawn_loop(core.clone());
         }
-    }
-    let index_file = program.join("templates").join("index.html");
-    // 実行役（既定は窓の Rust が持つ。DATARELAY_RUNNER=python のときだけ Python。中身（Python）へは起こすときに同じ値を渡し、実行を流す係と予定の巡回を止める）
-    let core = Arc::new(datarelay_core::Core::with_program(&program));
-    // 中身（Python）へ聞く口。分け方を試している最中・版を置いている最中は、まだ Python が持つ状態なので、開き直してよいかの判定が聞く
-    {
-        let alive = sup.clone();
-        let sup = sup.clone();
-        core.set_peer(Box::new(move |method, path, body| {
-            let headers = if body.is_empty() { vec![] } else { vec![("Content-Type".into(), "application/json".into())] };
-            let ask = Ask { method, path, query: "", headers, body };
-            let r = Backend::ask(&sup, &ask);
-            serde_json::from_slice(&r.body).ok().map(|v| (r.status, v))
-        }));
-        // 止まっている中身を、問い合わせで起こし直さないための見張り（後始末・名乗り・置き場の保存が使う）
-        core.set_peer_alive(Box::new(move || alive.is_alive()));
-        core.bind();
-    }
-    let runner_on = runner_wanted();
-    if runner_on {
-        match start_runner(&core, py.as_ref(), &program) {
-            Ok(()) => {
-                rlog("RUNNER started mode=rust");
-                // どの種類のワーカーが Rust か Python か（実機で後から見分けるため）。切り替えは環境変数 DATARELAY_*_WORKER=python（ACCESS は =rust）
-                rlog(&format!("WORKER_DEFAULTS {}", datarelay_core::worker::defaults_note()));
-                datarelay_core::releasewatch::spawn_loop(core.clone());
-            }
-            Err(e) => {
-                rlog(&format!("RUNNER_FAILED error={e}"));
-                notify(&app, &format!("{TITLE}: 実行役を起こせません"), &e);
-            }
+        Err(e) => {
+            rlog(&format!("RUNNER_FAILED error={e}"));
+            notify(&app, &format!("{TITLE}: 実行役を起こせません"), &e);
         }
     }
     let r = Router {
         static_dir: program.join("static"),
-        index_file,
-        backend: sup,
-        // アプリの場所から、置き場・データの基準を Python と同じ決まりで知る（中身の起動のあとに作るので、写しの data の引っ越しも済んでいる）
+        index_file: program.join("templates").join("index.html"),
         core,
         native: native(app.clone(), shell.clone(), info),
         saver: saver(app.clone(), shell.clone()),
     };
     let _ = shell.router.set(r);
+    shell.step(&app, "backend", "ok", &format!("版 {version}"));
     shell.step(&app, "open", "now", "画面を開いています…");
     // 見回り: 5 秒ごとに中身の知らせ（抽出の失敗・取り直しなど）を OS の通知へ出し、20 秒ごとに通知領域の文言
-    // （実行中 3/5・待機中など）を更新する。知らせは 1.95.0 までは Python が pywin32 のアイコンから出していた
+    // （実行中 3/5・待機中など）を更新する
     {
         let (app, shell) = (app.clone(), shell.clone());
         std::thread::spawn(move || {
@@ -820,7 +640,7 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
     }
 }
 
-/// 配る版へそろえる（配布の置き場から写したアプリ・初回のインストール・release.rs）。中身（Python）を起こす前に、起動画面の中で。
+/// 配る版へそろえる（配布の置き場から写したアプリ・初回のインストール・release.rs）。中身を用意する前に、起動画面の中で。
 /// → true なら起動を続けない（新しい exe で開き直す・初回に写せなかった）。
 fn align_release(app: &AppHandle, shell: &Arc<Shell>) -> bool {
     let Some(root) = locate::exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) else { return false };
@@ -1075,7 +895,7 @@ fn main() {
         let payload = std::env::args().nth(2).unwrap_or_default();
         std::process::exit(datarelay_core::inspectrun::worker_main(std::path::Path::new(&payload)));
     }
-    // 実機チェック（窓を作らず、Python と Rust のワーカーを流して比べる）。窓の仕組みには一切触れない
+    // 実機チェック（窓を作らない）。窓の仕組みには一切触れない
     if std::env::args().nth(1).as_deref() == Some("--jikki-check") {
         let rest: Vec<String> = std::env::args().skip(2).collect();
         std::process::exit(jikki_check(&rest));
@@ -1148,10 +968,6 @@ fn main() {
 
     app.run(move |_app, event| {
         if let RunEvent::Exit = event {
-            // 中身の Python を止める（入力を閉じる → 自分で終わる。終わらなければ止める）
-            if let Some(b) = shell.backend() {
-                b.stop();
-            }
             if let Some(r) = shell.router.get() {
                 r.core.settle_writes("desktop-exit");
             }

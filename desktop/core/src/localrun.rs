@@ -18,11 +18,6 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-/// Rust のワーカーで手元の対象を流すか。既定は Rust（2.176.0〜）。環境変数 DATARELAY_LOCAL_WORKER=python の PC だけ Python（逃げ道）。
-pub fn enabled() -> bool {
-    crate::worker::rust_chosen("DATARELAY_LOCAL_WORKER")
-}
-
 fn text(v: Option<&Value>) -> String {
     pyish::text_or_empty(v)
 }
@@ -63,22 +58,13 @@ impl Kind {
     }
 }
 
-/// この対象を、Rust のワーカーで取れるか。取れなければ理由（親は Python のワーカーへ回す）。
+/// この対象を、手元のワーカーで取れるか。取れなければ理由。
 pub fn route(job: &Map<String, Value>) -> Result<(), String> {
     if Kind::of(job).is_none() {
         return Err("Navigator から取る対象は、手元のワーカーでは取れません".into());
     }
-    let fmt = naming::normalize_output_format(job.get("output_format"), job.get("output_file"));
-    if fmt == "accdb" && !crate::accdb::rust_enabled() {
-        return Err("ACCESS は Access（COM）を起動するので、Python のワーカー".into());
-    }
-    // 同時出力: 主の形式の公開のあと、同じ中間データから残りの形式も作る（finish）。形式を決められないものと、ACCESS を含むもの（Rust が Access を起こさない PC）は Python
-    match naming::job_extra_formats(job) {
-        None => return Err("同時出力の形式を決められない対象は、Python のワーカー".into()),
-        Some(e) if e.contains(&"accdb") && !crate::accdb::rust_enabled() => {
-            return Err("ACCESS は Access（COM）を起動するので、Python のワーカー".into());
-        }
-        Some(_) => {}
+    if naming::job_extra_formats(job).is_none() {
+        return Err("同時出力の形式を決められません".into());
     }
     Ok(())
 }

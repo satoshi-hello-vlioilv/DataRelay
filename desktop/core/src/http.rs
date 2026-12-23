@@ -25,7 +25,7 @@ impl Reply {
         Reply { status, headers: vec![("Content-Type".into(), "application/json".into())], body: serde_json::to_vec(v).unwrap_or_default() }
     }
 
-    /// Rust では答えない（Python へ回す）。`Core::handle` が None に直す。
+    /// 答えを決められない。`Core::route` が理由（`Reason::Undecided`）に直す。
     pub fn pass() -> Reply {
         Reply { status: 0, headers: vec![], body: vec![] }
     }
