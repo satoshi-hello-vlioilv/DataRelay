@@ -155,9 +155,11 @@ class DiagParityTest(unittest.TestCase):
   """見つからない物は近くを探して候補を添える。相対の候補・確認する物が無い本文は断る。"""
   sh=self.make('donly')
   deep=self.t/'donly'/'data'/'奥'/'もう1段';deep.mkdir(parents=True,exist_ok=True);(deep/'近くの見本8.RNE').write_bytes(b'x')
+  # 候補探しは、アプリの場所の 2 つ上までを近い順に歩いて 3 秒で切り上げる。作業フォルダーの周りの大きさで結果が変わらないよう、小さなアプリの場所で流す
+  app=self.t/'donly'/'上'/'中'/'app';app.mkdir(parents=True)
   rs=self.rust('donly',[post('/api/path-check',{'item':'accdb_template'}),post('/api/path-check',{'item':'rne','job_id':'f8','value':'近くの見本8.RNE','expected_name':'近くの見本8.RNE'}),
                         post('/api/path-check',{'item':'rne','job_id':'f8','value':'どこにも無い見本8.RNE','expected_name':'どこにも無い見本8.RNE'}),
-                        post('/api/apply-path-suggestion',{'item':'rne','job_id':'f2','candidate':'候補.RNE'}),post('/api/path-check','null')])
+                        post('/api/apply-path-suggestion',{'item':'rne','job_id':'f2','candidate':'候補.RNE'}),post('/api/path-check','null')],base=app)
   self.assertEqual([x['status'] for x in rs],[200,200,200,400,400]);b=[json.loads(x['body']) for x in rs]
   self.assertFalse(b[0]['ok']);self.assertEqual((b[1]['ok'],b[1]['needs_reselect'],[c for c in b[1]['candidates'] if 'もう1段' in c]!=[]),(False,False,True))
   self.assertEqual((b[2]['ok'],b[2]['candidates'],b[2]['needs_reselect']),(False,[],True));self.assertTrue(b[2]['tried'])
