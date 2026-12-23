@@ -32,4 +32,4 @@
 | `tests/tools/fakedate.*` | 写しを録り直すとき、日付で答えが変わらないかを確かめる |
 | `desktop/tools/jikki_check.cmd` | 実機チェック |
 | `desktop/tools/gen_casefold.py`・`gen_pychar.py`・`clippy-windows.sh` | Rust の表を作る道具・Windows 向けの確かめ |
-| `config/NAVIAP/`・`assets/empty.accdb`・`config/app_settings.template.sqlite3`・`samples/` | 製品か試験が読む |
+| `assets/empty.accdb`・`config/app_settings.template.sqlite3`・`samples/` | 製品か試験が読む |

@@ -956,6 +956,7 @@ pub fn load(core: &Core, c: &Connection) -> R<Map<String, Value>> {
     for k in REMOVED_TOP_KEYS {
         cfg.remove(k);
     }
+    // 2.236 まで同梱していた DLL の場所。いまは無いので、探す範囲から選ばれる（空と同じ動き。値は前の版と設定を共有するので変えない）
     cfg.entry("navigator_api_dll").or_insert(json!(r".\Config\NAVIAP\debugdllVC14x64\SymNaviA.dll"));
     cfg.entry("accdb_template").or_insert(json!(r".\assets\empty.accdb"));
     cfg.entry("text_folder").or_insert(json!(TEXT_FOLDER_DEFAULT));

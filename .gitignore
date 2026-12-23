@@ -27,3 +27,6 @@ config/local.json
 /release.json
 /install.json
 /.update/
+
+# 製品の DLL（SymNaviA.dll）。権利が製品の側にあるので持たない。各 PC の C:\NAVIAP の物を使う。
+*.dll
