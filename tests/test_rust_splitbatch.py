@@ -7,7 +7,7 @@ GET /api/split-trial-batch/status・POST /api/split-trial-batch/stop・GET /api/
      （Python のメモリにある状態を、Rust の空の状態で上書いて見せない）
 実行: python -m unittest tests.test_rust_splitbatch -v
 """
-import json,os,subprocess,sys,unittest
+import json,subprocess,sys,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent

@@ -5,7 +5,7 @@
 並べ替え・Table・List の中身など）も、Rust が答えた物は Python と同じでなければならない（決められない物は Rust が Unsupported と答える）。
 実行: python -m unittest tests.test_rust_mbinary -v
 """
-import itertools,random,sys,unittest
+import random,sys,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent

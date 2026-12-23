@@ -4,7 +4,7 @@
 IsInPreviousMonth、DateTime.IsInPreviousNDays を、月・年の境・うるう日・夏時間の切り替えの前後で、いろいろな値と PC のタイムゾーン（TZ。POSIX の環境だけ）で呼び、Python と比べる。
 実行: python -m unittest tests.test_rust_mclock -v
 """
-import itertools,sys,unittest
+import sys,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent

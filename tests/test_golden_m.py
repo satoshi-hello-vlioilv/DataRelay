@@ -6,7 +6,7 @@
 - 写した答えを使う道（meval の `both`）は、取り直す印（DATARELAY_GOLDEN=record）が無く、写した答えがある試験では Python を起こさない
 実行: python -m unittest tests.test_golden_m -v
 """
-import gzip,json,re,sys,unittest
+import gzip,json,re,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent

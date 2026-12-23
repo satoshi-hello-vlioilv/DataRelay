@@ -7,7 +7,7 @@
   GET /api/docs/<doc_id> … 同じ一覧の 1 件と、ファイルの中身（改行は \\n にそろえる）。無い id・無いファイルの誤りの文
 実行: python -m unittest tests.test_rust_core_only -v
 """
-import json,os,re,subprocess,sys,tempfile,tomllib,unittest
+import json,subprocess,sys,tempfile,tomllib,unittest
 from datetime import datetime
 from pathlib import Path
 

@@ -6,7 +6,7 @@ tests/test_rust_usersroot.py と同じく、試験ごとに小さなアプリの
 3 択を出す場面（手元との違いと「開き直してよいか」を添える）は、まだ Python が答えるので、Rust は書かずに回すことも確かめる。
 実行: python -m unittest tests.test_rust_defaults -v
 """
-import json,os,shutil,sys,unittest
+import json,os,sys,unittest
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))

@@ -7,7 +7,7 @@ Rust（desktop/core の runs.rs・worker.rs）で同じになるか（2.36.0・�
 - ワーカーの見守り: 偽のワーカー（成功・失敗・落ちる・応答しない）と、本物のワーカーで手元の対象を1件流す（段 5c の local）
 実行: python -m unittest tests.test_rust_runner -v
 """
-import json,os,shutil,sqlite3,subprocess,sys,tempfile,unittest
+import json,os,sqlite3,subprocess,sys,unittest
 from contextlib import closing
 from pathlib import Path
 

@@ -16,7 +16,6 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
 import golden,materials  # noqa: E402
-import test_rust_diag as D  # noqa: E402
 import test_rust_rnemaster as M  # noqa: E402
 from test_rust_config import MAKE  # noqa: E402
 from test_rust_navi import fake_dll  # noqa: E402

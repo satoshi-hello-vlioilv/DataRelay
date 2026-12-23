@@ -7,12 +7,11 @@ tests/test_rust_defaults.py と同じ試験場（配布から写したアプリ�
 実行: python -m unittest tests.test_rust_defaultsapply -v
 """
 import json,os,sys,unittest
-from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_defaults as D  # noqa: E402
 import test_rust_writes as W  # noqa: E402
-from test_rust_config import full_cfg,layout_sql  # noqa: E402
+from test_rust_config import layout_sql  # noqa: E402
 
 post,get=D.U.post,D.get
 

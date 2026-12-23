@@ -6,7 +6,7 @@ Python の process・command_dispatcher・join_running・absorb_waiting・finish
 取り直しの予約・接続情報が無いとき・中止（失敗として知らせない）・Power Query の対象があるときは引き受けない。
 実行: python -m unittest tests.test_rust_run -v
 """
-import json,os,sqlite3,subprocess,sys,time,unittest
+import json,os,sqlite3,subprocess,sys,unittest
 from contextlib import closing
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
@@ -163,52 +163,6 @@ class RunTest(unittest.TestCase):
   self.assertEqual(o['dispatched'],2,'A のあとに Q が、別の実行として流れる')
   self.assertEqual(o['runs'],{'A':('ok','manual-single'),'Q':('ok','manual-single')})
   self.assertEqual(len(os.listdir(d/'spawns')),1,'材料を聞いたのは、Q を流し始めたときの1回だけ')
-
-import json,os,sys
-sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib']
-import app
-print(json.dumps({'rust':app.RUNNER_RUST,'run_active':app.run_active(),'pending':app.pending_queue_count(),'restart':app.restart_block_reason()}))
-"""
-  seen=None
-  p=subprocess.Popen([str(self.exe),'call'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,cwd=str(ROOT),text=True,encoding='utf-8')
-  try:
-   p.stdin.write(line);p.stdin.flush()
-   deadline=time.time()+20
-   while time.time()<deadline and p.poll() is None:
-    try:d=json.loads(state.read_text(encoding='utf-8'))
-    except (OSError,ValueError):d={}
-    if d.get('running'):
-     seen=d
-     os.environ['DATARELAY_RUNNER']='rust'
-     try:mid=test_rust_save.py_live(self)(probe,name,'')   # Python 自身の動き（段 8 で app.py と一緒に消す）
-     finally:os.environ.pop('DATARELAY_RUNNER',None)
-     break
-    time.sleep(0.05)
-   p.stdin.close()
-   out,err=p.stdout.read(),p.stderr.read();p.wait(timeout=60)
-  finally:
-   if p.poll() is None:p.kill()
-  self.assertIsNotNone(seen,'走っているあいだに run_state.json が見えなかった\n'+err[-1500:])
-  self.assertEqual((seen['running'],seen['pending'],seen['total']),(True,1,1))
-  self.assertEqual(seen['pid'],p.pid)
-  self.assertEqual((mid['rust'],mid['run_active'],mid['pending'],mid['restart']),(True,True,1,'処理を実行中です'),'窓の外の Python から、走っていると見える')
-  end=json.loads(state.read_text(encoding='utf-8'))
-  self.assertEqual((end['running'],end['pending']),(False,0),'終われば下りる')
-  self.finish(name,out)
-
- def test_python_alerts_reach_the_list(self):
-  """Python が積んだ知らせ（新しい版が配られた など）が、Rust が持つ知らせの一覧に出て、読んだら消える。"""
-  name='rspool'
-  env,line=self.prepare(name,[job('A')],[])
-  spool=self.t/name/'local'/'cache'/'alerts_spool.jsonl';spool.parent.mkdir(parents=True,exist_ok=True)
-  spool.write_text(''.join(json.dumps({'id':'%032x'%i,'kind':k,'title':t,'detail':'中身','jobs':[],'at':'2026-11-13T09:00:00'},ensure_ascii=False)+'\n'
-                           for i,(k,t) in enumerate((('info','一つ目'),('update','二つ目'))))+'壊れた行\n',encoding='utf-8')
-  r=subprocess.run([str(self.exe),'call'],input=line,env=env,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=60)
-  o=self.finish(name,r.stdout)
-  self.assertEqual([x['title'] for x in o['alerts']['alerts']],['一つ目','二つ目'])
-  self.assertEqual((o['alerts']['count'],o['alerts']['worst']),(2,'info'))
-  self.assertFalse(spool.exists(),'取り込んだら置き場を空にする')
-  self.assertFalse(spool.with_suffix('.claim').exists())
 
 
 if __name__=='__main__':unittest.main()

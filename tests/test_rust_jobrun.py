@@ -8,7 +8,7 @@ CSV・TXT・SQLite3・XLSX（偽の DLL は XLSX の中身を書かないので�
 前回と同じなら更新しない・保留の適用・控え・RNE が無い・形式の食い違い・同時出力（主の形式の公開のあと、同じ中間データから残りの形式も作って公開する）・後処理（tests/test_rust_postrun.py）・Rust のワーカーで取れない対象（ACCESS）を比べる。
 実行: python -m unittest tests.test_rust_jobrun -v
 """
-import json,os,subprocess,sys,tempfile,time,unittest
+import json,os,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent

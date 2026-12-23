@@ -8,7 +8,7 @@
 行で分ける場面（2 分割・3 分割・時間型の軸・見込み行数が無くて片が失敗する場面）を確かめる。
 実行: python -m unittest tests.test_rust_splitrun -v
 """
-import json,os,subprocess,sys,tempfile,unittest
+import json,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent

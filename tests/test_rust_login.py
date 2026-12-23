@@ -7,7 +7,7 @@
   - Windows では、本物の資格情報マネージャー（試験用の名前）で、Rust と Python が互いに書いた物を読めるか
 実行: python -m unittest tests.test_rust_login -v
 """
-import json,os,re,shutil,sqlite3,subprocess,sys,tempfile,unittest
+import json,os,re,shutil,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent

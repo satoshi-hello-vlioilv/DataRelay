@@ -7,7 +7,7 @@
     Python が ValueError で落ちる式は、Rust も ValueError と答えること。サロゲートの字は JSON で運べないので式から除く。
 実行: python -m unittest tests.test_rust_mlex -v
 """
-import json,os,random,struct,subprocess,sys,unittest
+import json,random,struct,subprocess,sys,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent

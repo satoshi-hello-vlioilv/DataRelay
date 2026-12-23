@@ -9,7 +9,7 @@
   両方が同じ間違いをしても気づけること。
 実行: python -m unittest tests.test_rust_postrun -v
 """
-import json,os,sys,tempfile,unittest
+import sys,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent

@@ -6,7 +6,7 @@
 比べるもの: 答えの辞書（秒数と、秒数から決まる値を除く）・記録した影実行（split_trials）・保存した割り当て。
 実行: python -m unittest tests.test_rust_splittrialrun -v
 """
-import contextlib,json,os,re,sqlite3,subprocess,sys,tempfile,unittest
+import contextlib,json,re,sqlite3,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent

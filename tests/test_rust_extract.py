@@ -7,7 +7,7 @@
 乱数の集計表（150 件）で、Python の答えと丸ごと比べる。どれでも読めない文字コード（Python は読み進めた位置の入る文を出す）は Python へ回す。
 実行: python -m unittest tests.test_rust_extract -v
 """
-import csv,io,json,os,random,subprocess,sys,tempfile,unittest
+import csv,io,json,random,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent

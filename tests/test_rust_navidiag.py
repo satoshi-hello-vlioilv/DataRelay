@@ -8,7 +8,6 @@ Python でしか同じに決められない本文（並びでない roots・巨�
 実行: python -m unittest tests.test_rust_navidiag -v
 """
 import json,os,sys,unittest
-from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_save  # noqa: E402

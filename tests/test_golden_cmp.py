@@ -4,7 +4,7 @@
 - 取り付け: 写しを使った試験の中でだけ許し付き（使わない試験・Linux の既定は厳密）。許しで救えない差（変異）は、許し付きでも赤
 - 写しを 1 件壊すと、Windows の比べ方（tolerant）でも赤になること（Windows 風の差し替えを、環境変数で手元で再現する）
 """
-import gzip,hashlib,json,math,os,subprocess,sys,tempfile,unittest
+import gzip,hashlib,json,os,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))

@@ -4,7 +4,7 @@
 丸め（Python の round）と、float の `//`、`round()` の偶数丸めまで同じであること。読めない設定の値（Python では ValueError）は、Rust が Python へ回すこと。
 実行: python -m unittest tests.test_rust_splitmodel -v
 """
-import json,math,os,random,subprocess,sys,unittest
+import json,random,subprocess,sys,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent

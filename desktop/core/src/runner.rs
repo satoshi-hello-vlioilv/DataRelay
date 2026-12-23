@@ -59,8 +59,6 @@ pub struct State {
     /// 中止が押された（次の輪で黒板を止める）
     pub cancel: bool,
     pub live: Option<Arc<Mutex<Board>>>,
-    /// run_state.json を最後に書いた時（書きすぎない）
-    pub published: Option<Instant>,
     /// 終わる準備に入った（もう実行も予定も受けない）
     pub stopping: bool,
 }
@@ -131,24 +129,6 @@ pub fn staging_folder() -> Option<PathBuf> {
             ok
         }
     })
-}
-
-/// 窓の外（Python）が見る、いまの実行の様子の置き場（app.RUN_STATE_FILE）。
-fn run_state_path() -> PathBuf {
-    crate::paths::local_root().join("cache").join("run_state.json")
-}
-
-/// こちらの知らせを渡してもらう置き場（app.ALERT_SPOOL）。
-fn spool_path() -> PathBuf {
-    crate::paths::local_root().join("cache").join("alerts_spool.jsonl")
-}
-
-/// 書き込みを待たずに読めるよう、一時の名前で書いてから置き換える。
-fn write_atomic(p: &std::path::Path, bytes: &[u8]) {
-    let tmp = p.with_extension("tmp");
-    if std::fs::write(&tmp, bytes).is_ok() {
-        let _ = std::fs::rename(&tmp, p);
-    }
 }
 
 /// 画面の状態の最初の形（app.status の初期値）。
@@ -260,52 +240,13 @@ impl Runner {
         Arc::new(Runner { st: Mutex::new(State { status: idle_status(build), ..State::default() }), env })
     }
 
-    /// 窓の外（Python）へ、いまの実行の様子を知らせる（run_state.json）。実行中は変わるたびに、待っているあいだも
-    /// 数秒おきに書く（止まったら Python は窓が落ちたとみて、走っていないことにする）。force なら間引かない。
-    pub fn publish_state(&self, force: bool) {
-        let body = {
-            let mut st = self.lock();
-            if !force && st.published.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
-                return;
-            }
-            st.published = Some(Instant::now());
-            let n = |k: &str| st.status.get(k).and_then(Value::as_i64).unwrap_or(0);
-            let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
-            json!({"pid": std::process::id(), "at": at, "running": st.status.get("running").is_some_and(pyish::truthy),
-                   "pending": st.cmds.queue.len() + usize::from(st.cmds.active.is_some()), "completed": n("completed_jobs"), "total": n("total_jobs")})
-        };
-        let p = run_state_path();
-        if let Some(d) = p.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        write_atomic(&p, body.to_string().as_bytes());
-    }
-
-    /// Python が積んだ知らせ（add_alert の spool）を、知らせの一覧へ取り込む。取り込んだ数。
-    /// 読む前に名前を付け替えて取る（読んでいるあいだに Python が足しても、消さずに次へ回る）。
-    pub fn drain_spool(&self) -> usize {
-        let (p, claim) = (spool_path(), spool_path().with_extension("claim"));
-        if p.exists() && !claim.exists() {
-            let _ = std::fs::rename(&p, &claim);
-        }
-        let Ok(text) = std::fs::read_to_string(&claim) else { return 0 };
-        let items: Vec<Map<String, Value>> =
-            text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter_map(|v| v.as_object().cloned()).collect();
-        let _ = std::fs::remove_file(&claim);
-        let n = items.len();
-        self.lock_cmds(|c| items.into_iter().for_each(|i| c.push_alert(i)));
-        n
-    }
-
-    /// GET /api/alerts（Python が積んだ知らせも含める）。
+    /// GET /api/alerts。
     pub fn alerts_view(&self) -> Value {
-        self.drain_spool();
         self.lock_cmds(|c| c.alerts_view())
     }
 
     /// POST /api/alerts/ack。(消した数, 残りの数)。
     pub fn ack(&self, ids: &[Value]) -> (usize, usize) {
-        self.drain_spool();
         self.lock_cmds(|c| c.ack(ids))
     }
 
@@ -355,13 +296,11 @@ impl Runner {
                         pyish::py_str(&item["job_names"])
                     ));
                     drop(st);
-                    self.publish_state(true);
                     return Ok((item, 0));
                 }
             }
         }
         let pos = self.lock().cmds.enqueue(item.clone());
-        self.publish_state(true);
         core.log(&format!(
             "COMMAND_QUEUE_ENQUEUE id={} position={pos} jobs={} lines={} trigger={trigger}",
             pyish::py_str(&item["id"]),
@@ -461,7 +400,6 @@ impl Runner {
                 pyish::py_str(&head["trigger"])
             ));
             drop(st);
-            self.publish_state(true);
         }
     }
 
@@ -475,7 +413,6 @@ impl Runner {
             st.cancel = true;
         }
         drop(st);
-        self.publish_state(true);
         (running, cleared, workers)
     }
 
@@ -515,7 +452,6 @@ impl Runner {
             }
         }
         self.lock().cmds.clear_queue();
-        self.publish_state(true);
         self.is_running()
     }
 
@@ -589,17 +525,12 @@ impl Runner {
         let (item, remaining) = {
             let mut st = self.lock();
             if st.cmds.active.is_some() || st.cmds.queue.is_empty() {
-                drop(st);
-                // 待っているあいだも、生きていることを知らせ続ける。Python が積んだ知らせも取り込む
-                self.publish_state(false);
-                self.drain_spool();
                 return false;
             }
             let item = st.cmds.queue.remove(0);
             st.cmds.active = Some(item.clone());
             (item, st.cmds.queue.len())
         };
-        self.publish_state(true);
         core.log(&format!(
             "COMMAND_QUEUE_START id={} remaining={remaining} jobs={} lines={}",
             pyish::py_str(&item["id"]),
@@ -618,7 +549,6 @@ impl Runner {
         st.cmds.after_command(&done, &status, &err, cancelled, &cfg, core.now());
         core.log(&format!("COMMAND_QUEUE_END id={} remaining={}", pyish::py_str(&done["id"]), st.cmds.queue.len()));
         drop(st);
-        self.publish_state(true);
         true
     }
 
@@ -647,7 +577,7 @@ impl Runner {
         }
         let deps = run_deps(core, env, &b, &cfg, &runs, &jobs);
         let Ok(deps) = deps else {
-            return self.finish_error(core, started, "材料の関係を決められません（Python の窓口を起こせませんでした）".into());
+            return self.finish_error(core, started, "材料の関係を決められません".into());
         };
         let s = cfg.get("settings").and_then(Value::as_object).cloned().unwrap_or_default();
         let lines = commands::clamp_lines(item.get("parallel_lines"), &cfg, 1);
@@ -770,7 +700,6 @@ impl Runner {
             v.insert("elapsed_seconds".into(), json!(started.elapsed().as_secs()));
             v.insert("heartbeat_at".into(), json!(stamp(core.now())));
             self.set_status(v);
-            self.publish_state(false);
             if !more {
                 break;
             }

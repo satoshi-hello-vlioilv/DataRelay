@@ -12,7 +12,7 @@ Python が落ちる入力と、Rust が扱わない入力は、突き合わせ�
 `DATARELAY_GOLDEN=record python -m unittest tests.test_rust_<名前>`（その試験ファイルを丸ごと流す。使った頼みだけを書き直す）。
 Rust の答えを意図して変えたときは、作り直さず、写した値を直して理由を PR に書く。
 """
-import json,os,random,subprocess,sys,unittest
+import json,random,subprocess,sys,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent

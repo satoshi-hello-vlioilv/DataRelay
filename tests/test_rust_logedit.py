@@ -8,7 +8,6 @@
 """
 import json,os,re,subprocess,sys,unittest
 from datetime import datetime,timedelta
-from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import fakeworker  # noqa: E402

@@ -6,7 +6,7 @@ row_condition_calls・balance_groups・row_split_breakdown）と同じ答えか�
 値の種類が 5000 を超える列は、Python は乱数（Random(20260808)）の標本抽出になる。Rust も同じ乱数（pyrandom.rs）で同じ標本を残し、答えを丸ごと比べる（test_sampled_columns）。
 実行: python -m unittest tests.test_rust_rowplan -v
 """
-import contextlib,csv,io,json,os,random,sqlite3,subprocess,sys,tempfile,unittest
+import contextlib,csv,io,json,random,sqlite3,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent

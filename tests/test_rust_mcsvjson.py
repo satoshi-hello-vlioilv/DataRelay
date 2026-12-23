@@ -5,7 +5,7 @@ CSV は、CPython の csv.reader と同じ区切り方か。引用符・二重�
 JSON は、正しい形（入れ子・エスケープ・サロゲートの組・数の書き方・重なるキー）で同じか。崩れた形・NaN・桁の多い整数などは Rust が Unsupported と答える。
 実行: python -m unittest tests.test_rust_mcsvjson -v
 """
-import itertools,random,sys,unittest
+import random,sys,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent

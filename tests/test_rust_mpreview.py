@@ -7,8 +7,7 @@
 Python と同じと言い切れない物は、Rust が答えず Python へ回る。
 実行: python -m unittest tests.test_rust_mpreview -v
 """
-import json,os,shutil,sys,tempfile,unittest
-from pathlib import Path
+import json,os,sys,unittest
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_save,test_rust_writes  # noqa: E402

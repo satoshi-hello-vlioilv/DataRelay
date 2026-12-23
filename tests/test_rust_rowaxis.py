@@ -5,7 +5,7 @@ pick_row_axis_by_mode と lib/navi_split.py の row_axis_choice）と同じ答�
 同じ関数へ流し、答え（選んだ軸・並べた一覧・理由）を丸ごと比べる。Python が例外にする値（読めない数）は、Rust が Python へ回すこと。
 実行: python -m unittest tests.test_rust_rowaxis -v
 """
-import json,os,random,subprocess,sys,unittest
+import json,random,subprocess,sys,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent

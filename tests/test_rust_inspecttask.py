@@ -10,7 +10,7 @@ desktop/core/src/inspecttask.rs）が、Python（app.py の inspect_tasks・lib/
   3. 偽の DLL を通る全部の流れ（RNEを調査 → 控えが残り master が付く）は Rust だけで流して形を確かめる（Python と比べるのは Windows の CI だけ）。
 実行: python -m unittest tests.test_rust_inspecttask -v
 """
-import json,os,subprocess,sys,unittest
+import json,subprocess,sys,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent

@@ -8,7 +8,7 @@ load_split_trials・split_link_profile・split_incompatible・column_weights）�
      Rust で同じに数えられない値（SQLite の blob）と、Python が例外にする場面は、Rust が Python へ回す（{'pass': True}）。
 実行: python -m unittest tests.test_rust_splitdata -v
 """
-import csv,io,json,os,random,sqlite3,subprocess,sys,tempfile,unittest
+import csv,io,json,random,sqlite3,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent

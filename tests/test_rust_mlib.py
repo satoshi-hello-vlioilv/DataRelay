@@ -13,10 +13,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'tests'))
 import golden  # noqa: E402
-from test_rust_parity import core_exe,EXE  # noqa: E402
-from test_rust_paths import ref_python  # noqa: E402
 import test_rust_meval as me  # noqa: E402
-from test_rust_mops import canon  # noqa: E402
 
 PY_NAMES=r'''
 import json,sys
