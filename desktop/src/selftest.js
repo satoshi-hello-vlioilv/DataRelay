@@ -512,7 +512,13 @@
       ok('走っているあいだ、常駐の理由も実行中と答える（開き直し・終了の見張りが効く）', sawResident, `見え方=${sawResident}`);
       ok('実行が正常に終わる', last && last.step === 'complete' && String(last.last_result).startsWith('正常終了') && last.failed_jobs === 0 && last.completed_jobs === 1,
         `${last && last.step} ${last && last.last_result}`);
-      const qd = await (await fetch('/api/execution-queue')).json(), al = await (await fetch('/api/alerts')).json();
+      // 待機キューと知らせは、状態が「完了」になったあとで片付く（runner.rs の dispatch_one）。片付くまで待ってから確かめる
+      let qd, al;
+      for (let i = 0; i < 50; i++) {
+        qd = await (await fetch('/api/execution-queue')).json(); al = await (await fetch('/api/alerts')).json();
+        if (qd.total_count === 0) break;
+        await sleep(100);
+      }
       ok('終わったあと、待機キューも知らせも空', qd.total_count === 0 && al.count === 0, `キュー${qd.total_count} 知らせ${al.count}`);
       const res = await (await fetch('/api/residency')).json();
       ok('終わったあと、常駐の理由も走っていないと答える', res.running === false, JSON.stringify(res));
