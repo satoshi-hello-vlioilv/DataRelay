@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0]   # 残りは diag だけ
+        shard: [0]   # 残りは navidiag だけ
     timeout-minutes: 90
     defaults:
       run:
@@ -30,4 +30,4 @@ jobs:
           workspaces: desktop
       - working-directory: desktop
         run: cargo build --locked -p datarelay-core -p datarelay-fakenavi
-      - run: python .github/scripts/record_nt.py test_rust_diag
+      - run: python .github/scripts/record_nt.py test_rust_navidiag
