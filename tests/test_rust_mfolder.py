@@ -53,7 +53,11 @@ class MFolderParityTest(unittest.TestCase):
   rs=self.rust_q(tag+'rs',reqs);used=0
   for r,p,x in zip(reqs,py,rs):
    if x['status']==0:continue
-   self.assertEqual((x['status'],json.loads(x['body'])),(p['status'],json.loads(p['body'])),f'{r["path"]} {r.get("body","")[:300]}');used+=1
+   a,b=(json.loads(v['body']) for v in (p,x))
+   # 読めないブックの理由の文は、読む道具（openpyxl・calamine）で違う。どのブックが読めないかを比べる
+   for v in (a,b):
+    if isinstance(v,dict) and v.get('unreadable'):v['unreadable']=[t.split('（')[0].split(':')[0].strip() for t in v['unreadable']]
+   self.assertEqual((x['status'],b),(p['status'],a),f'{r["path"]} {r.get("body","")[:300]}');used+=1
   return used,py,rs
 
  def test_build(self):
@@ -109,9 +113,10 @@ class MFolderParityTest(unittest.TestCase):
   by=[json.loads(p['body']) for p in py]
   self.assertTrue(by[0]['ok'] and by[0]['total']>=9,by[0])
   self.assertEqual(by[1]['sheets'],['H1','H2','S1','S2']);self.assertEqual((by[3]['total'],len(by[3]['files']),by[3]['sheets']),(205,200,[f'S{i}' for i in range(5)]))
-  # きれいなフォルダー・無いフォルダー・不正な入力は Rust が答える。読めないブックを含む物は Python へ回る
-  self.assertGreaterEqual(used,12);self.assertNotEqual(rs[2]['status'],0);self.assertNotEqual(rs[3]['status'],0);self.assertTrue(by[2]['ok'] and by[2]['total']>=8,by[2]);self.assertNotEqual(rs[1]['status'],0);self.assertNotEqual(rs[2]['status'],0);self.assertNotEqual(rs[4]['status'],0)
-  self.assertEqual(rs[0]['status'],0)             # main には読めないブック（bad.xlsx・empty.xlsx）がある
+  self.assertTrue(by[2]['ok'] and by[2]['total']>=8,by[2]);self.assertEqual(used,len(reqs))
+  # 読めないブックがあっても、残りは数えて答える（main の bad.xlsx、bad の zzz.xlsx。empty.xlsx は調べるブックの数に入らない）
+  rb=[json.loads(x['body']) for x in rs]
+  self.assertEqual([len(rb[i].get('unreadable',[])) for i in (0,2,7)],[1,0,1]);self.assertIn('bad.xlsx',str(rb[0]['unreadable']))
 
  def test_samples(self):
   tmp=self.tree();S='/api/m-query/samples';d=str(tmp/'main').replace('"','""');sm=str(tmp/'small').replace('"','""')

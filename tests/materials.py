@@ -151,6 +151,12 @@ def _put_files(top,files):
   p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(v[1].encode('utf-8') if v[0]=='t' else base64.b64decode(v[1]))
 
 
+def _part(name,b):
+ """zip の中の 1 つ（鍵用）。openpyxl が docProps/core.xml に書く「いま」は印にし、XML の改行は LF にそろえる（Windows の openpyxl は CRLF で書く）。"""
+ b=golden._xml_eol(name,b)
+ return json.dumps(golden.calm_now(b.decode('utf-8'))).encode('utf-8') if name=='docProps/core.xml' and golden.calm_now(b.decode('utf-8'))!=b.decode('utf-8') else b
+
+
 def _others(top,t,tc=None):
  """置き場の、設定の写し・記録以外のファイルの控え（相対の名前と中身の SHA-256。中身の一時フォルダーの名前は <T> に直す）。"""
  top=Path(top);out=[];drop=tuple(getattr(tc,'gold_drop',()))
@@ -158,7 +164,7 @@ def _others(top,t,tc=None):
   if not p.is_file() or p.name.endswith(_SKIP_SUFFIX) or (drop and p.relative_to(top).as_posix().startswith(drop)):continue
   b=p.read_bytes();sha=None
   if zipfile.is_zipfile(p):   # zip（xlsx など）は、中の名前と中身で控える（zip の中の時刻は流すたびに変わる）
-   with zipfile.ZipFile(p) as z:b=json.dumps([[i.filename,hashlib.sha256(z.read(i)).hexdigest()] for i in z.infolist()]).encode('utf-8')
+   with zipfile.ZipFile(p) as z:b=json.dumps([[i.filename,hashlib.sha256(_part(i.filename,z.read(i))).hexdigest()] for i in z.infolist()]).encode('utf-8')
   else:
    try:sha=golden.text_sha(golden.tok(_calm(tc,p.relative_to(top).as_posix(),b.decode('utf-8')),t))
    except UnicodeDecodeError:pass

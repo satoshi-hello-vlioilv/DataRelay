@@ -338,9 +338,7 @@ fn answer_jobs(core: &Core) -> R<Reply> {
         let Value::Object(j) = j else { return Err(Pass) };
         let (path, files) = if variants::active(j)? {
             let files = variants::viewer_files(core, &b, j, &c, &runs)?;
-            if files.iter().any(|x| x.path.is_empty()) {
-                return Err(Pass); // Path('') は今いるフォルダー（Python と同じ時刻を作れない）
-            }
+            // 道が決まらない値（ほかの値と同じ名前になる）は、道が空。まだ無いファイルとして見せる
             let path = match files.first() {
                 Some(x) => x.path.clone(),
                 None => joinplan::viewer_output_path(core, &b, j, &c, &runs),
@@ -402,7 +400,7 @@ fn answer_viewer(core: &Core, ask: &Ask, job_id: &str) -> R<Reply> {
         }
         let one = one.or_else(|| files.iter().find(|x| is_file(&x.path))).unwrap_or(&files[0]);
         if one.path.is_empty() {
-            return Err(Pass); // Path('') は今いるフォルダー
+            return not_found(format!("「{}」は、ほかの値と同じファイル名になるため、出力ファイルが決まりません", one.value));
         }
         (one.value.clone(), one.path.clone())
     } else {
@@ -452,7 +450,7 @@ fn answer_viewer(core: &Core, ask: &Ask, job_id: &str) -> R<Reply> {
     ))
 }
 
-// ==== 集計表の書き出し（CSV・TXT。EXCEL は Python が書く） ====================
+// ==== 集計表の書き出し（CSV・TXT・EXCEL） ====================
 
 /// csv.writer（excel の決まり・QUOTE_MINIMAL・行の終わりは \r\n）の1行。区切り・" ・\r・\n を含む欄は囲み、" は "" にする。
 /// 欄が1つで空の行は "" と書く（Python と同じ）。
@@ -523,6 +521,9 @@ fn answer_export_pivot(core: &Core, ask: &Ask) -> R<Reply> {
         })
         .collect();
     let width = rows.iter().map(Vec::len).max().unwrap_or(0);
+    if width == 0 {
+        return bad("出力する集計結果がありません".into());
+    }
     for r in &mut rows {
         r.resize(width, String::new());
     }
@@ -533,7 +534,13 @@ fn answer_export_pivot(core: &Core, ask: &Ask) -> R<Reply> {
     let stem = if stem.is_empty() { "集計結果" } else { stem };
     let filename = format!("{stem}_{}{}", core.now().format("%Y%m%d_%H%M%S"), naming::output_extension(fmt));
     let payload = if fmt == "xlsx" {
-        pivot_xlsx(&rows)?
+        match pivot_xlsx(&rows) {
+            Ok(b) => b,
+            Err(m) => {
+                core.log(&format!("PIVOT_EXPORT_FAILED format={fmt} rows={} reason={m}", rows.len()));
+                return Ok(Reply::json(500, &json!({"ok": false, "error": m})));
+            }
+        }
     } else {
         let delim = if fmt == "csv" { ',' } else { '\t' };
         let mut text = String::from("\u{feff}");
@@ -560,18 +567,17 @@ fn answer_export_pivot(core: &Core, ask: &Ask) -> R<Reply> {
 }
 
 /// 集計表を EXCEL の本体（バイト列）にする（write_xlsx_direct(tmp,'集計結果',headers,body)。型は渡さないので全部文字）。
-/// 列が 0 本・書けなかった場合は Python へ回す（Python は 500 を返す）。
-fn pivot_xlsx(rows: &[Vec<String>]) -> R<Vec<u8>> {
-    let Some((headers, body)) = rows.split_first() else { return Err(Pass) };
-    if headers.is_empty() {
-        return Err(Pass);
-    }
+/// 書けなければ、理由の文。
+fn pivot_xlsx(rows: &[Vec<String>]) -> Result<Vec<u8>, String> {
+    let (headers, body) = rows.split_first().ok_or("出力する集計結果がありません")?;
     let kinds = vec!["text"; headers.len()];
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let tmp = std::env::temp_dir().join(format!("pivot_export_{}_{stamp}.xlsx", std::process::id()));
-    let made = crate::export::write_xlsx_direct(&tmp, "集計結果", headers, body, &kinds).ok().and_then(|_| std::fs::read(&tmp).ok());
+    let made = crate::export::write_xlsx_direct(&tmp, "集計結果", headers, body, &kinds)
+        .map_err(crate::finish::fail_text)
+        .and_then(|_| std::fs::read(&tmp).map_err(|e| format!("書き出した EXCEL を読み戻せませんでした（{e}）")));
     let _ = std::fs::remove_file(&tmp);
-    made.ok_or(Pass)
+    made
 }
 
 #[cfg(test)]

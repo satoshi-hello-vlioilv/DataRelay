@@ -179,9 +179,9 @@ SEED=[
 # Rust が答えない（Python へ回す）形。Python は同じ形をそのまま読める（読めることも確かめる）
 VARIANTS=['roundtrip_ss','keys_ss','r_roundtrip_ss','r_keys_ss']
 EDGES=['keys_dim','keys_nodim','keys_emptystr','keys_noheader','keys_row2']
-TO_PYTHON=['regex','r_full','float','bool','date','dupheader','expnum','underscore','bignum','notxlsx','r_float','r_bool']
-LAYOUT_CASES=['roundtrip','keys','prefixed','noorder','extra','dupname','nocols','nosheet','emptysheet','badvalues']
-RECIPE_CASES=['r_roundtrip','r_keys','r_one','r_nosheet','r_empty','r_dupe']
+TO_PYTHON=['float','bool','date','dupheader','expnum','underscore','bignum','notxlsx','r_float','r_bool']
+LAYOUT_CASES=['roundtrip','keys','prefixed','noorder','extra','dupname','nocols','nosheet','emptysheet','badvalues','regex']
+RECIPE_CASES=['r_roundtrip','r_full','r_keys','r_one','r_nosheet','r_empty','r_dupe']
 
 
 def drop_volatile(v):
