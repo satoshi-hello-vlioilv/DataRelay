@@ -6,11 +6,12 @@ Python の process・command_dispatcher・join_running・absorb_waiting・finish
 取り直しの予約・接続情報が無いとき・中止（失敗として知らせない）・Power Query の対象があるときは引き受けない。
 実行: python -m unittest tests.test_rust_run -v
 """
-import json,os,shutil,sqlite3,subprocess,sys,time,unittest
+import json,os,shutil,sqlite3,subprocess,sys,unittest
 from contextlib import closing
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import fakeworker  # noqa: E402
 import test_rust_save  # noqa: E402
 from test_rust_config import MAKE  # noqa: E402
 from test_rust_parity import ROOT  # noqa: E402
@@ -19,12 +20,6 @@ from test_rust_parity import ROOT  # noqa: E402
 FAKE=r'''
 import json,os,sys,time
 p=json.loads(open(sys.argv[1],encoding='utf-8').read());j=p['job']
-if p.get('query_inputs'):
- # 材料の場所を聞く窓口は、本物の Python（lib/api_worker.py）へ渡す（M の式を読むのは Python の側だけ）
- d=os.environ.get('NAVI_SPAWN_DIR')
- if d:os.makedirs(d,exist_ok=True);open(os.path.join(d,'q.%d.json'%os.getpid()),'w').write('1')
- import runpy;root=os.environ['NAVI_REAL_ROOT'];sys.path[:0]=[root,root+'/lib'];os.chdir(root)
- sys.argv=[root+'/lib/api_worker.py',sys.argv[1]];runpy.run_path(root+'/lib/api_worker.py',run_name='__main__')
 f=json.loads(j.get('comment') or '{}')
 def trace(kind):
  if f.get('trace'):
@@ -58,17 +53,15 @@ class RunTest(unittest.TestCase):
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py'))
 
- extra={}   # 試験ごとに足す環境変数
-
  def prepare(self,name,jobs,ops,login=True,settings=None,timeout=30,sql=None):
   d=self.t/name;d.mkdir(parents=True,exist_ok=True)
-  root=d/'fake';(root/'lib').mkdir(parents=True,exist_ok=True);(root/'lib'/'api_worker.py').write_text(FAKE,encoding='utf-8')
+  worker=fakeworker.make(self.t/'fake',FAKE,self.exe)
   cfg={'jobs':jobs,'default_output_folder':str(d/'out'),
        'settings':dict({'api_parallel_lines':4,'api_worker_stagger_ms':0,'retry_max':1,'retry_delay_minutes':5},**(settings or {}))}
   if login:(d/'symnavim.conf').write_text(CONF,encoding='utf-8');cfg['symnavim_conf']=str(d/'symnavim.conf')
   self.py(MAKE,name,json.dumps({'cfg':cfg,'sql':sql or []},ensure_ascii=False))
-  args={'base':str(ROOT),'python':sys.executable,'program_root':str(root),'work':str(d/'work'),'ops':ops,'timeout':timeout}
-  return dict(self.env(name),NAVI_REAL_ROOT=str(ROOT),NAVI_SPAWN_DIR=str(d/'spawns'),**self.extra),json.dumps({'fn':'run_commands','args':args},ensure_ascii=False)+'\n'
+  args={'base':str(ROOT),'worker':str(worker),'program_root':str(ROOT),'work':str(d/'work'),'ops':ops,'timeout':timeout}
+  return dict(self.env(name),NAVI_SPAWN_DIR=str(d/'spawns')),json.dumps({'fn':'run_commands','args':args},ensure_ascii=False)+'\n'
 
  def finish(self,name,out):
   out=json.loads(out.strip().split('\n')[-1])
@@ -163,8 +156,7 @@ let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.stringif
   return [["INSERT INTO m_queries(id,display_order,name,description,code,output_query,updated_at) VALUES('q1',0,'材料を読む','',?,'','t')",[code]]]
 
  def test_power_query_waits_for_its_material(self):
-  """クエリが読むファイルを別の対象が作るなら、その対象のあとに流す。材料の場所は、製品の既定と同じ Rust のワーカー（M の式）に聞く。"""
-  self.extra={'DATARELAY_QUERY_WORKER':'rust'}
+  """クエリが読むファイルを別の対象が作るなら、その対象のあとに流す。材料の場所は、本物のワーカー（M の式を読む）に聞く。"""
   d=self.t/'rmq2';out=d/'out'
   code='let\n    ソース = Csv.Document(File.Contents("'+str(out/'A.csv').replace('\\','\\\\')+'"),[Delimiter=","])\nin\n    ソース'
   tr=str(self.t/'trace_mq')
@@ -178,8 +170,8 @@ let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.stringif
   self.assertGreaterEqual(t('start','Q'),t('end','A'),'材料を作る A ができてから、クエリを流す')
 
  def test_no_worker_is_started_while_nothing_can_join(self):
-  """走っている実行に空きが無いあいだは、待っている Power Query の対象のために、材料を聞くワーカー（Python の起動）を起こさない。
-  毎回起こすと、待っているあいだじゅう Python を起動し続けてしまう（結果は同じなので、起こした数で見る）。"""
+  """走っている実行に空きが無いあいだは、待っている Power Query の対象のために、材料を聞くワーカーを起こさない。
+  毎回起こすと、待っているあいだじゅうワーカーを起こし続けてしまう（結果は同じなので、起こした数で見る）。"""
   d=self.t/'rnoworker'
   code='let\n    ソース = Csv.Document(File.Contents("'+str(d/'in.csv').replace('\\','\\\\')+'"),[Delimiter=","])\nin\n    ソース'
   q={'id':'Q','name':'名Q','enabled':True,'source':'mquery','query_id':'q1','output_file':'Q.csv','output_format':'csv'}
@@ -191,58 +183,6 @@ let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.stringif
   self.assertEqual(o['dispatched'],2,'A のあとに Q が、別の実行として流れる')
   self.assertEqual(o['runs'],{'A':('ok','manual-single'),'Q':('ok','manual-single')})
   self.assertEqual(len(os.listdir(d/'spawns')),1,'材料を聞いたのは、Q を流し始めたときの1回だけ')
-
- def test_run_state_is_published_for_python(self):
-  """走っているあいだ、Python が読む run_state.json に running と pending が出て、終われば下りる。窓の外の Python からも見える。"""
-  name='rstate'
-  env,line=self.prepare(name,[job('A',sleep=3.0)],[{'at':0,'op':'enqueue','ids':[],'trigger':'manual','lines':1}])
-  state=self.t/name/'local'/'cache'/'run_state.json'
-  probe=r"""
-import json,os,sys
-sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib']
-import app
-print(json.dumps({'rust':app.RUNNER_RUST,'run_active':app.run_active(),'pending':app.pending_queue_count(),'restart':app.restart_block_reason()}))
-"""
-  seen=None
-  p=subprocess.Popen([str(self.exe),'call'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,cwd=str(ROOT),text=True,encoding='utf-8')
-  try:
-   p.stdin.write(line);p.stdin.flush()
-   deadline=time.time()+20
-   while time.time()<deadline and p.poll() is None:
-    try:d=json.loads(state.read_text(encoding='utf-8'))
-    except (OSError,ValueError):d={}
-    if d.get('running'):
-     seen=d
-     os.environ['DATARELAY_RUNNER']='rust'
-     try:mid=test_rust_save.py_live(self)(probe,name,'')   # Python 自身の動き（段 8 で app.py と一緒に消す）
-     finally:os.environ.pop('DATARELAY_RUNNER',None)
-     break
-    time.sleep(0.05)
-   p.stdin.close()
-   out,err=p.stdout.read(),p.stderr.read();p.wait(timeout=60)
-  finally:
-   if p.poll() is None:p.kill()
-  self.assertIsNotNone(seen,'走っているあいだに run_state.json が見えなかった\n'+err[-1500:])
-  self.assertEqual((seen['running'],seen['pending'],seen['total']),(True,1,1))
-  self.assertEqual(seen['pid'],p.pid)
-  self.assertEqual((mid['rust'],mid['run_active'],mid['pending'],mid['restart']),(True,True,1,'処理を実行中です'),'窓の外の Python から、走っていると見える')
-  end=json.loads(state.read_text(encoding='utf-8'))
-  self.assertEqual((end['running'],end['pending']),(False,0),'終われば下りる')
-  self.finish(name,out)
-
- def test_python_alerts_reach_the_list(self):
-  """Python が積んだ知らせ（新しい版が配られた など）が、Rust が持つ知らせの一覧に出て、読んだら消える。"""
-  name='rspool'
-  env,line=self.prepare(name,[job('A')],[])
-  spool=self.t/name/'local'/'cache'/'alerts_spool.jsonl';spool.parent.mkdir(parents=True,exist_ok=True)
-  spool.write_text(''.join(json.dumps({'id':'%032x'%i,'kind':k,'title':t,'detail':'中身','jobs':[],'at':'2026-11-13T09:00:00'},ensure_ascii=False)+'\n'
-                           for i,(k,t) in enumerate((('info','一つ目'),('update','二つ目'))))+'壊れた行\n',encoding='utf-8')
-  r=subprocess.run([str(self.exe),'call'],input=line,env=env,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=60)
-  o=self.finish(name,r.stdout)
-  self.assertEqual([x['title'] for x in o['alerts']['alerts']],['一つ目','二つ目'])
-  self.assertEqual((o['alerts']['count'],o['alerts']['worst']),(2,'info'))
-  self.assertFalse(spool.exists(),'取り込んだら置き場を空にする')
-  self.assertFalse(spool.with_suffix('.claim').exists())
 
 
 if __name__=='__main__':unittest.main()

@@ -47,8 +47,7 @@ class LocalRunParityTest(unittest.TestCase):
  LAYOUT={'id':'L1','name':'見本','encoding':'cp932','unit':'byte','trim':'both','skip_head':0,'skip_tail':0,'skip_blank':True,'header_row':False,
          'mode':'delimited','delimiter':'comma','columns':[{'name':'コード','field':1,'type':'text'},{'name':'数量','field':2,'type':'integer'}]}
 
- def run_both(self,job=None,text=b'A,1\r\nB,2\r\nC,x\r\n',layouts=None,pre=None,make_text=True,settings=None,recipes=None,queries=None,files=None,os_native=False):
-  """os_native: 答えが OS の動きで変わる試験（公開先をフォルダーにして断つ、など）。写しは Linux の答えなので、Linux 以外では生の Python の答えと比べる（写しの道では取れない）"""
+ def run_both(self,job=None,text=b'A,1\r\nB,2\r\nC,x\r\n',layouts=None,pre=None,make_text=True,settings=None,recipes=None,queries=None,files=None):
   layouts=[self.LAYOUT] if layouts is None else layouts
   out={}
   with tempfile.TemporaryDirectory() as tmp:
@@ -87,8 +86,7 @@ class LocalRunParityTest(unittest.TestCase):
       return collect(r)
      # 段 9i: Python のワーカーの答え（結果の辞書・公開先と控えの中身）は、写し取った答えを使う（tests/parity/expected/test_rust_localrun.json.gz）。
      # 頼み = payload・材料（読取マスタ・結合・クエリ）・置いた入力（一時フォルダー直下の入力ファイルと、pre が置き場へ置いた物）
-     if os_native and not sys.platform.startswith('linux'):v=golden.rt(live())   # この OS の Python の答え（写しは Linux の動き）
-     else:v=golden.answer(__name__,'run',{'case':case,'layouts':layouts,'recipes':recipes,'queries':queries,'inputs':golden.tree_state(t,mtime=False,skip=('py','rs'),zipmode=True),'pre':pre_state},t,live,restore=False)   # 比べる形（n）は、自分で <T>・<B> に直してある。<T> を戻さない
+     v=golden.answer(__name__,'run',{'case':case,'layouts':layouts,'recipes':recipes,'queries':queries,'inputs':golden.tree_state(t,mtime=False,skip=('py','rs'),zipmode=True),'pre':pre_state},t,live,restore=False)   # 比べる形（n）は、自分で <T>・<B> に直してある。<T> を戻さない
     else:
      r=subprocess.run([str(core_exe()),'--navi-worker',str(payload)],capture_output=True,text=True,encoding='utf-8',env=e,timeout=300)
      v=golden.rt(collect(r))   # 写した答えと同じ形（タプル→配列）にそろえる
@@ -130,13 +128,6 @@ class LocalRunParityTest(unittest.TestCase):
   r=self.same(text=b'',settings={'reject_zero_rows':True})
   self.assertFalse(r['ok'])
 
- def test_refusals(self):
-  """Rust のワーカーで取れない対象は、Rust が断る（親は Python のワーカーへ回す）"""
-  for job in ({'extra_formats':['accdb']},{'extra_formats':5}):   # 形式を決められない対象も。ACCESS は Access（COM）を起こす。Rust が起こさない PC では Python のワーカー
-   o=self.run_both(job=job)
-   self.assertFalse(o['rs'][2]['ok'],job)
-   self.assertIn('Rust のワーカーでは取れません',o['rs'][2]['error'],job)
-
  # ---- 同時出力（finish.rs の publish_extras。2.186.0〜）----------------------------
  def test_extra_formats_on_text(self):
   """手元のテキストの同時出力: 主の形式を公開したあと、同じ中間 CSV から残りの形式も作って公開する。公開先・控えの中身と、結果の 1 行まで Python と同じ"""
@@ -160,7 +151,7 @@ class LocalRunParityTest(unittest.TestCase):
   """同時出力の 1 つが公開できなくても、主の出力と残りは続ける。公開先をフォルダーにして公開できなくする。
   結果は OS で違う（Linux: 失敗 TXT。Windows: フォルダーを使用中と見て更新保留 TXT）。どちらの OS でも Python と Rust が同じ答えになること〈突き合わせ〉と、OS ごとの形を確かめる"""
   def pre(b):(b/'out'/'out.txt').mkdir()
-  r=self.same(job={'extra_formats':['txt','sqlite3'],'table':'仕掛','sheet':'S'},pre=pre,os_native=True)
+  r=self.same(job={'extra_formats':['txt','sqlite3'],'table':'仕掛','sheet':'S'},pre=pre)
   self.assertTrue(r['ok'],r)
   self.assertIn('更新保留 TXT' if os.name=='nt' else '失敗 TXT',r['detail'])
   self.assertIn('同時出力 ',r['detail'])             # 残りの SQLite3 は続く
@@ -278,10 +269,6 @@ class LocalRunParityTest(unittest.TestCase):
    o=self.run_both(job={'source':'mquery','query_id':'Q1'},**kw)
    self.assertEqual(o['rs'][0],o['py'][0],kw)
    self.assertFalse(o['py'][2]['ok'],kw)
-
- def test_query_refusals(self):
-  o=self.run_both(job={'source':'mquery','query_id':'Q1','extra_formats':['accdb']},queries=[self.query('let S=#table({"A"},{{"1"}}) in S')])
-  self.assertIn('Rust のワーカーでは取れません',o['rs'][2]['error'])
 
  # ---- 後処理（postrun.rs）---------------------------------------------------
  def test_post_steps_on_text(self):

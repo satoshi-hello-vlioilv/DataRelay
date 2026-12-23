@@ -3,7 +3,7 @@
 //!   - drop_split_plans  … 実行で失敗した分け方の割り当てを取り下げる
 //!
 //! どちらも設定の写し（app_settings.sqlite3）へ 1 つの取引で書き、書き終えてから記録へ 1 行残す（Python と同じ順）。
-//! 書けなかったとき（写しを Python が読み替える場面など）は Err を返す。呼ぶ側が Python へ回すか、失敗として扱う。
+//! 書けなかったときは Err を返す。呼ぶ側が失敗として扱う。
 
 use crate::config::Pass;
 use crate::routes::Core;

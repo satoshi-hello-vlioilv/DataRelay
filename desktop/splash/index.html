@@ -3,7 +3,7 @@
 <!--
  起動画面（2.209.0。段 10。tests/ui-proposals/2026-12-splash.json の D を選び、その減点を直して作った物。定義は 2026-12-splash.js の L）。
  窓（desktop/src/main.rs）が splash.step(id, state, detail) と splash.fail(title, detail, next) を呼ぶ。
- id は update・python・backend・open（4 つの点。python は「実行環境を探す」で、Python が居ない形では一瞬で済む）、state は now・ok・bad・wait・skip。
+ id は update・backend・open（3 つの点）、state は now・ok・bad・wait・skip。
  detail は、速い間は出さず、3 秒を超えたとき（配る版へそろえるのに時間がかかるなど）だけ、経過の秒と一緒に出す。
  fail の title は何が起きたか、detail の最初の段落は理由、残りは「くわしい内容」、next は利用者が次にすること（1 文）。
  読み込み前に送られた分は窓がためておき、読み終わったら流す。
@@ -40,7 +40,6 @@ h1{margin:0}
 
 const STEPS = [
   { id: 'update', label: '配る版にそろえる', phase: '版を確かめています' },
-  { id: 'python', label: '実行環境を探す', phase: '準備しています' },
   { id: 'backend', label: '中身を読み込む', phase: '中身を読み込んでいます' },
   { id: 'open', label: '画面を開く', phase: '画面を開いています' },
 ];

@@ -7,9 +7,8 @@
 //!   POST /api/split-trial-batch/stop   … 次の 1 本へ進む前に止める（走っている 1 本は最後まで測る）
 //!   GET  /api/column-split-trial/status … いま走っている 1 本の細かい進み具合
 //!
-//! 状態（走っているか・進み・結果）は、この Core が持つ（Python のメモリの split_batch_state・split_trial_state に当たる）。
-//! 測る本体は splittrialrun.rs。裏の糸が Core を借りて動くので、Core が `bind` されていないとき・実行役が Rust でないとき（ワーカーを起こす
-//! Python の場所を知らない）は、始める口を Python へ回し、その間は読む口も Python へ回す。
+//! 状態（走っているか・進み・結果）は、この Core が持つ。
+//! 測る本体は splittrialrun.rs。裏の糸が Core を借りて動く（`Core::bind`）。
 //! `/api/background-tasks` と `/api/residency` が「いま走っている速さ測り」を読めるよう、`running` と `running_entries` を出す。
 
 use crate::config::{self, Pass};
@@ -46,8 +45,6 @@ const PART_STEPS: [&str; 7] = ["接続", "RNEを開く", "担当外の列を外�
 struct Inner {
     trial: Option<St>,
     batch: Option<St>,
-    /// 始めるのを Python へ回した（その状態は Python が持つ）
-    python: bool,
     /// 工程の記録を出した最後の字と時刻（_split_stage_logged）
     logged: (String, f64),
 }
@@ -522,22 +519,16 @@ fn busy(core: &Core) -> Option<Reply> {
     None
 }
 
-/// 影実行を Rust で動かすための場所（実行役が Rust のときだけ分かる）。
-fn env_of(core: &Core) -> Option<(PathBuf, PathBuf, PathBuf, bool)> {
+/// 影実行を動かすための場所（実行役が知っている）。
+fn env_of(core: &Core) -> Option<(PathBuf, PathBuf)> {
     let r = core.runner()?;
-    let exe = std::env::current_exe().ok().filter(|p| p.is_file())?;
-    Some((exe, r.env.python.clone(), r.env.program_root.clone(), crate::worker::rust_chosen("DATARELAY_SPLIT_WORKER")))
-}
-
-fn to_python(core: &Core) -> Reply {
-    core.splits.lock().python = true;
-    Reply::pass()
+    Some((r.env.worker.clone(), r.env.program_root.clone()))
 }
 
 /// POST /api/split-trial-batch の、断らずに始める部分（splittrial::batch が前置きを済ませたあとに呼ぶ）。
 pub(crate) fn start(core: &Core, ask: &Ask) -> R<Reply> {
-    let Some(me) = core.me() else { return Ok(to_python(core)) };
-    let Some((exe, python, program_root, rust_worker)) = env_of(core) else { return Ok(to_python(core)) };
+    let me = core.me().ok_or(Pass)?;
+    let (exe, program_root) = env_of(core).ok_or(Pass)?;
     let data = crate::writer::body_object(ask, false)?;
     let id = match data.get("job_id") {
         Some(Value::String(s)) => s.clone(),
@@ -562,7 +553,6 @@ pub(crate) fn start(core: &Core, ask: &Ask) -> R<Reply> {
             return Ok(r);
         }
         let mut g = core.splits.lock();
-        g.python = false;
         g.batch = Some(batch_blank(vec![
             ("running", json!(true)),
             ("kind", json!(kind)),
@@ -580,7 +570,7 @@ pub(crate) fn start(core: &Core, ask: &Ask) -> R<Reply> {
     let total = items.len();
     let (jc, dc) = (job.clone(), data.clone());
     std::thread::spawn(move || {
-        let env = Env { core: &me, exe: &exe, python: &python, program_root: &program_root, rust_worker };
+        let env = Env { core: &me, exe: &exe, program_root: &program_root };
         worker(&me, &env, &jc, &cfg, &dc, items);
     });
     core.log(&format!("SPLIT_BATCH_START job={name} kind={kind} 件数={total} 内訳={}", list.join(" / ")));
@@ -691,17 +681,8 @@ fn worker(core: &Core, env: &Env, job: &Map<String, Value>, cfg: &Map<String, Va
     core.log(&format!("SPLIT_BATCH_END job={job_name} 件数={} 所要={el:.1}s 最速={best}", items.len()));
 }
 
-/// 状態を読む口の前置き。始めるのを Python へ回していて、いま Rust のほうが走っていなければ、Python の状態を読む。
-fn python_owns(core: &Core) -> bool {
-    let g = core.splits.lock();
-    g.python && !g.batch.as_ref().is_some_and(|b| truthy(b.get("running"))) && !g.trial.as_ref().is_some_and(|t| truthy(t.get("running")))
-}
-
 /// GET /api/column-split-trial/status
 pub(crate) fn get_trial_status(core: &Core, _: &Ask, _: &[String]) -> Reply {
-    if python_owns(core) {
-        return Reply::pass();
-    }
     let mut st = core.splits.lock().trial.clone().unwrap_or_else(|| trial_blank(vec![]));
     if truthy(st.get("running")) {
         st.insert("elapsed".into(), json!(round_n(now() - started_or_now(&st), 1)));
@@ -714,9 +695,6 @@ pub(crate) fn get_trial_status(core: &Core, _: &Ask, _: &[String]) -> Reply {
 
 /// GET /api/split-trial-batch/status
 pub(crate) fn get_batch_status(core: &Core, _: &Ask, _: &[String]) -> Reply {
-    if python_owns(core) {
-        return Reply::pass();
-    }
     let mut st = core.splits.lock().batch.clone().unwrap_or_else(|| batch_blank(vec![]));
     if truthy(st.get("running")) {
         st.insert("elapsed".into(), json!(round_n(now() - started_or_now(&st), 1)));
@@ -731,9 +709,6 @@ pub(crate) fn get_batch_status(core: &Core, _: &Ask, _: &[String]) -> Reply {
 
 /// POST /api/split-trial-batch/stop
 pub(crate) fn post_stop(core: &Core, _: &Ask, _: &[String]) -> Reply {
-    if python_owns(core) {
-        return Reply::pass();
-    }
     let job = {
         let mut g = core.splits.lock();
         match g.batch.as_mut().filter(|b| truthy(b.get("running"))) {

@@ -9,7 +9,7 @@
   両方が同じ間違いをしても気づけること。
 実行: python -m unittest tests.test_rust_postrun -v
 """
-import json,os,sys,tempfile,unittest
+import sys,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -113,18 +113,6 @@ class PostRunParityTest(unittest.TestCase):
   self.assertEqual(len(set(lines.values())),3,lines)
   self.assertEqual(lines['keep'],'見本: 2件/2列 / 後処理 M の式 3件→2件')
 
- def test_parent_routing(self):
-  """取れる後処理（手順・M の式）は Rust のワーカーへ。式が Rust の M の受け持ちの外のクエリは Python のワーカーへ（その見分けは postrun.rs の route。ここでは、振り分けが後処理で止まらないことを確かめる）"""
-  cases=[(self.h.job('csv',post=KEEP_BIG),True),(self.h.job('csv',post=SORT_DESC),True),
-         (self.h.job('csv',post={'enabled':True,'mode':'query','query_id':'無い'}),True),    # 選んだクエリが無い: 止め方は Python と同じ文（run_post の中）。post が文字などの読めない形は、Python のワーカーへ（念のため）
-         (self.h.job('csv',post={'enabled':True,'mode':'query','query_id':'Q1'}),True),      # Rust の M が読める式のクエリ
-         (self.h.job('csv',post={'enabled':False,'steps':[{'op':'select','columns':['a']}]}),True)]
-  with tempfile.TemporaryDirectory() as tmp:
-   t=Path(tmp).resolve()
-   cfg={'rne_folder':str(t),'default_output_folder':str(t),'navigator_api_dll':'','accdb_template':'','settings':{},'jobs':[],
-        'm_queries':[{'id':'Q1','name':'整える','code':'let S = 取り出した表 in S','output':''},]}
-   out=self.h._parent_call(t,[{'fn':'job_route','args':{'base':str(ROOT),'cfg':cfg,'job':j}} for j,_ in cases])
-  for (j,want),o in zip(cases,out):self.assertEqual(o['ok'] and o['result']['rust'],want,(j.get('post'),o))
 
 if __name__=='__main__':
  unittest.main()

@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent.parent
 PARITY=ROOT/'tests'/'parity'
 MANIFEST=PARITY/'dates.json'
-DIRS=('expected','golden_m','materials')
+DIRS=('expected','golden_m','materials','expected_nt','golden_m_nt','materials_nt')
 # 時刻の数（UNIX 秒。10 桁で 15〜19 億台。小数点以下は数えない）も、日付と同じに控える（流した時刻が写しに残っていないかを見る）
 EPOCH=re.compile(r'(?<![0-9A-Za-z.])(1[5-9]\d{8})(?:\.\d+)?(?![0-9])')
 # 英数字に続く並び（SHA-256 の鍵や id の一部）は日付に数えない。8 桁の並びは、月日として成り立つ物だけ

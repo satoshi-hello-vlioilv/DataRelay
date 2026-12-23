@@ -1,8 +1,8 @@
 //! Navigator API の診断のうち、DLL を読み込まない 4 つのルート（GET /api/navigator-api/requirement・POST /api/navigator-api/search-roots・
 //! POST /api/navigator-api/scan・POST /api/navigator-api/select）。lib/navi_web.py の受け口と同じ答えを返す。
 //!
-//! DLL を読み込む診断（GET /api/navigator-api-status）は、落ちたときに中身ごと消えないよう別のプロセスで読む。読み込みそのものは、いまの Python のワーカー（lib/api_worker.py）に任せ、
-//! 受け口の全体（診断の覚え・失敗の組み立て・問題の一覧・準備状況・記録）を Rust が受け持つ。
+//! DLL を読み込む診断（GET /api/navigator-api-status）は、落ちたときに中身ごと消えないよう別のプロセス（diagworker.rs）で読み、
+//! 受け口の全体（診断の覚え・失敗の組み立て・問題の一覧・準備状況・記録）をここが受け持つ。
 
 use crate::config::{self, Pass, DEFAULT_DLL_SEARCH_ROOTS};
 use crate::http::{Ask, Reply};
@@ -246,7 +246,7 @@ fn answer_select(core: &Core, ask: &Ask) -> R<Reply> {
         String::new()
     } else {
         format!(
-            "このDLLは{}bitです。Pythonは{pybits}bitのため、このままでは読み込めません。",
+            "このDLLは{}bitです。このアプリは{pybits}bitのため、このままでは読み込めません。",
             bits.map_or("不明".to_string(), |b| b.to_string())
         )
     };
@@ -370,19 +370,14 @@ fn log_exports(core: &Core, dll: Option<&Value>, exports: Option<&Value>, bound:
 /// DLL の診断を独立のプロセスで行う（`run_api_diag_worker`）。DLL の読み込みで落ちても本体は生き残る。
 fn run_worker(core: &Core, cfg: &Map<String, Value>) -> R<Map<String, Value>> {
     let runner = core.runner().ok_or(Pass)?;
-    let (python, program_root) = (runner.env.python.clone(), runner.env.program_root.clone());
+    let (exe, program_root) = (runner.env.worker.clone(), runner.env.program_root.clone());
     let dir = paths::local_root().join("runtime").join(format!(
         "apidiag_{:08x}",
         std::process::id() ^ (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos()))
     ));
-    let mut payload = json!({"diag": true, "cfg": Value::Object(cfg.clone())});
-    // 既定は Rust のワーカーで診断する（2.176.0〜）。環境変数 DATARELAY_DIAG_WORKER=python を申し出た PC だけ Python（逃げ道）
-    if let Some(exe) = crate::worker::rust_worker_exe("DATARELAY_DIAG_WORKER") {
-        payload["rust_worker"] = json!(exe.to_string_lossy());
-        payload["program"] = json!(program_root.to_string_lossy());
-    }
+    let payload = json!({"diag": true, "cfg": Value::Object(cfg.clone()), "program": program_root.to_string_lossy()});
     let started = std::time::Instant::now();
-    let spawn = crate::worker::Spawn { python: &python, program_root: &program_root, dir: &dir, payload: &payload, line: "API診断" };
+    let spawn = crate::worker::Spawn { exe: &exe, program_root: &program_root, dir: &dir, payload: &payload, line: "API診断" };
     let mut worker = match crate::worker::Worker::spawn(&spawn) {
         Ok(w) => w,
         Err(e) => {

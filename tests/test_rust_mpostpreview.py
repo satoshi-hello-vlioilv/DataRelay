@@ -15,7 +15,7 @@ import golden  # noqa: E402
 import materials  # noqa: E402
 from test_rust_writes import ASK,NOW,post  # noqa: E402
 from test_rust_config import MAKE  # noqa: E402
-from test_rust_poststeps import POOL,STEPS,BAD_STEPS,step_of  # noqa: E402
+from test_rust_poststeps import STEPS,BAD_STEPS,step_of  # noqa: E402
 
 PREVIEW='/api/post/preview'
 INS='INSERT INTO m_queries (id,display_order,name,description,code,output_query,updated_at) VALUES(?,?,?,?,?,?,?)'

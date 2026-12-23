@@ -8,7 +8,7 @@ CSV・TXT・SQLite3・XLSX（偽の DLL は XLSX の中身を書かないので�
 前回と同じなら更新しない・保留の適用・控え・RNE が無い・形式の食い違い・同時出力（主の形式の公開のあと、同じ中間データから残りの形式も作って公開する）・後処理（tests/test_rust_postrun.py）・Rust のワーカーで取れない対象（ACCESS）を比べる。
 実行: python -m unittest tests.test_rust_jobrun -v
 """
-import json,os,subprocess,sys,tempfile,time,unittest
+import json,os,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -97,9 +97,6 @@ S.save_split_plan(rp,cols,parts,[] if mode=='row' else [{'index':i,'keep':[cols[
                   [] if mode=='row' else ['受注日'],[],speedup=2.0,rows=1000,cols=4,source='影実行',mode=mode,row=row)
 """
 
-SPLIT_ENV={'DATARELAY_SPLIT_WORKER':'rust'}
-
-
 class JobRunParityTest(unittest.TestCase):
  maxDiff=None
 
@@ -113,10 +110,10 @@ class JobRunParityTest(unittest.TestCase):
   return dict({'id':'j1','name':'見本','source':'rne','rne':'cats.RNE','output_format':fmt,'output_file':'out'+ext,'table':'仕掛','sheet':'S',
                'naming_mode':'fixed','type':'詳細データ','split_mode':'off','enabled':True},**kw)
 
- def run_one(self,job,runs=1,pre=None,make_rne=True,tweak=None,expect_rust_refusal=False,save_csv=None,rne_items=('受注日',),peek=None,rs_env=None,parallel=False,os_native=False):
+ def run_one(self,job,runs=1,pre=None,make_rne=True,tweak=None,save_csv=None,rne_items=('受注日',),peek=None,parallel=False):
   """pre(side_dir) で前もってのファイルを置く。runs 回、続けて流す。→ (結果の並び, 公開先の中身)
   段 9j: Python 側の答え（結果・公開先と控えの中身・進み具合の板・偽の DLL の呼び出し）は、写し取った答えを使う（tests/parity/expected/test_rust_jobrun.json.gz。後処理の試験も同じ）。
-  os_native: 答えが OS の動きで変わる試験（公開先をフォルダーにして断つ、など）。写しは Linux の答えなので、Linux 以外では生の Python の答えと比べる。"""""
+  """
   with tempfile.TemporaryDirectory() as tmp:
    t=Path(tmp).resolve();(t/'dll').mkdir();(t/'rne').mkdir()
    dll=t/'dll'/'SymNaviA.dll';dll.write_bytes(fake_dll().read_bytes())
@@ -141,6 +138,7 @@ class JobRunParityTest(unittest.TestCase):
       parts=r['result'].split(' / ')   # 名前・秒数・（更新保留: 場所）・同時出力のまとめ。秒数と場所は比べない
       r['result']=' / '.join([parts[0]]+[x for x in parts[1:] if x.startswith(('同時出力','失敗 ','更新保留 ','後処理 ','行','列','競争'))])+(' / 保留' if any(x.startswith('更新保留: ') for x in parts) else '')
      for x in r.get('extra_formats') or []:x.pop('elapsed',None);x['error']=bool(x.get('error'))   # OS の失敗の文（[Errno 21] …）は、Rust と言い方が違うので、あるかないかだけ比べる
+     if r.get('merge_seconds') is not None:r['merge_seconds']=True   # つなぐのが 0.5 ミリ秒より速いと 0 になる（流すたびに変わる）ので、測ったことだけを比べる
      for k in ('hold_waited','hold_attempts','merge_seconds','axis_seconds'):r[k]=bool(r.get(k)) if k in r else None   # 秒そのものは比べず、あるかないかだけ
     tree={};raw={}
     for sub in ('out','backup'):
@@ -170,7 +168,6 @@ class JobRunParityTest(unittest.TestCase):
       e=self.env(t,side);e['NAVI_WORKER_STATUS']=str(b/'status.json')
       (t/'shim.py').write_text(SHIM,encoding='utf-8');e['PAR_SHIM']=str(t/'shim.py');e['REPO_ROOT']=str(ROOT)
       if save_csv is not None:e['FAKENAVI_SAVE_FILE']=str(t/'save.csv')
-      if side=='rs' and rs_env:e.update(rs_env)
       if side=='py':
        if golden.RECORD:e['PYTHONHASHSEED']='0'
        r=subprocess.run([sys.executable,'-c',PY_RUNNER,str(ROOT)],input=json.dumps(case,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=300,env=e)
@@ -182,7 +179,7 @@ class JobRunParityTest(unittest.TestCase):
        subprocess.run([str(core_exe()),'--navi-worker',str(payload)],capture_output=True,text=True,encoding='utf-8',timeout=300,env=e)
        results.append(json.loads(rf.read_text(encoding='utf-8')))
      return derive(side,b,results)
-    if side=='py' and not (os_native and not sys.platform.startswith('linux')):
+    if side=='py':
      # Python 側の答えの頼み = 対象・設定・読ませる RNE と保存 CSV の中身・前もての置き場（ファイルの中身・バックアップの古さは「何日前」）・流す回数・偽の DLL の元・流す台本
      ask={'job':j,'cfg':cfg,'runs':runs,'parallel':parallel,'rne':golden.bytes_sha(rp.read_bytes()) if rp.is_file() else None,
           'save':golden.bytes_sha(save_csv) if save_csv is not None else None,'pre':golden.tree_state(b,mtime='age'),'fake':fake_source()}
@@ -198,8 +195,6 @@ class JobRunParityTest(unittest.TestCase):
     else:
      res[side]=golden.rt(execute())
    py,rs=res['py'],res['rs']
-   if expect_rust_refusal:
-    self.assertFalse(rs['norm'][0]['ok']);self.assertIn('Rust のワーカーでは取れません',rs['norm'][0]['error']);return py['norm'],rs['norm']
    self.assertEqual(rs['norm'],py['norm'],'結果')
    self.assertEqual(rs['tree'],py['tree'],'公開先と控えのファイル')
    self.assertEqual(rs['board'],py['board'],'進み具合の板の最後')
@@ -263,14 +258,8 @@ class JobRunParityTest(unittest.TestCase):
   py,_=self.run_one(self.job('csv',output_file='out.txt'));self.assertTrue(py[0]['ok']);self.assertTrue(py[0]['target'].endswith('out.csv'),'拡張子は設定の形式に合わせて直す')
   py,_=self.run_one(self.job('csv',output_format='Excel',output_file='out.csv'));self.assertFalse(py[0]['ok']);self.assertIn('出力形式不一致',py[0]['error'])
 
- def _parent_call(self,t,ops):
-  lines=''.join(json.dumps(q,ensure_ascii=False)+'\n' for q in ops)
-  r=subprocess.run([str(core_exe()),'call'],input=lines,env=self.env(t,'rs'),cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
-  self.assertEqual(r.returncode,0,r.stderr[-2000:])
-  return [json.loads(x) for x in r.stdout.split('\n') if x.strip()]
-
- def test_parent_routing(self):
-  """親が、対象を Rust のワーカーへ回すか Python へ回すかを、起こす前に決める。回すときは --navi-worker で動く"""
+ def test_parent_starts_the_worker(self):
+  """親と同じ起こし方（<exe> --navi-worker <payload>）で、対象 1 件が動く"""
   with tempfile.TemporaryDirectory() as tmp:
    t=Path(tmp).resolve();(t/'dll').mkdir();(t/'rne').mkdir();(t/'rs'/'out').mkdir(parents=True);(t/'rs'/'work').mkdir();(t/'rs'/'backup').mkdir()
    (t/'rs'/'local').mkdir();(t/'rs'/'data'/'Config').mkdir(parents=True)
@@ -280,26 +269,18 @@ class JobRunParityTest(unittest.TestCase):
    cfg={'rne_folder':str(t/'rne'),'default_output_folder':str(t/'rs'/'out'),'navigator_api_dll':str(dll),'accdb_template':str(t/'x.accdb'),
         'settings':{'backup_generations':3,'backup_enabled':True,'backup_retention_days':30,'backup_mode':'generations'},'jobs':[]}
    base=self.job('csv',rne_path=str(rp),output_folder=str(t/'rs'/'out'))
-   var={'enabled':True,'item':'受注日','scope':'listed','values':['A'],'pattern':'{値}','folder':''}
-   cases=[(base,True),(self.job('xlsx',rne_path=str(rp)),True),(self.job('accdb',rne_path=str(rp)),False),(dict(base,variants=var),True),(dict(base,variants=dict(var,method='parallel')),True),
-          (dict(base,post={'enabled':True,'steps':[{'op':'select','columns':['a']}]}),True),(dict(base,extra_formats=['txt']),True),
-          (dict(base,extra_formats=['accdb']),False),(dict(base,variants=var,extra_formats=['txt']),True)]
-   out=self._parent_call(t,[{'fn':'job_route','args':{'base':str(ROOT),'cfg':cfg,'job':j}} for j,_ in cases])
-   for (j,want),o in zip(cases,out):self.assertEqual(o['ok'] and o['result']['rust'],want,(j.get('output_format'),o))
-   # 回すと決めた対象を、親と同じ起こし方（payload に rust_worker）で動かす
    payload={'job':dict(base),'job_index':1,'total_jobs':1,'cfg':cfg,'user':'ok','server':'','dde_work':str(t/'rs'/'work'),'backup':str(t/'rs'/'backup'),
-            'program':str(ROOT),'rust_worker':str(core_exe())}
+            'program':str(ROOT)}
    e=dict(self.env(t,'rs'),DATARELAY_FIXED_NOW=NOW)
-   r=subprocess.run([str(core_exe()),'call'],input=json.dumps({'fn':'run_worker','args':{'python':sys.executable,'program_root':str(ROOT),'dir':str(t/'wd'),
+   r=subprocess.run([str(core_exe()),'call'],input=json.dumps({'fn':'run_worker','args':{'worker':str(core_exe()),'program_root':str(ROOT),'dir':str(t/'wd'),
         'payload':payload,'line':'ライン 1','limit_seconds':120}},ensure_ascii=False)+'\n',env=e,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
    w=json.loads(r.stdout.strip().splitlines()[-1])['result']
    self.assertEqual((w['code'],w['result']['ok'],w['result']['rows'],w['result']['columns']),(0,True,3,2),w)
    self.assertTrue((t/'rs'/'out'/'out.csv').is_file())
 
- def test_not_for_rust(self):
-  for job in (self.job('accdb'),):
-   self.run_one(job,expect_rust_refusal=True)
-
+ def test_accdb_without_a_template(self):
+  """ACCESS のひな形が無いときの止め方（書き出しそのものは tests/test_rust_accdb.py・実機）"""
+  py,_=self.run_one(self.job('accdb'));self.assertFalse(py[0]['ok']);self.assertIn('ACCDB空テンプレートがありません',py[0]['error'])
 
  def seed_split(self,mode='row',parts=2,axis='得意先',timing=True):
   """分割の裏付け（列定義の控えと、結果の一致を確かめ済みの割り当て）を、Python 側・Rust 側のそれぞれの設定の置き場へ入れる"""
@@ -317,9 +298,9 @@ class JobRunParityTest(unittest.TestCase):
   return self.job('csv',split_mode='force',_split_budget=3,**kw)
 
  def test_split_run(self):
-  """分割で取る対象（DATARELAY_SPLIT_WORKER は明示する）。片を同時に動かして 1 本へ結合し、仕上げへ渡す。結果・出力ファイル・結果の 1 行・偽の DLL の呼び出しの顔ぶれまで Python と同じ"""
+  """分割で取る対象。片を同時に動かして 1 本へ結合し、仕上げへ渡す。結果・出力ファイル・結果の 1 行・偽の DLL の呼び出しの顔ぶれまで Python と同じ"""
   for mode,parts,axis in (('row',2,'得意先'),('row',3,'得意先')):
-   py,rs=self.run_one(self.split_job(),pre=self.seed_split(mode,parts,axis),rs_env=SPLIT_ENV,parallel=True)
+   py,rs=self.run_one(self.split_job(),pre=self.seed_split(mode,parts,axis),parallel=True)
    r=py[0];self.assertTrue(r['ok'],r)
    how=f'行{parts}分割' if mode=='row' else f'列{parts}分割'
    self.assertEqual((r['split_shape'],r['split_parts'],r['row_axis'],r['split_how']),(mode,parts,axis if mode=='row' else '',how),r)
@@ -327,30 +308,8 @@ class JobRunParityTest(unittest.TestCase):
 
  def test_split_fallback(self):
   """分割で転んだら、分割なしで取り直す（公開するファイルを落とさない）。全体の行数の控えが無く、行で分ける前の確認ができない割り当て（OS を問わず必ず転ぶ）で、Python と同じ結果になる"""
-  py,rs=self.run_one(self.split_job(),pre=self.seed_split('row',2,timing=False),rs_env=SPLIT_ENV,parallel=True)
+  py,rs=self.run_one(self.split_job(),pre=self.seed_split('row',2,timing=False),parallel=True)
   r=py[0];self.assertTrue(r['ok'],r);self.assertEqual((r['split_shape'],r['split_parts'],r['rows']),('',0,3),r);self.assertNotIn('分割',r['result'])
-
- def test_split_goes_to_python_unless_chosen(self):
-  """分割で取る対象は、DATARELAY_SPLIT_WORKER=python の PC では Python のワーカーへ回る（親が先に決める）。それ以外は、期間指定つきも Rust のワーカー（2.179.0〜）"""
-  with tempfile.TemporaryDirectory() as tmp:
-   t=Path(tmp).resolve();(t/'dll').mkdir();(t/'rne').mkdir();(t/'rs'/'out').mkdir(parents=True);(t/'rs'/'work').mkdir();(t/'rs'/'backup').mkdir()
-   (t/'rs'/'local').mkdir();(t/'rs'/'data'/'Config').mkdir(parents=True)
-   dll=t/'dll'/'SymNaviA.dll';dll.write_bytes(fake_dll().read_bytes())
-   (t/'vault.json').write_text(json.dumps({'user':'ok','password':'pw','server':'','profiles':[],'origin':'form'},ensure_ascii=False),encoding='utf-8')
-   rp=t/'rne'/'cats.RNE';cond_rne(rp);self.seed_split('row',2,'得意先')(t/'rs')
-   cfg={'rne_folder':str(t/'rne'),'default_output_folder':str(t/'rs'/'out'),'navigator_api_dll':str(dll),'accdb_template':str(t/'x.accdb'),
-        'settings':{'backup_generations':3,'backup_enabled':True,'backup_retention_days':30,'backup_mode':'generations'},'jobs':[]}
-   plain=self.job('csv',rne_path=str(rp),output_folder=str(t/'rs'/'out'))
-   cases=[(self.split_job(rne_path=str(rp)),True),(dict(self.split_job(rne_path=str(rp)),period={'enabled':True}),True),
-          (dict(self.split_job(rne_path=str(rp)),split_mode='off'),True),(plain,True)]
-   def route(env):
-    qs=[{'fn':'job_route','args':{'base':str(ROOT),'cfg':cfg,'job':j}} for j,_ in cases]
-    r=subprocess.run([str(core_exe()),'call'],input='\n'.join(json.dumps(q,ensure_ascii=False) for q in qs)+'\n',env=env,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
-    return [json.loads(x) for x in r.stdout.split('\n') if x.strip()]
-   base=dict(self.env(t,'rs'),DATARELAY_FIXED_NOW=NOW)
-   chosen=route(dict(base,**SPLIT_ENV));plain_env=route(dict(base,DATARELAY_SPLIT_WORKER='python'))
-   for (j,want),o in zip(cases,chosen):self.assertEqual(o['ok'] and o['result']['rust'],want,(j.get('split_mode'),j.get('period'),o))
-   self.assertEqual([o['ok'] and o['result']['rust'] for o in plain_env],[False,False,True,True],'DATARELAY_SPLIT_WORKER=python なら、分割で取る対象は Python（期間指定つきも）')
 
  def test_extra_formats(self):
   """同時出力: 主の形式を公開したあと、同じ中間データから残りの形式も作って公開する（取り直さない）。
@@ -383,7 +342,7 @@ class JobRunParityTest(unittest.TestCase):
   行は ok のまま published=False〉）。どちらの OS でも、Python と Rust が同じ答えになること〈突き合わせ〉と、OS ごとの形を確かめる"""
   def pre(b):
    (b/'out').mkdir(exist_ok=True);(b/'out'/'out.txt').mkdir()
-  py,_=self.run_one(self.job('csv',extra_formats=['txt','sqlite3']),pre=pre,os_native=True)
+  py,_=self.run_one(self.job('csv',extra_formats=['txt','sqlite3']),pre=pre)
   r=py[0];self.assertTrue(r['ok'],r);txt,sql=r['extra_formats']
   self.assertTrue(sql['ok'] and sql['published'],sql)                 # 残りは続く
   if os.name=='nt':

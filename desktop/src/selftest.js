@@ -11,26 +11,6 @@
   try {
     const info = await (await fetch('/__desktop/info')).json();
     const program = info.info.program;
-    if (info.mode === 'restart') {
-      // 起こし直しの型: 外の試験が中身（Python）を強制終了する → 窓が問い合わせを待たずに起こし直す
-      const first = (await (await fetch('/api/instance')).json()).instance_id;
-      await fetch('/__desktop/note', json({ pid: info.info.backend.pid, instance: first }));
-      let now = first, tries = 0;
-      const t1 = performance.now();
-      while (now === first && tries < 120) {
-        await sleep(500);
-        tries++;
-        try { const r = await fetch('/api/instance'); if (r.ok) now = (await r.json()).instance_id; } catch (e) {}
-      }
-      ok('中身が止まっても、窓が起こし直す', now && now !== first, `${first} → ${now}（${Math.round(performance.now() - t1)}ms）`);
-      const r = await fetch('/api/residency');
-      ok('起こし直した中身が答える', r.status === 200, r.status);
-      const st = await (await fetch('/api/desktop-status')).json();
-      ok('アプリ監視に起こし直しが出る', st.restarts >= 1 && st.last_restart, `${st.restarts}回 ${st.last_restart}`);
-      const result = { ok: checks.every((c) => c.ok), checks };
-      await fetch('/__desktop/selftest', json(result));
-      return;
-    }
     if (info.mode === 'release-restart' && !info.relaunched) {
       // 開き直しの型: 画面の「開き直して新しい版にする」と同じ道（窓が後始末を頼み、新しい自分を --after-pid 付きで起こして終わる）。
       // 開き直した窓（relaunched）は、下の release の型の確かめを流す
@@ -44,9 +24,7 @@
       // 写しの中身・データの基準・各PCの名乗りが、配布の決まりどおりかを確かめる（外の試験は版とファイルを確かめる）
       const mon = await (await fetch('/api/desktop-status')).json();
       ok('配布の置き場から写したアプリとして動く（アプリ監視）', mon.place === 'installed', `place=${mon.place} exe=${mon.exe} 入れ替え=${mon.release_note || 'なし'}`);
-      // Python が居ない形（2.197.0〜の既定）では、中身が居ないので監視欄は「Python 無し」と出す（故障と見せない）
-      const offRel = info.info.python === null;
-      const wantMon = offRel ? 'Python 無し' : '正常';
+      const wantMon = '正常';
       let painted = '';
       for (let i = 0; i < 40 && painted !== wantMon; i++) { await sleep(250); painted = (document.getElementById('mon-state') || {}).textContent || ''; }
       ok(`画面の監視欄が「${wantMon}」と出す`, painted === wantMon, painted);
@@ -97,17 +75,15 @@
     let r = await fetch('/');
     const html = await r.text();
     ok('画面のひな形（/）は Rust が返す', r.status === 200 && by(r) === 'shell' && html.includes('DataRelay'), `${r.status} ${by(r)} ${html.length}B`);
-    // アプリ監視: 窓が中身（Python）の様子を答え、画面の監視欄がそれを出す
+    // アプリ監視: 窓が自分の様子を答え、画面の監視欄がそれを出す
     r = await fetch('/api/desktop-status');
     const mon = await r.json();
-    // Python が居ない形（info.python が null）では、中身は居ないと窓が答える。それ以外の期待は変えない
-    const off = info.info.python === null;
-    ok('窓が中身の様子を答える（アプリ監視）', by(r) === 'shell' && (off ? mon.python_off === true && mon.alive === false : mon.alive === true && mon.backend && mon.backend.pid === info.info.backend.pid), `${by(r)} alive=${mon.alive} pid=${mon.backend && mon.backend.pid} python_off=${mon.python_off}`);
+    ok('窓が自分の様子を答える（アプリ監視）', by(r) === 'shell' && mon.version === info.info.version && mon.pid > 0 && !!mon.started, `${by(r)} 版${mon.version} pid=${mon.pid} 起動=${mon.started}`);
     ok('exe の置き場が分かる（アプリ監視）', ['local', 'beside', 'env', 'installed'].includes(mon.place) && typeof mon.exe === 'string' && mon.exe.length > 0, `place=${mon.place} updated_from=${mon.updated_from || ''} exe=${mon.exe}`);
     let painted = '';
-    const want = off ? 'Python 無し' : '正常';
-    for (let i = 0; i < 40 && painted !== want; i++) { await sleep(250); painted = (document.getElementById('mon-state') || {}).textContent || ''; }
-    ok(off ? '画面の監視欄が「Python 無し」と出す（故障と見せない）' : '画面の監視欄が「正常」と出す', painted === want && (off || (document.getElementById('mon-pid') || {}).textContent === String(info.info.backend.pid)), `${painted} pid=${(document.getElementById('mon-pid') || {}).textContent}`);
+    for (let i = 0; i < 40 && painted !== '正常'; i++) { await sleep(250); painted = (document.getElementById('mon-state') || {}).textContent || ''; }
+    const monPid = (document.getElementById('mon-pid') || {}).textContent, monVer = (document.getElementById('mon-version') || {}).textContent;
+    ok('画面の監視欄が「正常」と出す', painted === '正常' && monPid === String(mon.pid) && monVer === mon.version, `${painted} pid=${monPid} 版${monVer}`);
 
     // Navigator の接続情報（1.99.0）: 新しい置き場では未登録なので、初めて開いたときに登録を聞く。
     // 画面から保存すると「登録済み」と描き、パスワードはどの答えにも出ない。確かめたら消して元に戻す
@@ -145,50 +121,50 @@
     r = await fetch('/static/app.js');
     ok('静的ファイルは Rust が返す', r.status === 200 && by(r) === 'shell', `${r.status} ${by(r)}`);
 
-    // 設定の読み出し（2.19.0〜 Rust の中身）。画面が起きたときの読み出しで Python が写しを整え終えているので、ここでは Rust が答える
+    // 設定の読み出し
     r = await fetch('/api/config');
     const cfg = await r.json();
     const plans = (cfg.jobs || []).every((j) => Array.isArray(j.output_plan) && typeof j.output_is_variable === 'boolean');
-    ok('移した API（設定の読み出し）は Rust の中身が答える', r.status === 200 && by(r) === 'core' && Array.isArray(cfg.jobs) && plans && cfg.settings && cfg.setting_defaults && typeof cfg.settings_revision === 'number' && Array.isArray(cfg.text_layouts), `${r.status} ${by(r)} 対象${(cfg.jobs || []).length}件 版${cfg.settings_revision}`);
+    ok('画面の API（設定の読み出し）は中身が答える', r.status === 200 && by(r) === 'core' && Array.isArray(cfg.jobs) && plans && cfg.settings && cfg.setting_defaults && typeof cfg.settings_revision === 'number' && Array.isArray(cfg.text_layouts), `${r.status} ${by(r)} 対象${(cfg.jobs || []).length}件 版${cfg.settings_revision}`);
     // 設定の保存（2.22.0〜 Rust の中身）。読んだ設定をそのまま送り返すと保存でき、版が1つ進む。古い版のままなら断る
     r = await fetch('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
     const sv = await r.json();
     const r2 = await fetch('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
-    ok('移した API（設定の保存）は Rust の中身が答える（古い版は断る）', r.status === 200 && by(r) === 'core' && sv.ok && sv.settings_revision === cfg.settings_revision + 1 && r2.status === 409 && by(r2) === 'core', `${r.status} ${by(r)} 版${cfg.settings_revision}→${sv.settings_revision} / 古い版 ${r2.status}`);
+    ok('画面の API（設定の保存）は中身が答える（古い版は断る）', r.status === 200 && by(r) === 'core' && sv.ok && sv.settings_revision === cfg.settings_revision + 1 && r2.status === 409 && by(r2) === 'core', `${r.status} ${by(r)} 版${cfg.settings_revision}→${sv.settings_revision} / 古い版 ${r2.status}`);
     // 画面からの書き込み（2.23.0〜 Rust の中身）。どれも元へ戻す（列の並びは今のまま保存し直す・止めたら戻す・作ったマスタは消す）
     const post = (path, body) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     r = await post('/api/settings/columns', { layout: (cfg.settings && cfg.settings.column_layout) || {} });
     const col = await r.json();
-    ok('移した API（一覧の列の並びの保存）は Rust の中身が答える', r.status === 200 && by(r) === 'core' && col.ok && Array.isArray(col.column_layout.order), `${r.status} ${by(r)}`);
+    ok('画面の API（一覧の列の並びの保存）は中身が答える', r.status === 200 && by(r) === 'core' && col.ok && Array.isArray(col.column_layout.order), `${r.status} ${by(r)}`);
     r = await post('/api/schedule-pause', { paused: true });
     const ps = await r.json();
     let w2 = await post('/api/schedule-pause', { paused: false });
     const pr = await w2.json();
-    ok('移した API（自動実行の一時停止と再開）は Rust の中身が答える', r.status === 200 && by(r) === 'core' && ps.pause.paused === true && w2.status === 200 && by(w2) === 'core' && pr.pause.paused === false, `${r.status} ${by(r)} 止める=${ps.pause && ps.pause.paused} / 戻す=${pr.pause && pr.pause.paused}`);
+    ok('画面の API（自動実行の一時停止と再開）は中身が答える', r.status === 200 && by(r) === 'core' && ps.pause.paused === true && w2.status === 200 && by(w2) === 'core' && pr.pause.paused === false, `${r.status} ${by(r)} 止める=${ps.pause && ps.pause.paused} / 戻す=${pr.pause && pr.pause.paused}`);
     r = await post('/api/text-layouts', { name: '自己診断の仮', columns: [{ name: 'a', start: 1, length: 3 }] });
     const nl = await r.json();
     w2 = await fetch('/api/text-layouts/' + encodeURIComponent((nl.layout && nl.layout.id) || 'x'), { method: 'DELETE' });
     const dl0 = await w2.json();
-    ok('移した API（読取マスタの保存と削除）は Rust の中身が答える', r.status === 200 && by(r) === 'core' && nl.ok && nl.layout.shape === '1列 / 3バイト' && w2.status === 200 && by(w2) === 'core' && dl0.ok, `${r.status} ${by(r)} ${nl.layout && nl.layout.shape} / 削除 ${w2.status} ${by(w2)}`);
+    ok('画面の API（読取マスタの保存と削除）は中身が答える', r.status === 200 && by(r) === 'core' && nl.ok && nl.layout.shape === '1列 / 3バイト' && w2.status === 200 && by(w2) === 'core' && dl0.ok, `${r.status} ${by(r)} ${nl.layout && nl.layout.shape} / 削除 ${w2.status} ${by(w2)}`);
     r = await post('/api/join-recipes', { name: '自己診断の仮', sources: [{ path: 'a.csv' }, { path: 'b.csv' }], joins: [{ keys: [{ left: 'k', right: 'k' }] }] });
     const nr = await r.json();
     w2 = await fetch('/api/join-recipes/' + encodeURIComponent((nr.recipe && nr.recipe.id) || 'x'), { method: 'DELETE' });
     const dr = await w2.json();
     const r3 = await fetch('/api/m-queries/' + encodeURIComponent('自己診断の無いクエリ'), { method: 'DELETE' });
     const dq = await r3.json();
-    ok('移した API（結合マスタの保存と削除・クエリの削除）は Rust の中身が答える', r.status === 200 && by(r) === 'core' && nr.ok && w2.status === 200 && by(w2) === 'core' && dr.ok && r3.status === 200 && by(r3) === 'core' && dq.ok === false, `${r.status} ${by(r)} / 削除 ${w2.status} ${by(w2)} / クエリ ${r3.status} ${by(r3)}`);
+    ok('画面の API（結合マスタの保存と削除・クエリの削除）は中身が答える', r.status === 200 && by(r) === 'core' && nr.ok && w2.status === 200 && by(w2) === 'core' && dr.ok && r3.status === 200 && by(r3) === 'core' && dq.ok === false, `${r.status} ${by(r)} / 削除 ${w2.status} ${by(w2)} / クエリ ${r3.status} ${by(r3)}`);
     // ファイル名の試し表示・実施記録の削除（2.24.0〜 Rust の中身）。記録の無い日を消すので、何も消えない
     r = await post('/api/preview-filename', { pattern: '日次_{now:YYYYMMDD}', format: 'csv' });
     const pf = await r.json();
     w2 = await post('/api/run-history/delete', { date: '1999-01-01' });
     const rh = await w2.json();
-    ok('移した API（ファイル名の試し表示・実施記録の削除）は Rust の中身が答える', r.status === 200 && by(r) === 'core' && /^日次_\d{8}\.csv$/.test(pf.filename) && pf.is_variable && pf.segments.length === 3 && w2.status === 200 && by(w2) === 'core' && rh.ok && rh.removed === 0, `${r.status} ${by(r)} ${pf.filename} / 削除 ${w2.status} ${by(w2)} ${rh.removed}件`);
-    // テキストの読み取り（2.26.0〜 Rust の中身）。アプリに入っている部品の一覧（config\\requirements.txt）を下読みする
-    r = await post('/api/text-preview', { path: '.\\config\\requirements.txt', layout: { encoding: 'utf-8', unit: 'char', columns: [{ name: '名前', start: 1, length: 5 }] }, lines: 3 });
+    ok('画面の API（ファイル名の試し表示・実施記録の削除）は中身が答える', r.status === 200 && by(r) === 'core' && /^日次_\d{8}\.csv$/.test(pf.filename) && pf.is_variable && pf.segments.length === 3 && w2.status === 200 && by(w2) === 'core' && rh.ok && rh.removed === 0, `${r.status} ${by(r)} ${pf.filename} / 削除 ${w2.status} ${by(w2)} ${rh.removed}件`);
+    // テキストの読み取り（2.26.0〜 Rust の中身）。アプリに入っている説明書き（config\\README.md）を下読みする
+    r = await post('/api/text-preview', { path: '.\\config\\README.md', layout: { encoding: 'utf-8', unit: 'char', columns: [{ name: '名前', start: 1, length: 5 }] }, lines: 3 });
     const tp = await r.json();
-    w2 = await post('/api/text-sniff', { path: '.\\config\\requirements.txt', layout: { encoding: 'utf-8' } });
+    w2 = await post('/api/text-sniff', { path: '.\\config\\README.md', layout: { encoding: 'utf-8' } });
     const ts = await w2.json();
-    ok('移した API（テキストの下読み・区切りの見当付け）は Rust の中身が答える', r.status === 200 && by(r) === 'core' && tp.ok && tp.rows.length >= 1 && tp.headers[0] === '名前' && w2.status === 200 && by(w2) === 'core' && ts.ok && ts.columns.length >= 1, `${r.status} ${by(r)} ${tp.rows && tp.rows.length}行 / 見当付け ${w2.status} ${by(w2)} ${ts.label}`);
+    ok('画面の API（テキストの下読み・区切りの見当付け）は中身が答える', r.status === 200 && by(r) === 'core' && tp.ok && tp.rows.length >= 1 && tp.headers[0] === '名前' && w2.status === 200 && by(w2) === 'core' && ts.ok && ts.columns.length >= 1, `${r.status} ${by(r)} ${tp.rows && tp.rows.length}行 / 見当付け ${w2.status} ${by(w2)} ${ts.label}`);
     // 結合マスタの組み立ての助け（2.27.0〜 Rust の中身）。候補・材料の持ち主・写しの片づけ
     r = await fetch('/api/join-candidates');
     const jc = await r.json();
@@ -196,73 +172,72 @@
     const jo = await w2.json();
     const r4 = await post('/api/join-cache/clear', {});
     const jk = await r4.json();
-    ok('移した API（結合の候補・材料の持ち主・写しの片づけ）は Rust の中身が答える', r.status === 200 && by(r) === 'core' && Array.isArray(jc.items) && jc.cache && w2.status === 200 && by(w2) === 'core' && jo.ok && jo.sources.length === 2 && jo.wait && r4.status === 200 && by(r4) === 'core' && jk.ok, `${r.status} ${by(r)} 候補${(jc.items || []).length} / 持ち主 ${w2.status} ${by(w2)} / 片づけ ${r4.status} ${by(r4)}`);
+    ok('画面の API（結合の候補・材料の持ち主・写しの片づけ）は中身が答える', r.status === 200 && by(r) === 'core' && Array.isArray(jc.items) && jc.cache && w2.status === 200 && by(w2) === 'core' && jo.ok && jo.sources.length === 2 && jo.wait && r4.status === 200 && by(r4) === 'core' && jk.ok, `${r.status} ${by(r)} 候補${(jc.items || []).length} / 持ち主 ${w2.status} ${by(w2)} / 片づけ ${r4.status} ${by(r4)}`);
     // 結合の材料1つの見出し（2.30.0〜 Rust の中身）。見本にファイルが無いので、無いファイルと空の場所の断りを見る
     w2 = await post('/api/join-source', { path: '自己診断の無いファイル.csv' });
     const js = await w2.json();
     const r5 = await post('/api/join-source', { path: ' ' });
-    ok('移した API（結合の材料の見出し）は Rust の中身が答える', w2.status === 400 && by(w2) === 'core' && js.ok === false && String(js.error).startsWith('ファイルがありません') && r5.status === 400 && by(r5) === 'core', `${w2.status} ${by(w2)} ${js.error} / 空 ${r5.status} ${by(r5)}`);
+    ok('画面の API（結合の材料の見出し）は中身が答える', w2.status === 400 && by(w2) === 'core' && js.ok === false && String(js.error).startsWith('ファイルがありません') && r5.status === 400 && by(r5) === 'core', `${w2.status} ${by(w2)} ${js.error} / 空 ${r5.status} ${by(r5)}`);
     // 結合の下読みとキーの見当（2.31.0〜 Rust の中身）。見本にファイルが無いので、ファイルが1つの断りと、つなぎ目の番号の外を見る
     w2 = await post('/api/join-preview', { recipe: { sources: [{ path: '自己診断の無いファイル.csv' }] } });
     const jp = await w2.json();
     const r6 = await post('/api/join-keys', { recipe: { sources: [{ path: '自己診断の無いファイル.csv' }] } });
     const jk2 = await r6.json();
-    ok('移した API（結合の下読み・キーの見当）は Rust の中身が答える', w2.status === 400 && by(w2) === 'core' && jp.ok === false && String(jp.error).includes('2つ以上') && r6.status === 400 && by(r6) === 'core' && jk2.error === 'つなぎ目がありません', `${w2.status} ${by(w2)} ${jp.error} / キー ${r6.status} ${by(r6)} ${jk2.error}`);
+    ok('画面の API（結合の下読み・キーの見当）は中身が答える', w2.status === 400 && by(w2) === 'core' && jp.ok === false && String(jp.error).includes('2つ以上') && r6.status === 400 && by(r6) === 'core' && jk2.error === 'つなぎ目がありません', `${w2.status} ${by(w2)} ${jp.error} / キー ${r6.status} ${by(r6)} ${jk2.error}`);
     // マスタの取り込み（JSON）と集計表の書き出し（2.32.0〜 Rust の中身）。取り込みは印の違う物を断る（何も書かない）
     w2 = await fetch('/api/text-layouts/import', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: JSON.stringify({ kind: '自己診断' }) });
     const im = await w2.json();
     const r7 = await post('/api/data-viewer/export-pivot', { format: 'csv', name: '自己診断', matrix: [['用途', '件数'], ['缶材', 3]] });
     const saved3 = decodeURIComponent(r7.headers.get('X-DR-Saved') || '');
-    ok('移した API（マスタの取り込み・集計表の CSV）は Rust の中身が答え、CSV は窓が保存する', w2.status === 400 && by(w2) === 'core' && String(im.error).includes('持ち出しファイルではありません') && r7.status === 204 && by(r7) === 'core' && /\.csv$/.test(saved3), `${w2.status} ${by(w2)} ${im.error} / CSV ${r7.status} ${by(r7)} ${saved3}`);
+    ok('画面の API（マスタの取り込み・集計表の CSV）は Rust の中身が答え、CSV は窓が保存する', w2.status === 400 && by(w2) === 'core' && String(im.error).includes('持ち出しファイルではありません') && r7.status === 204 && by(r7) === 'core' && /\.csv$/.test(saved3), `${w2.status} ${by(w2)} ${im.error} / CSV ${r7.status} ${by(r7)} ${saved3}`);
     // データの新しさと場所の確かめ（2.33.0〜 Rust の中身）
     w2 = await fetch('/api/freshness');
     const fr = await w2.json();
     const r8 = await post('/api/path-check', { item: '自己診断' });
-    ok('移した API（データの新しさ・場所の確かめ）は Rust の中身が答える', w2.status === 200 && by(w2) === 'core' && Array.isArray(fr.items) && typeof fr.summary === 'string' && r8.status === 400 && by(r8) === 'core', `${w2.status} ${by(w2)} ${fr.summary} / 確かめ ${r8.status} ${by(r8)}`);
+    ok('画面の API（データの新しさ・場所の確かめ）は中身が答える', w2.status === 200 && by(w2) === 'core' && Array.isArray(fr.items) && typeof fr.summary === 'string' && r8.status === 400 && by(r8) === 'core', `${w2.status} ${by(w2)} ${fr.summary} / 確かめ ${r8.status} ${by(r8)}`);
     // このPCでの場所（2.34.0〜 Rust の中身）
     w2 = await fetch('/api/machine-paths');
     const mp = await w2.json();
-    ok('移した API（このPCでの場所）は Rust の中身が答える', w2.status === 200 && by(w2) === 'core' && Array.isArray(mp.rows) && mp.rows.length === 7 && mp.fixed.length === 8 && !!mp.host, `${w2.status} ${by(w2)} ${mp.summary} / ${mp.host}`);
+    ok('画面の API（このPCでの場所）は中身が答える', w2.status === 200 && by(w2) === 'core' && Array.isArray(mp.rows) && mp.rows.length === 7 && mp.fixed.length === 8 && !!mp.host, `${w2.status} ${by(w2)} ${mp.summary} / ${mp.host}`);
     // データビュワー（2.28.0〜 Rust の中身）。見本に対象が無いので、一覧と、無い対象の答えを見る
     r = await fetch('/api/data-viewer/jobs');
     const dv = await r.json();
     w2 = await fetch('/api/data-viewer/' + encodeURIComponent('自己診断の無い対象'));
     const dn = await w2.json();
-    ok('移した API（データビュワーの一覧・無い対象）は Rust の中身が答える', r.status === 200 && by(r) === 'core' && Array.isArray(dv.items) && w2.status === 404 && by(w2) === 'core' && dn.ok === false, `${r.status} ${by(r)} ${(dv.items || []).length}件 / 無い対象 ${w2.status} ${by(w2)}`);
+    ok('画面の API（データビュワーの一覧・無い対象）は中身が答える', r.status === 200 && by(r) === 'core' && Array.isArray(dv.items) && w2.status === 404 && by(w2) === 'core' && dn.ok === false, `${r.status} ${by(r)} ${(dv.items || []).length}件 / 無い対象 ${w2.status} ${by(w2)}`);
     // 版を進めたので、画面にも読み直してもらう（古い版のままだと、画面の次の自動保存が断られて変更を落とす）
     if (typeof window.init === 'function') await window.init();
     r = await fetch('/api/text-layouts');
     const tl = await r.json();
-    ok('移した API（読取マスタの一覧）は Rust の中身が答える', r.status === 200 && by(r) === 'core' && tl.ok && Array.isArray(tl.items) && tl.encodings.length === 7 && tl.types.length === 6, `${r.status} ${by(r)} ${(tl.items || []).length}件`);
+    ok('画面の API（読取マスタの一覧）は中身が答える', r.status === 200 && by(r) === 'core' && tl.ok && Array.isArray(tl.items) && tl.encodings.length === 7 && tl.types.length === 6, `${r.status} ${by(r)} ${(tl.items || []).length}件`);
     r = await fetch('/api/join-recipes');
     const jr = await r.json();
-    ok('移した API（結合マスタの一覧）は Rust の中身が答える', r.status === 200 && by(r) === 'core' && jr.ok && Array.isArray(jr.items) && jr.max_sources === 8 && Array.isArray(jr.layouts), `${r.status} ${by(r)} ${(jr.items || []).length}件`);
+    ok('画面の API（結合マスタの一覧）は中身が答える', r.status === 200 && by(r) === 'core' && jr.ok && Array.isArray(jr.items) && jr.max_sources === 8 && Array.isArray(jr.layouts), `${r.status} ${by(r)} ${(jr.items || []).length}件`);
     r = await fetch('/api/schedule-preview');
     const sp = await r.json();
-    ok('移した API（予定の一覧）は Rust の中身が答える', r.status === 200 && by(r) === 'core' && Array.isArray(sp.items) && sp.pause && typeof sp.pause.paused === 'boolean', `${r.status} ${by(r)} ${(sp.items || []).length}件`);
+    ok('画面の API（予定の一覧）は中身が答える', r.status === 200 && by(r) === 'core' && Array.isArray(sp.items) && sp.pause && typeof sp.pause.paused === 'boolean', `${r.status} ${by(r)} ${(sp.items || []).length}件`);
     r = await fetch('/api/calendar');
     const cal = await r.json();
-    ok('移した API（カレンダー）は Rust の中身が答える', r.status === 200 && by(r) === 'core' && cal.days_in_month >= 28 && Array.isArray(cal.scheduled) && Array.isArray(cal.executed), `${r.status} ${by(r)} ${cal.year}/${cal.month} 予定${(cal.scheduled || []).length}`);
+    ok('画面の API（カレンダー）は中身が答える', r.status === 200 && by(r) === 'core' && cal.days_in_month >= 28 && Array.isArray(cal.scheduled) && Array.isArray(cal.executed), `${r.status} ${by(r)} ${cal.year}/${cal.month} 予定${(cal.scheduled || []).length}`);
 
-    // Rust を主にする移行（2.15.0〜）: 移した API は中身の Rust の側が答え、Python へは送らない
     r = await fetch('/api/version');
     const ver = await r.json();
-    ok('移した API（版と更新履歴）は Rust の中身が答える', r.status === 200 && by(r) === 'core' && ver.version === info.info.shell_version && Array.isArray(ver.changelog) && ver.changelog.length > 100, `${r.status} ${by(r)} ${ver.version} ${ver.changelog && ver.changelog.length}版`);
+    ok('画面の API（版と更新履歴）は中身が答える', r.status === 200 && by(r) === 'core' && ver.version === info.info.shell_version && Array.isArray(ver.changelog) && ver.changelog.length > 100, `${r.status} ${by(r)} ${ver.version} ${ver.changelog && ver.changelog.length}版`);
     r = await fetch('/api/period-preview', json({ target: 'cond', range: 'from', unit: 'day', from_offset: -90, sample: '2026/1/1' }));
     const pv = await r.json();
-    ok('移した API（期間の試算）は Rust の中身が答える', r.status === 200 && by(r) === 'core' && pv.ok && pv.kind === 'cond' && /^\d{4}\/\d{1,2}\/\d{1,2}$/.test(pv.lvalue), `${r.status} ${by(r)} ${pv.summary}`);
+    ok('画面の API（期間の試算）は中身が答える', r.status === 200 && by(r) === 'core' && pv.ok && pv.kind === 'cond' && /^\d{4}\/\d{1,2}\/\d{1,2}$/.test(pv.lvalue), `${r.status} ${by(r)} ${pv.summary}`);
     r = await fetch('/api/docs');
     const dl = await r.json();
-    ok('移した API（仕様書の一覧）は Rust の中身が答える', r.status === 200 && by(r) === 'core' && dl.ok && dl.docs.length >= 1 && dl.docs[0].available, `${r.status} ${by(r)} ${dl.docs && dl.docs.map((d) => d.path).join(',')}`);
+    ok('画面の API（仕様書の一覧）は中身が答える', r.status === 200 && by(r) === 'core' && dl.ok && dl.docs.length >= 1 && dl.docs[0].available, `${r.status} ${by(r)} ${dl.docs && dl.docs.map((d) => d.path).join(',')}`);
     r = await fetch('/api/path-convert', json({ value: '.\\static', mode: 'absolute' }));
     const pc = await r.json();
-    ok('移した API（パスの変換）は Rust の中身が答える', r.status === 200 && by(r) === 'core' && /^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(pc.resolved || '') && /static$/.test(pc.resolved) && pc.where && pc.where.exists, `${r.status} ${by(r)} ${pc.resolved}`);
+    ok('画面の API（パスの変換）は中身が答える', r.status === 200 && by(r) === 'core' && /^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(pc.resolved || '') && /static$/.test(pc.resolved) && pc.where && pc.where.exists, `${r.status} ${by(r)} ${pc.resolved}`);
     r = await fetch('/api/login');
     const lg = await r.json();
-    ok('移した API（Navigator の接続情報）は Rust の中身が答える', r.status === 200 && by(r) === 'core' && lg.ok && typeof lg.saved === 'boolean' && typeof lg.where === 'string' && !('password' in lg), `${r.status} ${by(r)} ${lg.vault} saved=${lg.saved}`);
+    ok('画面の API（Navigator の接続情報）は中身が答える', r.status === 200 && by(r) === 'core' && lg.ok && typeof lg.saved === 'boolean' && typeof lg.where === 'string' && !('password' in lg), `${r.status} ${by(r)} ${lg.vault} saved=${lg.saved}`);
     r = await fetch('/api/log?limit=50&filter=all');
     const lgr = await r.json();
-    ok('移した API（記録の読み出し）は Rust の中身が答える', r.status === 200 && by(r) === 'core' && typeof lgr.text === 'string' && lgr.total > 0 && Array.isArray(lgr.filters) && lgr.filters.length === 3, `${r.status} ${by(r)} ${lgr.total}行 ${lgr.size_mb}MB`);
+    ok('画面の API（記録の読み出し）は中身が答える', r.status === 200 && by(r) === 'core' && typeof lgr.text === 'string' && lgr.total > 0 && Array.isArray(lgr.filters) && lgr.filters.length === 3, `${r.status} ${by(r)} ${lgr.total}行 ${lgr.size_mb}MB`);
 
     r = await fetch('/api/rne-shape', json({ rne_path: `${program}/samples/rne/集計表形式サンプル.RNE` }));
     const shape = await r.json();
@@ -282,9 +257,9 @@
     t = performance.now();
     for (let i = 0; i < 20; i++) await (await fetch('/static/app.css')).text();
     const staticMs = (performance.now() - t) / 20;
-    ok('速さ（1回あたり）', apiMs < 200, `Python の API ${apiMs.toFixed(1)}ms / Rust の部品 ${staticMs.toFixed(1)}ms`);
+    ok('速さ（1回あたり）', apiMs < 200, `中身の API ${apiMs.toFixed(1)}ms / 窓の部品 ${staticMs.toFixed(1)}ms`);
 
-    // ダウンロード: Python が「保存してください」と答えたら、窓が保存ダイアログで受けて書く（画面は移動しない）
+    // ダウンロード: 中身が「保存してください」と答えたら、窓が保存ダイアログで受けて書く（画面は移動しない）
     r = await fetch('/api/bundle/export?parts=jobs,schedules,layouts,recipes');
     const saved = decodeURIComponent(r.headers.get('X-DR-Saved') || '');
     ok('ダウンロードを窓が保存する（ZIP・日本語の名前）', r.status === 204 && /\.zip$/.test(saved), `${r.status} ${saved}`);
@@ -367,14 +342,14 @@
     const fdAll = fdSeen();
     document.querySelector('#m-folder-conds [data-k="pattern"]').click();
     const fdIn = document.querySelector('#m-folder-edit input');
-    fdIn.value = 'requirements*.txt';
+    fdIn.value = 'README*.md';
     fdIn.dispatchEvent(new Event('input'));
     document.querySelector('#m-folder-include [data-v="file"]').click();
-    for (let i = 0; i < 60 && !(folderPeek && folderPeek.ok && fdSeen().length && fdSeen().every((x) => x.startsWith('requirements'))); i++) await sleep(150);
+    for (let i = 0; i < 60 && !(folderPeek && folderPeek.ok && fdSeen().length && fdSeen().every((x) => x.startsWith('README'))); i++) await sleep(150);
     const fdJob = collectJob(), fdFiles = fdSeen();
     $('#editor').close();
     ok('フォルダーの一覧（場所を入れると中が出る・名前で絞れる・新しい対象は SQLite3 で名前も入る）',
-      fdFirst && fdAll[0] === 'config' && fdAll.includes('requirements.txt') && fdFiles.includes('requirements.txt') && fdJob.source === 'folder' && fdJob.folder.include === 'file' && fdJob.folder.pattern.join() === 'requirements*.txt'
+      fdFirst && fdAll[0] === 'config' && fdAll.includes('README.md') && fdFiles.includes('README.md') && fdJob.source === 'folder' && fdJob.folder.include === 'file' && fdJob.folder.pattern.join() === 'README*.md'
         && fdJob.output_format === 'sqlite3' && fdJob.output_file === 'configの一覧.sqlite3' && fdJob.name === 'configの一覧' && fdJob.table === 'DATA',
       `${fdFirst} / ${fdAll.slice(0, 4).join(',')}（${fdAll.length}行） / ${fdFiles.join(',')} / ${fdJob.output_file}・${fdJob.name}・${fdJob.table} ${folderPeek && folderPeek.error || ''}`);
     document.querySelector('nav button[data-p="jobs"]').click();
@@ -401,7 +376,7 @@
       `帯 ${navInBar} / 小窓 ${popOpen} / ${sumSet} → ${sumReset} / 閉じる ${popClosed} / 選択 ${jobRows}件 ${selShown} → ${selBack}`);
 
     // tkinter・os.startfile の置き換え（答えの形はいまと同じ {"path": ...}）
-    // 設定のパスは相対（アプリフォルダー基準）・<PC>（この PC の作業場所）のことがある。窓は Python と同じ決まりで実際の場所へ直す
+    // 設定のパスは相対（アプリフォルダー基準）・<PC>（この PC の作業場所）のことがある。窓は中身と同じ決まりで実際の場所へ直す
     const absolute = (p) => typeof p === 'string' && /^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(p);
     r = await fetch('/api/pick-file', json({ initial: 'samples/rne', types: [['RNEファイル', '*.RNE'], ['すべて', '*.*']] }));
     const picked = await r.json();
@@ -448,7 +423,7 @@
 
     const info2 = await (await fetch('/__desktop/info')).json();
     ok('通知領域のアイコンがある', info2.tray === true, info2.tray);
-    // 保存した物: 登録内容の ZIP・集計表の EXCEL（Python）・集計表の CSV（Rust の中身。2.32.0〜）
+    // 保存した物: 登録内容の ZIP・集計表の EXCEL・集計表の CSV
     ok('保存したファイルを窓が覚えている', info2.saved.length === 3 && ['.zip', '.xlsx', '.csv'].every((x) => info2.saved.some((p) => p.endsWith(x))), `${info2.saved.length}件: ${info2.saved.map((p) => p.split(/[\\/]/).pop()).join(' | ')}`);
 
     // 常駐: 自動実行の予定を入れてから × を押す → 窓は隠れ、通知領域に残る（終わらない）
@@ -468,7 +443,7 @@
     }
     ok('× を押すと、窓は隠れて常駐する（終わらない）', after.visible === false && after.resident_reason === reason, `visible=${after.visible} reason=${after.resident_reason}`);
     r = await fetch('/api/status');
-    ok('常駐中も中身（Python）は答える', r.status === 200, r.status);
+    ok('常駐中も中身は答える', r.status === 200, r.status);
     await fetch('/__desktop/show', { method: 'POST' });
     await sleep(300);
     const shown = await (await fetch('/__desktop/info')).json();
@@ -487,10 +462,10 @@
     ok('「タスクバーへ」で窓が隠れる', hid.visible === false, `visible=${hid.visible}`);
     await fetch('/__desktop/show', { method: 'POST' });
 
-    // 実行役が Rust（DATARELAY_RUNNER=rust）: 手元の対象を1件、本物のワーカーで流す。受け口は Rust が答え、中身（Python）にも実行中と見える
-    if (info.runner === 'rust' && info.input) {
+    // 手元の対象を1件、本物のワーカーで流す
+    if (info.input) {
       r = await fetch('/api/status');
-      ok('実行役が Rust のとき、状態は Rust が答える', by(r) === 'core' && (await r.json()).step !== undefined, by(r));
+      ok('実行の状態を中身が答える', by(r) === 'core' && (await r.json()).step !== undefined, by(r));
       const cfg2 = await (await fetch('/api/config')).json();
       const lay = await (await fetch('/api/text-layouts', json({ name: '実行の試験', mode: 'delimited', delimiter: 'comma', header_row: true, encoding: 'cp932',
         columns: [{ name: '番号', field: 1 }, { name: '品名', field: 2 }] }))).json();
@@ -500,24 +475,24 @@
       ok('実行の試験の対象を登録できた', r.status === 200, r.status);
       r = await fetch('/api/run', json({ job_ids: ['selftest-run'], parallel_lines: 2 }));
       const q = await r.json();
-      ok('実行を入れられる（受け口は Rust）', r.status === 200 && by(r) === 'core' && q.ok === true && q.job_names[0] === '実行の試験', `${r.status} ${by(r)} ${JSON.stringify(q)}`);
-      let sawRunning = false, sawPython = false, last = null;
+      ok('実行を入れられる', r.status === 200 && by(r) === 'core' && q.ok === true && q.job_names[0] === '実行の試験', `${r.status} ${by(r)} ${JSON.stringify(q)}`);
+      let sawRunning = false, sawResident = false, last = null;
       for (let i = 0; i < 400; i++) {
         last = await (await fetch('/api/status')).json();
         if (last.running) {
           sawRunning = true;
-          if (!sawPython) sawPython = (await (await fetch('/api/residency')).json()).running === true;
+          if (!sawResident) sawResident = (await (await fetch('/api/residency')).json()).running === true;
         } else if (last.step === 'complete' || last.step === 'error') break;
         await sleep(100);
       }
       ok('走っているあいだ、状態に実行中と出る', sawRunning, `step=${last && last.step}`);
-      ok('走っているあいだ、中身（Python）も実行中と答える（開き直し・削除の見張りが効く）', sawPython, `python の見え方=${sawPython}`);
+      ok('走っているあいだ、常駐の理由も実行中と答える（開き直し・終了の見張りが効く）', sawResident, `見え方=${sawResident}`);
       ok('実行が正常に終わる', last && last.step === 'complete' && String(last.last_result).startsWith('正常終了') && last.failed_jobs === 0 && last.completed_jobs === 1,
         `${last && last.step} ${last && last.last_result}`);
       const qd = await (await fetch('/api/execution-queue')).json(), al = await (await fetch('/api/alerts')).json();
       ok('終わったあと、待機キューも知らせも空', qd.total_count === 0 && al.count === 0, `キュー${qd.total_count} 知らせ${al.count}`);
       const res = await (await fetch('/api/residency')).json();
-      ok('終わったあと、中身（Python）は走っていないと答える', res.running === false, JSON.stringify(res));
+      ok('終わったあと、常駐の理由も走っていないと答える', res.running === false, JSON.stringify(res));
     }
 
     // ブラウザ版の受け口（心拍・閉じる知らせ）は中身から外してある（1.96.0）
@@ -526,8 +501,7 @@
       const g = await fetch(u, m === 'POST' ? json({}) : {});
       gone.push(`${u}=${g.status}`);
     }
-    // Python が居ない形では、窓が持たない道は中身へ回って 503（python_off）で断られる。404 でなく 503 になるのが、その形の正しい答え
-    ok('ブラウザ版の受け口（心拍・閉じる知らせ）が無い', gone.every((x) => x.endsWith(off ? '=503' : '=404')), gone.join(' '));
+    ok('ブラウザ版の受け口（心拍・閉じる知らせ）が無い', gone.every((x) => x.endsWith('=404')), gone.join(' '));
   } catch (e) {
     ok('例外', false, e && e.stack ? e.stack : e);
   }

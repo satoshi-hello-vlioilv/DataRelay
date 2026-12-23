@@ -2,7 +2,7 @@
 //!
 //! DLL は外部のネイティブコードで、読み取り中の異常は例外にならずプロセスごと落ちる。本体と同じプロセスで動かすと画面まで巻き添えになるため、
 //! 親（`run_inspect_worker`）は自分と同じ実行ファイルを `--navi-worker <payload.json>` で起こし、結果をファイルで受け取る。
-//! 渡す中身（payload.json）にパスワードは書かない。子が自分で置き場から読む（Python のワーカーと同じ）。
+//! 渡す中身（payload.json）にパスワードは書かない。子が自分で置き場から読む。
 use crate::inspect::{self, Ask};
 use crate::navi::{Codec, Navi};
 use crate::periodrun;
@@ -95,7 +95,7 @@ pub fn open_navi_traced(core: &Core, cfg: &Map<String, Value>) -> Result<Opened,
         let bits = if cand.is_file() { ns::pe_bits(&cand) } else { None };
         if let Some(b) = bits.filter(|b| *b != pybits) {
             attempts.push(json!({"path": shown, "exists": true, "dll_bits": b, "python_bits": pybits, "result": "bit_mismatch"}));
-            errors.push(format!("{shown}: DLL={b}bit / Python={pybits}bit のため対象外"));
+            errors.push(format!("{shown}: DLL={b}bit / アプリ={pybits}bit のため対象外"));
             continue;
         }
         if cand.is_absolute() && !cand.is_file() {
@@ -207,7 +207,7 @@ pub fn process_catalog_inspect(
                     Ok(None) => Err(format!("invalid literal for int() with base 10: {}", pyish::py_repr(v))),
                     Err(_) => Ok(8000),
                 },
-                _ => pyish::int_or(Some(v), 8000).map_err(|_| "Python int too large to convert to C long".to_string()),
+                _ => pyish::int_or(Some(v), 8000).map_err(|_| "数が大きすぎます".to_string()),
             },
             _ => Ok(8000),
         }
@@ -347,7 +347,7 @@ fn job_main(core: &Core, payload: &Value, result_path: &Path) -> i32 {
             let mut m = Map::new();
             m.insert("ok".into(), json!(false));
             m.insert("job".into(), json!(pyish::text_or_empty(job.get("name"))));
-            m.insert("error".into(), json!(format!("この対象は Rust のワーカーでは取れません（{why}）")));
+            m.insert("error".into(), json!(format!("この対象は実行できません（{why}）")));
             m
         }
         Ok(()) => {
@@ -396,7 +396,7 @@ fn local_main(core: &Core, payload: &Value, lc: &Value, result_path: &Path) -> i
             let mut m = Map::new();
             m.insert("ok".into(), json!(false));
             m.insert("job".into(), json!(pyish::text_or_empty(job.get("name"))));
-            m.insert("error".into(), json!(format!("この対象は Rust のワーカーでは取れません（{why}）")));
+            m.insert("error".into(), json!(format!("この対象は実行できません（{why}）")));
             m
         }
         Ok(()) => {

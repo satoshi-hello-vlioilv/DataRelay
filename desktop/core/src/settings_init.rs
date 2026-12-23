@@ -148,7 +148,7 @@ impl From<String> for SchemaFail {
     }
 }
 
-/// 1度だけ init を行う（失敗したら false。呼び出し側は、これまでどおり Python へ回す）。
+/// 1度だけ init を行う（失敗したら false）。
 pub fn ensure(core: &Core) -> bool {
     static DONE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
     let Some(p) = places(core) else { return false };
@@ -173,6 +173,10 @@ pub fn ensure(core: &Core) -> bool {
 /// 起動のはじめの手順を行う（app.init_settings_db）。失敗しても Python と同じく続けられる所は続け、記録に残す。
 pub fn init(core: &Core) -> E {
     let p = places(core).ok_or("置き場を決められません")?;
+    // 共有の users\<名前> は、本人だけのアクセス権で作る（中の Config を作る前に）
+    if let Some(b) = core.bases().filter(|b| b.data_source == "user") {
+        crate::privatedir::ensure_logged(Path::new(&b.data_root), "users").map_err(|e| e.to_string())?;
+    }
     if let Some(d) = p.master.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
@@ -457,7 +461,7 @@ fn migrations(core: &Core, local: &Path) {
 }
 
 /// 古い config.json（設定をまだ SQLite へ移す前の版）があり、設定が空なら、取り込んで app_settings へ移す（app.migrate_legacy_settings）。
-/// 取り込めない（辞書でない・読めない・Rust が Python と同じに保存できない）ときは触らず、Python に任せる。
+/// 取り込めない（辞書でない・読めない・保存できない）ときは触らない。
 fn migrate_legacy(core: &Core) {
     let (Some(p), Some(b)) = (places(core), core.bases()) else { return };
     let legacy = PathBuf::from(paths::join(&b.data_root, "config.json"));

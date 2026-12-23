@@ -2920,6 +2920,7 @@ body>main{width:var(--app-shell);max-width:var(--app-shell);
 .lg-report{width:360px}
 .lg-monpop{width:min(760px,80vw)}
 .lg-monpop .hb-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.lg-monpop .hb-grid .is-wide{grid-column:span 2}
 .lg-menu{min-width:260px;padding:6px;gap:2px}
 .lg-menu>button{justify-content:flex-start;text-align:left;height:32px;padding:0 10px;background:transparent;color:#17384e;border:0;font-size:12.5px;font-weight:700;filter:none}
 .lg-menu>button:hover{background:#eef5f7}

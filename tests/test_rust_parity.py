@@ -1,8 +1,6 @@
-"""Rust へ移したルートが、Python と同じ答えを返すか（Rust を主にする移行の評価・2.15.0〜。migration/FEASIBILITY.md §14）。
+"""画面の問い合わせ（ルート）の答えが、Python だったときと同じか。
 
-移したルートの Python の受け口は、最後の段まで「振る舞いの基準」として残す。ここで同じ問い合わせを
-Python（Flask の受け口をプロセスの中で呼ぶ）と Rust（desktop/core の datarelay-core answer）の両方へ送り、
-番号と本文の JSON を比べる。場合は tests/parity/cases.json と、抽出期間の組み合わせ（ここで作る）。
+同じ問い合わせを Rust（desktop/core の datarelay-core answer）へ送り、番号と本文の JSON を、Python の答えの写し（tests/golden.py）と比べる。場合は tests/parity/cases.json と、抽出期間の組み合わせ（ここで作る）。
 
 Rust の答え口は `cd desktop && cargo build --locked` で desktop/target/debug/datarelay-core にできる
 （CI は release）。見つからなければ止める（黙って飛ばすと、比べていないのに通ってしまう）。
@@ -92,7 +90,7 @@ def comparable(body,ignore,resolve=False):
 
 
 # 写し（Linux）の答えが、Windows の置き場の並び（作業フォルダーが D:、一時フォルダーが C:）では成り立たない場合。
-# 実測（PR #255 の Windows CI 4 回目）: 別のドライブへは相対の道を作れず、Rust は 400（写しは 200）。生の Python との並走（DATARELAY_GOLDEN_USE=live）で、この場合も確かめている
+# 実測（PR #255 の Windows CI 4 回目）: 別のドライブへは相対の道を作れず、Rust は 400（写しは 200）。Windows の生の Python も 400 だった（2.231.0 までの CI で確かめた）
 OS_CASES={'パス（絶対→相対）'}
 
 
@@ -138,6 +136,6 @@ class RustParityTest(unittest.TestCase):
   self.assertGreater(len(self.cases),300)
 
  def test_rust_lists_the_same_routes(self):
-  """答え口が名乗るルートと、ROUTES の表（この試験と route_plan の試験が読む物）が同じ。"""
+  """答え口が名乗るルートと、ROUTES の表（この試験が読む物）が同じ。"""
   r=subprocess.run([str(core_exe()),'routes'],capture_output=True,text=True,encoding='utf-8',timeout=60)
   self.assertEqual(json.loads(r.stdout),core_routes())

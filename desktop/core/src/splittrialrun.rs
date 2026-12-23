@@ -7,7 +7,7 @@
 //!   3) 1 本に結合する（splitmerge）                   4) 基準と突き合わせる（splitfiles::compare_csv_content）
 //!
 //! 進み具合は splitbatch.rs の状態へ書く。Python と同じ答えの辞書を返し、ファイルの置き場・記録の文・数の丸めも Python に合わせる。
-//! Python と違うのは、途中で Rust では決められない形に出会ったとき: 影実行は途中から Python へ回せないので、その場で失敗の答えにする。
+//! 途中で決められない形に出会ったときは、その場で失敗の答えにする。
 
 use crate::config::{self, Pass};
 use crate::racers::{RacerSpec, Run, Tick};
@@ -484,7 +484,7 @@ fn spawn(
         let (eb, es) = if phase == "race" { (expect_bytes, expect_seconds.map(|s| s * 1.6)) } else { (expect_bytes, expect_seconds) };
         splitbatch::tick(core, phase, &label2, &paths, eb, elapsed, es, &note, &states);
     };
-    let run = Run { python: env.python, program_root: env.program_root, work: ctx.work, timeout, limit: None };
+    let run = Run { exe: env.exe, program_root: env.program_root, work: ctx.work, timeout, limit: None };
     run.run(&racers, &|_| false, &|| false, Some(&on_tick))
 }
 

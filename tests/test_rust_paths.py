@@ -88,9 +88,7 @@ def text_sha_keep_escapes(text):
 # 写しは Linux（posixpath）の答えで、Windows の Rust は動いている OS の Python（ntpath）をまねるので、写しとは答えが違うのが正しい。
 # 実測（PR #255 の Windows CI 5〜7 回目）: 割れた呼び出しは、すべてこの分類の関数。残りの関数は、区切りの違い以外の差が 1 件も出ていない。
 # 手元で ntpath をまねて（os.path=ntpath・os.sep='\\'）同じ呼び出しを流して洗い出した（expand の `%%`・`~`、data_root の `~` が変わる）。
-# **安全網**: この分類の呼び出しは、Windows では生の Python の道（DATARELAY_GOLDEN_USE=live。CI の「生の Python の道」の手順）が、同じ呼び出しを
-# Windows の Python（ntpath）と Rust で突き合わせる。Python を外すときは、この分類の関数ごとに、Windows の期待値を固定した Rust の単体試験が要る。
-# 手元（Linux）で洗い出せない分（Path の Windows 側の意味・UNC）は、Windows でしか確かめられない。
+# この分類の関数の Windows の答えは、Rust の単体試験（desktop/core/src/paths.rs の「Windows の流儀」。Python 3.12 の ntpath で計算した固定値）が確かめる。
 OS_NATIVE_FNS=frozenset({'expand','py_path','resolve','release_root','update_dir','data_root','users_root','user_dir'})
 
 
@@ -110,7 +108,7 @@ class RustPathsTest(unittest.TestCase):
    r=subprocess.run(cmd,input=stdin,env=env,cwd=str(t),capture_output=True,text=True,encoding='utf-8',timeout=120)
    if r.returncode:raise AssertionError(r.stderr[-3000:])
    return r.stdout
-  # 段 9d: Python の答えは、写し取った固定の値（tests/parity/expected）で比べる（Windows・取り直しのときだけ生の Python）。
+  # 段 9d: Python の答えは、写し取った固定の値（tests/parity/expected）で比べる（取り直すときだけ生の Python）。
   # 頼み＝問いの全部（フォルダーの状態は問いの中の道に出る。置いたファイルの中身も控えに入れる）。一時フォルダーの名前は直る
   cls.py=golden.answer(__name__,'py',{'calls':cls.calls,'files':cls.fixture_files(t)},t,
                        lambda:json.loads(run([ref_python(),'-c',PY,str(ROOT)],json.dumps(cls.calls,ensure_ascii=False)).strip().splitlines()[-1]),salt=PY)

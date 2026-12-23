@@ -75,7 +75,7 @@ class NaviStatusParityTest(unittest.TestCase):
     if c['kind']=='issues':return issues(c['attempts'],c['python_bits'],c['exports'],c['bound'],c['requirement'])
     return readiness(c['info'])
    return [json.loads(json.dumps(py(c),ensure_ascii=False)) for c in cases]
-  # 段 9d: Python（lib/navi_diag.py）の答えは、写し取った固定の値（tests/parity/expected）で比べる。写しが使えないとき（Windows・取り直し）だけ生の Python
+  # 段 9d: Python（lib/navi_diag.py）の答えは、写し取った固定の値（tests/parity/expected）で比べる。写しが使えないとき（取り直すとき）だけ生の Python
   want=golden.answer(__name__,'status',cases,None,live);got=run_rust(cases)
   bad=[(cases[i],want[i],got[i]) for i in range(len(cases)) if want[i]!=got[i]]
   self.assertEqual(bad[:2],[],f'{len(bad)} 件が食い違う')

@@ -7,7 +7,7 @@
   GET /api/docs/<doc_id> … 同じ一覧の 1 件と、ファイルの中身（改行は \\n にそろえる）。無い id・無いファイルの誤りの文
 実行: python -m unittest tests.test_rust_core_only -v
 """
-import json,os,re,subprocess,sys,tempfile,tomllib,unittest
+import json,subprocess,sys,tempfile,tomllib,unittest
 from datetime import datetime
 from pathlib import Path
 
@@ -82,14 +82,5 @@ class CoreOnlyTest(unittest.TestCase):
   self.assertEqual((s,b),(404,{'ok':False,'error':f'{path} が見つかりません。配布物に含まれているか確認してください。'}))
   (s,b),=self.ask('/api/docs',env=env,base=program)
   self.assertTrue(all(not x['available'] and x['bytes']==0 and x['updated_at']=='' for x in b['docs']))
-
- def test_python_no_longer_has_these_routes(self):
-  """Python の受け口は消してある（残すと、誰も呼ばない古い処理になる）。"""
-  code=("import sys,json;sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib'];import app;"
-        "print(json.dumps(sorted(r.rule for r in app.app.url_map.iter_rules())))")
-  out=subprocess.run([sys.executable,'-c',code,str(ROOT)],env=self.env,capture_output=True,text=True,encoding='utf-8',timeout=120)
-  rules=json.loads(out.stdout.strip().splitlines()[-1])
-  self.assertEqual([r for r in rules if r in ('/api/version','/api/docs','/api/docs/<doc_id>')],[])
-
 
 if __name__=='__main__':unittest.main()

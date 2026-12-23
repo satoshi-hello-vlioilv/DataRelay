@@ -2,12 +2,8 @@
 //!   GET  /api/split-trial/options … この対象で、いま何が測れるか（列・行・行×列）を理由つきで返す。控えを読むだけで、サーバーへは問い合わせない
 //!   POST /api/split-trial-batch   … 測り始める。ここが答えるのは「始める前に断る」3つだけ（対象が無い・測るものが無い・上限を超えた）
 //!
-//! 測り始める本体（分割なしと分け方を続けて測り、状態を画面へ見せる）は Python の影実行（_split_trial_run）と、Python のメモリにある
-//! 進み具合（split_batch_state・split_trial_state）が持つので、まだ Python が答える。進み具合と止める口
-//! （GET /api/split-trial-batch/status・POST /api/split-trial-batch/stop）も同じ状態を読み書きするので Python のまま。
-//! Rust に影実行（列の重みの測定・錨の選択・基準との突き合わせ・片の競争）が移るまで、Rust が持つ進み具合は作らない（書く者がいない入れ物になる）。
-//!
-//! 読み方が Python と決まらない形（辞書でない控え・数でない値など）は Python へ回す。
+//! 測り始める本体（影実行）と進み具合・止める口は splittrialrun.rs。
+//! 読み方が決まらない形（辞書でない控え・数でない値など）は決めない（Pass）。
 
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};

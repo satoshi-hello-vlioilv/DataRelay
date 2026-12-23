@@ -13,10 +13,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'tests'))
 import golden  # noqa: E402
-from test_rust_parity import core_exe,EXE  # noqa: E402
-from test_rust_paths import ref_python  # noqa: E402
 import test_rust_meval as me  # noqa: E402
-from test_rust_mops import canon  # noqa: E402
 
 PY_NAMES=r'''
 import json,sys
@@ -45,10 +42,10 @@ class MLibTest(unittest.TestCase):
   def live():
    p=subprocess.run([self.py,'-c',PY_NAMES,str(ROOT)],capture_output=True,text=True,encoding='utf-8',timeout=60)
    self.assertEqual(p.returncode,0,p.stderr[-1500:]);return json.loads(p.stdout.strip().splitlines()[-1])
-  # 段 9d: 名前の一覧は、写し取った固定の値（Python 3.12）で比べる（Windows・取り直しのときだけ生の Python）
+  # 段 9d: 名前の一覧は、写し取った固定の値（Python 3.12）で比べる（取り直すときだけ生の Python）
   py=golden.answer(__name__,'names',{},None,live,salt=PY_NAMES)
-  self.assertEqual(a['names'],py['names'],'名前の一覧が古い。python3.12 desktop/tools/gen_mlib_names.py で作り直す')
-  self.assertEqual(a['namespaces'],py['namespaces'],'名前空間の一覧が古い。python3.12 desktop/tools/gen_mlib_names.py で作り直す')
+  self.assertEqual(a['names'],py['names'],'名前の一覧（desktop/core/src/mlang/libnames.rs）が変わった')
+  self.assertEqual(a['namespaces'],py['namespaces'],'名前空間の一覧が変わった')
   self.assertEqual([n for n in a['ported'] if n not in set(py['names'])],[],'Python に無い名前を Rust が持っている')
 
  def calls(self):

@@ -8,7 +8,7 @@ on:
   push:
     branches: [main]          # main に入ったら毎回（配る zip には全部のファイルが入るので、場所で絞らない）
   pull_request:               # 作業の枝は pull_request で確かめるだけ（配らない）
-    paths: ["desktop/**", "sidecar.py", "app.py", "lib/**", "static/**", "templates/**", "config/**", "tests/**", ".gitattributes", ".github/**"]
+    paths: ["desktop/**", "lib/**", "static/**", "templates/**", "config/**", "tests/**", ".gitattributes", ".github/**"]
   workflow_dispatch:
 
 permissions:
@@ -21,8 +21,7 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest
-    # Python の試験が約 50 分かかるようになったため（60 分では時間切れでキャンセルされた）
-    timeout-minutes: 120
+    timeout-minutes: 90
     defaults:
       run:
         shell: pwsh
@@ -35,9 +34,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      # Rust の試験より前に入れる（窓の試験 locate::tests が、Flask の入った Python を探すため）
-      - name: Python の部品（config/requirements.txt と同じ）
-        run: python -m pip install -r config/requirements.txt
+      - name: 試験の部品
+        run: python -m pip install -r tests/requirements.txt
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -53,27 +51,12 @@ jobs:
         working-directory: desktop
         run: cargo build --release --locked
 
-      # Rust を作ったあとに流す: Rust へ移したルートを Python と突き合わせる試験（tests/test_rust_parity.py）が、
-      # いま作った desktop/target/release/datarelay-core.exe を使う
-      # 段 9h: 写し取った答え（Linux の Python 3.12 の答え）を Windows でも使う。既定（写しの道）と生の Python の道の 2 本を並走させて、
-      # 2 つが Windows で一致することを CI で示す（生の道は写しのある試験ファイルだけ。migration/PYTHON_REMOVAL.md の 11.11）。
-      # ① 既定（本番）: 写しがあれば Windows でも写しで比べる（1 件でも割れたら赤）
-      - name: Python の試験（Windows・ポートなしの窓口と全ルートの突き合わせ・Rust と写し／Python の答えの突き合わせを含む）
+      # exe を作ったあとに流す（いま作った desktop/target/release/datarelay-core.exe の答えを、写しと突き合わせる）
+      - name: 試験（全ルートの答えと写しの突き合わせ・配る zip・install_local.cmd の形を含む）
         run: python -m unittest discover -s tests -t . -v
 
-      # ② 生の Python の道（Python を外すまでの安全網）: 写しのある試験ファイルを、写しを使わず生の Python と比べる（これまで Windows で通っていた道）。
-      #   ①②が通れば、写しと生の Python は Windows で一致している
-      - name: 生の Python の道（Windows・写しのある試験ファイルだけ）
+      - name: 自己診断（本物の WebView2・ポートなし。全体・閉じるだけ・手元に置いた形・入れ替え・配布）
         if: ${{ !cancelled() }}
-        env:
-          DATARELAY_GOLDEN_USE: live
-        run: |
-          $mods = @(python .github/scripts/golden_files.py)
-          python -m unittest -v @mods
-          exit $LASTEXITCODE
-
-      - name: 自己診断（本物の WebView2・ポートなし。Python が居る形〈逃げ道〉の全体・閉じるだけ・起こし直し・手元に置いた形・入れ替え・配布、既定の Python が居ない形の全体・入れ替え・配布）
-        # Python の場所は指定しない（ブラウザ版と同じ探し方で見つけられることも確かめる）
         run: python desktop/selftest_runner.py desktop/target/release/DataRelay.exe
 
       - uses: actions/upload-artifact@v4

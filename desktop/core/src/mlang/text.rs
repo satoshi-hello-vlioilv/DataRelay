@@ -1,7 +1,7 @@
 //! M の標準の関数のうち、文字（Text.*。lib/navi_mlib.py の「文字」の節）の、Rust へ移した物（段 6 の第 3 回）。
 //!
 //! Python の str と同じに、文字は Unicode の1字（コードポイント）で数える。Python の例外は「関数名: 理由」の誤りになるので同じ文を返し、
-//! 理由に Python の言い回し（repr など）が入って同じにできない物は Unsupported（Python へ回す）にする。
+//! 理由に Python の言い回し（repr など）が入って同じにできない物は Unsupportedにする。
 //! 比べ方（comparer）が関数の物・文化圏を使う物（Text.From・Text.Format）はまだ移していない。
 
 use super::library::{py_err, py_int, txt, Reg};

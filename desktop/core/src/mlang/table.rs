@@ -1,7 +1,7 @@
 //! M の標準の関数のうち、テーブル（Table.*。lib/navi_mlib.py の「テーブル」の節）の、Rust へ移した物（段 6 の第 6 回）。
 //!
 //! 第 1 回は、テーブルを作る・形を知る・取り出す物。セルの値は求めずにそのまま持ち回る（誤りのセルも持てる）。
-//! 列の型（MType）は持ち回るだけで、ここでは変えない。Python の例外の文が同じにできない入力は Unsupported（Python へ回す）。
+//! 列の型（MType）は持ち回るだけで、ここでは変えない。Python の例外の文が同じにできない入力は Unsupported。
 
 use super::eval::call;
 use super::library::{py_int, Reg};

@@ -16,7 +16,6 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
 import golden,materials  # noqa: E402
-import test_rust_diag as D  # noqa: E402
 import test_rust_rnemaster as M  # noqa: E402
 from test_rust_config import MAKE  # noqa: E402
 from test_rust_navi import fake_dll  # noqa: E402
@@ -158,7 +157,11 @@ class HeaderParityTest(unittest.TestCase):
    self.assertGreaterEqual(same,23);self.assertEqual(pass_,0)
 
 
+TEMP_NAMED=('local/work/read-cache/','local/runtime/split_baseline/')   # 名前が一時フォルダーの道から決まる控え（写しに入れない）
+
+
 class RouteParityTest(M.RneMasterParityTest):
+ gold_drop=TEMP_NAMED
  for _n in [n for n in dir(M.RneMasterParityTest) if n.startswith('test_')]:locals()[_n]=None
  del _n
 
@@ -253,11 +256,10 @@ class RouteParityTest(M.RneMasterParityTest):
 
 
 
-READ_CACHE=('local/work/read-cache/',)   # 手元の写しは、名前が一時フォルダーの道から決まる（写しに入れない）
 
 
 class ColumnPlanParityTest(M.RneMasterParityTest):
- gold_drop=READ_CACHE
+ gold_drop=TEMP_NAMED
  gold_calm=staticmethod(lambda out:materials.calm_bodies(out,lambda b:b.update(elapsed=0) if isinstance(b,dict) and 'elapsed' in b else None))   # 所要秒は流すたびに違う（比べるときも外す）
  """POST /api/column-plan。控えに分類が在る場面（RNE を開かずに答えられる）は Python と丸ごと比べる。
  RNE を開く場面（控えが無い・分類が無い・取り直し・更新された）は、Python と同じ理由で止まること（接続情報が無い）を比べ、

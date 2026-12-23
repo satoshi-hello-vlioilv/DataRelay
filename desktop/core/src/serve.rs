@@ -1,9 +1,8 @@
 //! 実行・待機キュー・状態・知らせの受け口（2.44.0〜）。lib/navi_web.py の run_all・run_one・cancel_run・execution-queue・
 //! status・alerts・retries と同じ答えを返す。
 //!
-//! 実行役（runner.rs）が Core に載っているとき（窓が DATARELAY_RUNNER=rust で起こしたとき）だけ答える。載っていなければ
-//! Python へ回す（既定）。載っているのに Python へ回すと、流す係のいない Python の待機キューへ積まれて黙って消えるので、
-//! 載っているときは、読めない本文・設定の誤りも、ここで 400 を返して終える。
+//! 実行役（runner.rs）が Core に載っているとき（窓は必ず載せる。`datarelay-core answer` は DATARELAY_RUNNER=rust のとき）だけ答える。
+//! 読めない本文・設定の誤りは、400 を返す。
 use crate::commands;
 use crate::http::{Ask, Reply};
 use crate::routes::Core;
@@ -90,7 +89,6 @@ pub(crate) fn delete_queue(core: &Core, _: &Ask, params: &[String]) -> Reply {
     match r.lock_cmds(|c| c.delete(&params[0])) {
         Some(removed) => {
             core.log(&format!("COMMAND_QUEUE_DELETE id={} jobs={}", params[0], pyish::py_str(&removed["job_names"])));
-            r.publish_state(true);
             Reply::json(200, &json!({"ok": true}))
         }
         None => Reply::json(409, &json!({"error": "実行中または対象が見つかりません"})),

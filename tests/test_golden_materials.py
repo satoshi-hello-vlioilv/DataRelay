@@ -2,9 +2,8 @@
 
 見張るもの:
 - 設定の写しの中身の控え（表・索引・行〈型つき〉・sqlite_sequence・user_version）は、置き直すと同じ中身に戻る（標準の sqlite3 だけで組み立てる）
-- 写しがあれば Python を起こさずに材料・Python の答え・Python が動いたあとの写しを置く／写しが無ければ（Windows・記録時を含む）これまでどおり生の Python を流す
+- 写しがあれば Python を起こさずに材料・Python の答え・Python が動いたあとの写しを置く／写しが無ければ（取り直すとき）、渡した Python の口を流す
 - 置いた設定の写しは、手元の写しの持ち主の記録（app_settings.master.txt）と、手元・マスターの更新時刻が Python の書き戻しと同じ形
-- 写し取った材料は、いまの Python（app.py）が同じ頼みで作る物と同じ中身（Linux。古くなった写しの見張り）
 - 写し取った材料の表の形は、Rust（datarelay-core init-settings）が作る表の形と同じ（Python を介さずに作れる土台が同じこと）
 実行: python -m unittest tests.test_golden_materials -v
 """
@@ -16,10 +15,8 @@ sys.path.insert(0,str(ROOT/'tests'))
 import golden  # noqa: E402
 import materials  # noqa: E402
 from test_rust_config import MAKE,full_cfg  # noqa: E402
-from test_rust_paths import ref_python  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 
-LINUX=golden.USE!='live'   # 段 9h: 写しを使う道（OS を問わない）。生の Python の道（DATARELAY_GOLDEN_USE=live）では写しを使わないので飛ばす
 
 
 class FakeCase:
@@ -81,7 +78,6 @@ class MaterialsToolTest(unittest.TestCase):
   return tc,live
 
  def test_gold_is_used_without_python_and_live_runs_without_gold(self):
-  if not LINUX:self.skipTest('生の Python の道では写した材料を使わない')
   mats=self.store();exp=self.store();calls=[]
   tc,live=self.case(mats,calls)
   tc.__class__.__module__='test_rust_fake_x'
@@ -104,7 +100,6 @@ class MaterialsToolTest(unittest.TestCase):
   self.assertIn('写し取った Python の答えがありません',str(cm.exception))
 
  def test_python_answers_and_post_state_come_from_the_recording(self):
-  if not LINUX:self.skipTest('生の Python の道では写した答えを使わない')
   mats=self.store();exp=self.store();calls=[]
   tc,live=self.case(mats,calls)
   tc.__class__.__module__='test_rust_fake_y'
@@ -140,7 +135,6 @@ class MaterialsToolTest(unittest.TestCase):
   self.assertEqual(inputs[0][1],inputs[1][1],'zip の中の時刻は流すたびに変わるので数えない')
 
 
-@unittest.skipUnless(LINUX,'生の Python の道では写した材料を使わない')
 class RecordedMaterialsTest(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
@@ -148,20 +142,6 @@ class RecordedMaterialsTest(unittest.TestCase):
 
  @classmethod
  def tearDownClass(cls):cls.tmp.cleanup()
-
- def live_dump(self,spec):
-  """いまの Python（app.py）が、取り直しと同じ手順（時刻・id を固定）で作る設定の写しの中身。"""
-  d=self.t/'live';env=dict(os.environ,DATARELAY_NO_BOOT='1',PYTHONIOENCODING='utf-8',NAVI_LOCAL_ROOT=str(d/'local'),NAVI_DATA_ROOT=str(d/'data'),
-                           NAVI_CONFIG_DIR=str(d/'data'/'Config'),NAVI_SECRET_FILE=str(d/'s.json'))
-  r=subprocess.run([ref_python(),'-c',materials.frozen(MAKE,True,'make'),str(ROOT)],input=json.dumps(spec,ensure_ascii=False),env=env,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
-  if r.returncode:self.skipTest('この Python では app.py を読み込めません（flask など）: '+r.stderr[-200:])
-  return golden.rt({'local':materials.dump_db(d/'local'/'cache'/'app_settings.sqlite3'),'master':materials.dump_db(d/'data'/'Config'/'app_settings.sqlite3')})
-
- def test_recorded_material_is_what_python_makes_today(self):
-  """写し取った材料（基本の設定）が、いまの Python が同じ手順で作る物と同じ中身。app.py・既定の雛形を直したのに取り直していなければ、ここで赤くなる。"""
-  spec={'cfg':full_cfg(''),'sql':[]}
-  rec=golden.answer('test_rust_navidiag','mat',spec,None,lambda:self.fail('写しがあるはず'),store=materials.MATERIALS,force=True)
-  self.assertEqual(rec,self.live_dump(spec))
 
  def test_the_built_fake_dll_does_not_change_the_key(self):
   """組み立てた偽の DLL は、組み立てるたびにバイトが変わる。鍵には印だけを入れる（ほかの PC・CI の写しと合わなくなる）。小さい作り物は中身で見分ける。"""
@@ -177,7 +157,7 @@ class RecordedMaterialsTest(unittest.TestCase):
   env=dict(os.environ,NAVI_LOCAL_ROOT=str(d/'local'),NAVI_DATA_ROOT=str(d/'data'),NAVI_CONFIG_DIR=str(d/'data'/'Config'),NAVI_SECRET_FILE=str(d/'s.json'))
   r=subprocess.run([str(exe),'init-settings','--base',str(ROOT)],env=env,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=120)
   self.assertEqual(r.returncode,0,r.stderr[-500:])
-  rec=golden.answer('test_rust_navidiag','mat',{'cfg':full_cfg(''),'sql':[]},None,lambda:self.fail('写しがあるはず'),store=materials.MATERIALS,force=True)
+  rec=golden.answer('test_rust_navidiag','mat',{'cfg':full_cfg(''),'sql':[]},None,lambda:self.fail('写しがあるはず'),store=materials.MATERIALS)
   materials.restore_db(rec['local'],self.t/'rec.sqlite3')
   def shape(p):
    with contextlib.closing(sqlite3.connect(str(p))) as c:

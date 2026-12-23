@@ -164,40 +164,5 @@ class SplitPartParityTest(unittest.TestCase):
   r=self.run_both(row={'column':'区分','lvalue':'1'*3000,'rvalue':'5','rows':100});self.assertIn('ok',r)
 
 
-class WorkerCommandTest(unittest.TestCase):
- """Python の親が、どのパートを Rust のワーカーへ回すか（app.split_worker_command）。"""
-
- def setUp(self):
-  import app
-  self.app=app
-  self.exe=Path(tempfile.mkdtemp())/'DataRelay.exe';self.exe.write_bytes(b'x')
-  self.old=dict(os.environ)
-
- def tearDown(self):
-  os.environ.clear();os.environ.update(self.old)
-
- def cmd(self,payload,**env):
-  for k in ('DATARELAY_EXE','DATARELAY_SPLIT_WORKER'):os.environ.pop(k,None)
-  os.environ.update(env)
-  return self.app.split_worker_command(payload,Path('p.json'))
-
- def test_choice(self):
-  part={'split_part':{'out_csv':'a'},'job':{'name':'x'}}
-  rust=[str(self.exe),'--navi-worker','p.json']
-  self.assertEqual(self.cmd(part,DATARELAY_EXE=str(self.exe),DATARELAY_SPLIT_WORKER='rust'),rust)
-  self.assertEqual(self.cmd(part,DATARELAY_EXE=str(self.exe)),rust,'既定は Rust（2.176.0〜。実機チェックで Python と同じと確かめた）')
-  self.assertEqual(self.cmd(part,DATARELAY_EXE=str(self.exe),DATARELAY_SPLIT_WORKER='python')[0],sys.executable,'python と書けば Python（逃げ道）')
-  self.assertEqual(self.cmd(part,DATARELAY_EXE=str(self.exe),DATARELAY_SPLIT_WORKER=' Python ')[0],sys.executable,'大小・前後の空白は問わない')
-  self.assertEqual(self.cmd(part),self.cmd(part,DATARELAY_SPLIT_WORKER='python'),'窓の実行ファイルが無ければ、既定でも Python（python app.py で動かすとき）')
-  self.assertEqual(self.cmd(part,DATARELAY_SPLIT_WORKER='rust')[0],sys.executable,'窓の実行ファイルが分からなければ Python')
-  self.assertEqual(self.cmd(part,DATARELAY_EXE=str(self.exe)+'.無い',DATARELAY_SPLIT_WORKER='rust')[0],sys.executable,'実行ファイルが無ければ Python')
-  period=dict(part,job={'name':'x','period':{'enabled':True,'target':'point'}})
-  self.assertEqual(self.cmd(period,DATARELAY_EXE=str(self.exe),DATARELAY_SPLIT_WORKER='rust'),rust,'期間指定が有効な対象も Rust（2.179.0〜。片が自分で期間を当てる）')
-  self.assertEqual(self.cmd(period,DATARELAY_EXE=str(self.exe),DATARELAY_SPLIT_WORKER='python')[0],sys.executable,'ただし python と書いた PC は Python')
-  self.assertEqual(self.cmd(dict(part,job={'period':{'enabled':False}}),DATARELAY_EXE=str(self.exe),DATARELAY_SPLIT_WORKER='rust'),rust)
-  other={'job':{'name':'x'}}
-  self.assertEqual(self.cmd(other,DATARELAY_EXE=str(self.exe),DATARELAY_SPLIT_WORKER='rust')[0],sys.executable,'分割の 1 片以外（本体の実行など）は Python')
-
-
 if __name__=='__main__':
  unittest.main()

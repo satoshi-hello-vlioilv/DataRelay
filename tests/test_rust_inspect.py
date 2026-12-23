@@ -63,7 +63,7 @@ class InspectParityTest(unittest.TestCase):
   dll=fake_dll()
   with tempfile.TemporaryDirectory() as tmp:
    p=Path(tmp).resolve()/case.pop('rne');p.write_text('x',encoding='utf-8');case['path']=str(p)
-   # 段 9d: Python の答えは、写し取った固定の値（tests/parity/expected）で比べる（Windows・取り直しのときだけ生の Python。偽の DLL は頼みに入れない）
+   # 段 9d: Python の答えは、写し取った固定の値（tests/parity/expected）で比べる（取り直すときだけ生の Python。偽の DLL は頼みに入れない）
    py=golden.answer(__name__,'compare',case,Path(tmp).resolve(),lambda:run_python(dll,case));rs=run_rust(dll,case)
   self.assertEqual(rs,py,json.dumps({k:v for k,v in case.items() if k!='path'},ensure_ascii=False))
   return py

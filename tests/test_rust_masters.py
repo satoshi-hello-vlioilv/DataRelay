@@ -11,7 +11,6 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'tests'))
 from test_rust_parity import core_exe,EXE  # noqa: E402
-from test_rust_paths import ref_python  # noqa: E402
 import test_rust_save  # noqa: E402
 from test_rust_config import MAKE,FIXED,full_cfg,layout_sql,canon  # noqa: E402
 

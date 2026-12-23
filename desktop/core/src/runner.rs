@@ -6,8 +6,7 @@
 //!   - 実行の状態（画面の /api/status が読む。Python の status と同じ鍵）
 //!   - いま走っている実行の黒板（board.rs。あとから入れた手動の実行を合流させる先）
 //!
-//! 引き受けない実行（Err(Pass)）: 材料の関係を Rust で決められないとき（Power Query の対象が設定にある。M の式を読むのは段 6）。
-//! 呼ぶ側（5e-2c）は、そのとき Python の実行役へ回す。
+//! 引き受けない実行（Err(Pass)）: 材料の関係を決められないとき（クエリの式が読めない）。失敗として記録に出す。
 use crate::board::{Board, Settings};
 use crate::commands::{self, Commands};
 use crate::config::{self, Pass};
@@ -31,10 +30,11 @@ type Inputs = (Vec<String>, Vec<String>);
 pub const NO_LOGIN_MESSAGE: &str =
     "Navigator の接続情報が登録されていません。共通設定 →「接続」の「Navigator の接続情報」で登録してください";
 
-/// 実行の外から決まる物（ワーカーを動かす Python・アプリの場所・作業の置き場）。
+/// 実行の外から決まる物（ワーカーを動かす実行ファイル・アプリの場所・作業の置き場）。
 #[derive(Clone)]
 pub struct Env {
-    pub python: PathBuf,
+    /// ワーカーを動かす実行ファイル（ふだんは `worker::own_exe`。試験は代役を渡す）
+    pub worker: PathBuf,
     pub program_root: PathBuf,
     /// 作業の置き場（app.dde_staging_folder）
     pub work: PathBuf,
@@ -58,8 +58,6 @@ pub struct State {
     /// 中止が押された（次の輪で黒板を止める）
     pub cancel: bool,
     pub live: Option<Arc<Mutex<Board>>>,
-    /// run_state.json を最後に書いた時（書きすぎない）
-    pub published: Option<Instant>,
     /// 終わる準備に入った（もう実行も予定も受けない）
     pub stopping: bool,
 }
@@ -116,38 +114,16 @@ impl Background {
 
 /// 抽出の途中のファイルを置く場所（app.dde_staging_folder）。Navigator は ASCII の道しか読めないので、ASCII で書ける場所を
 /// 順に探す（このPCの置き場の work → 一時置き場の DataRelay\work → Windows だけ C:\DataRelayWork）。
-/// C:\ の直下を本人だけのアクセス権にする手当て（2.5.3）は、まだ移していない（最後の手段なので、使うのはまれ）。
+/// C:\ の直下は、同じ PC のほかの利用者も読み書きできるので、作るときに本人だけのアクセス権にする（privatedir.rs）。
 pub fn staging_folder() -> Option<PathBuf> {
-    let mut cands = vec![crate::paths::local_root().join("work"), std::env::temp_dir().join("DataRelay").join("work")];
-    if cfg!(windows) {
-        cands.push(PathBuf::from("C:/DataRelayWork"));
+    use crate::privatedir as pd;
+    let ready =
+        |p: &PathBuf, make: &dyn Fn(&PathBuf) -> std::io::Result<()>| p.to_string_lossy().is_ascii() && make(p).is_ok() && pd::writable(p);
+    let cands = [crate::paths::local_root().join("work"), std::env::temp_dir().join("DataRelay").join("work")];
+    if let Some(p) = cands.into_iter().find(|p| ready(p, &|p| std::fs::create_dir_all(p))) {
+        return Some(p);
     }
-    cands.into_iter().find(|p| {
-        p.to_string_lossy().is_ascii() && std::fs::create_dir_all(p).is_ok() && {
-            let t = p.join(".write_test");
-            let ok = std::fs::write(&t, b"ok").is_ok();
-            let _ = std::fs::remove_file(&t);
-            ok
-        }
-    })
-}
-
-/// 窓の外（Python）が見る、いまの実行の様子の置き場（app.RUN_STATE_FILE）。
-fn run_state_path() -> PathBuf {
-    crate::paths::local_root().join("cache").join("run_state.json")
-}
-
-/// こちらの知らせを渡してもらう置き場（app.ALERT_SPOOL）。
-fn spool_path() -> PathBuf {
-    crate::paths::local_root().join("cache").join("alerts_spool.jsonl")
-}
-
-/// 書き込みを待たずに読めるよう、一時の名前で書いてから置き換える。
-fn write_atomic(p: &std::path::Path, bytes: &[u8]) {
-    let tmp = p.with_extension("tmp");
-    if std::fs::write(&tmp, bytes).is_ok() {
-        let _ = std::fs::rename(&tmp, p);
-    }
+    cfg!(windows).then(|| PathBuf::from("C:/DataRelayWork")).filter(|p| ready(p, &|p| pd::ensure_logged(p, "work")))
 }
 
 /// 画面の状態の最初の形（app.status の初期値）。
@@ -177,22 +153,15 @@ fn kind_of(j: &Map<String, Value>) -> String {
     crate::settings::job_source(&pyish::text_or_empty(j.get("source"))).to_string()
 }
 
-/// クエリ（Power Query）の対象が読む材料を、ワーカーに聞く（M の式を読むのは Python の側だけ）。聞く対象を同時に起こして待つ。
+/// クエリ（Power Query）の対象が読む材料を、ワーカーに聞く（式の読み取りで落ちても、本体を巻き込まない）。聞く対象を同時に起こして待つ。
 /// 式を読めなかった・クエリが無いときは、Python と同じく材料なし（navi_orderrun の except）。ワーカーを起こせなければ None。
 fn mquery_inputs(env: &Env, jobs: &[Map<String, Value>]) -> Option<HashMap<String, Inputs>> {
     let mut running = Vec::new();
-    // 既定は、材料の場所も Rust のワーカーに聞く（2.176.0〜）。環境変数 DATARELAY_QUERY_WORKER=python を申し出た PC だけ Python（逃げ道）
-    let rust = crate::worker::rust_worker_exe("DATARELAY_QUERY_WORKER");
     for j in jobs.iter().filter(|j| kind_of(j) == "mquery") {
         let dir = env.work.join("query_inputs").join(uuid::Uuid::new_v4().simple().to_string());
-        let mut payload = json!({"query_inputs": true, "job": j});
-        if let Some(exe) = &rust {
-            payload["rust_worker"] = json!(exe.to_string_lossy());
-            payload["program"] = json!(env.program_root.to_string_lossy());
-        }
+        let payload = json!({"query_inputs": true, "job": j, "program": env.program_root.to_string_lossy()});
         let w =
-            Worker::spawn(&Spawn { python: &env.python, program_root: &env.program_root, dir: &dir, payload: &payload, line: "材料" })
-                .ok()?;
+            Worker::spawn(&Spawn { exe: &env.worker, program_root: &env.program_root, dir: &dir, payload: &payload, line: "材料" }).ok()?;
         running.push((id_of(j), w, dir));
     }
     let mut out = HashMap::new();
@@ -206,7 +175,7 @@ fn mquery_inputs(env: &Env, jobs: &[Map<String, Value>]) -> Option<HashMap<Strin
         let list =
             |k: &str| -> Vec<String> { end.result.get(k).and_then(Value::as_array).into_iter().flatten().map(pyish::py_str).collect() };
         let _ = std::fs::remove_dir_all(&dir);
-        // Rust のワーカーが読めない式だと答えたら、Python のワーカーに聞き直す（呼び出し側は Pass）
+        // ワーカーが読めない式だと答えたら、材料の関係は決めない（呼び出し側は Pass）
         if end.result.get("unsupported") == Some(&json!(true)) {
             return None;
         }
@@ -266,52 +235,13 @@ impl Runner {
         Arc::new(Runner { st: Mutex::new(State { status: idle_status(build), ..State::default() }), env })
     }
 
-    /// 窓の外（Python）へ、いまの実行の様子を知らせる（run_state.json）。実行中は変わるたびに、待っているあいだも
-    /// 数秒おきに書く（止まったら Python は窓が落ちたとみて、走っていないことにする）。force なら間引かない。
-    pub fn publish_state(&self, force: bool) {
-        let body = {
-            let mut st = self.lock();
-            if !force && st.published.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
-                return;
-            }
-            st.published = Some(Instant::now());
-            let n = |k: &str| st.status.get(k).and_then(Value::as_i64).unwrap_or(0);
-            let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
-            json!({"pid": std::process::id(), "at": at, "running": st.status.get("running").is_some_and(pyish::truthy),
-                   "pending": st.cmds.queue.len() + usize::from(st.cmds.active.is_some()), "completed": n("completed_jobs"), "total": n("total_jobs")})
-        };
-        let p = run_state_path();
-        if let Some(d) = p.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        write_atomic(&p, body.to_string().as_bytes());
-    }
-
-    /// Python が積んだ知らせ（add_alert の spool）を、知らせの一覧へ取り込む。取り込んだ数。
-    /// 読む前に名前を付け替えて取る（読んでいるあいだに Python が足しても、消さずに次へ回る）。
-    pub fn drain_spool(&self) -> usize {
-        let (p, claim) = (spool_path(), spool_path().with_extension("claim"));
-        if p.exists() && !claim.exists() {
-            let _ = std::fs::rename(&p, &claim);
-        }
-        let Ok(text) = std::fs::read_to_string(&claim) else { return 0 };
-        let items: Vec<Map<String, Value>> =
-            text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter_map(|v| v.as_object().cloned()).collect();
-        let _ = std::fs::remove_file(&claim);
-        let n = items.len();
-        self.lock_cmds(|c| items.into_iter().for_each(|i| c.push_alert(i)));
-        n
-    }
-
-    /// GET /api/alerts（Python が積んだ知らせも含める）。
+    /// GET /api/alerts。
     pub fn alerts_view(&self) -> Value {
-        self.drain_spool();
         self.lock_cmds(|c| c.alerts_view())
     }
 
     /// POST /api/alerts/ack。(消した数, 残りの数)。
     pub fn ack(&self, ids: &[Value]) -> (usize, usize) {
-        self.drain_spool();
         self.lock_cmds(|c| c.ack(ids))
     }
 
@@ -361,13 +291,11 @@ impl Runner {
                         pyish::py_str(&item["job_names"])
                     ));
                     drop(st);
-                    self.publish_state(true);
                     return Ok((item, 0));
                 }
             }
         }
         let pos = self.lock().cmds.enqueue(item.clone());
-        self.publish_state(true);
         core.log(&format!(
             "COMMAND_QUEUE_ENQUEUE id={} position={pos} jobs={} lines={} trigger={trigger}",
             pyish::py_str(&item["id"]),
@@ -412,7 +340,7 @@ impl Runner {
         let trigger = pyish::text_or_empty(item.get("trigger"));
         let ok = plan.board.lock().unwrap_or_else(|e| e.into_inner()).join(core, plan.jobs, &plan.deps, &plan.kinds, &trigger);
         if ok {
-            // 合流の瞬間に、画面の状態（件数・待機の一覧）へ反映する（Python の join は、その場で _publish_locked を呼ぶ）
+            // 合流の瞬間に、画面の状態（件数・待機の一覧）へ反映する
             let v = plan.board.lock().unwrap_or_else(|e| e.into_inner()).status();
             st.status.extend(v);
             if let Some(a) = st.cmds.active.as_mut() {
@@ -467,7 +395,6 @@ impl Runner {
                 pyish::py_str(&head["trigger"])
             ));
             drop(st);
-            self.publish_state(true);
         }
     }
 
@@ -481,7 +408,6 @@ impl Runner {
             st.cancel = true;
         }
         drop(st);
-        self.publish_state(true);
         (running, cleared, workers)
     }
 
@@ -521,7 +447,6 @@ impl Runner {
             }
         }
         self.lock().cmds.clear_queue();
-        self.publish_state(true);
         self.is_running()
     }
 
@@ -595,17 +520,12 @@ impl Runner {
         let (item, remaining) = {
             let mut st = self.lock();
             if st.cmds.active.is_some() || st.cmds.queue.is_empty() {
-                drop(st);
-                // 待っているあいだも、生きていることを知らせ続ける。Python が積んだ知らせも取り込む
-                self.publish_state(false);
-                self.drain_spool();
                 return false;
             }
             let item = st.cmds.queue.remove(0);
             st.cmds.active = Some(item.clone());
             (item, st.cmds.queue.len())
         };
-        self.publish_state(true);
         core.log(&format!(
             "COMMAND_QUEUE_START id={} remaining={remaining} jobs={} lines={}",
             pyish::py_str(&item["id"]),
@@ -624,7 +544,6 @@ impl Runner {
         st.cmds.after_command(&done, &status, &err, cancelled, &cfg, core.now());
         core.log(&format!("COMMAND_QUEUE_END id={} remaining={}", pyish::py_str(&done["id"]), st.cmds.queue.len()));
         drop(st);
-        self.publish_state(true);
         true
     }
 
@@ -653,7 +572,7 @@ impl Runner {
         }
         let deps = run_deps(core, env, &b, &cfg, &runs, &jobs);
         let Ok(deps) = deps else {
-            return self.finish_error(core, started, "材料の関係を決められません（Python の窓口を起こせませんでした）".into());
+            return self.finish_error(core, started, "材料の関係を決められません".into());
         };
         let s = cfg.get("settings").and_then(Value::as_object).cloned().unwrap_or_default();
         let lines = commands::clamp_lines(item.get("parallel_lines"), &cfg, 1);
@@ -735,7 +654,7 @@ impl Runner {
         let wait = joinplan::wait_settings_of(&cfg).unwrap_or(json!({"enabled": true, "max_wait": 600, "poll": 5, "lookahead": 60}));
         let limit = num_zero(&s, "api_worker_timeout_minutes", 120.0);
         let settings = Settings {
-            python: env.python.clone(),
+            worker: env.worker.clone(),
             program_root: env.program_root.clone(),
             work: env.work.join("parallel_runtime").join(format!("run_{}", pyish::py_str(item.get("id").unwrap_or(&json!("x"))))),
             backup: PathBuf::from(b.resolve_path(cfg.get("backup_folder").map(pyish::py_str).as_deref(), None)),
@@ -782,7 +701,6 @@ impl Runner {
             v.insert("elapsed_seconds".into(), json!(started.elapsed().as_secs()));
             v.insert("heartbeat_at".into(), json!(stamp(core.now())));
             self.set_status(v);
-            self.publish_state(false);
             if !more {
                 break;
             }

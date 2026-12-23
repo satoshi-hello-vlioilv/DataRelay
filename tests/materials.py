@@ -1,6 +1,6 @@
 """段 9f: 突き合わせ試験の「材料」（設定の写し〈SQLite〉）を、Python を起こさずに用意する共通の道具。
 
-考え方（migration/PYTHON_REMOVAL.md の 11.7・11.9）:
+考え方:
 - これまで ② の試験は、小さな Python（`MAKE`: app.init_settings_db → app._save_local → 追加の INSERT → app.flush_local_to_master）を 1 回起こして、
   Rust が読む設定の写し（手元 `<local>/cache/app_settings.sqlite3` と共有のマスター `<data>/Config/app_settings.sqlite3`）を作っていた。
 - 材料は **ファイルでなく中身の控え**（表の定義＋型つきの行＋ sqlite_sequence ＋ user_version。JSON）として `tests/parity/materials/<試験ファイル名>.json.gz` に残す。
@@ -10,7 +10,7 @@
   2 回続けて同じバイトになる。
 - 試験の側は、`self.py(MAKE,…)`・`self.py(ASK,…)` を呼ぶだけでよい。クラスに `gold_py=True` を付けると、
   `tests/test_rust_save.py` の `py` が `gold_py` を通り、Linux で写しがあれば Python を起こさずに材料を置き、Python の答えと、Python が動いたあとの設定の写しも
-  写しから置く（試験は、動いたあとの写しを読む `dump(...)` をそのまま使える）。写しが無い・Windows・記録のときは、これまでどおり生の Python を流す。
+  写しから置く（試験は、動いたあとの写しを読む `dump(...)` をそのまま使える）。写しが無い・記録のときは、これまでどおり生の Python を流す。
 - Python が置き場に設定の写し・記録（app.log）以外のファイルを足す呼び出しは、そのままでは写せない（記録のとき、足されたら止める）。
   クラスに次を付けると写せる（段 9l）。どれも、付けなければこれまでと同じ。
   ・`gold_files`: この頭の場所（相対。例 `('local/logs/',)`）に Python が足した・変えた・消したファイルも写し、写しを使うときは同じに置く。
@@ -218,12 +218,12 @@ def check_copies(tc,py,rs,srcs,least,known=()):
 
 
 def gold_py(tc,code,name,stdin,args,is_make,live,mats=None,exp=None):
- """`SaveParityTest.py` の道: 写しがあれば Python を起こさず、無ければ（Windows・記録時を含む）これまでどおり生の Python を流す。
+ """`SaveParityTest.py` の道: 写しがあればそれを置き、無ければ（取り直すとき）Python を流す。
  is_make: 流す台本が MAKE（設定の写しを作る）か。live(code,name,stdin,*args) は生の Python を流して、最後の行の JSON を返す。
  mats・exp: 写しの置き場（材料・Python の答え）。省くと tests/parity の materials・expected（道具の試験だけが差し替える）。"""
  mats=mats or MATERIALS;exp=exp or golden.EXPECTED
  mod=type(tc).__module__.split('.')[-1];t=tc.t
- if not golden.RECORD and not golden.use_gold(mod,mats if is_make else exp):   # 写しが使えない（Windows・写し無し）: これまでどおり生の Python を、道具を通さずに流す
+ if not golden.RECORD and not golden.use_gold(mod,mats if is_make else exp):   # 写しが使えない（写し無し）: これまでどおり生の Python を、道具を通さずに流す
   out=live(code,name,stdin,*args)
   if is_make:local,master=tc.paths(name);return {'local':str(local),'master':str(master)}
   return out

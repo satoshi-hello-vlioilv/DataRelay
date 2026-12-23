@@ -26,7 +26,7 @@ const CACHE_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
 #[derive(Debug)]
 pub struct NotCopiedYet(pub String);
 
-/// 写せなかった理由。Python と同じ文を作れない物（OS の例外の文）は Other（呼ぶ側が Python へ回す）。
+/// 写せなかった理由。Python と同じ文を作れない物（OS の例外の文）は Other（呼ぶ側が理由を返す）。
 #[derive(Debug)]
 pub enum CopyError {
     NotCopied(NotCopiedYet),
@@ -176,9 +176,8 @@ fn verify(tmp: &str, suffix: &str) -> Option<String> {
 }
 
 /// 置き場が上限を超えたら、古い写しから捨てる（_prune。いま使うものは残す）。
-fn prune(keep: &str, log: &dyn Fn(&str)) {
-    let d = cache_dir();
-    let Ok(rd) = std::fs::read_dir(&d) else { return };
+fn prune(dir: &str, keep: &str, log: &dyn Fn(&str)) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
     let mut files: Vec<(std::path::PathBuf, u64, SystemTime)> = rd
         .flatten()
         .filter_map(|e| {
@@ -219,11 +218,21 @@ fn not_copied(msg: String) -> CopyError {
 
 /// read_copy（公開先を読むための手元の写しの場所。写せなければ NotCopiedYet）。src は Python の str(Path) と同じ字。
 pub fn read_copy(src: &str, log: &dyn Fn(&str)) -> Result<String, CopyError> {
+    read_copy_with(&cache_dir(), src, log, &copy_whole)
+}
+
+/// 置き換えを許す開き方で、丸ごと1回で写す（R4）。
+fn copy_whole(src: &str, tmp: &str) -> std::io::Result<()> {
+    let mut f = open_shared_read(src)?;
+    std::io::copy(&mut f, &mut std::fs::File::create(tmp)?).map(|_| ())
+}
+
+/// read_copy の本体。写しの置き場と、写す係を渡す（試験で、写している間のできごとを起こすため）。
+fn read_copy_with(dir: &str, src: &str, log: &dyn Fn(&str), copy: &dyn Fn(&str, &str) -> std::io::Result<()>) -> Result<String, CopyError> {
     let lock = locks().lock().unwrap_or_else(|e| e.into_inner()).entry(src.to_lowercase()).or_default().clone();
     let _g = lock.lock().unwrap_or_else(|e| e.into_inner());
     let sig = signature(src).map_err(|_| CopyError::Other)?; // OS の例外の文は Python と同じに作れない
-    let dir = cache_dir();
-    let dst = paths::join(&dir, &read_key(src, sig));
+    let dst = paths::join(dir, &read_key(src, sig));
     if std::fs::metadata(&dst).map(|m| m.is_file()).unwrap_or(false) {
         // R2: 同じ版の写しがあれば共有を開かない（使った印に時刻を進める）
         if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&dst) {
@@ -246,12 +255,7 @@ pub fn read_copy(src: &str, log: &dyn Fn(&str)) -> Result<String, CopyError> {
     // 書きかけは Python（<名前>.tmp）と別の名前にする（別のプロセスなので、同じ名前だと書き合う）
     let tmp = format!("{dst}.rs{}.tmp", std::process::id());
     let started = Instant::now();
-    let copied = open_shared_read(src).and_then(|mut f| {
-        let mut o = std::fs::File::create(&tmp)?;
-        std::io::copy(&mut f, &mut o)?;
-        Ok(())
-    });
-    if copied.is_err() {
+    if copy(src, &tmp).is_err() {
         let _ = std::fs::remove_file(&tmp);
         return Err(CopyError::Other);
     }
@@ -275,7 +279,7 @@ pub fn read_copy(src: &str, log: &dyn Fn(&str)) -> Result<String, CopyError> {
     }
     log(&format!("READ_COPY src={src} bytes={} elapsed={:.2}s", sig.0, started.elapsed().as_secs_f64()));
     let name = paths::py_name(&dst);
-    prune(&name, log);
+    prune(dir, &name, log);
     Ok(dst)
 }
 
@@ -388,7 +392,7 @@ fn copy2(src: &str, dst: &str) -> std::io::Result<u64> {
     Ok(std::fs::metadata(dst)?.len())
 }
 
-/// sample（1つのファイルを手元へ写す）。Err（Other）は Python と同じ文を作れない失敗（OS の例外の文。呼ぶ側が Python へ回す）。
+/// sample（1つのファイルを手元へ写す）。Err（Other）は Python と同じ文を作れない失敗（OS の例外の文。呼ぶ側が理由を返す）。
 pub fn sample(src: &str, fmt: &str, log: &dyn Fn(&str)) -> Result<Sample, CopyError> {
     use serde_json::{json, Value};
     let mut info: serde_json::Map<String, Value> = serde_json::Map::new();
@@ -461,7 +465,7 @@ pub fn sample(src: &str, fmt: &str, log: &dyn Fn(&str)) -> Result<Sample, CopyEr
     info.insert("elapsed".into(), json!((elapsed * 1000.0).round() / 1000.0));
     info.insert("note".into(), json!(note));
     log(&format!("JOIN_CACHE_COPY src={src} mode={mode} bytes={wrote} total={size} elapsed={elapsed:.2}s"));
-    prune(&paths::py_name(&dst), log);
+    prune(&cache_dir(), &paths::py_name(&dst), log);
     Ok(Sample { path: Some(dst), info })
 }
 
@@ -481,5 +485,145 @@ mod tests {
         assert_eq!(size_text(5), "5バイト");
         assert_eq!(size_text(1536), "2KB");
         assert_eq!(size_text(READ_COPY_BYTES), "2048.0MB");
+    }
+
+    // ==== 読み手の約束（docs/SHARED_READ.md の場面 S1〜S9） ====
+
+    use std::cell::Cell;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    /// 公開先のフォルダーと写しの置き場（終わったら消す）。
+    struct Place {
+        root: PathBuf,
+        src: String,
+        cache: String,
+    }
+
+    impl Place {
+        fn new(name: &str) -> Place {
+            let root = std::env::temp_dir().join(format!("dr-shared-read-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(root.join("share")).unwrap();
+            std::fs::create_dir_all(root.join("cache")).unwrap();
+            let p = |x: &str| root.join(x).to_string_lossy().into_owned();
+            let me = Place { src: p("share/out.sqlite3"), cache: p("cache"), root };
+            me.write(1);
+            me
+        }
+
+        /// 公開先を、rows 行の SQLite3 に丸ごと置き換える。
+        fn write(&self, rows: usize) {
+            let built = self.root.join("built.sqlite3");
+            let _ = std::fs::remove_file(&built);
+            let c = rusqlite::Connection::open(&built).unwrap();
+            c.execute_batch("CREATE TABLE t(a)").unwrap();
+            for i in 0..rows {
+                c.execute("INSERT INTO t VALUES(?1)", [format!("{i}{}", "x".repeat(5000))]).unwrap();
+            }
+            drop(c);
+            std::fs::rename(&built, &self.src).unwrap();
+        }
+
+        fn mark(&self) -> PathBuf {
+            self.root.join("share").join(".out.sqlite3.123.incoming")
+        }
+
+        fn read(&self, copy: &dyn Fn(&str, &str) -> std::io::Result<()>) -> Result<String, String> {
+            read_copy_with(&self.cache, &self.src, &|_| (), copy).map_err(|e| e.reason(&self.src))
+        }
+
+        fn cached(&self) -> usize {
+            std::fs::read_dir(&self.cache).unwrap().count()
+        }
+    }
+
+    impl Drop for Place {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn rows(db: &str) -> i64 {
+        rusqlite::Connection::open(db).unwrap().query_row("SELECT COUNT(*) FROM t", [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn copies_once_and_reuses_it_until_the_source_changes() {
+        let p = Place::new("reuse");
+        let opened = Cell::new(0);
+        let copy = |a: &str, b: &str| {
+            opened.set(opened.get() + 1);
+            copy_whole(a, b)
+        };
+        let one = p.read(&copy).unwrap();
+        assert_eq!((p.read(&copy).unwrap(), opened.get()), (one.clone(), 1), "S2: 変わっていなければ共有を開かない");
+        p.write(3);
+        let two = p.read(&copy).unwrap();
+        assert_eq!((rows(&two), opened.get()), (3, 2), "S1: 変わったら写して使う");
+        assert_ne!(one, two, "R7: 前の写しを上書きしない");
+        assert_eq!(rows(&one), 1);
+    }
+
+    #[test]
+    fn does_not_open_while_a_writer_is_at_work() {
+        let p = Place::new("marks");
+        let never = |_: &str, _: &str| -> std::io::Result<()> { panic!("共有を開いた") };
+        for mark in [p.mark(), PathBuf::from(format!("{}-journal", p.src)), PathBuf::from(format!("{}-wal", p.src))] {
+            std::fs::write(&mark, "").unwrap();
+            assert!(p.read(&never).unwrap_err().contains("公開している途中"), "S3・S7: {}", mark.display());
+            std::fs::remove_file(&mark).unwrap();
+        }
+        assert!(p.read(&copy_whole).is_ok(), "目印が無くなれば写す");
+    }
+
+    #[test]
+    fn throws_the_copy_away_when_things_move_under_it() {
+        let p = Place::new("moves");
+        let moved = p.read(&|a, b| copy_whole(a, b).map(|_| p.write(4))).unwrap_err();
+        assert!(moved.contains("入れ替わりました"), "S4: {moved}");
+        let started = p.read(&|a, b| copy_whole(a, b).and_then(|_| std::fs::write(p.mark(), ""))).unwrap_err();
+        assert!(started.contains("書き始めました"), "S5: {started}");
+        assert_eq!(p.cached(), 0, "書きかけも残さない");
+    }
+
+    #[test]
+    fn refuses_a_broken_source() {
+        let p = Place::new("broken");
+        std::fs::write(&p.src, vec![b'x'; 9000]).unwrap();
+        assert!(p.read(&copy_whole).unwrap_err().contains("写しが正しくない"), "S6");
+        assert_eq!(p.cached(), 0);
+    }
+
+    #[test]
+    fn copies_one_source_one_at_a_time() {
+        let p = Place::new("single");
+        let (now, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    p.read(&|a, b| {
+                        most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(30));
+                        let r = copy_whole(a, b);
+                        now.fetch_sub(1, Ordering::SeqCst);
+                        r
+                    })
+                    .unwrap()
+                });
+            }
+        });
+        assert_eq!((most.load(Ordering::SeqCst), p.cached()), (1, 1), "S9");
+    }
+
+    /// S8: 写している間に開いていても、書き手は置き換えられる（Windows は FILE_SHARE_DELETE まで許して開く）。
+    #[test]
+    fn the_open_file_does_not_stop_the_writer() {
+        let p = Place::new("replace");
+        let held = open_shared_read(&p.src).unwrap();
+        p.write(2);
+        drop(held);
+        assert_eq!(rows(&p.read(&copy_whole).unwrap()), 2);
     }
 }

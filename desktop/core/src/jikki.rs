@@ -331,10 +331,8 @@ pub struct Opts {
 
 /// ワーカー 1 本を流して終わりを待つ。起こせなかったときも、失敗の理由として返す。
 fn run_worker(opts: &Opts, payload: &mut Value, dir: &Path) -> Result<Map<String, Value>, String> {
-    payload["rust_worker"] = json!(opts.exe.to_string_lossy());
     payload["program"] = json!(opts.program_root.to_string_lossy());
-    // `python` はワーカーに Rust を選んだとき使われない（空でよい）
-    let spawn = Spawn { python: Path::new(""), program_root: &opts.program_root, dir, payload, line: "ライン 1" };
+    let spawn = Spawn { exe: &opts.exe, program_root: &opts.program_root, dir, payload, line: "ライン 1" };
     let mut w = Worker::spawn(&spawn).map_err(|e| format!("ワーカーを起こせませんでした: {e}"))?;
     loop {
         if let Some(end) = w.poll(Some(WORKER_LIMIT)) {

@@ -1,7 +1,7 @@
 //! M の値・型の問い合わせ（lib/navi_mlib.py の「値・型・誤り」の節）: Value.Is・As・Type・Equals・NullableEquals・Compare・ReplaceType・Metadata・FromText、
 //! Type.Is・TableColumn・ListItem・NonNullable、Error.Record、Diagnostics.Trace、Function.Invoke・InvokeAfter。
 //!
-//! 型でない値を型として渡すと Python は AttributeError になるので、その入力は Unsupported（Python へ回す）。
+//! 型でない値を型として渡すと Python は AttributeError になるので、その入力は Unsupported。
 
 use super::datefmt::py_truthy;
 use super::datetext::{parse as parse_text, Want};

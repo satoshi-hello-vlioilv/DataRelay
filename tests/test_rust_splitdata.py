@@ -8,7 +8,7 @@ load_split_trials・split_link_profile・split_incompatible・column_weights）�
      Rust で同じに数えられない値（SQLite の blob）と、Python が例外にする場面は、Rust が Python へ回す（{'pass': True}）。
 実行: python -m unittest tests.test_rust_splitdata -v
 """
-import csv,io,json,os,random,sqlite3,subprocess,sys,tempfile,unittest
+import csv,io,json,random,sqlite3,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -51,7 +51,7 @@ class SplitDataParityTest(unittest.TestCase):
 
  @classmethod
  def setUpClass(cls):
-  cls.ns_=None   # 段 9c: Python の答えは写し取った固定の値（tests/parity/expected）で比べる。生の Python は、写しが使えないとき（Windows・取り直し）だけ読む
+  cls.ns_=None   # 段 9c: Python の答えは写し取った固定の値（tests/parity/expected）で比べる。生の Python は、写しが使えないとき（取り直すとき）だけ読む
 
  @property
  def ns(self):

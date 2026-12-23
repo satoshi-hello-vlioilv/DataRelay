@@ -7,7 +7,8 @@
   bytes とタプルを往復できる・一時フォルダーの名前を直して戻す・同じ頼みで答えが割れたら取り直しを断る
 実行: python -m unittest tests.test_golden_expected -v
 """
-import base64,getpass,gzip,io,json,re,socket,sys,tempfile,unittest,zipfile
+import base64,getpass,gzip,io,json,os,re,shutil,socket,sys,tempfile,unittest,zipfile
+from unittest import mock
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -198,18 +199,32 @@ class ExpectedRecordingsTest(unittest.TestCase):
  def test_recordings_hold_no_environment_paths(self):
   """写しに、この PC・この作業フォルダー・この利用者に固有の文字（絶対パス・ホーム・一時フォルダー・利用者名・PC 名）が残っていない
   （残っていると、別の作業フォルダー・別の PC で試験を流したとき、写しとの差で必ず赤くなる）。OS に依らない: 固定の目印と、この環境の文字（JSON の書き方の違いも含む）を調べる。"""
-  patterns=[r'/home/',r'/root/',r'/Users/(?!other/)',r'\.claude',r'worktrees',r'agent-[0-9a-f]{6,}',r'/tmp/',r'/var/folders/']
+  patterns=[r'/home/',r'/root/',r'/Users/(?!other/)',r'runneradmin|runnervm|RUNNER~1',r'\.claude',r'worktrees',r'agent-[0-9a-f]{6,}',r'/tmp/',r'/var/folders/']
   literals=[]
   for _,r in golden.env_roots():literals+=[r,r.replace('\\','\\\\'),r.replace('\\','/')]
   for who in (getpass.getuser(),socket.gethostname()):
    if len(who)>4 and who not in ('parity','nobody'):literals.append(who)
   pat=re.compile('|'.join(patterns+[re.escape(x) for x in literals if x]))
-  files=sorted(EXPECTED.glob('*.json.gz'))+sorted((ROOT/'tests'/'parity'/'golden_m').glob('*.json.gz'))+sorted(MATERIALS.glob('*.json.gz'))   # 段 9f: 材料の写しも
+  files=golden.recordings()   # 段 9f: 材料の写しも
   self.assertGreater(len(files),30)
   for f in files:
    text=gzip.decompress(f.read_bytes()).decode('utf-8')
    m=pat.search(text)
    self.assertIsNone(m,f'{f.name} に環境に固有の文字が残っています: {text[max(0,m.start()-30):m.end()+30]!r}' if m else '')
+
+ def test_windows_names_do_not_leak_into_keys_or_recordings(self):
+  """Windows の道: 直すのはこの PC 自身の名前だけ（試験が仮に付けた名前は、写しの鍵にそのまま入る）。利用者名は印にして残し、読むときにいまの利用者に戻す。"""
+  with mock.patch.object(golden,'NT',True),mock.patch.dict(golden.BASE_ENV,COMPUTERNAME='CIHOST1'),mock.patch.dict(os.environ,COMPUTERNAME='PCX'):
+   self.assertEqual(golden.tok({'env':'PCX','host':'CIHOST1'}),{'env':'PCX','host':'vm'})
+   with tempfile.TemporaryDirectory() as d,mock.patch.object(golden.getpass,'getuser',return_value='someone'):
+    st,mod=Path(d)/'expected','test_rust_diag';k=(str(st),mod)
+    self.addCleanup(lambda:[golden._STORES.pop(k,None),golden._DIRTY.discard(k)])
+    v={'user':'someone','profile':'C:\\Users\\someone','other':'someoneelse'}
+    with mock.patch.object(golden,'_STORES',{k:{'a':v}}),mock.patch.object(golden,'_DIRTY',{k}):golden.flush()
+    text=gzip.decompress(golden.nt_path(mod,st).read_bytes()).decode('utf-8')
+    self.assertEqual(json.loads(text)['a'],{'user':'<USER>','profile':'C:\\Users\\<USER>','other':'someoneelse'})
+    golden.getpass.getuser.return_value='another'
+    self.assertEqual(golden.load(mod,st)['a'],{'user':'another','profile':'C:\\Users\\another','other':'someoneelse'})
 
  def test_guard_catches_a_leaked_path(self):
   """見張りの目印そのものの確かめ（固定の見本）: 絶対パスの混ざった文字は目印に掛かる。"""
@@ -242,15 +257,15 @@ class ExpectedRecordingsTest(unittest.TestCase):
   """段 9g: 写しの大きさの上限は、1 本ごと・置き場ごと・全部の合計の 3 つ（以前は答えの置き場の合計 2 MB だけで、1.85 MB まで来ていた）。
   1 本の上限は、飛び抜けて大きい 1 本〈rowaxis。約 0.74 MB。同じ形の答えを 4000 件並べた掃引で、gzip 前は約 14 MB〉が、ほかの本の余地を食わないための物。
   置き場ごとの上限は、答えの置き場が 3 MB（いま 1.85 MB。段 9 の残り 25 本ほどで 1 本 30〜100 KB 足す見込み）、M 言語と材料は 1 MB（いま 0.63 MB と 0.11 MB）。
-  合計の上限 5 MB は、リポジトリが写しで肥えすぎないための最後の歯止め（tests/ は配る zip に入らない: test_zip_leaves_out_recordings）。"""
-  caps={'expected':3*1024*1024,'golden_m':2*1024*1024,'materials':1024*1024}   # 段 9k: M 言語は mxlsx（約 0.66 MB。ブック 1 冊ごとの表の答え）が入って 1 MB を超えるので 2 MB に
+  合計の上限 7 MB は、リポジトリが写しで肥えすぎないための最後の歯止め（tests/ は配る zip に入らない: test_zip_leaves_out_recordings）。"""
+  caps={'expected':3*1024*1024,'golden_m':2*1024*1024,'materials':1024*1024,'expected_nt':3*1024*1024,'materials_nt':1024*1024}   # 段 9k: M 言語は mxlsx（約 0.66 MB。ブック 1 冊ごとの表の答え）が入って 1 MB を超えるので 2 MB に
   every=0
   for d,cap in caps.items():
    files=list((ROOT/'tests'/'parity'/d).glob('*.json.gz'))
    for f in files:self.assertLess(f.stat().st_size,1024*1024,f'{f.name} が大きすぎます（1 本は gzip で 1 MB まで）')
    total=sum(f.stat().st_size for f in files);every+=total
    self.assertLess(total,cap,f'{d} の写しの合計が大きすぎます（gzip で {cap//1024//1024} MB まで）')
-  self.assertLess(every,5*1024*1024,'写しの合計が大きすぎます（gzip で 5 MB まで）')
+  self.assertLess(every,7*1024*1024,'写しの合計が大きすぎます（gzip で 7 MB まで。Windows の写しを含む）')
 
  def test_zip_leaves_out_recordings(self):
   """写しは配る zip（git archive）に入らない: tests/ 全体と tests/parity が export-ignore の下にある。"""
@@ -291,7 +306,7 @@ class ExpectedRecordingsTest(unittest.TestCase):
   import golden_dates  # noqa: F401
   v=golden.app_version()
   pat=re.compile(re.escape(v)+r'|(?<![0-9.])2\.[12]\d\d\.\d{1,2}(?![0-9.])|[Cc][Pp]ython[ /-]?3\.\d+|Python 3\.\d+\.\d+|python3\.\d+|glibc|GLIBC|manylinux|x86_64-linux|"win32"|"linux"|Windows-\d')
-  files=sorted(EXPECTED.glob('*.json.gz'))+sorted((ROOT/'tests'/'parity'/'golden_m').glob('*.json.gz'))+sorted(MATERIALS.glob('*.json.gz'))
+  files=golden.recordings()
   for f in files:
    text=gzip.decompress(f.read_bytes()).decode('utf-8')
    m=pat.search(text)
@@ -337,11 +352,29 @@ class GoldenToolTest(unittest.TestCase):
   st=self.store();p=golden.path_of('mod_x',st)
   p.write_bytes(gzip.compress(json.dumps({golden.key_of('tag',{'n':1},''):{'ans':1}}).encode('utf-8')))
   calls=[]
-  if golden.USE=='live':self.skipTest('生の Python の道（DATARELAY_GOLDEN_USE=live）では写しを使わない')
   got=golden.answer('mod_x','tag',{'n':1},None,lambda:calls.append(1) or {'ans':2},store=st)
   self.assertEqual((got,calls),({'ans':1},[]),'写しがあれば live（Python）は流さない')
   with self.assertRaises(AssertionError) as cm:golden.answer('mod_x','tag',{'n':2},None,lambda:{},store=st)
   self.assertIn('写し取った Python の答えがありません',str(cm.exception))
+
+ def test_windows_recordings_are_used_only_for_the_os_bound_tests_on_windows(self):
+  """OS で答えが違う試験（OS_BOUND）は、Windows では Windows の写しを使う（無ければ落ちる）。ほかの試験と Linux は、Linux の写しを使う。"""
+  from unittest import mock
+  if golden.RECORD:self.skipTest('写しを使う道だけの確かめ')
+  st=self.store();mod='test_rust_mfiles';other='mod_free';lin=st/f'{mod}.json.gz';empty=gzip.compress(b'{}');nt=golden.nt_path(mod,st)
+  lin.write_bytes(empty);nt.parent.mkdir();self.addCleanup(shutil.rmtree,nt.parent,True)
+  with mock.patch.object(golden,'NT',True):
+   self.assertEqual(golden.path_of(mod,st),nt)
+   with self.assertRaisesRegex(AssertionError,'Windows の写しがありません'):golden.use_gold(mod,st)
+   nt.write_bytes(empty);self.assertTrue(golden.use_gold(mod,st))
+   self.assertEqual(golden.path_of(other,st),st/f'{other}.json.gz','OS に依らない試験は、写しを 1 つだけ持つ')
+  with mock.patch.object(golden,'NT',False):self.assertEqual(golden.path_of(mod,st),lin)
+
+ def test_every_os_bound_test_has_a_windows_recording(self):
+  """OS_BOUND の試験は、Linux の写しがある置き場の全部に、Windows の写しも持つ（Windows の CI で初めて気づくことにならないように、どの OS でも確かめる）。"""
+  st=[ROOT/'tests'/'parity'/x for x in ('expected','materials','golden_m')]
+  self.assertEqual([str(golden.nt_path(m,d).relative_to(ROOT)) for m in sorted(golden.OS_BOUND) for d in st if (d/f'{m}.json.gz').exists() and not golden.nt_path(m,d).exists()],[])
+  self.assertEqual([str(p.relative_to(ROOT)) for d in st for p in Path(str(d)+'_nt').glob('*.gz') if p.name.split('.')[0] not in golden.OS_BOUND],[],'使わない Windows の写し')
 
  def test_live_runs_when_there_is_no_recording(self):
   st=self.store();calls=[]
@@ -349,7 +382,6 @@ class GoldenToolTest(unittest.TestCase):
   self.assertEqual((got,calls),({'ans':2},[1]),'写しの無い試験は、これまでどおり Python を流す')
 
  def test_directories_python_left_are_made_again(self):
-  if golden.USE=='live':self.skipTest('生の Python の道（DATARELAY_GOLDEN_USE=live）では写しを使わない')
   st=self.store();t=self.store()
   key=golden.key_of('tag',golden.tok({'n':1},t),'')
   golden.path_of('mod_d',st).write_bytes(gzip.compress(json.dumps({key:{'v':{'ok':True},'dirs':['local/backup']}}).encode('utf-8')))
@@ -365,12 +397,10 @@ class GoldenToolTest(unittest.TestCase):
   self.assertEqual(golden.tok({'a':v},env=[('R','/x')]),{'a':v})
 
  def test_fixed_now_is_for_the_recorded_road_only(self):
-  """段 9g: 「いま」を決めた日時は、写しを使う道（段 9h から OS を問わない）と写し取る道だけ。写しの無い試験・生の Python の道は本物の今日のまま。"""
+  """段 9g: 「いま」を決めた日時は、写しを使う道と写し取る道だけ。写しの無い試験は本物の今日のまま。"""
   st=self.store();golden.path_of('mod_n',st).write_bytes(gzip.compress(b'{}'))
-  if golden.USE!='live':
-   self.assertEqual(golden.now_env('mod_n',st),{'DATARELAY_FIXED_NOW':golden.FIXED_NOW})
-   self.assertEqual(golden.now_env('tests.mod_n',st),{'DATARELAY_FIXED_NOW':golden.FIXED_NOW},'名前に tests. が付いていても同じ')
-  else:self.assertEqual(golden.now_env('mod_n',st),{},'生の Python の道では写しを使わない')
+  self.assertEqual(golden.now_env('mod_n',st),{'DATARELAY_FIXED_NOW':golden.FIXED_NOW})
+  self.assertEqual(golden.now_env('tests.mod_n',st),{'DATARELAY_FIXED_NOW':golden.FIXED_NOW},'名前に tests. が付いていても同じ')
   self.assertEqual(golden.now_env('mod_none',st),{},'写しの無い試験は本物の今日')
   if not golden.RECORD:self.assertEqual(golden.py_env('mod_n',st),{},'写しを使うとき Python は起こさないので足さない')
   self.assertRegex(golden.FIXED_NOW,r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$')

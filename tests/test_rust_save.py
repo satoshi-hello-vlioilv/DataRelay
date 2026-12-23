@@ -8,7 +8,7 @@ Rust（desktop/core の writer.rs）で同じ結果になるか（2.22.0）。
 書き戻しを SQLite のバックアップの仕組みにしたので、書いている最中に写しても、ひとそろいの写しになることも確かめる。
 実行: python -m unittest tests.test_rust_save -v
 """
-import json,os,shutil,sqlite3,subprocess,sys,tempfile,threading,unittest
+import json,os,shutil,sqlite3,subprocess,sys,tempfile,unittest
 from contextlib import closing
 from pathlib import Path
 
@@ -184,27 +184,6 @@ class SaveParityTest(unittest.TestCase):
   os.remove(self.paths('r2')[1])
   self.assertEqual(self.rust('r2',[{'method':'PUT','path':'/api/config','body':json.dumps(cfg,ensure_ascii=False)}])[0]['status'],200,'マスターが無くても、Rust が写しから作り直して保存する')
   self.assertTrue(os.path.isfile(self.paths('r2')[1]))
-
- def test_flush_snapshot_while_writing(self):
-  """Python の書き戻しの写し方（snapshot_db）は、ほかの接続が書いている最中でも、ひとそろいの写しになる。"""
-  with tempfile.TemporaryDirectory() as d:
-   src,dst=Path(d)/'s.sqlite3',Path(d)/'d.sqlite3'
-   with closing(sqlite3.connect(str(src))) as c,c:
-    c.execute('CREATE TABLE t(n INTEGER)');c.execute('CREATE TABLE u(n INTEGER)')
-   stop=threading.Event()
-   def writer():
-    with closing(sqlite3.connect(str(src),timeout=30)) as c:
-     i=0
-     while not stop.is_set():
-      i+=1
-      with c:c.execute('INSERT INTO t VALUES(?)',(i,));c.execute('INSERT INTO u VALUES(?)',(i,))
-   th=threading.Thread(target=writer);th.start()
-   code="import sys;sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib'];import app;[app.snapshot_db(sys.argv[2],sys.argv[3]) for _ in range(30)];print('[]')"
-   try:py_live(self)(code,'snap','',str(src),str(dst))   # Python の写し方だけの試験（Python のソースと一緒に消す）
-   finally:stop.set();th.join()
-   with closing(sqlite3.connect(str(dst))) as c:
-    self.assertEqual(c.execute('PRAGMA quick_check').fetchone()[0],'ok')
-    self.assertEqual(c.execute('SELECT COUNT(*) FROM t').fetchone()[0],c.execute('SELECT COUNT(*) FROM u').fetchone()[0],'2つの表が同じ取引の途中で写っていない')
 
 
 if __name__=='__main__':unittest.main()

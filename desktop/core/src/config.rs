@@ -3,12 +3,9 @@
 //! 読むのは設定の手元の写し（<このPC>\cache\app_settings.sqlite3）。読み方の決まり（各欄の整え方・既定値・使わなくなった設定の
 //! 落とし方・控えの置き場の読み替え・対象ごとの出力名の試算）を Python と同じにする。
 //!
-//! Python は読む前に init_settings_db を通す（起動して最初の1回だけ、共有のマスターを手元へ取り込み、表の形を整える）。Rust は
-//! 写しへ書かない。だから「いま Python が読んでも、写しをそのまま読む」と言えるときだけ答え、そうでないとき（マスターのほうが新しい・
-//! 写しが別のマスターの物・表の形が古い・設定の移行がまだ・マスターがまだ無い）は Python へ回す（`Pass`）。
-//! 値が Python でしか同じに読めない形（壊れた JSON・字でない鍵・とても大きな数・バイナリ）のときも Python へ回す。
-//!
-//! 手元の写しの壊れの検査（PRAGMA quick_check）は、起動時に Python が行う。Rust は読めなければ Python へ回す。
+//! 読む前に、起動して最初の1回だけ settings_init.rs が、共有のマスターを手元へ取り込み、表の形を整える。ここは写しへ書かない。
+//! 写しをそのまま読んでよいと言えないとき（マスターのほうが新しい・写しが別のマスターの物・表の形が古い）と、
+//! 値を決まった形に読めないとき（壊れた JSON・字でない鍵・とても大きな数・バイナリ）は `Pass`（理由は app.log の CONFIG_READ_PASSED）。
 
 use crate::http::Reply;
 use crate::naming::{self, Tokens};
@@ -23,7 +20,7 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Rust では Python と同じに答えられると言えない。Python へ回す。
+/// 答えを決められない。受け口は理由（`Reason::Undecided`）を返す。
 #[derive(Debug, PartialEq)]
 pub struct Pass;
 
@@ -40,7 +37,7 @@ pub enum Json {
 
 /// 字（"…"）の外に、19 桁以上の数字の並びがあるか（64 ビットに収まらない数かもしれない）。
 /// 字の中は数ではなく文字なので数えない（乱数の 16 進の id が、たまたま 19 桁以上の数字だけで並ぶことがある。Windows の CI で、
-/// 既定を書いた直後の読み直しがこれで Python へ回り、試験が落ちた）。
+/// 既定を書いた直後の読み直しがこれで決められなくなり、試験が落ちた）。
 fn has_long_digits(text: &str) -> bool {
     let (mut in_str, mut esc, mut run) = (false, false, 0usize);
     for &b in text.as_bytes() {
@@ -1085,7 +1082,7 @@ fn answer_preview_filename(core: &Core, ask: &crate::http::Ask) -> R<Reply> {
             }
         }
     }
-    // 名前を作れない型（Python は理由の字を返す）は、同じ字を作れないので Python へ回す
+    // 名前を作れない型（Python は理由の字を返していた）は、同じ字を作れないので決めない
     let filename = naming::resolve_output_filename(&job, Some(&rp), now).map_err(|_| Pass)?;
     let pattern = txt(job.get("output_pattern"));
     let is_var = naming::has_template_variables(&pattern);
@@ -1145,7 +1142,7 @@ pub(crate) fn unsettled(core: &Core, local: &Path, c: &Connection) -> Option<Str
     let Some(master) = core.config_dir().map(|d| PathBuf::from(paths::join(&d, "app_settings.sqlite3"))) else {
         return Some("設定の置き場（config_dir）が決まらない".into());
     };
-    // マスターがまだ無い → Python が雛形から作り、写しから書き戻す
+    // マスターがまだ無い → 起動の手順（settings_init.rs）が雛形から作る
     let (Ok(mmeta), Ok(lmeta)) = (std::fs::metadata(&master), std::fs::metadata(local)) else {
         return Some("マスターか写しの属性を読めない".into());
     };
@@ -1238,7 +1235,7 @@ fn answer(core: &Core) -> R<Reply> {
 }
 
 /// 設定の写しを、app.load と同じ形で読む（読み出し・マスタの一覧・書き出しが共通に使う口）。
-/// いま Python が読めば写しを替える場合と、Python でしか同じに読めない値のときは Pass。
+/// 写しをそのまま読んでよいと言えないときと、値を決まった形に読めないときは Pass。
 pub fn read(core: &Core) -> R<Map<String, Value>> {
     read_with(core, |_, _| Ok(())).map(|(cfg, ())| cfg)
 }
@@ -1250,7 +1247,7 @@ where
 {
     let local = settings::local_db(Path::new(&paths::py_path(&paths::local_root().to_string_lossy())));
     crate::settings_init::ensure(core);
-    // Python へ回す（Pass）とき、回った理由を記録に残す（Pass は値を持たないので、残さないと後から分からない）
+    // Pass のとき、理由を記録に残す（Pass は値を持たないので、残さないと後から分からない）
     let why = |reason: String| {
         core.log(&format!("CONFIG_READ_PASSED reason={reason} local={}", local.display()));
         Pass
@@ -1261,12 +1258,12 @@ where
     let c = Connection::open_with_flags(&local, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
         .map_err(|e| why(format!("設定DBを開けない: {e}")))?;
     c.busy_timeout(Duration::from_secs(30)).map_err(|e| why(format!("busy_timeout を決められない: {e}")))?;
-    // 読むあいだに Python が書いても、ひとそろいの値を読む
+    // 読むあいだに、ほかの接続が書いても、ひとそろいの値を読む
     c.execute_batch("BEGIN").map_err(|e| why(format!("読み取りの BEGIN に失敗: {e}")))?;
     if let Some(reason) = unsettled(core, &local, &c) {
         return Err(why(format!("写しがまだ落ち着いていない: {reason}")));
     }
-    let cfg = load(core, &c).inspect_err(|_| core.log("CONFIG_READ_PASSED reason=設定の値を Python と同じに読めない（load が回した）"))?;
+    let cfg = load(core, &c).inspect_err(|_| core.log("CONFIG_READ_PASSED reason=設定の値を決まった形に読めない"))?;
     let extra = more(&cfg, &c)?;
     let _ = c.execute_batch("COMMIT");
     Ok((cfg, extra))

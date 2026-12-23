@@ -1,19 +1,20 @@
-"""段 9a・9b: 突き合わせ試験の「Python の答え」を、写し取った固定の答えで置き換える共通の道具。
+"""突き合わせ試験の「正しい答え」（写し）を読む共通の道具。
 
-考え方（migration/PYTHON_REMOVAL.md の 11 節）:
-- Python が居る PC で `DATARELAY_GOLDEN=record` を付けて試験ファイルを丸ごと流すと、Python 側の答え（試験が比べる形に直したあとの値）を
-  `<置き場>/<試験ファイル名>.json.gz` へ書く。鍵は「頼み」（入力。一時フォルダーの名前は `<T>` に直す）の SHA-256。
-- 普段は、写した答えがあれば Python を起こさずにそれと比べる。写しが無い・取り直すときは、これまでどおり生の Python を流す。
-  段 9h から、Windows でも写しを使う（写しは Linux〈glibc〉の Python 3.12 の答えのまま。sin の最後の 1 ビット・errno の文言・パス区切りの OS の差は、
-  tests/golden_cmp.py の比べ方で吸収する）。`DATARELAY_GOLDEN_USE=live` で生の Python に戻せる。
-- 写しの置き場: M 言語（9a）は tests/parity/golden_m、ルート・ワーカー（9b）は tests/parity/expected。
+写しは、アプリが Python だったときの答え（版 2.231.0 までの app.py・lib）を、試験が比べる形に直して書き取った物。Rust の答えが変わっていないことを、これと比べて確かめる。
+- 置き場: M 言語は tests/parity/golden_m、ルート・ワーカーは tests/parity/expected、試験の材料（設定の写し）は tests/parity/materials。
+  鍵は「頼み」（入力。一時フォルダーの名前は `<T>` に直す）の SHA-256。Linux（glibc）の Python 3.12 の答えで、Windows でも同じ写しを使う
+  （sin の最後の 1 ビット・errno の文言・パス区切りの差は、tests/golden_cmp.py の比べ方で吸収する）。
+- OS で答えが正しく違う試験（下の OS_BOUND）だけは、Windows の答えの写し（<置き場>_nt）を別に持つ。
+- 取り直すとき（試験の頼みを変えたとき）: 版 2.231.0 の Python を作業の木へ一時的に置き（`git checkout v2.231.0 -- app.py lib`）、
+  `DATARELAY_GOLDEN=record` を付けて、その試験ファイルを丸ごと 2 回流す（2 回とも同じになることを見る）。済んだら Python を消し、
+  `python tests/golden_dates.py --write` で日付の控えを直す。アプリの答えをわざと変えたときは、写しの中の同じ所を直す。
 
 使い方（試験の側）:
     py=golden.answer(__name__,'タグ',{頼みの JSON},t,lambda:{Python を流して、一時フォルダーを <T> に直した値})
     rs=golden.rt(Rust 側の値)      # 写した答えと同じ形（タプル→配列・bytes→印つきの文字）にそろえて比べる
-`live` は写した答えを使うときは呼ばれない（Python を起こさない）。
+`live` は、取り直すときだけ呼ばれる。
 """
-import atexit,base64,gzip,hashlib,json,os,re,sys,time
+import atexit,base64,functools,getpass,gzip,hashlib,json,os,re,sys,time
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
@@ -24,51 +25,56 @@ EXPECTED=ROOT/'tests'/'parity'/'expected'
 RECORD=os.environ.get('DATARELAY_GOLDEN')=='record'
 _STORES={}   # (置き場, 試験の名前) → {鍵: 答え}
 _DIRTY=set()
+USER_MARK='<USER>'   # Windows の写しの中の、録った PC の利用者名（C:\\Users\\<名> と、答えの user）の印
 
 
 # Rust の M が、まだ計算できない形（desktop/core/src/queryrun.rs の NOT_HERE）。2.229.0 までは答えずに Python へ回していた。いまは理由として返す
 NOT_HERE='この形の式（または値）は、このアプリではまだ計算できません'
 def beyond(x):return x['status']==0 or NOT_HERE in (x.get('body') or '')
 
-def path_of(mod,store=EXPECTED):return Path(store)/f'{mod}.json.gz'
+NT=os.name=='nt'
 
 
-USE=os.environ.get('DATARELAY_GOLDEN_USE','')   # ''（既定）・'force'・'live'（段 9h）。下の use_gold
+def nt_path(mod,store=EXPECTED):
+ """Windows の Python が答えた写しの置き場（OS_BOUND の試験だけ。<置き場>_nt/<試験ファイル名>.json.gz）。"""
+ return Path(str(store)+'_nt')/f'{mod}.json.gz'
 
 
-# 写し（Linux の答え）が、その OS でしか決まらない事情に依る試験。Linux 以外では写しを使わず、生の Python と比べる（Python を外すときは、別の守りが要る）
-# 値が None なら試験ファイルまるごと、名前の集合ならその試験だけ。理由は、写しが Linux の振る舞いを写していて、Windows の答えが正しく違うため
-# （PR #255 の Windows CI の実測）。
-#  diagworker: 本物の DLL を読めるか（dll_bits が 64 と None）／ validate: DLL 候補の並び（Windows は x64 が先）
-#  releasestatus: C:\\dl\\x.zip の名前取り（Rust は Windows で \\ 区切りを割る）／ config.test_functions: Rust がその OS の Python の strftime・basename をまねる
-#  rne_key 系: 試験の SQL の見本が os.path.normcase（Windows は小文字）を通して作られ、鍵が OS で変わる（rnemaster・splittrial・runsplit・axisblock・rnelayout・navidiag・variantspreview・variantscount・inspectroutes）
-OS_BOUND={'test_rust_diagworker':None,
- 'test_rust_validate':frozenset({'test_rne_jobs','test_accdb_template_missing_and_no_login','test_login_states','test_join_jobs','test_text_jobs','test_dll_and_empty','test_column_limit_edge_and_other_base','test_query_jobs'}),
- 'test_rust_releasestatus':frozenset({'test_status_full','test_variants','test_rel_root_follows_the_place_when_data_root_is_not_forced'}),
- 'test_rust_config':frozenset({'test_functions'}),
- 'test_rust_mfiles':None,   # ファイルの属性・リンク・作った時刻・時差は OS ごとの意味（Windows は隠し属性・作成時刻・リンクの作れるかが別）。Windows は生の Python と比べる
- 'test_rust_exit':frozenset({'test_dir_save'}),   # 配る入口のショートカットを作れるか（shortcut.available が Windows では True）
- 'test_rust_usersroot':None,   # ホームの場所の示し方（%USERPROFILE%）・届くかの確かめ方が OS で違う
- 'test_rust_naviscan':None,   # 候補の並び（Windows は x64 が先）・VC ランタイムの有無・根の無い道の扱い
- 'test_rust_releasedir':frozenset({'test_dry'}),   # `a\\..` のように無いフォルダーを経由する道を、Windows は解けない（reachable が False）
- **{m:None for m in ('test_rust_inspectroutes','test_rust_rnemaster','test_rust_splittrial','test_rust_runsplit','test_rust_axisblock','test_rust_variantscount','test_rust_rnelayout','test_rust_navidiag','test_rust_variantspreview')},
- # 場所の書き方が答え・頼みの鍵に入る（`\\` と `/`・ドライブ名・一時フォルダーの長さ・根の無い道の扱い）。Windows の写しを録るまで、Windows は生の Python と比べる
- # （PR #265 の Windows CI の実測: 写しでは 17 本が食い違い、同じ試験が生の Python とは一致した）
- **{m:None for m in ('test_rust_diag','test_rust_inspecttask','test_rust_join','test_rust_login','test_rust_mfolder','test_rust_splitbatch','test_rust_text','test_rust_viewer',
-                     'test_rust_navistatus_route','test_rust_runner','test_rust_localrun','test_rust_mpreview','test_rust_mpostpreview')}}
+def path_of(mod,store=EXPECTED):
+ """この OS で使う写し。"""
+ return nt_path(mod,store) if NT and mod in OS_BOUND else Path(store)/f'{mod}.json.gz'
 
 
-def use_gold(mod,store=EXPECTED,force=False):
- """写した答えで比べるか（段 9h から OS を問わない）。
- - 既定・`DATARELAY_GOLDEN_USE=force`: 写しがあれば、Linux でも Windows でも写しを使う（`force` は CI が「写しの道」を名指しで流すための印で、既定と同じ）。
- - `DATARELAY_GOLDEN_USE=live`: 写しがあっても使わず、生の Python と比べる（移行の間、Windows で写しと生の Python が一致することを CI で確かめる並走用）。
- - 写し取るとき（RECORD）・写しが無い試験は、生の Python。
+def recordings(*dirs):
+ """写しのファイルの全部（Linux の写しと、OS に依る試験の Windows の写し）。"""
+ return [p for d in dirs or ('expected','golden_m','materials') for x in (d,d+'_nt') for p in sorted((ROOT/'tests'/'parity'/x).glob('*.json.gz'))]
+
+
+# 答えが OS で正しく違う試験。Linux の写しと、Windows の Python が答えた写し（<置き場>_nt）の両方を持ち、その OS の物と比べる。
+# 理由（どれも Windows の CI の実測）:
+#  diagworker・validate・naviscan・navidiag: 本物の DLL を読めるか・DLL の候補の並び（Windows は x64 が先）・VC ランタイムの有無
+#  releasestatus・releasedir: `C:\\dl\\x.zip` の名前取り・`a\\..` のように無いフォルダーを経由する道
+#  config: strftime・basename が、その OS の Python のまね
+#  mfiles: ファイルの属性・リンク・作った時刻・時差の意味
+#  jobrun・localrun: 公開先をフォルダーにして断ったときの動き
+#  exit・usersroot: ショートカットを作れるか・ホームの場所の示し方（%USERPROFILE%）
+#  rnemaster・splittrial・runsplit・axisblock・rnelayout・variantspreview・variantscount・inspectroutes: RNE の鍵が os.path.normcase（Windows は小文字）を通る
+#  残り: 場所の書き方（`\\` と `/`・ドライブ名・一時フォルダーの長さ）が、答えや頼みの鍵に入る
+OS_BOUND=frozenset('test_rust_'+x for x in (
+ 'axisblock config diag diagworker exit inspectroutes inspecttask jobrun join localrun login mfiles mfolder mpostpreview mpreview navidiag naviscan '
+ 'navistatus_route releasedir releasestatus rnelayout rnemaster runner runsplit splitbatch splittrial text usersroot validate variantscount variantspreview viewer').split())
+
+
+def use_gold(mod,store=EXPECTED):
+ """写した答えで比べるか（取り直すとき〈RECORD〉と、写しの無い試験ファイルは False）。
  Linux 以外では、浮動小数の最後の桁・errno の文言・パス区切りが写し（Linux）と違いうるので、写しを使った試験の assertEqual は
  tests/golden_cmp.py の「許し付きの比べ方」になる（Linux は厳密）。"""
- if RECORD or USE=='live' or not path_of(mod,store).exists():return False
- if mod in OS_BOUND and not force and not sys.platform.startswith('linux'):
-  only=OS_BOUND[mod]
-  if only is None or golden_cmp.current_test() in only:return False
+ if RECORD:
+  golden_cmp.mark_gold()   # 写し取る値は置き場を記号に直してから戻すので、Windows では区切りが混ざる。写しを使うときと同じ比べ方にする
+  return False
+ if not path_of(mod,store).exists():
+  if (Path(store)/f'{mod}.json.gz').exists():raise AssertionError(f'Windows の写しがありません: {path_of(mod,store)}')
+  return False
  golden_cmp.mark_gold()   # この試験は写しを使う（Linux 以外では、以後の assertEqual が許し付きになる）
  return True
 
@@ -79,7 +85,7 @@ def load(mod,store=EXPECTED):
   g={}
   if not RECORD:
    p=path_of(mod,store)
-   if p.exists():g=json.loads(gzip.decompress(p.read_bytes()).decode('utf-8'))
+   if p.exists():g=json.loads(gzip.decompress(p.read_bytes()).decode('utf-8').replace(USER_MARK,getpass.getuser() if NT else USER_MARK))
   _STORES[k]=g
  return g
 
@@ -87,14 +93,16 @@ def load(mod,store=EXPECTED):
 def flush():
  for (store,mod),g in _STORES.items():
   if g and (store,mod) in _DIRTY:
-   Path(store).mkdir(parents=True,exist_ok=True)
-   path_of(mod,store).write_bytes(gzip.compress(json.dumps(g,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode('utf-8'),9,mtime=0))
+   p=path_of(mod,store);p.parent.mkdir(parents=True,exist_ok=True)
+   s=json.dumps(g,ensure_ascii=False,sort_keys=True,separators=(',',':'))
+   if NT:s=re.sub(r'(?<!\w)'+re.escape(getpass.getuser())+r'(?!\w)',USER_MARK,s,flags=re.I)
+   p.write_bytes(gzip.compress(s.encode('utf-8'),9,mtime=0))
 
 
 golden_cmp.install_if_needed()
 
 if RECORD:
- assert sys.platform.startswith('linux'),'写した答えは Linux で取る'
+ assert sys.platform.startswith('linux') or NT,'写した答えは Linux で取る（OS に依る試験だけ、Windows でも取る）'
  atexit.register(flush)
 
 
@@ -160,8 +168,7 @@ def _is_utf8(b):
 def key_of(*parts):return hashlib.sha256(json.dumps(parts,ensure_ascii=False,sort_keys=True,default=str).encode('utf-8')).hexdigest()
 
 
-# 段 9g: 写しを使う道（Linux）と、写し取る道では、「いま」を決めた日時にする（答えに今日が入る試験が、写した日と違う日に赤くならないように）。
-# Windows と、写しの無い試験（生の Python）は、本物の今日のまま。写した日の答えと同じ日にするので、写しの中身は変わらない。
+# 段 9g: 写しを使う道と、写し取る道では、「いま」を決めた日時にする（答えに今日が入る試験が、写した日と違う日に赤くならないように）。
 FIXED_NOW='2026-12-18T12:00:00'
 FIXED_DAY='2026-12-18'
 FIXEDNOW_DIR=ROOT/'tests'/'fixednow'
@@ -220,7 +227,7 @@ def _jesc(x):return json.dumps(str(x),ensure_ascii=False)[1:-1]
 def _root_forms(r):
  """一時フォルダー r の書き方。r・実体の名前（Windows の短い名前 RUNNER~1 と長い名前）・それぞれ \\ の二重・四重・/ の形。"""
  out=[]
- for base in (str(r),os.path.realpath(str(r))):
+ for base in dict.fromkeys(spellings(r) if NT else (str(r),os.path.realpath(str(r)))):   # Windows は、ホームを略した形（%USERPROFILE%\\…）も
   for form in [base]+[base.replace('\\','\\'*n) for n in (2,4,8,16)]+[base.replace('\\','/')]:   # 入れ子 1 段ごとに \ は 2 倍になる（本文の中の本文は 8 重・16 重）
    # 入れ子の JSON（本文・ファイルの中身）の中では \\ が 2 重・4 重になる（実測: Windows の CI で、ファイルの中身や本文の中の置き場が <T> に直らなかった）
    if form and form not in out:out.append(form)
@@ -232,10 +239,52 @@ def tok(v,*roots,env=None):
  s=json.dumps(v,ensure_ascii=False,sort_keys=True,default=str)
  for r in roots:
   for form in _root_forms(r):
-   s=re.sub(re.escape(form),'<T>',s,flags=re.I) if os.name=='nt' else s.replace(form,'<T>')   # Windows は大小文字を区別しない
+   s=re.sub(re.escape(form),'<T>',s,flags=re.I) if NT else s.replace(form,'<T>')   # Windows は大小文字を区別しない
+ if NT and (h:=BASE_ENV.get('COMPUTERNAME')):s=re.sub(re.escape(h),'vm',s,flags=re.I)   # Windows の CI は PC の名前が毎回変わる。Linux の写しと同じ名前にそろえる（比べるときは golden_cmp の host の規則）。試験が仮に付けた名前は頼みの一部なので、直さない
  for mark,form in _env_pairs(env):
-  s=s.replace(form,mark)
+  s=re.sub(re.escape(form),mark,s,flags=re.I) if NT else s.replace(form,mark)
  return json.loads(s)
+
+
+# ---- Windows の写しの、置き場の書き方（段 8）----
+# Windows では、同じ置き場が答えの中にいろいろな書き方で出る: そのまま・全部小文字（os.path.normcase を通した RNE の鍵）・`%USERPROFILE%\\…` の略・
+# / 区切り・入れ子の JSON の中で \\ が 2 倍・4 倍。どれも <T> に直すと、戻すときに元の書き方が分からず、設定の写しの RNE の鍵が合わなくなる
+# （実測: 写しで流すと「覚えが無い」答えになった）。写しへ入れる値では、書き方を記号に残す: <T~番号・大小・区切り>
+#   番号: spellings の何番目の道か ／ 大小: N＝そのまま・L＝小文字 ／ 区切り: JSON の字での \\ の数か /
+_SPELL=re.compile(r'<([TRP])~(\d)([NL])(\d+|/)>')
+
+
+def spellings(r,real=None,home=None):
+ """置き場 r の道の書き方の並び（番号は写しに残るので、並びを変えない）: そのまま・実体の名前（Windows の短い名前と長い名前）・ホームを略した形・試験の印 <HOME> の形。"""
+ r=str(r);real=real if real is not None else os.path.realpath(r);home=(home if home is not None else os.environ.get('USERPROFILE') or os.path.expanduser('~')).rstrip('\\/')
+ short=lambda m:next((m+x[len(home):] for x in (r,real) if home and x.lower().startswith(home.lower()) and x[len(home):][:1] in ('\\','/')),r)
+ return [r,real,short('%USERPROFILE%'),short('<HOME>')]
+
+
+def spell_tok(s,roots):
+ """JSON の字 s の中の置き場を、書き方つきの記号に直す。roots: [(名前, spellings の並び)]。区切りが混ざった道など、決まった書き方でない物は残す（あとで tok が直す）。"""
+ for mark,forms in sorted(roots,key=lambda x:-len(x[1][0])):
+  for i,form in enumerate(forms):
+   parts=[re.escape(json.dumps(x,ensure_ascii=False)[1:-1]) for x in re.split(r'[\\/]',form)]
+   if len(parts)<2 or not parts[0]:continue   # 区切りの無い物・/ で始まる物（Linux の道）は、ここでは扱わない
+   plain=re.sub(r'[\\/]','/',form)
+   def sub(m):
+    x=re.sub(r'\\+','/',m.group(0));k='N' if x==plain else 'L' if x==plain.lower() else ''
+    return f'<{mark}~{i}{k}{"/" if m.group(1)=="/" else len(m.group(1))}>' if k else m.group(0)
+   s=re.sub(parts[0]+r'(\\+|/)'+r'\1'.join(parts[1:]),sub,s,flags=re.I)
+ return s
+
+
+def spell_back(s,roots):
+ """spell_tok で直した記号を、いまの置き場の、同じ書き方に戻す。"""
+ by=dict(roots)
+ def sub(m):
+  mark,i,k,sep=m.groups();form=json.dumps(re.sub(r'[\\/]','/',by[mark][int(i)]),ensure_ascii=False)[1:-1]
+  return (form.lower() if k=='L' else form).replace('/','/' if sep=='/' else '\\'*int(sep))
+ return _SPELL.sub(lambda m:sub(m) if m.group(1) in by else m.group(0),s)
+
+
+def _spell_roots(t):return ([('T',spellings(t))] if t is not None else [])+[(m,spellings(r)) for m,r in env_roots()]
 
 
 def key_sources(sources,*roots):
@@ -246,6 +295,7 @@ def key_sources(sources,*roots):
 def untok(v,t,env=None):
  """<T> を、いまの一時フォルダー t に、<R>・<P> を、いまの作業フォルダーとその親に戻す（写すとき tok で直した物）。t が None なら <T> はそのまま。"""
  s=json.dumps(v,ensure_ascii=False,sort_keys=True)
+ if NT and '~' in s:s=spell_back(s,_spell_roots(t))
  # Windows の書き方（\\ 区切り）を差し込むと、写しの中の入れ子の JSON（本文など）で \\ の数が合わず壊れる（実測: Invalid \\escape）。/ 区切りの形で戻す
  # （Windows もこの形を受け付ける。Rust の答えの \\ 区切りとの違いは、比べ方〈golden_cmp〉が区切りの違いとして吸収する）
  if t is not None:s=s.replace('<T>',_jesc(str(t).replace('\\','/')))
@@ -281,9 +331,17 @@ def file_sha(p):
   return bytes_sha(p.read_bytes())
 
 
+@functools.lru_cache(maxsize=None)
+def _built_dlls():
+  """組み立てた偽の DLL（desktop/fakenavi）の中身の控え。中身は組み立てる場所・コンパイラーで変わるので、鍵には値でなく印を入れる。"""
+  names=('libfakenavi.so','fakenavi.dll')
+  return {hashlib.sha256(p.read_bytes()).hexdigest()[:16] for k in ('debug','release') for n in names for p in [ROOT/'desktop'/'target'/k/n] if p.is_file()}
+
+
 def bytes_sha(raw):
-  """中身の控え（SHA-256 の先頭 16 字）。Linux 以外では、改行を \\n にそろえた控えも持つ（_Sha）。"""
+  """中身の控え（SHA-256 の先頭 16 字）。Linux 以外では、改行を \\n にそろえた控えも持つ（_Sha）。組み立てた偽の DLL は、値でなく印にする。"""
   h=hashlib.sha256(raw).hexdigest()[:16]
+  if h in _built_dlls():return '<fakenavi>'
   return h if sys.platform.startswith('linux') else _Sha(h,[hashlib.sha256(raw).hexdigest()[:16],hashlib.sha256(raw.replace(b'\r\n',b'\n')).hexdigest()[:16]])
 
 
@@ -366,7 +424,7 @@ def rt(v):
  return _dec(json.loads(json.dumps(_enc(v),ensure_ascii=False)))
 
 
-def answer(mod,tag,case,t,live,store=EXPECTED,salt='',dirs=False,restore=True,force=False):
+def answer(mod,tag,case,t,live,store=EXPECTED,salt='',dirs=False,restore=True):
  """Python 側の答え。写した答えが使えるときはそれを返し、そうでなければ live() を流して返す（取り直すときは写しへ入れる）。
  case: 頼み（Python の答えを決める入力の全部。一時フォルダー t の名前は直る）。salt: 流す Python の台本の文字（変えれば鍵が変わる）。
  restore: 写した答えの中の <T> を、いまの一時フォルダーに戻す（既定）。試験が自分で <T> に直した値を写すときは False（そのまま返す）。
@@ -376,7 +434,7 @@ def answer(mod,tag,case,t,live,store=EXPECTED,salt='',dirs=False,restore=True,fo
  troots=[t] if t is not None else []
  sh=hashlib.sha256(salt.encode('utf-8')).hexdigest() if salt else ''
  case_t=tok(case,*troots);key=key_of(tag,case_t,sh)
- if use_gold(mod,store,force):
+ if use_gold(mod,store):
   g=load(mod,store)
   if key not in g:
    # 写しは Linux の頼みで引いた鍵。Windows の頼みは、改行（\\r\\n）の中身の控えと、パスの区切りが違いうるので、そろえた形でも引く（どれも見つからなければ下で落ちる）
@@ -398,7 +456,10 @@ def answer(mod,tag,case,t,live,store=EXPECTED,salt='',dirs=False,restore=True,fo
   return _dec(untok(e,t if restore else None))
  v=rt(live())
  if RECORD:
-  e=tok(_enc(v),*([t] if t is not None else []))
+  assert not NT or mod in OS_BOUND,f'{mod} の写しは Linux で取る（Windows で取るのは OS_BOUND の試験だけ）'
+  e=_enc(v)
+  if NT and restore:e=json.loads(spell_tok(json.dumps(e,ensure_ascii=False),_spell_roots(t)))   # Windows は、置き場の書き方を記号に残す
+  e=tok(e,*([t] if t is not None else []))
   if key in load(mod,store) and load(mod,store)[key]!=e and not dirs:
    raise AssertionError(f'同じ頼みで Python の答えが違います（{mod}・{tag}）。答えを決める入力が、頼み（case）に入っていません')
   if dirs:e={'v':e,'dirs':sorted(p.relative_to(t).as_posix() for p in Path(t).rglob('*') if p.is_dir())}

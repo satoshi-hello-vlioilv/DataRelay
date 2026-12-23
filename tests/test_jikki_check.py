@@ -11,34 +11,24 @@
 実機の Navigator・Windows の DLL の探し方は確かめていない（Windows でしか動かない）。
 実行: python -m unittest tests.test_jikki_check -v
 """
-import json,os,re,stat,subprocess,sys,tempfile,unittest
+import json,os,re,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
+import fakeworker  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 from test_rust_navi import fake_dll  # noqa: E402
 
-# 設定の手元の写しへ、DLL の置き場だけ書く（本番の設定の入れ方と同じ道）
-SEED=r"""
-import json,sys
-sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib']
-import app
-spec=json.loads(sys.stdin.read())
-cfg=app.load();cfg.update(spec)
-app.save(cfg);app.flush_local_to_master('test')
-print(json.dumps({'ok':True}))
-"""
-
 # ワーカーの代役。診断（diag）は本物へ回し、テキストの対象（local）だけ MODE で振る舞いを変える
-FAKE_WORKER=r'''#!{py}
+FAKE_WORKER=r'''
 import json,os,subprocess,sys
 from pathlib import Path
 core=os.environ['REAL_CORE']
-payload=json.loads(Path(sys.argv[2]).read_text(encoding='utf-8'))
+payload=json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
 mode=os.environ.get('MODE','')
 if payload.get('diag') or not mode:
- sys.exit(subprocess.run([core]+sys.argv[1:]).returncode)
+ sys.exit(subprocess.run([core,'--navi-worker',sys.argv[1]]).returncode)
 result=Path(os.environ['NAVI_WORKER_RESULT'])
 if mode=='fail':
  result.write_text(json.dumps({'ok':False,'error':'偽の失敗: 出力先を作れません'},ensure_ascii=False),encoding='utf-8');sys.exit(2)
@@ -46,7 +36,7 @@ if mode=='crash':  # 結果を書かずに終わる（0 で）
  sys.exit(0)
 if mode=='noout':  # 成功と言うが、出力を作らない
  result.write_text(json.dumps({'ok':True},ensure_ascii=False),encoding='utf-8');sys.exit(0)
-code=subprocess.run([core]+sys.argv[1:]).returncode
+code=subprocess.run([core,'--navi-worker',sys.argv[1]]).returncode
 out=Path(payload['job']['output_folder'])
 if mode=='short':  # 本物で作ったあと、CSV を見出しだけにする（行が欠けた出力）
  for f in out.glob('*.csv'):
@@ -78,13 +68,17 @@ class JikkiCheckTest(unittest.TestCase):
  def tearDown(self):self.tmp.cleanup()
 
  def seed(self,cfg):
-  r=subprocess.run([sys.executable,'-c',SEED,str(ROOT)],input=json.dumps(cfg,ensure_ascii=False),env=self.env,
-                   capture_output=True,text=True,encoding='utf-8',timeout=300)
-  if r.returncode:raise AssertionError(r.stderr[-3000:])
+  """設定へ DLL の置き場などを書く（画面の保存と同じ受け口）。"""
+  def ask(*reqs):
+   r=subprocess.run([str(core_exe()),'answer','--base',str(ROOT)],input=''.join(json.dumps(q,ensure_ascii=False)+'\n' for q in reqs),env=self.env,
+                    capture_output=True,text=True,encoding='utf-8',timeout=300)
+   if r.returncode:raise AssertionError(r.stderr[-3000:])
+   return [json.loads(x) for x in r.stdout.splitlines()]
+  now=json.loads(ask({'method':'GET','path':'/api/config'})[0]['body'])
+  a,=ask({'method':'PUT','path':'/api/config','headers':{'Content-Type':'application/json'},'body':json.dumps({'jobs':[],**now,**cfg},ensure_ascii=False)});self.assertEqual(a['status'],200,a)
 
  def fake_worker(self):
-  p=self.t/'fakeworker.py';p.write_text(FAKE_WORKER.replace('{py}',sys.executable),encoding='utf-8');p.chmod(p.stat().st_mode|stat.S_IEXEC)
-  return p
+  return fakeworker.make(self.t/'fake',FAKE_WORKER)
 
  def check(self,worker=None,**env):
   cmd=[str(core_exe()),'jikki-check','--base',str(ROOT),'--root',str(self.t/'res')]
@@ -133,7 +127,6 @@ class JikkiCheckTest(unittest.TestCase):
   self.assertEqual(r.returncode,1,r.stdout+r.stderr)
   self.assertIn('・Navigator の DLL を読む',r.stdout[r.stdout.index('【問題あり】'):])
 
- @unittest.skipIf(os.name=='nt','ワーカーの代役は POSIX の実行ファイル（Windows では動かさない）')
  def test_job_that_fails_is_a_problem(self):
   """ジョブが失敗を返したら「問題あり」。失敗の文をそのまま「なぜ」に出す（以前は「問題無し」と出していた）。"""
   r=self.check(self.fake_worker(),MODE='fail')
@@ -142,28 +135,24 @@ class JikkiCheckTest(unittest.TestCase):
   self.assertIn('偽の失敗: 出力先を作れません',r.stdout)
   self.assertIn('次に:',r.stdout)
 
- @unittest.skipIf(os.name=='nt','ワーカーの代役は POSIX の実行ファイル（Windows では動かさない）')
  def test_worker_that_ends_without_a_result_is_a_problem(self):
   """結果を書かずに（終了コード 0 で）終わったワーカーは、成功と見なさない。"""
   r=self.check(self.fake_worker(),MODE='crash')
   self.assertEqual(r.returncode,1,r.stdout+r.stderr)
   self.assertIn('問題あり 3 件',r.stdout)
 
- @unittest.skipIf(os.name=='nt','ワーカーの代役は POSIX の実行ファイル（Windows では動かさない）')
  def test_success_without_output_is_a_problem(self):
   """ワーカーが「成功」と言っても、出力のファイルが無ければ問題あり。"""
   r=self.check(self.fake_worker(),MODE='noout')
   self.assertEqual(r.returncode,1,r.stdout+r.stderr)
   self.assertIn('出力のファイルがありません',r.stdout)
 
- @unittest.skipIf(os.name=='nt','ワーカーの代役は POSIX の実行ファイル（Windows では動かさない）')
  def test_output_with_missing_rows_is_a_problem(self):
   """出力の行が欠けていたら問題あり（何行あるはずが何行だったかを出す）。"""
   r=self.check(self.fake_worker(),MODE='short')
   self.assertEqual(r.returncode,1,r.stdout+r.stderr)
   self.assertRegex(r.stdout,r'3 行あるはずが 0 行')
 
- @unittest.skipIf(os.name=='nt','ワーカーの代役は POSIX の実行ファイル（Windows では動かさない）')
  def test_failure_line_in_the_log_during_the_check_is_a_problem(self):
   """確認の間に、記録（app.log）へ PARALLEL_JOB_ERROR・SETTINGS_SCHEMA_FAILED・database is locked の行が出たら、確認が通っていても問題あり。"""
   # 行の水準は WARNING にして、言葉そのものを見ていること（[ERROR] の印に頼っていないこと）を確かめる。[ERROR] だけの行も失敗

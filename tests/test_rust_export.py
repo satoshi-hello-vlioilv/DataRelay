@@ -9,7 +9,7 @@
 ACCDB は Access（COM）を起動するので、Rust は書かない（Python へ回す）。Python が答えるのに Rust が回した件数も確かめる。
 実行: python -m unittest tests.test_rust_export -v
 """
-import json,os,random,sqlite3,subprocess,sys,tempfile,unittest,zipfile
+import json,random,sqlite3,subprocess,sys,tempfile,unittest,zipfile
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -58,7 +58,7 @@ class ExportParityTest(unittest.TestCase):
 
  @classmethod
  def setUpClass(cls):
-  cls.app=None   # 段 9c: Python の答えは写し取った固定の値（tests/parity/expected）で比べる。生の Python は、写しが使えないとき（Windows・取り直し）だけ読む
+  cls.app=None   # 段 9c: Python の答えは写し取った固定の値（tests/parity/expected）で比べる。生の Python は、写しが使えないとき（取り直すとき）だけ読む
 
  def py(self,dst,job,headers,body):
   if self.app is None:

@@ -16,6 +16,11 @@ fn s_of_val(v: &Value) -> String {
     v.as_str().map(String::from).unwrap_or_else(|| crate::pyish::py_str(v))
 }
 
+/// ワーカーを動かす実行ファイル。試験は代役（worker）を渡せる。無ければ、この実行ファイル
+fn worker_of(a: &Value) -> PathBuf {
+    opt(a, "worker").map(PathBuf::from).or_else(crate::worker::own_exe).unwrap_or_default()
+}
+
 fn opt<'a>(a: &'a Value, k: &str) -> Option<&'a str> {
     a.get(k).and_then(Value::as_str)
 }
@@ -1387,7 +1392,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 json!([crate::runs::rne_key(&p), crate::runs::rne_signature(&p)])
             }).collect::<Vec<_>>(), "cpu": crate::runs::cpu_count()})
         }
-        // 材料の関係（joinplan::dependencies）。クエリの対象が入っていれば Python へ回す
+        // 材料の関係（joinplan::dependencies）。クエリの対象が入っていれば決めない
         "job_dependencies" => {
             let mut core = crate::routes::Core::with_program(Path::new(s(a, "base")));
             if let Ok(t) = std::env::var("DATARELAY_FIXED_NOW") {
@@ -1476,7 +1481,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 })
                 .unwrap_or_default();
             let run = crate::racers::Run {
-                python: Path::new(s(a, "python")),
+                exe: &worker_of(a),
                 program_root: Path::new(s(a, "base")),
                 work: Path::new(s(a, "work")),
                 timeout: a["timeout"].as_i64().unwrap_or(1800),
@@ -1496,13 +1501,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             let cfg = a["cfg"].as_object().cloned().unwrap_or_default();
             let job = a["job"].as_object().cloned().unwrap_or_default();
-            let env = crate::splitrun::Env {
-                core: &core,
-                exe: &exe,
-                python: Path::new(s(a, "python")),
-                program_root: Path::new(s(a, "base")),
-                rust_worker: true,
-            };
+            let env = crate::splitrun::Env { core: &core, exe: &exe, program_root: Path::new(s(a, "base")) };
             let mut log = vec![];
             if a["race"].as_bool().unwrap_or(false) {
                 return Ok(
@@ -1548,13 +1547,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             let cfg = a["cfg"].as_object().cloned().unwrap_or_default();
             let job = a["job"].as_object().cloned().unwrap_or_default();
             let data = a["data"].as_object().cloned().unwrap_or_default();
-            let env = crate::splitrun::Env {
-                core: &core,
-                exe: &exe,
-                python: Path::new(s(a, "python")),
-                program_root: Path::new(s(a, "base")),
-                rust_worker: true,
-            };
+            let env = crate::splitrun::Env { core: &core, exe: &exe, program_root: Path::new(s(a, "base")) };
             Value::Object(crate::splittrialrun::run(&env, &data, &cfg, &job))
         }
         // 値ごとに分ける取り方の振り分けと判定（variantsplit.rs）
@@ -1594,7 +1587,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             let parts: Vec<Map<String, Value>> =
                 a["parts"].as_array().map(|v| v.iter().filter_map(|x| x.as_object().cloned()).collect()).unwrap_or_default();
             let run = crate::racers::Run {
-                python: Path::new(s(a, "python")),
+                exe: &worker_of(a),
                 program_root: Path::new(s(a, "base")),
                 work: Path::new(s(a, "work")),
                 timeout: 1800,
@@ -1622,7 +1615,6 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 s(a, "backup"),
                 s(a, "line"),
                 s(a, "rne"),
-                a["rust_exe"].as_str().map(Path::new),
                 &|| cancel,
                 &line,
             ) {
@@ -1801,21 +1793,11 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 }
             }
         }
-        // 対象を Rust のワーカーへ回してよいか（jobrun::route）
-        "job_route" => {
-            let core = crate::routes::Core::with_program(Path::new(s(a, "base")));
-            let cfg = a["cfg"].as_object().cloned().unwrap_or_default();
-            let job = a["job"].as_object().cloned().unwrap_or_default();
-            match crate::jobrun::route(&core, &cfg, &job) {
-                Ok(()) => json!({"rust": true}),
-                Err(why) => json!({"rust": false, "why": why}),
-            }
-        }
         // ワーカーを起こして終わりまで見守る（worker.rs）。見えた工程の様子を順に返す
         "run_worker" => {
             let payload = a["payload"].clone();
             let spawn = crate::worker::Spawn {
-                python: Path::new(s(a, "python")),
+                exe: &worker_of(a),
                 program_root: Path::new(s(a, "program_root")),
                 dir: Path::new(s(a, "dir")),
                 payload: &payload,
@@ -1844,7 +1826,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             let runner = crate::runner::Runner::new(
                 "test",
                 crate::runner::Env {
-                    python: PathBuf::from("python3"),
+                    worker: PathBuf::new(),
                     program_root: PathBuf::from("."),
                     work: PathBuf::from("."),
                     tick: std::time::Duration::from_millis(40),
@@ -1913,7 +1895,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             use std::time::{Duration, Instant};
             let core = crate::routes::Core::with_program(Path::new(s(a, "base")));
             let env = crate::runner::Env {
-                python: PathBuf::from(s(a, "python")),
+                worker: worker_of(a),
                 program_root: PathBuf::from(s(a, "program_root")),
                 work: PathBuf::from(s(a, "work")),
                 tick: Duration::from_millis(40),
@@ -2104,7 +2086,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             };
             let secs = |k: &str, d: f64| Duration::from_secs_f64(a[k].as_f64().unwrap_or(d));
             let settings = crate::board::Settings {
-                python: PathBuf::from(s(a, "python")),
+                worker: worker_of(a),
                 program_root: PathBuf::from(s(a, "program_root")),
                 work: PathBuf::from(s(a, "work")),
                 backup: PathBuf::from(s(a, "work")).join("backup"),

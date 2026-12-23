@@ -2,7 +2,7 @@
 //!
 //! 名前は名前空間つきの「{URI}名前」にする（ElementTree と同じ）。文字の参照・組み込みの 5 つの実体・CDATA・コメントを読む。
 //! ElementTree が誤りにする形はもちろん、同じ答えか言い切れない形（DOCTYPE・UTF-8 以外の文字コード・非 ASCII の名前・未知の実体）も
-//! Unsupported にして Python へ回す。
+//! Unsupported にする。
 
 use super::value::{EvalErr, R};
 

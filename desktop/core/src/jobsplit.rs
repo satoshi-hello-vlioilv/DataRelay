@@ -4,26 +4,12 @@
 //! その CSV を中間データとして、ふつうの 1 本と同じ仕上げ（変換・公開・同時出力）へ渡す。分割で転んだら、公開するファイルを落とさないために、
 //! 分割なしで取り直す（Python と同じ決まり）。
 //!
-//! 受け持つ範囲: 片を Rust のワーカーで動かす（既定。環境変数 DATARELAY_SPLIT_WORKER=python の PC を除く）。期間指定つきの対象も、片が開いた直後に自分で期間を当てる（2.179.0〜。`splitpart.rs`）。
-//! 受け持たない範囲（親が先に見分けて Python のワーカーへ回す）: DATARELAY_SPLIT_WORKER=python の PC。
+//! 期間指定つきの対象も、片が開いた直後に自分で期間を当てる（2.179.0〜。`splitpart.rs`）。
 use crate::routes::Core;
 use crate::splitrun::{self, Env, SplitErr};
 use crate::{pyish, rnemaster};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
-
-/// 片を Rust のワーカーで動かす選び方か（既定。DATARELAY_SPLIT_WORKER=python の PC だけ Python のワーカー）。
-pub fn rust_worker_chosen() -> bool {
-    crate::worker::rust_chosen("DATARELAY_SPLIT_WORKER")
-}
-
-/// 分割で取ると決まった対象を、この PC の選び方で Rust のワーカーが受け持てるか。受け持てなければ理由（親は Python のワーカーへ回す）。
-pub fn accepts(rust_worker: bool) -> Result<(), &'static str> {
-    if !rust_worker {
-        return Err("分割で取る対象は、分割の担当を Python にした PC では Python のワーカー");
-    }
-    Ok(())
-}
 
 /// 分割で取れた結果。
 pub struct Taken {
@@ -68,8 +54,8 @@ pub fn take(
     let program_root: PathBuf = core.program_root().ok_or("アプリの場所が分かりません")?.to_path_buf();
     let result = (|| {
         std::fs::create_dir_all(work).map_err(|e| e.to_string())?;
-        // 片のワーカーは、自分で Navigator へ入る（接続情報は渡さない）。Python のワーカーは使わない（python は空）
-        let env = Env { core, exe, python: Path::new(""), program_root: &program_root, rust_worker: true };
+        // 片のワーカーは、自分で Navigator へ入る（接続情報は渡さない）
+        let env = Env { core, exe, program_root: &program_root };
         let int = |v: &Value| v.as_i64().unwrap_or(0);
         if chosen.get("race").is_some_and(pyish::truthy) {
             splitrun::run_race_extraction(&env, job, cfg, "", "", work, chosen, dest_csv, line, log).map(|d| Taken {
@@ -126,13 +112,6 @@ pub fn fields(chosen: Option<&Value>, taken: Option<&Taken>) -> Vec<(&'static st
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn accepts_only_when_rust_is_chosen() {
-        // 期間指定の有無は問わない（片が自分で期間を当てる。2.179.0〜）
-        assert!(accepts(true).is_ok());
-        assert!(accepts(false).unwrap_err().contains("Python にした PC"));
-    }
 
     #[test]
     fn words_follow_the_python_result_line() {

@@ -6,7 +6,7 @@
 //!   - 条件式が長すぎる失敗 … その軸を「使えない」と覚え（axisblock）、割り当ても取り下げる
 //!   - 行の集合が食い違った … その割り当てを取り下げる
 //!
-//! Python と同じ答えにならないとき（結合で読めない文字・結果が JSON の物でないなど）は Unsure（Python へ回す）。
+//! Python と同じ答えにならないとき（結合で読めない文字・結果が JSON の物でないなど）は Unsure。
 //! まだ実行から呼ばれない（競争・値ごとの段と合わせて、親の実行を Rust へ移す段で使う）。
 use crate::axisnow::{self, PrepErr};
 use crate::racers::{RacerSpec, Run};
@@ -22,19 +22,16 @@ use std::time::Instant;
 pub enum SplitErr {
     /// Python が例外で出す文（そのまま実行の失敗になる）
     Fail(String),
-    /// Python と同じ答えになるか分からない（Python へ回す）
+    /// Python と同じ答えになるか分からない
     Unsure,
 }
 
 /// 動かす場所と、ワーカーの選び方。
 pub struct Env<'a> {
     pub core: &'a Core,
-    /// 窓の実行ファイル（Rust のワーカーを選ぶとき、これを --navi-worker で起こす）
+    /// 片を動かす実行ファイル（worker.rs の Spawn と同じ）
     pub exe: &'a Path,
-    pub python: &'a Path,
     pub program_root: &'a Path,
-    /// true のとき、片を Rust のワーカーで動かす（既定。DATARELAY_SPLIT_WORKER=python のときは Python のワーカー。期間指定の対象も、片が自分で期間を当てる）
-    pub rust_worker: bool,
 }
 
 /// 結果。
@@ -55,18 +52,13 @@ fn round2(x: f64) -> f64 {
 
 /// 片へ渡すワーカーの指図（_spawn_racers の payload。パスワードは書かない）。
 pub(crate) fn payload_of(env: &Env, job: &Map<String, Value>, cfg: &Map<String, Value>, user: &str, server: &str, s: &PartSpec) -> Value {
-    let mut p = json!({
-        "job": job, "cfg": cfg, "user": user, "server": server,
+    json!({
+        "program": env.program_root.to_string_lossy(), "job": job, "cfg": cfg, "user": user, "server": server,
         "split_part": {
             "out_csv": s.out_csv.to_string_lossy(), "drop": s.drop, "label": s.label,
             "row": Value::Null, "row_axis": s.row_axis.clone().unwrap_or(Value::Null),
         }
-    });
-    if env.rust_worker {
-        p["program"] = json!(env.program_root.to_string_lossy());
-        p["rust_worker"] = json!(env.exe.to_string_lossy());
-    }
-    p
+    })
 }
 
 /// 片を 1 本へ結合する。行の集合が食い違ったら、その割り当てを取り下げてから失敗として返す。
@@ -153,7 +145,7 @@ pub fn run_split_extraction(
             payload: payload_of(env, job, cfg, user, server, s),
         })
         .collect();
-    let run = Run { python: env.python, program_root: env.program_root, work, timeout, limit: None };
+    let run = Run { exe: env.exe, program_root: env.program_root, work, timeout, limit: None };
     let extract_started = Instant::now();
     let results = run.run(&racers, &|_| false, &|| false, None).map_err(|_| SplitErr::Unsure)?;
     let bad: Vec<&Map<String, Value>> = results.iter().filter(|r| !r.get("ok").is_some_and(pyish::truthy)).collect();
@@ -281,7 +273,7 @@ pub fn run_race_extraction(
             payload: payload_of(env, job, cfg, user, server, s),
         });
     }
-    let run = Run { python: env.python, program_root: env.program_root, work, timeout: timeout_of(cfg), limit: None };
+    let run = Run { exe: env.exe, program_root: env.program_root, work, timeout: timeout_of(cfg), limit: None };
     let started = Instant::now();
     env.core.log(&format!(
         "RACE_START line={line} job={} rne={rp} racers={}（分割なし1本 ＋ {shape_text}）",

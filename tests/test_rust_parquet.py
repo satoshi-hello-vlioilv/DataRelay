@@ -23,33 +23,6 @@ def rust_export(cases):
  return [o['result'] for o in out]
 
 
-class PythonKnowsTheFormat(unittest.TestCase):
- def test_names(self):
-  import navi_output as o
-  self.assertEqual(o.normalize_output_format('parquet'),'parquet')
-  self.assertEqual(o.normalize_output_format('','x.parquet'),'parquet')
-  self.assertEqual(o.output_extension('parquet'),'.parquet')
-  self.assertEqual(o.OUTPUT_FORMAT_LABEL['parquet'],'Parquet')
-  self.assertEqual(o.parse_output_format('Parquet'),'parquet')
-  self.assertEqual(o.canonical_output_file('勤怠.csv','parquet'),'勤怠.parquet')
-  self.assertEqual(o.canonical_output_file('勤怠.parquet.parquet','parquet'),'勤怠.parquet')
-  self.assertTrue(o.format_keeps_types('parquet'))
-  self.assertIsNone(o.output_column_limit('parquet'))
-
- def test_extra_formats_keep_parquet(self):
-  import navi_output as o
-  self.assertEqual(o.job_extra_formats({'output_format':'csv','extra_formats':['parquet','csv','xlsx']}),['parquet','xlsx'])
-
- def test_python_refuses_to_write(self):
-  import navi_output as o
-  with self.assertRaises(ValueError) as c:o.validate_output_contract({'output_format':'parquet','output_file':'a.parquet'},'t')
-  self.assertEqual(str(c.exception),o.PARQUET_RUST_ONLY)
-  with self.assertRaises(ValueError) as c:o.validate_output_contract({'output_format':'csv','output_file':'a.csv','extra_formats':['parquet']},'t')
-  self.assertEqual(str(c.exception),o.PARQUET_RUST_ONLY)
-  # 他の形式は今までどおり通る
-  self.assertEqual(o.validate_output_contract({'output_format':'csv','output_file':'a.csv'},'t'),'csv')
-
-
 class RustWritesParquet(unittest.TestCase):
  def test_writes_and_refuses(self):
   with tempfile.TemporaryDirectory() as tmp:

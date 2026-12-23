@@ -1,7 +1,7 @@
 //! M 言語の構文解析（lib/navi_m.py の Parser と同じ）。式の木は、Python の tuple の木と同じ並びで持つ
 //! （突き合わせの試験が、同じ並びの JSON にして比べる。Node::to_json）。
 //!
-//! 深すぎる入れ子は、Python は RecursionError で落ちる。ここは一定の深さで Unsupported を返す（Python に回す前提）。
+//! 深すぎる入れ子は、Python は RecursionError で落ちる。ここは一定の深さで Unsupported を返す。
 
 use super::lex::{tokenize, LexErr, Num, Tok, Val};
 use crate::pychar;

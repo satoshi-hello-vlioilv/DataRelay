@@ -13,13 +13,23 @@
 | `static/app.css` の規則 240 件・`static/app.js` の関数 3 つ | 画面・Rust・更新履歴のどこにも名前が出てこない部品の物。名前を組み立てて使う物（`is-…`・`t-…` など）は残した。残りの規則が中身も順序も変わらないことを、ブラウザーで突き合わせた |
 | Rust の `create_table_sql`・`with_fixed_now`・`pattern_of`、窓の依存 `serde` | 定義のほかに使う所が無い |
 
-## 2. 残した物と理由
+## 2. 2.233.0 で消した物
+
+| 対象 | 要らないと言える理由 |
+|---|---|
+| `app.py`・`sidecar.py`・`lib/*.py`（版の目印 `navi_version.py` のほか）・`config/requirements.txt` | 2.199.0 から配る ZIP に入らず、アプリはどこからも呼ばない。突き合わせに使っていた Windows の CI は、答えの写しに替えた（`PYTHON_REMOVAL.md`） |
+| Python だけを試していた検査 33 ファイルと、ほかの検査の中のその部分 | 試す相手が無い。画面側の決まりを見ていた分は `test_frontend.py`・`test_rust_core_only.py` へ移した |
+| `migration/route_plan.json`・`PYTHON_REMOVAL_STEP7.md`・`.github/scripts/golden_files.py` | どちらが答えるかの割り当て・段の記録・生の Python で流す試験の一覧。どれも済んだ |
+| Rust の、Python へ渡していた物（`run_state.json`・`alerts_spool.jsonl`） | 書く相手・読む相手がいない |
+| `desktop/tools/gen_mlib_names.py` | 消した `lib/navi_mlib.py` から表を作る道具。表（`libnames.rs`）は Rust の側が元になった |
+| 試験の部品の Flask | 使わない（要る物は `tests/requirements.txt` の 2 つ） |
+
+## 3. 残した物と理由
 
 | 対象 | 理由 |
 |---|---|
-| `app.py`・`sidecar.py`・`lib/*.py`（配る ZIP には入らない）と Python だけの試験 | Windows の CI では、31 の試験ファイルがまだ生の Python と答えを比べている。Windows の答えの写しを録ったら消す（段 8） |
 | `tests/ui-proposals/` | 画面の案と採点の記録（CLAUDE.md の 3 が定める） |
 | `tests/tools/fakedate.*` | 写しを録り直すとき、日付で答えが変わらないかを確かめる |
 | `desktop/tools/jikki_check.cmd` | 実機チェック |
-| `desktop/tools/gen_*.py`・`clippy-windows.sh` | Rust の表を作る道具・Windows 向けの確かめ |
+| `desktop/tools/gen_casefold.py`・`gen_pychar.py`・`clippy-windows.sh` | Rust の表を作る道具・Windows 向けの確かめ |
 | `config/NAVIAP/`・`assets/empty.accdb`・`config/app_settings.template.sqlite3`・`samples/` | 製品か試験が読む |

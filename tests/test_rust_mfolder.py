@@ -6,7 +6,6 @@ Rust（desktop/core の folderquery.rs）で同じ結果になるか（2.79.0）
 実行: python -m unittest tests.test_rust_mfolder -v
 """
 import itertools,json,os,re,sys,unittest
-from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_save,test_rust_writes  # noqa: E402

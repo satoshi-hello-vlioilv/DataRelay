@@ -6,7 +6,7 @@
 //!   - POST /api/join-preview … 繋いだ結果と、つなぎ目ごとの一致の数（メモリ上の SQLite で、Python と同じ SQL を流す）
 //!
 //! 組み立てのあいだは、材料を手元の写し（localcopy::sample）から読む。本番の実行はこの道を通らない（写しは先頭だけのことがある）。
-//! EXCEL・ACCESS の材料、「どちらも全部残す」（FULL OUTER JOIN。使えるかは Python の SQLite の版で決まる）は Python へ回す。
+//! EXCEL・ACCESS の材料、「どちらも全部残す」（FULL OUTER JOIN。使えるかは Python の SQLite の版で決まる）は決めない。
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
 use crate::paths::{self, Bases};
@@ -40,7 +40,7 @@ fn msg<T>(m: impl Into<String>) -> F<T> {
     Err(Fail::Message(m.into()))
 }
 
-/// SQLite の失敗の文（Python の str(sqlite3.Error) と同じ sqlite3_errmsg）。それ以外の失敗は Python へ回す。
+/// SQLite の失敗の文（Python の str(sqlite3.Error) と同じ sqlite3_errmsg）。それ以外の失敗は決めない。
 fn sql_fail(e: rusqlite::Error) -> Fail {
     match e {
         rusqlite::Error::SqliteFailure(_, Some(m)) => Fail::Message(m),
@@ -331,7 +331,7 @@ fn run_recipe(
 /// 実行で 1 つのファイルから読む行の上限（navi_joinrun.JOIN_SOURCE_MAX_ROWS）。固定長は上限なし。
 const SOURCE_MAX_ROWS: usize = 2_000_000;
 
-/// Rust のワーカーでは読めないときの文（Python のワーカーなら読めるかもしれない）。
+/// Rust のワーカーでは読めないときの文。
 const NOT_HERE: &str = "この結合は Rust のワーカーでは読めません";
 
 fn fail_text(e: Fail) -> String {

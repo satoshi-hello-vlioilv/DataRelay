@@ -14,7 +14,7 @@ POST /api/join-keys・POST /api/join-preview は、明細と台帳（2,000 行�
 空のファイル・読めない文字コード・無いファイル・ファイルが1つ・つなぎ目の番号の外・行数の上限で比べる。
 実行: python -m unittest tests.test_rust_join -v
 """
-import json,os,re,shutil,sqlite3,subprocess,sys,unittest
+import json,os,re,sqlite3,subprocess,sys,unittest
 from contextlib import closing
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))

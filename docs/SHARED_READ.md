@@ -44,7 +44,7 @@ WaveLog `docs/SHARED_READ.md`）。変えるときは3つを同時に変える�
 
 | アプリ | 書き手 | 読み手 |
 | --- | --- | --- |
-| DataRelay | `lib/navi_publish.py` の `publish()` | `lib/navi_localcopy.py` の `read_copy()`・`desktop/core/src/localcopy.rs` の `read_copy`（ビュワー・出力の列の読み取り） |
+| DataRelay | `desktop/core/src/publish.rs` の `publish()` | `desktop/core/src/localcopy.rs` の `read_copy`（ビュワー・出力の列の読み取り） |
 | LotScope | — | `desktop/src/mirror.rs`（写しの台帳） |
 | WaveLog | — | `backend/db_mirror.py`・`desktop/core/src/mirror_copy.rs`（読み取り専用のデータソース・ほかの端末の測定データ） |
 
@@ -65,4 +65,4 @@ WaveLog `docs/SHARED_READ.md`）。変えるときは3つを同時に変える�
 | S9 | 同じ元を同時に2本開かない | R9 |
 
 各リポジトリの網が、自分の読み手についてこの場面を確かめる（LotScope `desktop/tests/mirror_writer.rs`・`desktop/src/mirror.rs` の試験・
-WaveLog `tests/test_dbmirror.py`・DataRelay `tests/test_shared_read.py`）。
+WaveLog `tests/test_dbmirror.py`・DataRelay `desktop/core/src/localcopy.rs`・`publish.rs` の試験）。

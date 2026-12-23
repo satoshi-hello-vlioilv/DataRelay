@@ -8,7 +8,7 @@
 使用中は、Windows の共有では起きるが Linux では起こせないので、差し替えを最初の何回か PermissionError にして真似る（Python は os.replace を差し替え、Rust は設定で）。
 実行: python -m unittest tests.test_rust_publish -v
 """
-import contextlib,json,os,re,shutil,subprocess,sys,tempfile,time,unittest
+import json,os,re,subprocess,sys,tempfile,time,unittest
 from datetime import datetime
 from pathlib import Path
 

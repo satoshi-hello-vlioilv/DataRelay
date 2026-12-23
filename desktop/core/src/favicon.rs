@@ -21,7 +21,7 @@ pub(crate) fn get_favicon(core: &Core, _: &Ask, _: &[String]) -> Reply {
                 headers: vec![("Content-Type".into(), ctype.into()), ("Cache-Control".into(), "public, max-age=86400".into())],
                 body,
             },
-            Err(_) => Reply::pass(), // 読めない（Python は例外で 500）なら、Python に任せる
+            Err(_) => Reply::pass(), // 読めないなら決めない
         };
     }
     Reply { status: 404, headers: vec![("Content-Type".into(), "text/html; charset=utf-8".into())], body: Vec::new() }

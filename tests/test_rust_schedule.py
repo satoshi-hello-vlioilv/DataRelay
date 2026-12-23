@@ -15,7 +15,7 @@ sys.path.insert(0,str(ROOT/'tests'))
 from test_rust_parity import core_exe,EXE  # noqa: E402
 from test_rust_paths import ref_python  # noqa: E402
 import golden,test_rust_save  # noqa: E402
-from test_rust_config import MAKE,FIXED,canon  # noqa: E402
+from test_rust_config import MAKE,canon  # noqa: E402
 
 PY_FN=r"""
 import json,re,sys

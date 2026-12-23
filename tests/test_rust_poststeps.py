@@ -11,7 +11,7 @@ import json,os,random,sys,unittest
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_save,test_rust_writes  # noqa: E402
 from test_rust_mqueries import MQueriesParityTest  # noqa: E402
-from test_rust_writes import ASK,NOW,Masker,dump,post  # noqa: E402
+from test_rust_writes import ASK,NOW,dump,post  # noqa: E402
 
 ADD='/api/m-query/add-step'
 TO='/api/post/to-query'

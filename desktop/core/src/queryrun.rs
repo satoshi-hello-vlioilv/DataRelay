@@ -15,7 +15,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Instant;
 
-/// Rust のワーカーでは評価できないときの文（Python のワーカーなら評価できるかもしれない）。
+/// Rust のワーカーでは評価できないときの文。
 pub(crate) const NOT_HERE: &str = "この形の式（または値）は、このアプリではまだ計算できません";
 
 fn text(v: &Value) -> &str {

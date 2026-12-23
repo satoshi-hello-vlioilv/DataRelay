@@ -6,7 +6,7 @@ tests/test_rust_usersroot.py と同じく、試験ごとに小さなアプリの
 3 択を出す場面（手元との違いと「開き直してよいか」を添える）は、まだ Python が答えるので、Rust は書かずに回すことも確かめる。
 実行: python -m unittest tests.test_rust_defaults -v
 """
-import json,os,shutil,sys,unittest
+import json,os,sys,unittest
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
@@ -59,13 +59,13 @@ class DefaultsParityTest(U.UsersRootParityTest):
  def env(self,name):
   """実行役を載せる（開き直してよいかの判定は、実行役の状態を見る）。"""
   e=super().env(name)
-  e.update(DATARELAY_RUNNER='rust',DATARELAY_PYTHON=sys.executable,DATARELAY_WORKER_ROOT=str(U.ROOT))
+  e.update(DATARELAY_RUNNER='rust')
   return e
 
  def local_export(self,name,cfg=None,sql=()):
   """この設定を持ち出しの形にしたもの（部分ごとの JSON の字）。既定を「手元と同じ」にするための材料。
   段 9i: Python（app の /api/bundle/export）の答えは、写し取った答え（tests/parity/expected/<試験ファイル名>.json.gz の 'export'）を使う。
-  写しが使えない（Windows で DATARELAY_GOLDEN_USE=live・写し取るとき・写しが無いとき）だけ、生の Python を流す。"""
+  取り直すときだけ、Python を流す。"""
   import subprocess
   (self.t/name).mkdir(exist_ok=True)
   def live():

@@ -1,6 +1,6 @@
 //! 初回のインストールと入口（1.98.0・WaveLog の「アドレスだけ渡す」配り方を取り入れた）。
 //!
-//! 配る版を決めると、置き場の直下に**配る入口**（`<置き場>\DataRelay.exe`）が置かれる（lib/navi_release.py の
+//! 配る版を決めると、置き場の直下に**配る入口**（`<置き場>\DataRelay.exe`）が置かれる（desktop/core/src/releaseset.rs の
 //! `place_entry()`）。既定の置き場はアプリのフォルダーそのものなので、皆が使ってきた共有の DataRelay.exe がそのまま入口になる。
 //! 新しい PC にはこの exe のアドレスだけを渡す。起こされたら:
 //!   1. 入口（共有）: この PC の写し（`install_root()`＝`%USERPROFILE%\DataRelay`）の DataRelay.exe を起こし、
@@ -8,7 +8,7 @@
 //!      exe だけを先に写してから渡す（`handoff()`）
 //!   2. 写しの窓: 置き場の渡す設定を `config\install.json` へ写し（データの基準・入れた元）、配る版を写す
 //!      ——写し方と確かめ方（sha256）は更新（`release::apply()`）と同じ道。中身がまだ無い版から配る版へそろえるだけ
-//!   3. そのまま起動する。デスクトップの起動アイコンは、画面が「作りますか」と聞く（lib/navi_shortcut.py）
+//!   3. そのまま起動する。デスクトップの起動アイコンは、画面が「作りますか」と聞く（desktop/core/src/shortcut.rs）
 //!
 //! 共有から直に動かしてきた形（exe が共有のアプリのフォルダーにある・install_local.cmd で exe だけ手元に置いた形）も、
 //! 置き場に配る版があれば同じく写しへ渡す（配り始めた日から、ダブルクリックした PC は自分の写しへ移る）。
@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-/// 配る入口・写しの exe の名前（lib/navi_release.py の `ENTRY_EXE` と同じ字）。
+/// 配る入口・写しの exe の名前（desktop/core/src/releaseset.rs の `ENTRY_EXE` と同じ字）。
 pub const ENTRY: &str = "DataRelay.exe";
 /// 写しへ渡すときの引数（どの置き場から入れるか）。
 pub const ARG: &str = "--install-from";

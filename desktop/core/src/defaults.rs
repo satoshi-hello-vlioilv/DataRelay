@@ -3,8 +3,7 @@
 //!   GET /api/defaults/offer … 起動時に画面が聞く「3択を出すか」
 //!
 //! 置き場の `defaults\` は、manifest.json（何が入っているか）・jobs.json 〜 m-queries.json（持ち出しと同じ形）・settings.json・rne\ からなる。
-//! ここは読むだけ。書く・当てる側（保存・取り外し・当て方の 3 択）は段を分けて足す。
-//! 3 択を出す場合（手元との違いと「開き直してよいか」を添える）は、まだ Python が答える（Rust は書かずに回す）。
+//! ここは読むだけ。書く側は defaultswrite.rs、当てる側（3 択）は defaultsapply.rs。
 
 use crate::bundle;
 use crate::config::{self, Json, Pass};

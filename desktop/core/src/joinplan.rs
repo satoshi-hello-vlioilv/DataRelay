@@ -292,7 +292,7 @@ pub(crate) fn output_owners<'a>(core: &Core, b: &Bases, c: &'a Map<String, Value
     Ok(owners)
 }
 
-/// クエリ（mquery）の対象が読む材料（ファイル, フォルダー）。M の式を読むので、段 6 までは呼ぶ側が持つ（None なら Python へ回す）。
+/// クエリ（mquery）の対象が読む材料（ファイル, フォルダー）。M の式を読むので、呼ぶ側（runner.rs の query_inputs）が渡す（None なら決めない）。
 pub(crate) type QueryInputs<'q> = &'q dyn Fn(&Map<String, Value>) -> Option<(Vec<String>, Vec<String>)>;
 
 /// navi_orderrun.job_dependencies（対象 id → その材料を作る対象 id の集合）。jobs は今回流す対象、持ち主は設定の全部の対象から引く。

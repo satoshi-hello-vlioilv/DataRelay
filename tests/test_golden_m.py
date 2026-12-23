@@ -6,7 +6,7 @@
 - 写した答えを使う道（meval の `both`）は、取り直す印（DATARELAY_GOLDEN=record）が無く、写した答えがある試験では Python を起こさない
 実行: python -m unittest tests.test_golden_m -v
 """
-import gzip,json,re,sys,unittest
+import gzip,json,re,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -50,8 +50,6 @@ class GoldenMTest(unittest.TestCase):
   before=src[:hits[0]]
   self.assertIn('if not _use_gold(mod):',before.split('\n')[-3])   # 写した答えを使えないときだけ
   self.assertIn('cls.py=ref_python() if not _use_gold(',src)
-  # 写した答えは、段 9h から OS を問わず使う（口は DATARELAY_GOLDEN_USE。仕組みは 9b で tests/golden.py に寄せた）
-  self.assertIn("DATARELAY_GOLDEN_USE",(ROOT/'tests'/'golden.py').read_text(encoding='utf-8'))
   self.assertIn('golden.use_gold(mod,GOLDEN_DIR)',src)
 
 

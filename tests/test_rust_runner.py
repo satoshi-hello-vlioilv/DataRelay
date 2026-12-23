@@ -7,11 +7,12 @@ Rust（desktop/core の runs.rs・worker.rs）で同じになるか（2.36.0・�
 - ワーカーの見守り: 偽のワーカー（成功・失敗・落ちる・応答しない）と、本物のワーカーで手元の対象を1件流す（段 5c の local）
 実行: python -m unittest tests.test_rust_runner -v
 """
-import json,os,shutil,sqlite3,subprocess,sys,tempfile,unittest
+import json,os,sqlite3,subprocess,sys,unittest
 from contextlib import closing
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import fakeworker  # noqa: E402
 import test_rust_save  # noqa: E402
 from test_rust_config import MAKE  # noqa: E402
 from test_rust_parity import ROOT  # noqa: E402
@@ -117,12 +118,10 @@ class RunnerParityTest(unittest.TestCase):
   self.assertEqual(a[2][0],2000,'実施履歴は直近 2000 件だけ残す')
   self.assertEqual(len(a[0]),3)
 
- def fake_root(self):
-  root=self.t/'fake';(root/'lib').mkdir(parents=True,exist_ok=True);(root/'lib'/'api_worker.py').write_text(FAKE_WORKER,encoding='utf-8')
-  return root
+ def fake_worker(self):return fakeworker.make(self.t/'fake',FAKE_WORKER)
 
  def test_rne_result_like_python_batch(self):
-  root=self.fake_root()
+  root=self.t/'fake'
   answers=[('r1',{'ok':True,'job':'受注','result':'受注: 120件/8列','rows':120,'columns':8,'elapsed':12.345,'target':'C:\\out\\受注.csv',
                   'execute_seconds':3.2,'save_seconds':1.1,'format':'csv','split_parts':None,'published':True,'pending':''},0),
            ('r2',{'ok':True,'job':'保留','result':'保留: 5件','rows':5,'columns':2,'elapsed':0.25,'target':'/srv/保留.sqlite3','published':False,
@@ -142,7 +141,7 @@ class RunnerParityTest(unittest.TestCase):
   self.assertEqual(len(a[0]),4);self.assertEqual({x['job_id']:x['status'] for x in a[0]},{'r1':'ok','r2':'ok','r3':'failed','r4':'ok'})
 
  def test_worker_supervision(self):
-  root=self.fake_root();w=self.t/'workers'
+  worker=self.fake_worker();w=self.t/'workers'
   def job(n,**fake):return {'job':{'id':n,'name':n,'_fake':fake}}
   st=[{'job':'a','state':'読み取り','percent':35},{'job':'a','state':'公開','percent':90}]
   qs=[('ok',job('a',statuses=st,result={'ok':True,'job':'a','result':'できた'}),None),
@@ -150,7 +149,7 @@ class RunnerParityTest(unittest.TestCase):
       ('crash',job('c',code=3),None),
       ('hang',job('d',sleep=30,result={'ok':True}),1.5)]
   self.base('wrs')
-  out=self.call('wrs',[{'fn':'run_worker','args':{'python':sys.executable,'program_root':str(root),'dir':str(w/n),'payload':p,'line':'ライン 3',
+  out=self.call('wrs',[{'fn':'run_worker','args':{'worker':str(worker),'program_root':str(ROOT),'dir':str(w/n),'payload':p,'line':'ライン 3',
                                                    'limit_seconds':lim}} for n,p,lim in qs])
   ok,fail,crash,hang=out
   self.assertEqual((ok['code'],ok['result'],ok['timed_out']),(0,{'ok':True,'job':'a','result':'できた'},False))
@@ -160,37 +159,6 @@ class RunnerParityTest(unittest.TestCase):
   self.assertTrue(hang['timed_out']);self.assertEqual(hang['result']['error'],'応答が返らないため0.025分で打ち切りました')
   self.assertLess(hang['result']['elapsed'],10,'応答しないワーカーは打ち切ってすぐ止める')
   self.assertTrue((w/'ok'/'payload.json').is_file())
-
- def test_real_local_worker_then_record(self):
-  """本物のワーカー（lib/api_worker.py の local）で手元の対象を1件流し、その答えから Rust が記録を書く。"""
-  self.base('lbase');self.twin('lbase','lpy','lrs')
-  d=self.t/'lrs';src=d/'受注.csv';src.write_bytes('番号,品名\r\nA1,ボルト\r\nA2,ナット\r\n'.encode('cp932'))
-  make=r'''
-import json,sys,time
-sys.path[:0]=[sys.argv[1],sys.argv[1]+'/lib']
-import app
-spec=json.loads(sys.stdin.read());c=app.app.test_client()
-lid=c.post('/api/text-layouts',json={'name':'受注','mode':'delimited','delimiter':'comma','header_row':True,'encoding':'cp932',
-           'columns':[{'name':'番号','field':1},{'name':'品名','field':2}]}).get_json()['layout']['id']
-cfg=app.load();cfg['jobs']=[dict(spec['job'],layout_id=lid)];app.save(cfg)
-deadline=time.time()+60
-while app.settings_flush_pending() and time.time()<deadline:time.sleep(0.05)   # 共有への書き戻しを待つ（途中で終わると、写しの中身が決まらない）
-print(json.dumps({'cfg':app.load()},ensure_ascii=False))
-'''
-  job={'id':'L1','name':'受注','enabled':True,'source':'text','text_path':str(src),'rne':'','rne_path':'','output_folder':str(d/'out'),
-       'output_format':'csv','output_file':'受注.csv','naming_mode':'fixed','schedules':[]}
-  cfg=self.py(make,'lrs',json.dumps({'job':job},ensure_ascii=False))['cfg']
-  payload={'local':{'trigger':'manual','slot':1},'job':cfg['jobs'][0],'cfg':cfg,'job_index':1,'total_jobs':1,'work':str(d/'work'),'backup':str(d/'backup')}
-  run,=self.call('lrs',[{'fn':'run_worker','args':{'python':sys.executable,'program_root':str(ROOT),'dir':str(d/'wk'),'payload':payload,'line':'ライン 1'}}])
-  self.assertEqual(run['code'],0,run);self.assertTrue(run['result']['ok'],run)
-  self.assertEqual((d/'out'/'受注.csv').read_text(encoding='utf-8-sig').splitlines(),['番号,品名','A1,ボルト','A2,ナット'])
-  self.assertTrue(run['statuses'] and run['statuses'][-1]['job_id']=='L1')
-  self.assertEqual(rows_of(self.paths('lrs')[0])[0],[],'ワーカーは記録を書かない')
-  self.call('lrs',[{'fn':'record_local_result','args':{'base':str(ROOT),'job':cfg['jobs'][0],'result':run['result'],'trigger':'manual'}}])
-  runs=rows_of(self.paths('lrs')[0])[0]
-  self.assertEqual((runs[0]['job_id'],runs[0]['status'],runs[0]['rows'],runs[0]['cols'],runs[0]['output_file']),('L1','ok',2,2,'受注.csv'))
-  self.assertEqual(json.loads(runs[0]['metrics'])['published'],True)
-  self.assertTrue(runs[0]['detail'].startswith('2件/2列 / '))
 
 
  def test_publishing_markers(self):
@@ -222,8 +190,8 @@ print(json.dumps(navi_order.wait_reasons({'id':'j'},{},datetime(2026,11,1),deps=
                'current_job_name','activity_detail','activity_value'}
 
  def board(self,name,jobs,kinds,deps=None,**kw):
-  root=self.fake_root();self.base(name)
-  args=dict({'base':str(ROOT),'python':sys.executable,'program_root':str(root),'work':str(self.t/name/'work'),'cfg':{'jobs':[]},
+  worker=self.fake_worker();self.base(name)
+  args=dict({'base':str(ROOT),'worker':str(worker),'program_root':str(ROOT),'work':str(self.t/name/'work'),'cfg':{'jobs':[]},
              'jobs':jobs,'deps':deps or {},'kinds':kinds,'trigger':'schedule:朝','login':['u','srv'],'poll_seconds':0.05},**kw)
   out,=self.call(name,[{'fn':'run_board','args':args}])
   return out
@@ -257,8 +225,8 @@ print(json.dumps(navi_order.wait_reasons({'id':'j'},{},datetime(2026,11,1),deps=
   self.assertGreaterEqual(at[('start','T1')],at[('end','R1')],'材料（R1）ができてから T1 を流す')
   self.assertNotIn(('start','T2'),at);self.assertNotIn(('start','J1'),at)
   keys={i:p[0] for k,i,_x,*p in t if k=='start'}
-  self.assertEqual(keys['R1'],['backup','cfg','dde_work','job','job_index','line','server','total_jobs','user'])
-  self.assertEqual(keys['T1'],['backup','cfg','job','job_index','local','total_jobs','work'])
+  self.assertEqual(keys['R1'],['backup','cfg','dde_work','job','job_index','line','program','server','total_jobs','user'])
+  self.assertEqual(keys['T1'],['backup','cfg','job','job_index','local','program','total_jobs','work'])
   runs={x['job_id']:x for x in rows_of(self.paths('bord')[0])[0]}
   self.assertEqual({k:v['status'] for k,v in runs.items()},{'R1':'ok','R2':'failed','T1':'ok','T2':'failed','J1':'failed'})
   self.assertEqual(runs['T2']['detail'],'材料の名R2が失敗したため実行しませんでした')

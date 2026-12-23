@@ -4,7 +4,7 @@
 - 取り付け: 写しを使った試験の中でだけ許し付き（使わない試験・Linux の既定は厳密）。許しで救えない差（変異）は、許し付きでも赤
 - 写しを 1 件壊すと、Windows の比べ方（tolerant）でも赤になること（Windows 風の差し替えを、環境変数で手元で再現する）
 """
-import gzip,hashlib,json,math,os,subprocess,sys,tempfile,unittest
+import gzip,hashlib,json,os,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
@@ -26,6 +26,8 @@ class DiffTest(unittest.TestCase):
    self.assertTrue(ok({'dir':'%USERPROFILE%\\AppData\\x'},{'dir':'C:/Users/ci/AppData/x'}) if not sys.platform.startswith('linux') or os.environ.get('DATARELAY_GOLDEN_COMPARE')=='tolerant' else True)
    self.assertTrue(ok({'by':'tester@CIHOST1'},{'by':'tester@vm'}))
    self.assertFalse(ok({'by':'tester@CIHOST1'},{'by':'tester@other'}),'別のホスト名は別物')
+   self.assertTrue(ok({'host':'CIHOST1'},{'host':'vm'}),'値がホスト名そのもの（実測: /api/machine-paths の host）')
+   self.assertFalse(ok({'host':'CIHOST1'},{'host':'other'}));self.assertFalse(ok({'x':'CIHOST1 の中'},{'x':'vm の中'}),'文の中のホスト名は許さない')
    self.assertFalse(ok({'dir':'%USERPROFILE%\\a'},{'dir':'C:/Users/ci/b'}),'道の中身が違えば別物')
   finally:
    for k,v in old.items():
@@ -130,7 +132,6 @@ class DiffTest(unittest.TestCase):
   self.assertTrue(C.same('{"t": "C:\\\\Users\\\\x\\\\out"}','{"t": "C:\\Users\\x/out"}'),'入れ子の JSON の中の \\\\')
 
 
-@unittest.skipIf(golden.USE=='live','生の Python の道では写しを使わない')
 class WindowsLikeKeysTest(unittest.TestCase):
  """Windows の頼みが、Linux で取った写しの鍵と合うようにする工夫（実測: PR #255 の Windows CI で鍵が見つからない試験が多かった）を、Linux で再現して確かめる。"""
  def store(self):
@@ -192,6 +193,60 @@ class WindowsLikeKeysTest(unittest.TestCase):
   for n in ('DataRelay.exe','config/a.json','Zed.txt','b.txt'):
    (d/n).parent.mkdir(parents=True,exist_ok=True);(d/n).write_text('x',encoding='utf-8')
   self.assertEqual([r[0] for r in golden.fs_state(d)],['DataRelay.exe','Zed.txt','b.txt','config/a.json'],'大小文字を区別して並べる（Windows の Path の並びに任せない）')
+
+
+class WindowsSpellingTest(unittest.TestCase):
+ """Windows の写しが、置き場の書き方（小文字にした鍵・%USERPROFILE% の略・入れ子の JSON の \\\\ の数）を失わずに往復することを、Windows の道の字で確かめる。
+ 実測（Windows の写しの 1 回目）: どれも <T> に直すと、戻した設定の写しの RNE の鍵が合わず、32 本のうち 17 本が赤だった。"""
+ A='C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\tmpaaaa1111';AL='C:\\Users\\runneradmin\\AppData\\Local\\Temp\\tmpaaaa1111'
+ B='D:\\work\\Temp\\tmpbbbb2222'
+ ENV=[('R','D:\\a\\DataRelay\\DataRelay'),('P','D:\\a\\DataRelay')]
+ REAL={A:AL}
+
+ def setUp(self):
+  from unittest import mock
+  home='C:\\Users\\runneradmin';real=golden.spellings
+  for k,v in dict(NT=True,env_roots=lambda:self.ENV,spellings=lambda r:real(r,self.REAL.get(str(r),str(r)),home)).items():
+   m=mock.patch.object(golden,k,v);m.start();self.addCleanup(m.stop)
+
+ def values(self,t):
+  long=self.REAL.get(t,t);short='%USERPROFILE%'+long[len('C:\\Users\\runneradmin'):] if long.startswith('C:\\Users\\') else long
+  body={'path':t+'\\shared\\表.csv','rne':long+'\\x.RNE','value':short+'\\shared','root':self.ENV[0][1]+'\\lib'}
+  return {'key':(long+'\\X.rne').lower(),'root_key':(self.ENV[0][1]+'\\相対\\x.rne').lower(),'posix':t.replace('\\','/')+'/a.csv','bare':t,'parent':self.ENV[1][1],
+          'body':json.dumps(body,ensure_ascii=False),'deep':json.dumps({'body':json.dumps(body)}),'list':[body]}
+
+ def record(self,v,t):return golden.tok(json.loads(golden.spell_tok(json.dumps(v,ensure_ascii=False),golden._spell_roots(t))),t)
+
+ def test_round_trip_in_the_same_place(self):
+  v=self.values(self.A);r=self.record(v,self.A);text=json.dumps(r,ensure_ascii=False).lower()
+  for w in ('tmpaaaa','runner','userprofile','datarelay'):self.assertNotIn(w,text,'写しに、この PC の場所を残さない')
+  self.assertEqual(golden.untok(r,self.A),v,'書き方まで元どおり')
+
+ def test_restored_in_the_spelling_of_another_place(self):
+  got=golden.untok(self.record(self.values(self.A),self.A),self.B);want=self.values(self.B)
+  self.assertEqual(got,want,'別の一時フォルダーでも、その場所の、同じ書き方に戻る')
+
+ def test_roots_come_back_without_a_temp_folder(self):
+  v={'a':self.ENV[0][1]+'\\lib','b':self.ENV[1][1].lower()}
+  self.assertEqual(golden.untok(golden.tok(json.loads(golden.spell_tok(json.dumps(v),golden._spell_roots(None)))),None),v)
+
+ def test_keys_do_not_depend_on_the_spelling_or_the_place(self):
+  key=lambda t:golden.key_of('t',golden.tok(self.values(t),t),'')
+  home={'body':'<HOME>'+self.AL[len('C:\\Users\\runneradmin'):]+'\\new'}
+  self.assertEqual(golden.tok(home,self.A),{'body':'<T>\\new'},'試験が <HOME> に直した道も、一時フォルダーの名前を残さない')
+  self.assertEqual(golden.tok({'v':self.values(self.A)['list'][0]['value']},self.A),{'v':'<T>\\shared'})
+  other=self.A.replace('aaaa1111','cccc3333');self.REAL=dict(self.REAL,**{other:self.AL.replace('aaaa1111','cccc3333')})
+  self.assertEqual(key(self.A),key(other),'一時フォルダーの名前が変わっても、鍵は同じ')
+
+ def test_answer_records_and_replays(self):
+  from unittest import mock
+  d=tempfile.TemporaryDirectory();self.addCleanup(d.cleanup);st=Path(d.name)/'expected';mod='test_rust_text'
+  drop=lambda:[golden._STORES.pop((str(st),mod),None),golden._DIRTY.discard((str(st),mod))];self.addCleanup(drop)
+  v=self.values(self.A)
+  with mock.patch.object(golden,'RECORD',True):
+   golden.answer(mod,'x',{'q':self.A},self.A,lambda:v,store=st)
+   g=golden._STORES[(str(st),mod)];p=golden.nt_path(mod,st);p.parent.mkdir(parents=True);p.write_bytes(gzip.compress(json.dumps(g).encode('utf-8')));drop()
+  self.assertEqual(golden.answer(mod,'x',{'q':self.B},self.B,lambda:self.fail('live は流さない'),store=st),self.values(self.B))
 
 
 class Wrapped:
@@ -277,10 +332,8 @@ unittest.main()
    (d/'t.py').write_text(self.TEST.format(tests=str(Path(__file__).parent),store=str(store)),encoding='utf-8')
    env=dict(os.environ,**env_extra)
    for k in ('DATARELAY_GOLDEN','DATARELAY_GOLDEN_COLLECT','DATARELAY_GOLDEN_REPORT','DATARELAY_GOLDEN_ECHO','DATARELAY_GOLDEN_KEYDEBUG'):env.pop(k,None)
-   env['DATARELAY_GOLDEN_USE']='force'
    return subprocess.run([sys.executable,str(d/'t.py')],capture_output=True,text=True,encoding='utf-8',env=env,cwd=str(d),timeout=120).returncode
  def test_one_broken_entry_is_red_even_with_windows_comparison(self):
-  if golden.USE=='live':self.skipTest('生の Python の道では写しを使わない')
   good={'v':[0.30000000000000004*(1+2*2.2e-16),'x',{'k':1.0}],'p':'D:/a/x'}   # 最後の桁と区切りだけ違う（Windows で起きうる差）
   win={'DATARELAY_GOLDEN_COMPARE':'tolerant'}
   self.assertEqual(self.run_with(good,win),0,'壊す前: Windows 風の比べ方で緑')

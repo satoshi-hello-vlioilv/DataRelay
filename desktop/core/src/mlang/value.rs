@@ -1,7 +1,7 @@
 //! M 言語の値（lib/navi_m.py の値: None・bool・int・float・str・list・MRecord・MType・MFunction・Thunk）。
 //!
 //! 日付・時刻・期間・表・バイナリは、あとの段で足す。Python の整数は桁に限りが無い。ここは i128 までで、
-//! それを超える計算は Unsupported（Python へ回す前提）。
+//! それを超える計算は Unsupported。
 //! 遅延（Thunk）は Python と同じ作り: let のステップ・レコードのフィールドは、使われたときに 1 回だけ求めて覚える（誤りも覚える）。
 
 use super::parse::MType;
@@ -114,7 +114,7 @@ impl MErr {
     }
 }
 
-/// 評価の失敗。M の誤りか、この版の Rust では扱えない（Python へ回す）か。
+/// 評価の失敗。M の誤りか、この版の Rust では扱えないか。
 #[derive(Debug, Clone, PartialEq)]
 pub enum EvalErr {
     M(MErr),

@@ -56,7 +56,7 @@ pub(crate) fn crosstab_reason(rp: &str) -> String {
     }
 }
 
-/// duplicate_columns（同じ名前が 2 回以上現れる列の名前。現れた順）。字でない列名は Python の読み方が決まらないので回す。
+/// duplicate_columns（同じ名前が 2 回以上現れる列の名前。現れた順）。字でない列名は Python の読み方が決まらないので決めない。
 pub(crate) fn duplicate_names(columns: &[Value]) -> R<Vec<String>> {
     let mut seen: Vec<(String, usize)> = Vec::new();
     for c in columns {

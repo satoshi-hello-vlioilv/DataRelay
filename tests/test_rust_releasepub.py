@@ -149,10 +149,10 @@ class ReleasePubParityTest(D.DefaultsParityTest):
   self.assertNotIn('versions/9.9.9/config/install.json',tree);self.assertNotIn('versions/9.9.9/__pycache__/x.pyc',tree)
 
  def test_progress_when_nothing_was_placed_here(self):
-  """Rust で置いていなければ、進み具合は Python が答える（Rust は書かずに回す）。"""
+  """何も置いていなければ、「何もしていない」と答える。"""
   (self.t/'rnp').mkdir();app,place=self.app_tree('rnp');self.py_make('rnp')
   out=self.rust('rnp',[get('/api/release/progress')],app)
-  self.assertEqual(out[0]['status'],0)
+  self.assertEqual((out[0]['status'],json.loads(out[0]['body'])['state']),(200,'idle'))
 
 
 if __name__=='__main__':

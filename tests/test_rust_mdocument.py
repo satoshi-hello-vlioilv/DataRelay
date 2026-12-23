@@ -13,7 +13,6 @@ import golden  # noqa: E402
 from test_rust_parity import core_exe,EXE  # noqa: E402
 from test_rust_paths import ref_python  # noqa: E402
 import test_rust_meval as me  # noqa: E402
-from test_rust_mops import canon  # noqa: E402
 
 PY=r'''
 import json,sys
@@ -62,7 +61,7 @@ class MDocumentTest(unittest.TestCase):
    p=subprocess.run([self.py,'-c',PY,str(ROOT)],input=json.dumps(texts,ensure_ascii=False),capture_output=True,text=True,encoding='utf-8',timeout=600)
    self.assertEqual(p.returncode,0,p.stderr[-2000:])
    return json.loads(p.stdout.strip().split('\n')[-1])
-  # 段 9d: Python の答えは、写し取った固定の値（tests/parity/expected・Python 3.12）で比べる（Windows・取り直しのときだけ生の Python）。台本は鍵に入る
+  # 段 9d: Python の答えは、写し取った固定の値（tests/parity/expected・Python 3.12）で比べる（取り直すときだけ生の Python）。台本は鍵に入る
   return a['result'],golden.answer(__name__,'document',{'texts':texts},None,live,salt=PY)
 
  def check(self,texts):

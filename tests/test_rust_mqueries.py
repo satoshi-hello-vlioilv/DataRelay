@@ -11,7 +11,7 @@ import base64,html,io,json,os,struct,sys,unittest,zipfile
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_save,test_rust_writes  # noqa: E402
-from test_rust_writes import ASK,NOW,Masker,delete,dump,post  # noqa: E402
+from test_rust_writes import ASK,NOW,Masker,dump,post  # noqa: E402
 
 KIND='datarelay-m-queries'
 SEED=[('Q4','壊れた式','let a = (1 in a','',3),

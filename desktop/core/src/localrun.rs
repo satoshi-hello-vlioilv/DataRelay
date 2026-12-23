@@ -1,12 +1,11 @@
 //! 手元のファイルから作る対象 1 件の実行（lib/navi_textrun.py の process_local_job・run_local_in_worker。ワーカーの `local`）。
 //!
 //! 受け持つのは、**固定長・区切りのテキスト（source=text）・複数ファイルの結合（join）・クエリ（mquery）・フォルダーの一覧（folder）**。
-//! 同時出力（主の形式を公開したあと、同じ中間データから残りの形式も作る）は、2.186.0 から Rust が仕上げ（`finish`）の中でする（後処理は 2.170.0 から）。ACCESS は DATARELAY_ACCDB=python の PC だけ Python のワーカー。
+//! 同時出力（主の形式を公開したあと、同じ中間データから残りの形式も作る）と後処理は、仕上げ（`finish`）の中でする。
 //! 結合の材料は、データビュワーと同じ読み手（`viewer::read_file`）で読む。クエリの式に Rust の M がまだ計算できない形があれば、その理由で失敗にする。
 //! 流れ: 入口の確認（出力名・形式・読取マスタ／結合マスタ／クエリ・ファイル） → 保留の適用 → 全件を読んで中間 CSV（UTF-8 BOM 付き）へ →
 //! 仕上げ（変換・公開・指紋。finish::finish）。中間 CSV の作り方だけが入力の種類で違い、仕上げは 1 本（別に書くと片方にしか直しが入らない）。
 //! 材料の待ち合わせと実行の記録は親が受け持つ。記録は答えの `record` に入れて返し、親がそのまま実行の記録へ渡す（Python と同じ約束）。
-//! 既定は Rust のワーカー（2.176.0〜。実機チェックで Python と同じと確かめた）。環境変数 DATARELAY_LOCAL_WORKER=python を申し出た PC だけ Python のワーカー（逃げ道）。
 use crate::export::{self, ExportErr};
 use crate::finish::{self, Stage};
 use crate::jobrun::Board;
@@ -17,11 +16,6 @@ use serde_json::{json, Map, Value};
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-
-/// Rust のワーカーで手元の対象を流すか。既定は Rust（2.176.0〜）。環境変数 DATARELAY_LOCAL_WORKER=python の PC だけ Python（逃げ道）。
-pub fn enabled() -> bool {
-    crate::worker::rust_chosen("DATARELAY_LOCAL_WORKER")
-}
 
 fn text(v: Option<&Value>) -> String {
     pyish::text_or_empty(v)
@@ -63,22 +57,13 @@ impl Kind {
     }
 }
 
-/// この対象を、Rust のワーカーで取れるか。取れなければ理由（親は Python のワーカーへ回す）。
+/// この対象を、手元のワーカーで取れるか。取れなければ理由。
 pub fn route(job: &Map<String, Value>) -> Result<(), String> {
     if Kind::of(job).is_none() {
         return Err("Navigator から取る対象は、手元のワーカーでは取れません".into());
     }
-    let fmt = naming::normalize_output_format(job.get("output_format"), job.get("output_file"));
-    if fmt == "accdb" && !crate::accdb::rust_enabled() {
-        return Err("ACCESS は Access（COM）を起動するので、Python のワーカー".into());
-    }
-    // 同時出力: 主の形式の公開のあと、同じ中間データから残りの形式も作る（finish）。形式を決められないものと、ACCESS を含むもの（Rust が Access を起こさない PC）は Python
-    match naming::job_extra_formats(job) {
-        None => return Err("同時出力の形式を決められない対象は、Python のワーカー".into()),
-        Some(e) if e.contains(&"accdb") && !crate::accdb::rust_enabled() => {
-            return Err("ACCESS は Access（COM）を起動するので、Python のワーカー".into());
-        }
-        Some(_) => {}
+    if naming::job_extra_formats(job).is_none() {
+        return Err("同時出力の形式を決められません".into());
     }
     Ok(())
 }

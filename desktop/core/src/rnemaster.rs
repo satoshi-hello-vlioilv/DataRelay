@@ -483,7 +483,7 @@ fn run_stats(conn: &Connection, rne_path: &str) -> R<Value> {
 /// 保存済みの対象を選ぶ（`job_id` が真で、その id の対象があるとき）。
 pub(crate) fn pick_job(cfg: &Map<String, Value>, data: &Map<String, Value>) -> R<Option<Map<String, Value>>> {
     let Some(id) = data.get("job_id").filter(|v| pyish::truthy(v)) else { return Ok(None) };
-    // id が字でない（数など）ときは、Python の == の読み方に合わせにくいので回す
+    // id が字でない（数など）ときは、Python の == の読み方に合わせにくいので決めない
     let Value::String(id) = id else { return Err(Pass) };
     Ok(cfg
         .get("jobs")

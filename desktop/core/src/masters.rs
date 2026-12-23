@@ -1,6 +1,6 @@
 //! 読取マスタ・結合マスタ・クエリの一覧と書き出し（2.20.0〜）。lib/navi_web.py の受け口と同じ答えを返す。
 //!
-//! 読むのは設定の写し（config::read。写しを替える場合・Python でしか同じに読めない値は Python へ回す）。
+//! 読むのは設定の写し（config::read。決められないときは Pass）。
 //! EXCEL の出し入れ（navi_book）は book.rs。クエリの一覧・保存・取り込みは mqueries.rs。
 //!
 //! 画面の選択肢の言葉（下の表）は Python の navi_text・navi_output・navi_join と同じ字にする（tests/test_rust_masters.py が比べる）。
@@ -714,7 +714,7 @@ pub(crate) struct Import {
     pub(crate) save: fn(&Core, &Value) -> R<(String, String)>,
     /// 印が違うときの「kind=…」の見せ方。false: 空なら「なし」（読取・結合マスタ）、true: 無ければ None・値はそのまま（クエリ）
     pub(crate) raw_kind: bool,
-    /// true: 新しい名前が1回の取り込みの中で重なると、Python は2件目の保存で落ちる（同じ名前は重ねられない）ので、書く前に Python へ回す
+    /// true: 新しい名前が1回の取り込みの中で重なると、Python は2件目の保存で落ちる（同じ名前は重ねられない）ので、書く前に断る
     pub(crate) unique_new: bool,
 }
 

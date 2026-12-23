@@ -158,43 +158,30 @@ class ShortcutParityTest(P.ReleasePubParityTest):
   r=self.duel('dc',reqs)
   self.assertEqual((r[0]['declined'],r[2]['declined'],r[5]['declined']),(False,True,False),'作ると断りを取り消す')
 
- def test_odd_bodies_go_to_python(self):
+ def test_odd_bodies_make_nothing(self):
   reqs=[post('/api/shortcut/make','[1]'),post('/api/shortcut/make',{'where':5}),post('/api/shortcut/make',{'where':[['a']]}),post('/api/shortcut/make',{'where':None}),
         post('/api/shortcut/make',{'retarget':7}),post('/api/shortcut/make',{'retarget':[{'a':1}],'where':[]})]
-  r=self.duel('ob',reqs,pre=self.seed,expect_pass=range(6)) if False else None
   (self.t/'obr').mkdir();app,place=self.app_tree('obr',installed=True);self.py_make('obr');(app/'DataRelay.exe').write_text('MZ',encoding='utf-8')
   self.use_running=False
   out=self.rust('obr',reqs,app)
   self.assertEqual([x['status'] for x in out],[0]*len(reqs))
-  self.assertEqual(list((self.t/'obr'/'shell').rglob('*.lnk')),[],'回すときは何も作らない')
+  self.assertEqual(list((self.t/'obr'/'shell').rglob('*.lnk')),[],'答えないときは何も作らない')
 
 
-@unittest.skipUnless(os.name=='nt' and __import__('importlib').util.find_spec('win32com'),'Windows と pywin32 が要る（CI の Windows で流す）')
+@unittest.skipUnless(os.name=='nt','本物の .lnk は Windows だけ')
 class TestRealShellCross(unittest.TestCase):
- """本物の Windows の部品で、Python（pywin32）が作った .lnk を Rust が、Rust が作った .lnk を Python が、読めるか。
+ """本物の Windows の部品で、別の作り（tests/winparts.py。pywin32）が作った .lnk を Rust が、Rust が作った .lnk を別の作りが、読めるか。
  場所も名前も日本語にする（アカウント名が日本語の PC のデスクトップ・利用者が付けた名前）。"""
  def test_each_reads_the_other(self):
-  import tempfile,threading
-  sys.path.insert(0,str(P.D.U.ROOT/'lib'))
-  import navi_shortcut as S
+  import tempfile,winparts
   import test_rust_parity as RP
-  exe=str(RP.core_exe())
-  err=[]
-  def body():
-   try:
-    with tempfile.TemporaryDirectory() as d:
-     d=Path(d)/'利用者'/'デスクトップ';d.mkdir(parents=True)
-     sh=S.WindowsShell()
-     py_link=d/'パイソン.lnk';sh.make(py_link,d/'写し'/'DataRelay.exe',d,'x')
-     out=subprocess.run([exe,'shortcut-target',str(py_link)],capture_output=True,text=True,encoding='utf-8').stdout.strip()
-     self.assertEqual(Path(out),d/'写し'/'DataRelay.exe','Rust が Python の作った .lnk の行き先を読める')
-     rs_link=d/'ラスト.lnk'
-     r=subprocess.run([exe,'shortcut-make',str(rs_link),str(d/'別'/'DataRelay.exe'),str(d)],capture_output=True,text=True,encoding='utf-8')
-     self.assertEqual(r.returncode,0,r.stderr)
-     self.assertEqual(Path(sh.target(rs_link)),d/'別'/'DataRelay.exe','Python が Rust の作った .lnk の行き先を読める')
-   except BaseException as e:err.append(e)
-  t=threading.Thread(target=body);t.start();t.join(120)
-  if err:raise err[0]
+  exe=str(RP.core_exe());run=lambda *a:subprocess.run([exe,*map(str,a)],capture_output=True,text=True,encoding='utf-8')
+  with tempfile.TemporaryDirectory() as d:
+   d=Path(d)/'利用者'/'デスクトップ';d.mkdir(parents=True);sh=winparts.Shell()
+   sh.make(d/'別の作り.lnk',d/'写し'/'DataRelay.exe',d)
+   self.assertEqual(Path(run('shortcut-target',d/'別の作り.lnk').stdout.strip()),d/'写し'/'DataRelay.exe','別の作りの .lnk の行き先を Rust が読める')
+   r=run('shortcut-make',d/'ラスト.lnk',d/'別'/'DataRelay.exe',d);self.assertEqual(r.returncode,0,r.stderr)
+   self.assertEqual(Path(sh.target(d/'ラスト.lnk')),d/'別'/'DataRelay.exe','Rust が作った .lnk の行き先を読める')
 
 
 if __name__=='__main__':

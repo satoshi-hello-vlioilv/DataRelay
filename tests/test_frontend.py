@@ -314,19 +314,54 @@ class OutputFormatOrderTest(unittest.TestCase):
   self.assertNotIn("output_format:'sqlite3'",head)
   self.assertEqual(self.run_js("'NEW'+expectedExt(DEFAULT_FORMAT)"),'NEW.parquet')
 
- def test_server_lists_have_the_same_order(self):
-  import sys
-  sys.path.insert(0,str(ROOT/'lib'))
-  import navi_output as o
-  self.assertEqual(list(o.OUTPUT_FORMAT_EXT),self.ORDER)
-  self.assertEqual(list(o.OUTPUT_FORMAT_LABEL),self.ORDER)
-  names=self.run_js('Object.fromEntries(Object.entries(FORMATS).map(([k,v])=>[k,[v.name,v.ext]]))')
-  self.assertEqual(names,{k:[o.OUTPUT_FORMAT_LABEL[k],o.OUTPUT_FORMAT_EXT[k]] for k in self.ORDER},'画面とサーバーで表示名・拡張子が同じ')
-  self.assertEqual(o.normalize_output_format(''),'sqlite3');self.assertEqual(o.normalize_output_format('zzz'),'sqlite3')
+ def test_core_lists_have_the_same_order(self):
   naming=(ROOT/'desktop'/'core'/'src'/'naming.rs').read_text(encoding='utf-8')
   self.assertEqual(re.findall(r'"(\w+)"',re.search(r'pub const FORMATS: \[&str; 6\] = \[([^\]]*)\]',naming).group(1)),self.ORDER)
   masters=(ROOT/'desktop'/'core'/'src'/'masters.rs').read_text(encoding='utf-8')
   self.assertEqual(re.findall(r'\("(\w+)", (?:true|false)\)',re.search(r'pub const TYPE_FORMATS[^=]*=\s*\[([^;]*)\];',masters).group(1)),self.ORDER)
+
+
+class PauseScreenTest(unittest.TestCase):
+ """自動実行の一時停止（2.13.0）: 入口・止めている間の札・長さの浮き窓が揃い、同じ受け口を呼ぶ（中身の決まりと食い違わない）。"""
+ def test_parts(self):
+  for i in ('pause-quick','pause-chip','pause-extend','pause-resume','pause-menu','pause-at','leg-paused'):self.assertIn(f'id="{i}"',HTML,i)
+  for k in ('hour','today','manual'):self.assertIn(f'data-len="{k}"',HTML)
+  self.assertIn("'/api/schedule-pause'",JS)
+  self.assertIn('setSchedPause(d.pause)',JS,'予定の一覧の読み直しで、止めているかも受け取る')
+  self.assertLess(HTML.index('id="pause-quick"'),HTML.index('class="runtime ctl"'),'入口は状態の札の左（全件実行から離す）')
+
+
+class SafeScreenTest(unittest.TestCase):
+ """脆弱性の確認（2.5.3）で直したところが、画面で戻っていないか。"""
+ def test_ids_and_types_are_escaped(self):
+  self.assertEqual(re.findall(r'"\$\{[a-z]\.(?:id|job_id)\}"',JS),[],'ID を HTML の属性へ、E() を通さずに入れない')
+  self.assertNotRegex(JS,r'\$\{typeName\(','予定の種類（知らない値はそのまま返す）も E() を通す')
+  self.assertIn('data-iso="${E(x)}">${E(x)}',JS)
+
+ @unittest.skipUnless(shutil.which('node'),'node がありません')
+ def test_nested_quantifier_regex_is_refused(self):
+  code=(f"const M=require({json.dumps(str(ROOT/'static'/'viewer-model.js'))});const out=[];"
+        "for(const s of ['match([a],\"(a+)+$\")','extract([a],\"(\\\\w*)*x\")','match([a],\"^(\\\\d{4})-(\\\\d{2})$\")']){"
+        "try{out.push(String(M.compile(s).run(n=>'2026-10')))}catch(e){out.push('ERR:'+e.message)}}console.log(JSON.stringify(out))")
+  r=subprocess.run(['node','-e',code],capture_output=True,text=True,encoding='utf-8',timeout=180);self.assertEqual(r.returncode,0,r.stderr)
+  self.assertEqual(['繰り返しの中に繰り返し' in x for x in json.loads(r.stdout)],[True,True,False],'ふつうの正規表現は使える')
+
+
+class SettingsAgreementTest(unittest.TestCase):
+ """設定の一覧・ひな形・見本と、中身（desktop/core/src/config.rs）の決まりが揃っているか（2.1.2）。"""
+ @classmethod
+ def setUpClass(cls):
+  cls.core=(ROOT/'desktop'/'core'/'src'/'config.rs').read_text(encoding='utf-8')
+  cls.removed=[re.findall(r'"(\w+)"',re.search(r'const '+n+r'[^=]*=\s*\[([^\]]*)\]',cls.core).group(1)) for n in ('REMOVED_SETTINGS','REMOVED_TOP_KEYS')]
+
+ def test_template_and_sample_are_clean(self):
+  """初回に複製する雛形と、既定の設定の見本にも、撤去した設定を残さない。"""
+  import contextlib,sqlite3
+  with contextlib.closing(sqlite3.connect(ROOT/'config'/'app_settings.template.sqlite3')) as c:rows=dict(c.execute('SELECT key,value FROM app_settings'))
+  sample=json.loads((ROOT/'samples'/'defaults'/'settings.json').read_text(encoding='utf-8'))
+  inner,top=self.removed;self.assertGreater(len(inner)+len(top),10)
+  self.assertEqual([k for k in top if k in rows or k in sample.get('top',{})],[])
+  self.assertEqual([k for k in inner if k in json.loads(rows['settings']) or k in sample.get('settings',{})],[])
 
 
 if __name__=='__main__':

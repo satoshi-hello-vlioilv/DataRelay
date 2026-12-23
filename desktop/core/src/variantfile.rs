@@ -1,7 +1,7 @@
 //! 値 1 つぶんの 変換 → 公開（app.py の _variant_file。段 N4-16）。
 //!
 //! 失敗しても投げず、結果に書いて返す（残りの値は続ける）。分けた中間 CSV は、終わったら消す。
-//! 後処理・同時出力は、仕上げ（finish）が値ごとのファイルに当てる。同時出力の形式を決められない対象だけ `Err(Pass)`（Python へ回す）。
+//! 後処理・同時出力は、仕上げ（finish）が値ごとのファイルに当てる。同時出力の形式を決められない対象だけ `Err(Pass)`。
 //! 値ごとに同時に作るとき、変換は番の鍵（TurnGate）で 1 本ずつ、共有を触るところは ShareGate で同時に limit 本までにする。
 use crate::finish::{self, Finish, Stage};
 use crate::gates::{ShareGate, Turn};

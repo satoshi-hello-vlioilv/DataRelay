@@ -3,8 +3,8 @@
 //!   POST /api/release/publish … 裏の糸で versions\<版>\ へ置き始める（画面は /api/release/progress を問い合わせて描く）
 //!   GET  /api/release/progress … いま置いている版の進み具合
 //!
-//! ZIP は、Rust が読める形（通常の ZIP。保存と deflate）だけ読む。読めない形・壊れた ZIP は、Python の答え（例外の文）が決まらないので Python へ回す。
-//! 置いている最中の状態は、この中身（Rust）の側にある。Python が置いた物は Python の側にあるので、Rust が置いていないときの進み具合は Python が答える。
+//! ZIP は、Rust が読める形（通常の ZIP。保存と deflate）だけ読む。読めない形・壊れた ZIP は決めない（Pass）。
+//! 置いている最中の状態は、この中身（Rust）の側にある。
 
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
@@ -24,7 +24,7 @@ const ENTRY_EXE: &str = "DataRelay.exe";
 const MANIFEST: &str = "manifest.json";
 const VERSIONS: &str = "versions";
 const MARKER: &str = "lib/navi_version.py";
-/// 版に欠かせない物（無い ZIP は断る）。2.199.0 から Python のファイル（app.py・sidecar.py）は要らない（配る zip は Python を同梱しない）。
+/// 版に欠かせない物（無い ZIP は断る）。
 const REQUIRED: [&str; 3] = ["lib/navi_version.py", "templates/index.html", ENTRY_EXE];
 /// 版に入れない名前（どの段でも）。
 const SKIP: [&str; 3] = ["__pycache__", ".update", ".git"];
@@ -366,7 +366,7 @@ fn publish(core: &Core, ask: &Ask) -> R<Reply> {
     if path.is_empty() {
         return Ok(Reply::error(400, "ZIP が選ばれていません"));
     }
-    if publishing() || crate::releasepub::python_publishing(core) {
+    if publishing() {
         return Ok(Reply::json(
             409,
             &json!({"ok": false, "busy": true, "error": "いま別の版を置いています。置き終わってから選んでください。"}),
@@ -407,16 +407,14 @@ fn publish(core: &Core, ask: &Ask) -> R<Reply> {
     Ok(Reply::json(200, &json!({"ok": true})))
 }
 
-/// Python が置いている最中か（口があれば聞く）。
-pub(crate) fn python_publishing(core: &Core) -> bool {
-    core.ask_peer("GET", "/api/release/progress")
-        .and_then(|v| v.get("state").and_then(Value::as_str).map(|s| s == "running"))
-        .unwrap_or(false)
+/// いまの進み具合。この起動で何も置いていなければ idle。
+pub(crate) fn progress_or_idle() -> Map<String, Value> {
+    progress().unwrap_or_else(|| Map::from_iter([("state".to_string(), json!("idle"))]))
 }
 
-/// GET /api/release/progress … Rust の側で置いた物があればその進み具合。無ければ Python が答える（Python が置いた物はあちらにある）。
+/// GET /api/release/progress
 pub(crate) fn get_progress(core: &Core, _: &Ask, _: &[String]) -> Reply {
-    let Some(mut p) = progress() else { return Reply::pass() };
+    let mut p = progress_or_idle();
     if matches!(p.get("state").and_then(Value::as_str), Some("done" | "failed")) && p.contains_key("endedAt") && !p.contains_key("logged") {
         let r = p.get("result").cloned().unwrap_or(Value::Null);
         core.log(&format!(

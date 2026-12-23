@@ -1,7 +1,7 @@
 //! DLL の診断ワーカー（lib/api_worker.py の `diag` の道。app.process_api_diag と NavigatorApi.info に当たる）。
 //!
 //! SymNaviA.dll を読み込むこと自体が落ちることがあるので、診断は本体と別のプロセスで行う（親は navidiag の run_worker）。
-//! 窓の exe を `--navi-worker payload.json` で起こすと、ここへ来る。既定の担当（2.176.0〜）。環境変数 `DATARELAY_DIAG_WORKER=python` を申し出た PC だけ Python のワーカー（逃げ道）。
+//! 窓の exe を `--navi-worker payload.json` で起こすと、ここへ来る。
 use crate::inspectrun::{open_navi_traced, write_atomic};
 use crate::naviscan as ns;
 use crate::routes::Core;
@@ -16,15 +16,15 @@ pub fn selection_reason(dll: &str, configured: &str, bits: u32) -> String {
     let local = ns::norm_key(ns::NAVIAP_LOCAL_ROOT);
     let configured = if configured.is_empty() { String::new() } else { ns::norm_key(configured) };
     if !configured.is_empty() && norm == configured {
-        format!("設定画面で手動指定されたDLLが実在し、Pythonと同じ{bits} bitのため、そのまま使用しました。")
+        format!("設定画面で手動指定されたDLLが実在し、このアプリと同じ{bits} bitのため、そのまま使用しました。")
     } else if norm == local || norm.starts_with(&format!("{local}{sep}")) {
-        format!("ローカルのC:\\NAVIAP配下に、Pythonと同じ{bits} bitの利用可能なDLLがあるため最優先で選択しました。")
+        format!("ローカルのC:\\NAVIAP配下に、このアプリと同じ{bits} bitの利用可能なDLLがあるため最優先で選択しました。")
     } else if norm.to_lowercase().contains(&format!("config{sep}naviap")) {
         format!(
             "ローカルのC:\\NAVIAP配下に利用可能な{bits} bit DLLがなかったため、アプリ側Config\\NAVIAPのDLLをフォールバック選択しました。"
         )
     } else {
-        format!("ローカル標準配置に利用可能なDLLがないため、互換候補の中からPythonと同じ{bits} bitのDLLを選択しました。")
+        format!("ローカル標準配置に利用可能なDLLがないため、互換候補の中からこのアプリと同じ{bits} bitのDLLを選択しました。")
     }
 }
 
@@ -74,7 +74,7 @@ fn diagnose(core: &Core, cfg: &Map<String, Value>) -> Result<Map<String, Value>,
         "requirement": ns::dll_requirement(program.as_deref(), Some(&roots)),
         "search_roots": roots.iter().map(|r| shown(r)).collect::<Vec<_>>(),
         "bit_diagnosis": format!(
-            "Python {bits} bit / DLL {} bit / {}",
+            "アプリ {bits} bit / DLL {} bit / {}",
             dll_bits.map_or("不明".to_string(), |b| b.to_string()),
             if dll_bits == Some(bits) { "一致" } else { "不一致" }
         ),

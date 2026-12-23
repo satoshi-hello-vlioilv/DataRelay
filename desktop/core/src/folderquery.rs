@@ -112,7 +112,7 @@ fn walk_files(dir: &str, rel: &str, out: &mut Vec<(String, String)>) -> Option<(
     Some(())
 }
 
-/// navi_mrun.inspect_folder。Python と同じと言い切れない場合は None（Python へ回す）。
+/// navi_mrun.inspect_folder。Python と同じと言い切れない場合は None。
 fn inspect_folder(core: &Core, folder: &str) -> Option<Value> {
     let bases = core.bases()?;
     let root = bases.resolve_path(Some(&paths::expand(folder)), None);

@@ -1,4 +1,4 @@
-//! 生成物（desktop/tools/gen_mlib_names.py）。手で直さない。Python の M の標準の関数・定数の名前と、名前空間の一覧。
+//! M の標準の関数・定数の名前と、名前空間の一覧（字の順）。
 
 /// navi_mlib.library() の名前（関数・定数・型。並びは文字の順）
 pub const LIBRARY_NAMES: &[&str] = &[

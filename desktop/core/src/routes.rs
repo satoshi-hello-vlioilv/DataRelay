@@ -1,7 +1,4 @@
-//! Rust が答えるルートの表。ここに無い問い合わせは、窓が Python へ回す。
-//!
-//! 1本移すたびに、ここへ足し、migration/route_plan.json を "core" にし、tests/parity/cases.json に突き合わせる場合を足す
-//! （tests/test_route_plan.py と tests/test_rust_parity.py が、どれかを忘れると止める）。
+//! 画面の問い合わせ（ルート）の表。1 本足すときは、ここと tests/parity/cases.json（突き合わせる場合）に足す（tests/test_rust_core_only.py が漏れを止める）。
 
 use crate::fieldshape::Shape;
 use crate::http::{Ask, Reply};
@@ -217,7 +214,7 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/inspect-task/<kind>", inspecttask::post_kind),
     ("GET", "/api/inspect-task/<kind>", inspecttask::get_kind),
     ("POST", "/api/apply-path-suggestion", diag::post_apply_path_suggestion),
-    // 実行・待機キュー・状態・知らせ（serve.rs）。実行役が Rust のときだけ答える（無ければ Python へ回す）。
+    // 実行・待機キュー・状態・知らせ（serve.rs）。実行役が載っているときだけ答える。
     // /api/run/cancel は /api/run/<job_id> より先に（Flask は決まった道を先に当てる）
     ("POST", "/api/run", serve::post_run),
     ("POST", "/api/run/cancel", serve::post_cancel),
@@ -237,21 +234,12 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/data-viewer/<job_id>", viewer::get_viewer),
 ];
 
-/// 中身（Python）へ聞く口（窓が、中身を起こしたあとに 1 度だけ渡す）。Rust へ移していない状態（分け方を試している最中・版を置いている最中）を、
-/// 開き直してよいかの判定が知るために使う。→ 答えの JSON（200 でなければ None）。
-/// 引数は（メソッド, 道筋, 本文）。答えは（状態の番号, 答えの JSON）。JSON に読めない答えは None。
-pub type Peer = Box<dyn Fn(&str, &str, &[u8]) -> Option<(u16, Value)> + Send + Sync>;
-
-/// 中身（Rust の側）。アプリの場所から、置き場・データの基準を Python と同じ決まりで知る。
+/// 業務の処理の中身。アプリの場所から、置き場・データの基準を知る。
 #[derive(Default)]
 pub struct Core {
-    /// 中身（Python）へ聞く口。窓が渡す。無ければ（試験・中身なし）、Python だけが持つ状態は「無い」とみなす
-    peer: OnceLock<Peer>,
-    /// 中身（Python）がいま生きているか（窓が渡す。止まった中身を問い合わせで起こし直さないために使う）。渡されなければ、口があれば生きているとみなす
-    peer_alive: OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
     /// いまの日時を決め打ちにする（試験用）。None なら PC の時刻
     pub fixed_now: Option<NaiveDateTime>,
-    /// アプリの場所（Python の BASE。app.py のあるフォルダー）。None なら場所を使うルートは答えない（Python へ回す）
+    /// アプリの場所（templates・static のあるフォルダー）。None なら場所を使うルートは答えない
     program_root: Option<PathBuf>,
     /// データの基準と出どころ。Python と同じく、はじめて要ったとき（中身の起動のあと）に1度だけ決める
     data: OnceLock<(String, String)>,
@@ -259,10 +247,10 @@ pub struct Core {
     master_seen: Mutex<Option<(PathBuf, std::time::SystemTime, u64, i64)>>,
     /// 設定の保存のあとの、裏の書き戻し（終わるときに settle_writes で待つ）
     pub(crate) writes: writer::Writes,
-    /// 実行役（実行役が Rust のとき、窓が起動のときに1度だけ載せる）。無ければ、実行まわりの受け口は Python へ回す
+    /// 実行役（窓が起動のときに1度だけ載せる）。無ければ（試験の一部）、実行まわりの受け口は答えられない
     runner: OnceLock<std::sync::Arc<crate::runner::Runner>>,
-    /// Python へ回した問い合わせの数（行き先ごと。片付けの根拠にするための記録）
-    fallbacks: Mutex<std::collections::HashMap<String, u64>>,
+    /// 答えられなかった問い合わせの数（行き先ごと。不具合を追うための記録）
+    unanswered: Mutex<std::collections::HashMap<String, u64>>,
     /// 調べものの状態（inspecttask.rs。裏の糸が使うので、自分への弱い参照 `me` も要る）
     pub(crate) inspect: crate::inspecttask::State,
     /// 分け方を試す状態（splitbatch.rs）
@@ -272,49 +260,34 @@ pub struct Core {
     pub(crate) watch: Arc<Mutex<releasewatch::Watch>>,
 }
 
-/// Rust が答えなかった理由。
+/// 答えられなかった理由。
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Reason {
-    /// 表に無いルート（まだ Rust へ移していない）
-    Unported,
-    /// 表にあるルートが、Rust では決められないと判断して回した（中身の形・環境による）
-    Passed(&'static str),
+    /// 表に無い窓口
+    Unknown,
+    /// 表にある窓口が、答えを決められなかった（設定・置き場を読めない、頼みの中身の形が決まりと違う）
+    Undecided(&'static str),
+}
+
+impl Reason {
+    /// 画面へ返す、決めた失敗の答え。
+    pub fn reply(self) -> Reply {
+        match self {
+            Reason::Unknown => Reply::error(404, "この窓口はありません"),
+            Reason::Undecided(_) => Reply::error(
+                500,
+                "答えを決められませんでした。設定や置き場を読めないか、頼みの中身の形が決まりと違います。詳しくは「ログ」を見てください",
+            ),
+        }
+    }
 }
 
 /// 数える行き先の上限（変わりやすい道が増え続けても、数える物が膨らまないように）。
-const FALLBACK_KEYS_MAX: usize = 500;
+const UNANSWERED_KEYS_MAX: usize = 500;
 
 impl Core {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// 中身（Python）へ聞く口を渡す（1度だけ）。
-    pub fn set_peer(&self, p: Peer) {
-        let _ = self.peer.set(p);
-    }
-
-    /// 中身（Python）が生きているかを知る口を渡す（1度だけ）。
-    pub fn set_peer_alive(&self, f: Box<dyn Fn() -> bool + Send + Sync>) {
-        let _ = self.peer_alive.set(f);
-    }
-
-    /// 中身（Python）が居るか。居なければ、Python のメモリにある状態を使わずに Rust だけで答えてよい。
-    pub fn peer_alive(&self) -> bool {
-        match self.peer_alive.get() {
-            Some(f) => f(),
-            None => self.peer.get().is_some(),
-        }
-    }
-
-    /// 中身（Python）へ聞く。口が無い・答えが読めない・200 でなければ None。
-    pub(crate) fn ask_peer(&self, method: &str, path: &str) -> Option<Value> {
-        self.peer.get().and_then(|f| f(method, path, b"")).filter(|(status, _)| *status == 200).map(|(_, v)| v)
-    }
-
-    /// 中身（Python）へ、本文つきで聞く（状態の番号がどれでも、読めた答えを返す）。口が無ければ None。
-    pub(crate) fn ask_peer_body(&self, method: &str, path: &str, body: &[u8]) -> Option<Value> {
-        self.peer.get().and_then(|f| f(method, path, body)).map(|(_, v)| v)
     }
 
     /// 自分への弱い参照を持たせる（1度だけ。裏の糸が、自分を借りて動くため）。窓・試験の入口が、Arc に入れたあとに呼ぶ。
@@ -385,24 +358,24 @@ impl Core {
         Some(paths::join(&self.bases()?.data_root, "Config"))
     }
 
-    /// 答えられる問い合わせなら答える。None は Python へ回す。HEAD は GET と同じ係が答える。
+    /// 答えられる問い合わせなら答える。HEAD は GET と同じ係が答える。
     /// アプリの場所を知らない中身（試験）は、場所を使うルートを答えない。
     pub fn handle(&self, ask: &Ask) -> Option<Reply> {
         self.route(ask).ok()
     }
 
-    /// handle に、Python へ回した理由をつけたもの。
+    /// handle に、答えられなかった理由をつけたもの。
     pub fn route(&self, ask: &Ask) -> Result<Reply, Reason> {
         let method = if ask.method == "HEAD" { "GET" } else { ask.method };
-        // 最初に当たったルートだけが答える（Flask と同じ）。そのルートが Python へ回すと決めたら、表の残りは見ない
-        // （/api/data-viewer/jobs を回したあとに /api/data-viewer/<job_id> が「jobs」という対象として受けないように）
+        // 最初に当たったルートだけが答える（Flask と同じ）。そのルートが答えを決められなければ、表の残りは見ない
+        // （/api/data-viewer/jobs が答えられなかったあとに /api/data-viewer/<job_id> が「jobs」という対象として受けないように）
         let (pattern, f, params) = ROUTES
             .iter()
             .filter(|(m, _, _)| *m == method)
             .find_map(|(_, pattern, f)| Some((*pattern, f, match_path(pattern, ask.path)?)))
-            .ok_or(Reason::Unported)?;
+            .ok_or(Reason::Unknown)?;
         if self.program_root.is_none() && !matches!(pattern, "/api/version" | "/api/period-preview") {
-            return Err(Reason::Passed(pattern));
+            return Err(Reason::Undecided(pattern));
         }
         if let Some((_, force)) = DICT_BODY_ROUTES.iter().find(|(p, _)| *p == pattern) {
             if let Some(reply) = crate::writer::non_dict_reply(ask, *force) {
@@ -414,34 +387,34 @@ impl Core {
                 }
             }
         }
-        Some(f(self, ask, &params)).filter(|r| r.status != 0).ok_or(Reason::Passed(pattern))
+        Some(f(self, ask, &params)).filter(|r| r.status != 0).ok_or(Reason::Undecided(pattern))
     }
 
-    /// handle と同じ。Python へ回すときは、その行き先を数えて記録に残す（どのルートが実際に Python へ回っているかを、あとで見るため）。
-    pub fn handle_noted(&self, ask: &Ask) -> Option<Reply> {
-        match self.route(ask) {
-            Ok(reply) => Some(reply),
-            Err(why) => {
-                if let Some((key, n)) = self.count_fallback(ask, why) {
-                    self.log(&format!("FALLBACK_TO_PYTHON {key} count={n}"));
-                }
-                None
+    /// 必ず答える（窓が使う）。答えられなければ、その行き先を数えて記録に残し、決めた失敗を返す。
+    pub fn answer(&self, ask: &Ask) -> Reply {
+        self.route(ask).unwrap_or_else(|why| {
+            if let Some((key, n)) = self.count_unanswered(ask, why) {
+                self.log(&format!("API_UNANSWERED {key} count={n}"));
             }
-        }
+            why.reply()
+        })
     }
 
     /// 行き先を数え、記録に残す回なら（最初の 1 回と、その後は 100 回ごと）その行き先と数を返す。画面の部品・窓の中の問い合わせは数えない。
-    pub(crate) fn count_fallback(&self, ask: &Ask, why: Reason) -> Option<(String, u64)> {
+    pub(crate) fn count_unanswered(&self, ask: &Ask, why: Reason) -> Option<(String, u64)> {
         if !ask.path.starts_with("/api/") {
             return None;
         }
         let route = match why {
-            Reason::Unported => format!("method={} route={} kind=unported", ask.method, ask.path),
-            Reason::Passed(pattern) => format!("method={} route={pattern} kind=passed", ask.method),
+            Reason::Unknown => format!("method={} route={} kind=unknown", ask.method, ask.path),
+            Reason::Undecided(pattern) => format!("method={} route={pattern} kind=undecided", ask.method),
         };
-        let mut seen = self.fallbacks.lock().unwrap_or_else(|e| e.into_inner());
-        let key =
-            if seen.contains_key(&route) || seen.len() < FALLBACK_KEYS_MAX { route } else { "method=* route=(他) kind=other".to_string() };
+        let mut seen = self.unanswered.lock().unwrap_or_else(|e| e.into_inner());
+        let key = if seen.contains_key(&route) || seen.len() < UNANSWERED_KEYS_MAX {
+            route
+        } else {
+            "method=* route=(他) kind=other".to_string()
+        };
         let n = seen.entry(key.clone()).or_insert(0);
         *n += 1;
         (*n == 1 || n.is_multiple_of(100)).then_some((key, *n))
@@ -459,6 +432,11 @@ impl Core {
         let rev = read(path);
         *seen = Some((path.to_path_buf(), mtime, meta.len(), rev));
         rev
+    }
+
+    /// いまの日時の字（画面・記録に出す、この PC の時刻）。
+    pub fn stamp(&self) -> String {
+        self.now().format("%Y-%m-%d %H:%M:%S").to_string()
     }
 
     pub(crate) fn now(&self) -> NaiveDateTime {
@@ -551,7 +529,7 @@ mod tests {
     }
 
     #[test]
-    fn unknown_routes_go_to_python() {
+    fn unknown_routes_are_not_answered() {
         let c = Core::new();
         assert!(c.handle(&ask("GET", "/api/jobs", b"")).is_none());
         assert!(c.handle(&ask("GET", "/api/config", b"")).is_none(), "アプリの場所を知らない中身は設定を答えない");
@@ -561,7 +539,7 @@ mod tests {
 
     #[test]
     fn first_matching_route_decides() {
-        // 決まった道（jobs）が Python へ回しても、<job_id> の道が受け直さない（表の順が決める。道ごとの答えは突き合わせの試験が見る。
+        // 決まった道（jobs）が答えられなくても、<job_id> の道が受け直さない（表の順が決める。道ごとの答えは突き合わせの試験が見る。
         // 設定を読む道は、写しが無ければ作る〈settings_init〉ので、ここでは呼ばない＝試験が利用者の置き場へ書かない）
         let first = ROUTES.iter().position(|(m, p, _)| *m == "GET" && match_path(p, "/api/data-viewer/jobs").is_some());
         assert_eq!(first.map(|i| ROUTES[i].1), Some("/api/data-viewer/jobs"));
@@ -589,40 +567,45 @@ mod tests {
         assert_eq!(c.handle(&ask("POST", "/api/period-preview", br#"{"target":"cond","from_offset":-200000}"#)).unwrap().status, 500);
     }
     #[test]
-    fn python_fallbacks_are_told_apart_and_counted() {
+    fn unanswered_asks_are_told_apart_and_counted() {
         let c = Core::new();
-        // 表に無いルート → 未移植。場所を知らない中身（試験）は、場所を使うルートを答えず、表にあるルートが回したことになる
-        assert_eq!(c.route(&ask("GET", "/api/no-such-route", b"")).unwrap_err(), Reason::Unported);
-        assert_eq!(c.route(&ask("GET", "/api/text-layouts", b"")).unwrap_err(), Reason::Passed("/api/text-layouts"));
+        // 表に無い窓口 → 知らない。場所を知らない中身（試験）は、場所を使う窓口の答えを決められない
+        assert_eq!(c.route(&ask("GET", "/api/no-such-route", b"")).unwrap_err(), Reason::Unknown);
+        assert_eq!(c.route(&ask("GET", "/api/text-layouts", b"")).unwrap_err(), Reason::Undecided("/api/text-layouts"));
         assert!(c.route(&ask("GET", "/api/version", b"")).is_ok());
         assert!(c.handle(&ask("GET", "/api/no-such-route", b"")).is_none());
+        let no = c.answer(&ask("GET", "/api/no-such-route", b""));
+        assert_eq!((no.status, json_of(&no)["ok"].clone()), (404, json!(false)));
+        let undecided = Reason::Undecided("/api/x").reply();
+        assert_eq!((undecided.status, json_of(&undecided)["ok"].clone()), (500, json!(false)));
         // 数える: 最初の 1 回と、その後は 100 回ごとだけ記録に残す。画面の部品・/api/ でない問い合わせは数えない
+        let c = Core::new();
         let a = ask("GET", "/api/no-such-route", b"");
-        let first = c.count_fallback(&a, Reason::Unported).unwrap();
-        assert_eq!(first, ("method=GET route=/api/no-such-route kind=unported".to_string(), 1));
+        let first = c.count_unanswered(&a, Reason::Unknown).unwrap();
+        assert_eq!(first, ("method=GET route=/api/no-such-route kind=unknown".to_string(), 1));
         for _ in 2..100 {
-            assert!(c.count_fallback(&a, Reason::Unported).is_none());
+            assert!(c.count_unanswered(&a, Reason::Unknown).is_none());
         }
-        assert_eq!(c.count_fallback(&a, Reason::Unported).unwrap().1, 100);
-        assert!(c.count_fallback(&a, Reason::Unported).is_none());
+        assert_eq!(c.count_unanswered(&a, Reason::Unknown).unwrap().1, 100);
+        assert!(c.count_unanswered(&a, Reason::Unknown).is_none());
         // 行き先ごと・理由ごとに別に数える
-        let p = c.count_fallback(&ask("POST", "/api/x/7", b""), Reason::Passed("/api/x/<id>")).unwrap();
-        assert_eq!(p, ("method=POST route=/api/x/<id> kind=passed".to_string(), 1));
-        assert!(c.count_fallback(&ask("GET", "/static/app.js", b""), Reason::Unported).is_none());
-        assert!(c.count_fallback(&ask("GET", "/", b""), Reason::Unported).is_none());
+        let p = c.count_unanswered(&ask("POST", "/api/x/7", b""), Reason::Undecided("/api/x/<id>")).unwrap();
+        assert_eq!(p, ("method=POST route=/api/x/<id> kind=undecided".to_string(), 1));
+        assert!(c.count_unanswered(&ask("GET", "/static/app.js", b""), Reason::Unknown).is_none());
+        assert!(c.count_unanswered(&ask("GET", "/", b""), Reason::Unknown).is_none());
     }
 
     #[test]
-    fn fallback_keys_are_bounded() {
+    fn unanswered_keys_are_bounded() {
         let c = Core::new();
-        for i in 0..FALLBACK_KEYS_MAX {
-            assert!(c.count_fallback(&ask("GET", &format!("/api/p{i}"), b""), Reason::Unported).is_some());
+        for i in 0..UNANSWERED_KEYS_MAX {
+            assert!(c.count_unanswered(&ask("GET", &format!("/api/p{i}"), b""), Reason::Unknown).is_some());
         }
         // 上限を超えた新しい道は、1 つの「他」へまとめる
-        let over = c.count_fallback(&ask("GET", "/api/new-one", b""), Reason::Unported).unwrap();
+        let over = c.count_unanswered(&ask("GET", "/api/new-one", b""), Reason::Unknown).unwrap();
         assert_eq!(over, ("method=* route=(他) kind=other".to_string(), 1));
         assert_eq!(
-            c.count_fallback(&ask("GET", "/api/p0", b""), Reason::Unported),
+            c.count_unanswered(&ask("GET", "/api/p0", b""), Reason::Unknown),
             None,
             "すでに数えている道は、そのまま数える（2 回目は記録に残さない）"
         );

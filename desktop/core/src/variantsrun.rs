@@ -1,14 +1,13 @@
 //! 値ごとに分ける取り方（並列）の親の側と、値ごとの結果のまとめ（app.py の _variants_in_parallel・_variants_result・_variant_item・_variant_state。段 N4-15）。
 //!
 //! 値ごとに別のワーカーを起こし、それぞれ表側をその値だけに絞って問い合わせる。各ワーカーは、まとめて 1 回と同じ道を値 1 つで通る
-//! （条件の外し方・絞り方・手元での振り分け・公開は同じなので、取り方を変えても出るファイルは同じ）。ワーカーはこの段では Python のワーカー。
+//! （条件の外し方・絞り方・手元での振り分け・公開は同じなので、取り方を変えても出るファイルは同じ）。ワーカーは同じ exe。
 //! 同時に動かす数は、この対象に回せるライン数（_split_budget）まで。
 //! 進み具合は `Line`（画面の行へ書く入口。update_parallel_line）へ渡す。まだ実行から呼ばれない。
 use crate::racers::{RacerSpec, Run, Tick};
 use crate::routes::Core;
 use crate::{naming, pyish, variantsplit};
 use serde_json::{json, Map, Value};
-use std::path::Path;
 
 /// 画面の行へ進み具合を書く入口（update_parallel_line の、この段が使う項目）。
 pub struct LineUpdate<'a> {
@@ -179,7 +178,6 @@ pub fn variants_in_parallel(
     backup: &str,
     line_name: &str,
     rp: &str,
-    rust_exe: Option<&Path>,
     cancelled: &dyn Fn() -> bool,
     line: Line,
 ) -> Result<Map<String, Value>, String> {
@@ -201,13 +199,8 @@ pub fn variants_in_parallel(
             jobk.insert("_cond_override".into(), Value::Object(ovk));
             jobk.insert("_variant_parts".into(), json!([one]));
             let work = run.work.join(format!("part{k}")).join("work");
-            let mut payload = json!({"job": jobk, "job_index": job_index, "total_jobs": total_jobs, "cfg": cfg, "user": user, "server": server,
+            let payload = json!({"program": run.program_root.to_string_lossy(), "job": jobk, "job_index": job_index, "total_jobs": total_jobs, "cfg": cfg, "user": user, "server": server,
                                      "dde_work": work.to_string_lossy(), "backup": backup});
-            // Rust のワーカーが親のときは、値ごとの子も Rust のワーカー（同じ実行ファイル）で起こす
-            if let Some(exe) = rust_exe {
-                payload["program"] = json!(run.program_root.to_string_lossy());
-                payload["rust_worker"] = json!(exe.to_string_lossy());
-            }
             RacerSpec { index: k as i64, label: format!("{line_name} · {value}"), group: String::new(), payload }
         })
         .collect();

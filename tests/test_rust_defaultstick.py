@@ -30,7 +30,7 @@ EMPTY_CFG=dict(full_cfg(''),jobs=[])   # 手元に何も登録していない
 class DefaultsTickParityTest(A.DefaultsApplyParityTest):
  maxDiff=None
  # 継いだ試験は、この群では流さない
- test_overwrite=test_add_only=test_keep=test_refused_and_passed=test_not_installed_and_no_defaults=None
+ test_overwrite=test_add_only=test_keep=test_refused_and_passed=test_migrate_carries_the_shared_settings=test_migrate_keep_and_overwrite=test_not_installed_and_no_defaults=None
 
  def gold_salt(self):return ASK_TICK
 

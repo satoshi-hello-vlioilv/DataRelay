@@ -4,7 +4,7 @@
 //! 繰り返し列の展開（POST /api/m-query/repeat。列名から繰り返しを見つける・並びで決める・足りないところを言う）。
 //! 手順を M の式に直す部分（compile）は、使う受け口（add-step・to-query）の段で移す。
 //!
-//! Python と同じに決められない場合は、書かずに Python へ回す（Pass）: 番号が 64 ビットに収まらない・列名に NUL を含む・
+//! Python と同じに決められない場合は、書かずに断る（Pass）: 番号が 64 ビットに収まらない・列名に NUL を含む・
 //! `int()` が読めない並びの指定（Python の例外の文をそのまま返すため）。
 
 use crate::config::{self, Pass};

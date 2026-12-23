@@ -7,7 +7,7 @@
 乱数の集計表（150 件）で、Python の答えと丸ごと比べる。どれでも読めない文字コード（Python は読み進めた位置の入る文を出す）は Python へ回す。
 実行: python -m unittest tests.test_rust_extract -v
 """
-import csv,io,json,os,random,subprocess,sys,tempfile,unittest
+import csv,io,json,random,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -36,7 +36,7 @@ class ExtractParityTest(unittest.TestCase):
 
  @classmethod
  def setUpClass(cls):
-  cls.app=None   # 段 9c: Python の答えは写し取った固定の値（tests/parity/expected）で比べる。生の Python は、写しが使えないとき（Windows・取り直し）だけ読む
+  cls.app=None   # 段 9c: Python の答えは写し取った固定の値（tests/parity/expected）で比べる。生の Python は、写しが使えないとき（取り直すとき）だけ読む
 
  def py(self,path,job,layout,reject,er,ec):
   if self.app is None:

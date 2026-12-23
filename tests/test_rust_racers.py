@@ -15,6 +15,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 sys.path[:0]=[str(ROOT),str(ROOT/'lib'),str(ROOT/'tests')]
+import fakeworker  # noqa: E402
 import golden  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 
@@ -57,7 +58,7 @@ class RacersParityTest(unittest.TestCase):
 
  def both(self,case):
   with tempfile.TemporaryDirectory() as td:
-   t=Path(td).resolve();(t/'lib').mkdir();(t/'lib'/'api_worker.py').write_text(MOCK,encoding='utf-8')
+   t=Path(td).resolve();worker=fakeworker.make(t/'fake',MOCK)
    def py_side():
     work=t/'py';work.mkdir()
     c=dict(case,work=str(work))
@@ -69,7 +70,7 @@ class RacersParityTest(unittest.TestCase):
    # 段 9c: Python の側は、写し取った答えで比べる（Linux だけ。理由は tests/golden.py）
    py=golden.answer(__name__,'racers',case,t,py_side,salt=PY+MOCK)
    work=t/'rs';work.mkdir()
-   a=dict(case,work=str(work),python=sys.executable,base=str(t))
+   a=dict(case,work=str(work),worker=str(worker),base=str(t))
    r=subprocess.run([str(core_exe()),'call'],input=json.dumps({'fn':'racers','args':a},ensure_ascii=False)+'\n',capture_output=True,text=True,encoding='utf-8',timeout=300)
    if r.returncode:raise AssertionError(r.stderr[-2500:])
    o=json.loads(r.stdout.strip().split('\n')[-1]);self.assertTrue(o['ok'],o);self.assertNotIn('unsure',o['result'],o)

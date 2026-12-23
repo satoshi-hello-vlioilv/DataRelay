@@ -1,7 +1,7 @@
 //! クエリ（Power Query の M の式）の一覧・保存・取り込み（2.76.0）。lib/navi_mrun.py・navi_web.py の受け口と同じ答えを返す。
 //!
 //! 削除・書き出しは masters.rs（2.20.0・2.23.0）。ここは、式を読んで確かめる側（保存・取り込み）と、中のクエリ名を出す側（一覧）。
-//! 式を読むのは mlang::document（Python の navi_m.Document と同じ決まり）。Python と同じに決められない場合は、書かずに Python へ回す
+//! 式を読むのは mlang::document（Python の navi_m.Document と同じ決まり）。Python と同じに決められない場合は、書かずに断る
 //! （読み方の例外が Python 固有の文になる式・Excel や .odc の取り込み・ファイル名の読み方が環境で変わる場合）。
 
 use crate::config::{self, Pass};
@@ -112,7 +112,7 @@ fn answer_save(core: &Core, ask: &Ask) -> R<Reply> {
     if !bad.is_empty() {
         return Ok(refused(bad.join("／")));
     }
-    // 使っている対象は、書く前の設定から（保存は対象を変えない。新しい id は誰も使っていない）。書いたあとに読み損ねて Python へ回さないため
+    // 使っている対象は、書く前の設定から（保存は対象を変えない。新しい id は誰も使っていない）。書いたあとに読み損ねないため
     let id = text(&q["id"]);
     let used_by = masters::query_usage(&config::read(core)?, id)?;
     match save(core, &q, count)? {
@@ -169,7 +169,7 @@ pub(crate) fn save_checked(core: &Core, q: &Value) -> R<Result<Value, String>> {
     Ok(save(core, q, count)?.map(|(id, now)| masters::stamped(q.clone(), &id, &now)))
 }
 
-/// 取り込みの保存（同じ名前の確認は取り込みの側で済ませてある。断りが出る場面は無いので、出たら Python へ回す）。
+/// 取り込みの保存（同じ名前の確認は取り込みの側で済ませてある。断りが出る場面は無いので、出たら決めない）。
 fn save_imported(core: &Core, q: &Value) -> R<(String, String)> {
     let (_, count) = validate(q);
     save(core, q, count)?.map_err(|_| Pass)

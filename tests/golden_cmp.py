@@ -1,7 +1,7 @@
 """段 9h: 写し取った答え（Linux の Python 3.12 の答え）を、Windows でも使うための「比べ方」の共通部品。
 
-考え方（migration/PYTHON_REMOVAL.md の 11.11）:
-- 写しは Linux の 1 通りだけ（OS ごとの写しは持たない）。OS に固有の差は、写しを書き換えずに、比べ方で吸収する。
+考え方:
+- 写しは Linux の 1 通り（OS で答えが正しく違う試験〈golden.OS_BOUND〉だけ、Windows の写しも持つ）。OS に固有の差は、写しを書き換えずに、比べ方で吸収する。
 - 比べる関数 `diff(a, b)` を 1 つだけ持つ。辞書（鍵の集合）・並び（順番も）・入れ子を再帰で比べ、葉だけに次の許しを掛ける。
   (a) 浮動小数: 相対誤差 REL_TOL か、0 の近くの絶対誤差 ABS_TOL 以内なら同じ。NaN は NaN と同じ、inf は同じ符号の inf と同じ。
       整数と浮動小数、真偽と数は混ぜない（型が違えば別物）。
@@ -33,7 +33,7 @@ OS_TEXT_RULES=[
 def _dynamic_rules():
  """この PC 自身の名前を含む文言の規則（実測: PR #255 の Windows CI 3 回目）。
  - Windows の Rust は、プロファイルの下の道を `%USERPROFILE%\\…` と略して答える。写しの側は `C:/Users/<名>/…` の字。どちらも <USERPROFILE> にする
- - 名乗り `tester@<ホスト名>`: 写しは Linux で取ったホスト名、いまの答えはこの PC の名前（COMPUTERNAME）。ホスト名の部分だけを <host> にする"""
+ - 名乗り `tester@<ホスト名>`: 写しは Linux で取ったホスト名、いまの答えはこの PC の名前（COMPUTERNAME）。ホスト名の部分だけを <host> にする。値がホスト名そのもの（/api/machine-paths の host）のときも同じ"""
  out=[]
  up=os.environ.get('USERPROFILE','')
  if up and not sys.platform.startswith('linux') or os.environ.get('DATARELAY_GOLDEN_COMPARE')=='tolerant' and up:
@@ -43,7 +43,8 @@ def _dynamic_rules():
   import socket;hosts.add(socket.gethostname())
  except OSError:pass
  hosts={h for h in hosts if h}
- out.append(('host','(?<=\\w@)(?:'+'|'.join(re.escape(h) for h in sorted(hosts,key=len,reverse=True))+')(?![\\w.-])','<host>',0))
+ h='(?:'+'|'.join(re.escape(h) for h in sorted(hosts,key=len,reverse=True))+')'
+ out.append(('host','(?<=\\w@)'+h+'(?![\\w.-])|\\A'+h+'\\Z','<host>',0))
  return out
 
 

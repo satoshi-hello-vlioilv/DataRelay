@@ -9,6 +9,7 @@ tests/test_rust_defaults.py と同じく、試験ごとに小さなアプリの�
 """
 import json,os,sys,unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_defaults as D  # noqa: E402
@@ -64,13 +65,11 @@ class DefaultsWriteParityTest(D.DefaultsParityTest):
 
  def go(self,name,reqs,defaults=None,installed=False,me='tester',cfg=None,expect_pass=(),local=True,git=False,pre=None):
   """二つの側で流し、答えと置き場の残りを比べる。→ Python 側の答え・Python 側の置き場の写し。"""
-  os.environ['COMPUTERNAME']='PCX'
-  try:
+  with mock.patch.dict(os.environ,COMPUTERNAME='PCX'):   # 済んだら元の名前に戻す（消すと、後の試験がこの PC の名前を見失う）
    def setup(app,place,n):
     if defaults is not None:D.write_defaults(place,**defaults)
     if pre:pre(app,place,n)
    r=self.both(name,reqs,setup=setup,installed=installed,me=me,cfg=cfg,expect_pass=expect_pass,local=local,git=git)
-  finally:os.environ.pop('COMPUTERNAME',None)
   marks=lambda s:[self.t/(name+s)/'place'/'users'/'alice'/'data.json',self.t/(name+s)/'app'/'data'/'data.json']
   a=self.snap(self.t/(name+'rs')/'place',marks('rs'))
   b=self.gold_side(name,'snap',lambda:self.mask(self.snap(self.t/(name+'py')/'place',marks('py')),name,'py'))

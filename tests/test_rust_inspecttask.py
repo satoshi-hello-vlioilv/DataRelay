@@ -10,7 +10,7 @@ desktop/core/src/inspecttask.rs）が、Python（app.py の inspect_tasks・lib/
   3. 偽の DLL を通る全部の流れ（RNEを調査 → 控えが残り master が付く）は Rust だけで流して形を確かめる（Python と比べるのは Windows の CI だけ）。
 実行: python -m unittest tests.test_rust_inspecttask -v
 """
-import json,os,subprocess,sys,unittest
+import json,subprocess,sys,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -35,7 +35,7 @@ class InspectTaskParityTest(I.RouteParityTest):
  for _n in [n for n in dir(I.RouteParityTest) if n.startswith('test_')]:locals()[_n]=None
  del _n
 
- gold_drop=I.READ_CACHE
+ gold_drop=I.TEMP_NAMED
  gold_calm=staticmethod(lambda out:[dict(p,body=json.dumps(strip(json.loads(p['body'])),ensure_ascii=False)) if p.get('body') else p for p in out])   # 流すたびに違う時刻・所要秒は写さない（比べるときも外す）
 
  def py_run(self,name,reqs):return self.py(ASK_SLEEP,name,json.dumps(reqs,ensure_ascii=False),M.D.NOW)
@@ -88,16 +88,15 @@ class InspectTaskParityTest(I.RouteParityTest):
   self.assertEqual((a['job'],a['rne']),('名csv','cats.RNE'))
   c=b[18];self.assertEqual((c['job'],c['rne']),('名csv','別.RNE'))
 
- def test_odd_bodies_go_to_python(self):
+ def test_odd_bodies_do_not_start(self):
   P=lambda k,b:post(f'/api/inspect-task/{k}',b)
   reqs=[P('read','[1]'),P('column','[1]')]   # all は決めた 500（tests/test_rust_nondict.py）
   self.base('t2',with_dll=False)
   rs=self.rust_run('t2',reqs)
-  self.assertEqual([x['status'] for x in rs],[0,0],'辞書でない本文は Python が答える（始めない）')
+  self.assertEqual([x['status'] for x in rs],[0,0],'辞書でない本文では始めない')
   rs=self.rust_run('t2',reqs+[get('/api/inspect-task/read'),get('/api/inspect-task/row'),post('/api/inspect-task/read',{}),{'sleep':1.5},get('/api/inspect-task/read')])
-  self.assertEqual(rs[2]['status'],0,'始めるのを Python へ回した種類は、Python が状態を持つので読む側も回す')
-  self.assertEqual(rs[3]['status'],200,'始めていない種類は、空の状態を答える')
-  self.assertEqual((rs[4]['status'],rs[6]['status']),(200,200),'そのあと Rust が始めれば、読む側も Rust が答える')
+  self.assertEqual([rs[i]['status'] for i in (2,3)],[200,200],'始めていない種類は、空の状態を答える')
+  self.assertEqual((rs[4]['status'],rs[6]['status']),(200,200),'そのあとは、ふつうに始められる')
 
  def test_rust_alone_through_the_fake_dll(self):
   """偽の DLL を通る全部の流れ。RNEを調査 → 3 つの結果・steps・控え（master）が付き、控えが残る。"""

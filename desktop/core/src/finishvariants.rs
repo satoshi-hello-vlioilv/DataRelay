@@ -119,7 +119,7 @@ pub struct Env<'a> {
     pub timing: crate::publish::Timing,
 }
 
-/// 値ごとに分けて、変換 → 公開 する。失敗は理由の文（Python が投げる例外の文）。Err(None) は Python へ回す。
+/// 値ごとに分けて、変換 → 公開 する。失敗は理由の文（Python が投げる例外の文）。Err(None) は決めない。
 pub fn finish_variants(
     env: &Env,
     note: &mut Map<String, Value>,

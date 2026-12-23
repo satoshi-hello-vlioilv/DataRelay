@@ -64,7 +64,7 @@ pub enum LexErr {
     Syntax { message: String, line: usize, col: usize },
     /// Python では ValueError で落ちる入力（int() が読めない数字・空の 0x・範囲外の chr）
     ValueError,
-    /// Rust の字では表せない（サロゲートの字を #(D800) で作る式）。Python へ回す
+    /// Rust の字では表せない（サロゲートの字を #(D800) で作る式）。決めない
     Unsupported,
 }
 

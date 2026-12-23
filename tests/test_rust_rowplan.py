@@ -6,7 +6,7 @@ row_condition_calls・balance_groups・row_split_breakdown）と同じ答えか�
 値の種類が 5000 を超える列は、Python は乱数（Random(20260808)）の標本抽出になる。Rust も同じ乱数（pyrandom.rs）で同じ標本を残し、答えを丸ごと比べる（test_sampled_columns）。
 実行: python -m unittest tests.test_rust_rowplan -v
 """
-import contextlib,csv,io,json,os,random,sqlite3,subprocess,sys,tempfile,unittest
+import contextlib,csv,io,json,random,sqlite3,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -40,7 +40,7 @@ class RowPlanParityTest(unittest.TestCase):
 
  @classmethod
  def setUpClass(cls):
-  cls.app=None   # 段 9c: Python の答えは写し取った固定の値（tests/parity/expected）で比べる。生の Python は、写しが使えないとき（Windows・取り直し）だけ読む
+  cls.app=None   # 段 9c: Python の答えは写し取った固定の値（tests/parity/expected）で比べる。生の Python は、写しが使えないとき（取り直すとき）だけ読む
 
  def pyans(self,t,fn,c):
   """Python の答え。写し取った答えがあればそれ（Linux だけ。理由は tests/golden.py）。頼みに、読ませるファイルの中身の控えを入れる。"""

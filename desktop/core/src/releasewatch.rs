@@ -3,8 +3,7 @@
 //!   POST /api/release/check … 配る版をいま読み直す（画面の「確かめる」）
 //!
 //! 最後に読んだ結果（Watch.last）と「知らせ済みの版」は Core が持つ。10 分おきの読み直し（`spawn_loop`）も窓が起こす。
-//! 知らせ（add_alert）は実行役の知らせの一覧へ積むので、実行役が載っていないとき（Python が実行役）は、
-//! 状態も知らせも Python が持つまま回す（Pass）。Python の側は、実行役が Rust のときは読み直しを Rust に任せる（app.py の release_watch_loop）。
+//! 知らせ（add_alert）は実行役の知らせの一覧へ積む。
 
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
@@ -195,19 +194,11 @@ pub(crate) fn post_check(core: &Core, _: &Ask, _: &[String]) -> Reply {
     }
 }
 
-/// 既定の設定の巡回（新しく写した PC へ既定を入れる・選んだ当て方を当てる。defaultsapply::tick）。
-/// Python が居る形では Python の側が同じ巡回を回す（app.release_watch_loop）ので、二重に当てない。
-fn defaults_round(core: &Core) {
-    if crate::worker::python_off() {
-        crate::defaultsapply::tick(core);
-    }
-}
-
 /// 10 分おきに配る版を読み直す糸を起こす（窓が、実行役を載せたあとに 1 度だけ）。最初は起動の少しあと。
 /// 既定の設定の巡回は、起動の直後に 1 度（新しく写した PC へ既定をすぐ入れる）と、読み直すたびに回す。
 pub fn spawn_loop(core: Arc<Core>) {
     let first = core.clone();
-    let _ = std::thread::Builder::new().name("defaults-first".into()).spawn(move || defaults_round(&first));
+    let _ = std::thread::Builder::new().name("defaults-first".into()).spawn(move || crate::defaultsapply::tick(&first));
     let _ = std::thread::Builder::new().name("release-watch".into()).spawn(move || {
         std::thread::sleep(Duration::from_secs(FIRST_CHECK_SEC));
         loop {
@@ -221,7 +212,7 @@ pub fn spawn_loop(core: Arc<Core>) {
                 Ok(_) => {}
                 Err(_) => core.log("RELEASE_WATCH_SKIPPED note=置き場か設定を読めなかったので、今回は読み直しません"),
             }
-            defaults_round(&core);
+            crate::defaultsapply::tick(&core);
             std::thread::sleep(Duration::from_secs(EVERY_SEC));
         }
     });

@@ -4,10 +4,10 @@
 同じ手順を流して、1手ずつ答えを比べる。あわせて:
   - Rust が書いた置き場を Python（抽出のワーカーが使う navi_secret）が読めるか、その逆も
   - symnavim.conf の読み方（configparser と同じ決まり）を、いろいろな書き方で関数ごとに比べる
-  - Windows では、本物の資格情報マネージャー（試験用の名前）で、Rust と Python が互いに書いた物を読めるか
+  - Windows では、本物の資格情報マネージャー（試験用の名前）で、Rust と別の作り（tests/winparts.py）が、互いに書いた物を読めるか
 実行: python -m unittest tests.test_rust_login -v
 """
-import json,os,re,shutil,sqlite3,subprocess,sys,tempfile,unittest
+import json,os,re,shutil,subprocess,sys,tempfile,unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -230,7 +230,7 @@ class ConfReadTest(unittest.TestCase):
     except UnicodeEncodeError:pass
   calls+=[{'fn':'read_conf_text','args':{'bytes':list(b'\xef\xbb\xbf'+UTF8_CONF.encode('utf-8'))}},{'fn':'read_conf_text','args':{'bytes':[0x82]}},{'fn':'read_conf_text','args':{'bytes':[0xff,0xfe,0x41]}}]
   env=dict(os.environ,PYTHONIOENCODING='utf-8')
-  # 段 9d: Python（navi_secret.parse_conf）の答えは、写し取った固定の値（tests/parity/expected・Python 3.12）で比べる（Windows・取り直しのときだけ生の Python）。
+  # 段 9d: Python（navi_secret.parse_conf）の答えは、写し取った固定の値（tests/parity/expected・Python 3.12）で比べる（取り直すときだけ生の Python）。
   py=golden.answer(__name__,'conf',{'calls':calls},None,lambda:json.loads(run([sys.executable,'-c',PROBE,str(ROOT)],env,json.dumps(calls,ensure_ascii=False)).strip().splitlines()[-1]),salt=PROBE)
   rs=[json.loads(x) for x in run([str(exe),'call'],env,'\n'.join(json.dumps(c,ensure_ascii=False) for c in calls)+'\n').splitlines() if x.strip()]
   bad=[f"{json.dumps(c['args'],ensure_ascii=False)[:120]}\n  PY={p}\n  RS={r}" for c,p,r in zip(calls,py,rs) if p!=r]
@@ -239,21 +239,16 @@ class ConfReadTest(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform=='win32','資格情報マネージャーは Windows だけ')
 class WindowsVaultCrossTest(unittest.TestCase):
- """本物の資格情報マネージャー（試験用の名前）で、Rust が書いた物を Python が読み、Python が書いた物を Rust が読む。"""
+ """本物の資格情報マネージャー（試験用の名前）で、Rust が書いた物を別の作り（tests/winparts.py）が読み、その逆も読めるか。"""
  def test_cross(self):
-  exe=core_exe();target=f'DataRelay/Test/{os.getpid()}'
+  import winparts
+  exe=core_exe();target=f'DataRelay/Test/{os.getpid()}';other=winparts.Vault(target)
   data={'server':'s','user':'利用者','password':'秘密','section':'','profiles':[],'origin':'test'}
-  env=dict(os.environ,PYTHONIOENCODING='utf-8')
-  def py(op,**kw):
-   r=json.loads(run([sys.executable,'-c',PROBE,str(ROOT)],env,json.dumps([{'fn':'win_vault','args':dict(op=op,target=target,**kw)}],ensure_ascii=False)).strip().splitlines()[-1])[0]
-   self.assertTrue(r['ok'],r);return r['result']
   def rs(op,**kw):
-   r=json.loads(run([str(exe),'call'],env,json.dumps({'fn':'win_vault','args':dict(op=op,target=target,**kw)},ensure_ascii=False)+'\n').strip())
+   r=json.loads(run([str(exe),'call'],dict(os.environ),json.dumps({'fn':'win_vault','args':dict(op=op,target=target,**kw)},ensure_ascii=False)+'\n').strip())
    self.assertTrue(r['ok'],r);return r['result']
   try:
-   rs('save',data=data);self.assertEqual(py('load'),data,'Rust が書いた物を Python が読める')
-   py('save',data=dict(data,server='t'));self.assertEqual(rs('load'),dict(data,server='t'),'Python が書いた物を Rust が読める')
-   self.assertTrue(rs('delete'));self.assertIsNone(py('load'));self.assertFalse(py('delete'))
-  finally:
-   try:py('delete')
-   except Exception:pass
+   rs('save',data=data);self.assertEqual(other.load(),data,'Rust が書いた物を読める')
+   other.save(dict(data,server='t'));self.assertEqual(rs('load'),dict(data,server='t'),'別の作りが書いた物を Rust が読める')
+   self.assertTrue(rs('delete'));self.assertIsNone(other.load());self.assertFalse(other.delete())
+  finally:other.delete()
