@@ -5,6 +5,7 @@
     out/DataRelay.exe … exe だけを差し替えたいとき用
     out/notes.md      … Release の本文（更新履歴のいまの版と、ファイルの指紋）
     標準出力の終わりに zip=（zip の名前）と version=（版）を出す（GITHUB_OUTPUT へ足す）
+  python .github/scripts/release.py is-latest --tag v（版）  … 標準入力のタグ（1 行に 1 つ）より新しいか、同じ版なら true
 
 zip の中身は git archive に任せる。入れないものは .gitattributes にだけ書く（ここで別に並べると、片方だけ直して食い違う）。
 export-ignore は GitHub の「Download ZIP」とこの zip の両方から、release-ignore はこの zip からだけ外す（ソースの desktop/ など）。
@@ -74,6 +75,16 @@ def zip_name(version):
  return f'DataRelay_v{version}.zip'
 
 
+def is_latest(tag,tags):
+ """tag が、もう置いてある tags のどれよりも古くないか。v{数}.{数}.{数} でないタグは数えない。
+
+ >>> is_latest('v2.100.0',['v2.99.0','v2.100.0','exe-latest']),is_latest('v2.99.0',['v2.100.0']),is_latest('v2.1.0',[])
+ (True, False, True)
+ """
+ key=lambda t:tuple(map(int,t[1:].split('.')))
+ return all(key(t)<=key(tag) for t in tags if re.fullmatch(r'v\d+(\.\d+){2}',t))
+
+
 def package(exe,out,ref='HEAD'):
  out.mkdir(parents=True,exist_ok=True)
  version,title,released,entry=version_info()
@@ -92,7 +103,9 @@ def package(exe,out,ref='HEAD'):
 def main():
  ap=argparse.ArgumentParser();sub=ap.add_subparsers(dest='cmd',required=True)
  p=sub.add_parser('package');p.add_argument('--exe',required=True,type=Path);p.add_argument('--out',required=True,type=Path);p.add_argument('--ref',default='HEAD')
+ q=sub.add_parser('is-latest');q.add_argument('--tag',required=True)
  a=ap.parse_args()
+ if a.cmd=='is-latest':print(str(is_latest(a.tag,sys.stdin.read().split())).lower());return 0
  version,title=package(a.exe,a.out,a.ref)
  print(f'title=v{version} {title}')
  print(f'zip={zip_name(version)}')
