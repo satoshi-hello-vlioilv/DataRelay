@@ -136,6 +136,6 @@ class RustParityTest(unittest.TestCase):
   self.assertGreater(len(self.cases),300)
 
  def test_rust_lists_the_same_routes(self):
-  """答え口が名乗るルートと、ROUTES の表（この試験と route_plan の試験が読む物）が同じ。"""
+  """答え口が名乗るルートと、ROUTES の表（この試験が読む物）が同じ。"""
   r=subprocess.run([str(core_exe()),'routes'],capture_output=True,text=True,encoding='utf-8',timeout=60)
   self.assertEqual(json.loads(r.stdout),core_routes())

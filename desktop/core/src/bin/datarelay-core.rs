@@ -1,22 +1,22 @@
-//! 中身（Rust の側）を、窓なしで呼ぶ口。突き合わせの試験（tests/test_rust_parity.py）と移行の記録の見張り
-//! （tests/test_route_plan.py）が使う。配る exe には入れない（窓は同じ部品をプロセスの中で直接呼ぶ）。
+//! アプリの中身を、窓なしで呼ぶ口。試験（tests/ の Python）だけが使う。
+//! 配る exe には入れない（窓は同じ部品をプロセスの中で直接呼ぶ）。
 //!
 //!   datarelay-core routes   … Rust が答えるルートを JSON の並び（"GET /api/version" など）で出す
 //!   datarelay-core answer [--base <アプリの場所>]
 //!                           … 標準入力の1行1件の問い合わせ {"method","path","query","body","headers"} に、
-//!                             1行1件の答え {"status","headers","body"} で返す（本文は UTF-8 の文字。Rust が答えないルートは status 0）。
+//!                             1行1件の答え {"status","headers","body"} で返す（本文は UTF-8 の文字。無いルートは status 0）。
 //!                             {"sleep": 秒} の行は、その秒だけ待って {"status":0,…,"slept":true} を返す（流している実行を進める間を作る）。
 //!                             環境変数 DATARELAY_RUNNER=rust のときは、実行役を載せて裏の係（実行を流す・予定の巡回）も動かす
-//!                             （ワーカーを動かす Python は DATARELAY_PYTHON、無ければ python3。ワーカーの置き場は DATARELAY_WORKER_ROOT、無ければ --base）
+//!                             （ワーカーは DATARELAY_WORKER の実行ファイル、無ければこの exe 自身。置き場は DATARELAY_WORKER_ROOT、無ければ --base）
 //!                             {"method":"TICK","path":"/defaults"} の行は、既定の設定の巡回（defaultsapply::tick）を 1 回流す（試験だけ）。
 //!   datarelay-core init-settings [--base <アプリの場所>]
-//!                           … 設定の手元の写しを使える形にそろえる（settings_init.rs。突き合わせの試験が Python の init_settings_db と比べる）
+//!                           … 設定の手元の写しを使える形にそろえる（settings_init.rs）
 //!   datarelay-core shortcut-make <.lnk> <行き先> <作業フォルダー> / shortcut-target <.lnk>
-//!                           … （Windows だけ）本物の .lnk を作る・行き先を読む。Python の WindowsShell との相互の読み書きの試験が使う
+//!                           … （Windows だけ）本物の .lnk を作る・行き先を読む。別の作り（tests/winparts.py）との相互の読み書きの試験が使う
 //!   datarelay-core jikki-check [--base <アプリの場所>] [--root <結果の置き場>] [--exe <ワーカーの代役>]
 //!                           … 実機チェック（jikki.rs）。窓の `DataRelay.exe --jikki-check` と同じ物を窓なしで流す（試験が使う）。
 //!                             `--exe` は、ワーカーを動かす実行ファイルの差し替え（失敗する状況を作る試験の代役。無ければこの exe 自身）
-//!   datarelay-core call     … 標準入力の1行1件の問い {"fn","args"} に、{"ok","result"|"error"} で返す（関数ごとの突き合わせ。probe.rs）
+//!   datarelay-core call     … 標準入力の1行1件の問い {"fn","args"} に、{"ok","result"|"error"} で返す（関数ごとの試験。probe.rs）
 
 use datarelay_core::{Ask, Core, ROUTES};
 use serde_json::{json, Value};
@@ -80,7 +80,7 @@ fn init_settings() -> ExitCode {
     };
     match if datarelay_core::settings_init::ensure(&core) { Ok(()) } else { Err("設定の写しを整えられません".to_string()) } {
         Ok(()) => {
-            core.settle_writes("exit"); // Python も終わるときに、書き戻していない変更をマスターへ書き戻す
+            core.settle_writes("exit"); // 窓が終わるときと同じに、書き戻していない変更をマスターへ書き戻す
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -96,7 +96,7 @@ fn answer() -> ExitCode {
         Some(base) => Core::with_program(std::path::Path::new(base)),
         None => Core::new(),
     };
-    // 試験だけ: いまの日時を決め打ちにする（2026-11-01T09:05:07.123456 の形。Python の側も同じ日時にして比べる）
+    // 試験だけ: いまの日時を決め打ちにする（2026-11-01T09:05:07.123456 の形。写しを取ったときと同じ日時にして比べる）
     if let Ok(t) = std::env::var("DATARELAY_FIXED_NOW") {
         core.fixed_now = chrono::NaiveDateTime::parse_from_str(&t, "%Y-%m-%dT%H:%M:%S%.f").ok();
     }
