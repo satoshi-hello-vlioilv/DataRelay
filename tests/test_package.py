@@ -86,6 +86,12 @@ class PackageTest(unittest.TestCase):
    for line in f.read_text(encoding='utf-8').splitlines():
     if re.match(r'\s*(- )?uses:',line):self.assertRegex(line,r'uses: [\w./-]+@[0-9a-f]{40}\s+# \S+',f'{f.name}: {line.strip()}')
 
+ def test_every_version_on_main_gets_its_release(self):
+  """続けてマージしても、間の版の CI が取り消されない（main はコミットごとの組）。「最新版」の印は版の番号で決める。"""
+  flow=(ROOT/'.github'/'workflows'/'desktop.yml').read_text(encoding='utf-8')
+  self.assertIn("group: desktop-${{ github.event_name == 'pull_request' && github.ref || github.sha }}",flow)
+  self.assertIn('release.py is-latest --tag "$TAG"',flow);self.assertIn('--latest="$latest"',flow)
+
  def test_markdown_conversion(self):
   sys.path.insert(0,str(ROOT/'.github'/'scripts'))
   import doctest,release

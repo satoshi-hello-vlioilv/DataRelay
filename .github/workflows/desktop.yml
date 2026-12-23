@@ -14,9 +14,11 @@ on:
 permissions:
   contents: read
 
+# 作業の枝は、新しい push が来たら古い方を止める。main はコミットごとに別々に流す:
+# 同じ組にすると、GitHub が待たせるのは1本だけで、続けてマージしたとき間の版が取り消され、その版の Release ができない。
 concurrency:
-  group: desktop-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}   # main は途中で止めない（配る途中で切れないように）
+  group: desktop-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   windows:
@@ -153,11 +155,17 @@ jobs:
         run: |
           # 版を上げずに main が進んだときは、その版の Release を作り直す（タグも新しいコミットへ）。
           # 配っている zip とタグの指すコミットを、いつも同じにしておくため。
+          # main の CI は並んで流れるので、追い越されることがある。新しいコミットの物がもう置いてあれば、触らない。
           if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$TAG" --jq .status)" = ahead ]; then
+              echo "$TAG は、もっと新しいコミットの物が置いてあります"; exit 0
+            fi
             echo "同じ版 $TAG を作り直します"
             gh release delete "$TAG" --cleanup-tag --yes
           fi
+          # 「最新版」の印は、終わった順ではなく版の番号で決める（古い版が後から終わっても、印を奪わない）
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' | python3 .github/scripts/release.py is-latest --tag "$TAG")
           gh release create "$TAG" "out/$ZIP" out/DataRelay.exe \
-            --title "$TITLE" --notes-file out/notes.md --target "$GITHUB_SHA" --latest
+            --title "$TITLE" --notes-file out/notes.md --target "$GITHUB_SHA" --latest="$latest"
           echo "### $TITLE" >> "$GITHUB_STEP_SUMMARY"
           echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
