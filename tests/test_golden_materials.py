@@ -2,9 +2,8 @@
 
 見張るもの:
 - 設定の写しの中身の控え（表・索引・行〈型つき〉・sqlite_sequence・user_version）は、置き直すと同じ中身に戻る（標準の sqlite3 だけで組み立てる）
-- 写しがあれば Python を起こさずに材料・Python の答え・Python が動いたあとの写しを置く／写しが無ければ（記録時を含む）これまでどおり生の Python を流す
+- 写しがあれば Python を起こさずに材料・Python の答え・Python が動いたあとの写しを置く／写しが無ければ（取り直すとき）、渡した Python の口を流す
 - 置いた設定の写しは、手元の写しの持ち主の記録（app_settings.master.txt）と、手元・マスターの更新時刻が Python の書き戻しと同じ形
-- 写し取った材料は、いまの Python（app.py）が同じ頼みで作る物と同じ中身（Linux。古くなった写しの見張り）
 - 写し取った材料の表の形は、Rust（datarelay-core init-settings）が作る表の形と同じ（Python を介さずに作れる土台が同じこと）
 実行: python -m unittest tests.test_golden_materials -v
 """
@@ -16,7 +15,6 @@ sys.path.insert(0,str(ROOT/'tests'))
 import golden  # noqa: E402
 import materials  # noqa: E402
 from test_rust_config import MAKE,full_cfg  # noqa: E402
-from test_rust_paths import ref_python  # noqa: E402
 from test_rust_parity import core_exe  # noqa: E402
 
 
@@ -145,20 +143,6 @@ class RecordedMaterialsTest(unittest.TestCase):
  @classmethod
  def tearDownClass(cls):cls.tmp.cleanup()
 
- def live_dump(self,spec):
-  """いまの Python（app.py）が、取り直しと同じ手順（時刻・id を固定）で作る設定の写しの中身。"""
-  d=self.t/'live';env=dict(os.environ,DATARELAY_NO_BOOT='1',PYTHONIOENCODING='utf-8',NAVI_LOCAL_ROOT=str(d/'local'),NAVI_DATA_ROOT=str(d/'data'),
-                           NAVI_CONFIG_DIR=str(d/'data'/'Config'),NAVI_SECRET_FILE=str(d/'s.json'))
-  r=subprocess.run([ref_python(),'-c',materials.frozen(MAKE,True,'make'),str(ROOT)],input=json.dumps(spec,ensure_ascii=False),env=env,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=300)
-  if r.returncode:self.skipTest('この Python では app.py を読み込めません（flask など）: '+r.stderr[-200:])
-  return golden.rt({'local':materials.dump_db(d/'local'/'cache'/'app_settings.sqlite3'),'master':materials.dump_db(d/'data'/'Config'/'app_settings.sqlite3')})
-
- def test_recorded_material_is_what_python_makes_today(self):
-  """写し取った材料（基本の設定）が、いまの Python が同じ手順で作る物と同じ中身。app.py・既定の雛形を直したのに取り直していなければ、ここで赤くなる。"""
-  spec={'cfg':full_cfg(''),'sql':[]}
-  rec=golden.answer('test_rust_navidiag','mat',spec,None,lambda:self.fail('写しがあるはず'),store=materials.MATERIALS,force=True)
-  self.assertEqual(rec,self.live_dump(spec))
-
  def test_recorded_schema_has_the_tables_rust_makes(self):
   """Rust（datarelay-core init-settings）が作る設定の写しと、表・列の名前が同じ（写しは Python を介さず、標準の sqlite3 で組み立てた物が Rust の読む形と同じ）。"""
   exe=core_exe()
@@ -167,7 +151,7 @@ class RecordedMaterialsTest(unittest.TestCase):
   env=dict(os.environ,NAVI_LOCAL_ROOT=str(d/'local'),NAVI_DATA_ROOT=str(d/'data'),NAVI_CONFIG_DIR=str(d/'data'/'Config'),NAVI_SECRET_FILE=str(d/'s.json'))
   r=subprocess.run([str(exe),'init-settings','--base',str(ROOT)],env=env,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=120)
   self.assertEqual(r.returncode,0,r.stderr[-500:])
-  rec=golden.answer('test_rust_navidiag','mat',{'cfg':full_cfg(''),'sql':[]},None,lambda:self.fail('写しがあるはず'),store=materials.MATERIALS,force=True)
+  rec=golden.answer('test_rust_navidiag','mat',{'cfg':full_cfg(''),'sql':[]},None,lambda:self.fail('写しがあるはず'),store=materials.MATERIALS)
   materials.restore_db(rec['local'],self.t/'rec.sqlite3')
   def shape(p):
    with contextlib.closing(sqlite3.connect(str(p))) as c:

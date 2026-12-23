@@ -110,10 +110,10 @@ class JobRunParityTest(unittest.TestCase):
   return dict({'id':'j1','name':'見本','source':'rne','rne':'cats.RNE','output_format':fmt,'output_file':'out'+ext,'table':'仕掛','sheet':'S',
                'naming_mode':'fixed','type':'詳細データ','split_mode':'off','enabled':True},**kw)
 
- def run_one(self,job,runs=1,pre=None,make_rne=True,tweak=None,save_csv=None,rne_items=('受注日',),peek=None,parallel=False,os_native=False):
+ def run_one(self,job,runs=1,pre=None,make_rne=True,tweak=None,save_csv=None,rne_items=('受注日',),peek=None,parallel=False):
   """pre(side_dir) で前もってのファイルを置く。runs 回、続けて流す。→ (結果の並び, 公開先の中身)
   段 9j: Python 側の答え（結果・公開先と控えの中身・進み具合の板・偽の DLL の呼び出し）は、写し取った答えを使う（tests/parity/expected/test_rust_jobrun.json.gz。後処理の試験も同じ）。
-  os_native: 答えが OS の動きで変わる試験（公開先をフォルダーにして断つ、など）。写しは Linux の答えなので、Linux 以外では生の Python の答えと比べる。"""""
+  """
   with tempfile.TemporaryDirectory() as tmp:
    t=Path(tmp).resolve();(t/'dll').mkdir();(t/'rne').mkdir()
    dll=t/'dll'/'SymNaviA.dll';dll.write_bytes(fake_dll().read_bytes())
@@ -178,7 +178,7 @@ class JobRunParityTest(unittest.TestCase):
        subprocess.run([str(core_exe()),'--navi-worker',str(payload)],capture_output=True,text=True,encoding='utf-8',timeout=300,env=e)
        results.append(json.loads(rf.read_text(encoding='utf-8')))
      return derive(side,b,results)
-    if side=='py' and not (os_native and not golden.same_os(getattr(self,'gold_mod',__name__).split('.')[-1])):
+    if side=='py':
      # Python 側の答えの頼み = 対象・設定・読ませる RNE と保存 CSV の中身・前もての置き場（ファイルの中身・バックアップの古さは「何日前」）・流す回数・偽の DLL の元・流す台本
      ask={'job':j,'cfg':cfg,'runs':runs,'parallel':parallel,'rne':golden.bytes_sha(rp.read_bytes()) if rp.is_file() else None,
           'save':golden.bytes_sha(save_csv) if save_csv is not None else None,'pre':golden.tree_state(b,mtime='age'),'fake':fake_source()}
@@ -341,7 +341,7 @@ class JobRunParityTest(unittest.TestCase):
   行は ok のまま published=False〉）。どちらの OS でも、Python と Rust が同じ答えになること〈突き合わせ〉と、OS ごとの形を確かめる"""
   def pre(b):
    (b/'out').mkdir(exist_ok=True);(b/'out'/'out.txt').mkdir()
-  py,_=self.run_one(self.job('csv',extra_formats=['txt','sqlite3']),pre=pre,os_native=True)
+  py,_=self.run_one(self.job('csv',extra_formats=['txt','sqlite3']),pre=pre)
   r=py[0];self.assertTrue(r['ok'],r);txt,sql=r['extra_formats']
   self.assertTrue(sql['ok'] and sql['published'],sql)                 # 残りは続く
   if os.name=='nt':

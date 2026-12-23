@@ -217,7 +217,7 @@ def check_copies(tc,py,rs,srcs,least,known=()):
 
 
 def gold_py(tc,code,name,stdin,args,is_make,live,mats=None,exp=None):
- """`SaveParityTest.py` の道: 写しがあれば Python を起こさず、無ければ（記録時を含む）これまでどおり生の Python を流す。
+ """`SaveParityTest.py` の道: 写しがあればそれを置き、無ければ（取り直すとき）Python を流す。
  is_make: 流す台本が MAKE（設定の写しを作る）か。live(code,name,stdin,*args) は生の Python を流して、最後の行の JSON を返す。
  mats・exp: 写しの置き場（材料・Python の答え）。省くと tests/parity の materials・expected（道具の試験だけが差し替える）。"""
  mats=mats or MATERIALS;exp=exp or golden.EXPECTED

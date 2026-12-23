@@ -39,19 +39,9 @@ def nt_path(mod,store=EXPECTED):
  return Path(str(store)+'_nt')/f'{mod}.json.gz'
 
 
-def is_nt_gold(mod,store=EXPECTED):
- """Windows で、OS に依る試験（OS_BOUND）の Windows の写しを使うか（写し取るときは、これから作る物も）。"""
- return NT and mod in OS_BOUND and (RECORD or nt_path(mod,store).exists())
-
-
-def same_os(mod,store=EXPECTED):
- """この試験の写しは、いまの OS の Python の答えか（Linux の写しを Linux で・Windows の写しを Windows で）。"""
- return sys.platform.startswith('linux') or is_nt_gold(mod,store)
-
-
 def path_of(mod,store=EXPECTED):
  """この OS で使う写し。"""
- return nt_path(mod,store) if is_nt_gold(mod,store) else Path(store)/f'{mod}.json.gz'
+ return nt_path(mod,store) if NT and mod in OS_BOUND else Path(store)/f'{mod}.json.gz'
 
 
 def recordings(*dirs):
@@ -59,37 +49,29 @@ def recordings(*dirs):
  return [p for d in dirs or ('expected','golden_m','materials') for x in (d,d+'_nt') for p in sorted((ROOT/'tests'/'parity'/x).glob('*.json.gz'))]
 
 
-# 写し（Linux の答え）が、その OS でしか決まらない事情に依る試験。Linux 以外では写しを使わず、生の Python と比べる（Python を外すときは、別の守りが要る）
-# 値が None なら試験ファイルまるごと、名前の集合ならその試験だけ。理由は、写しが Linux の振る舞いを写していて、Windows の答えが正しく違うため
-# （PR #255 の Windows CI の実測）。
-#  diagworker: 本物の DLL を読めるか（dll_bits が 64 と None）／ validate: DLL 候補の並び（Windows は x64 が先）
-#  releasestatus: C:\\dl\\x.zip の名前取り（Rust は Windows で \\ 区切りを割る）／ config.test_functions: Rust がその OS の Python の strftime・basename をまねる
-#  rne_key 系: 試験の SQL の見本が os.path.normcase（Windows は小文字）を通して作られ、鍵が OS で変わる（rnemaster・splittrial・runsplit・axisblock・rnelayout・navidiag・variantspreview・variantscount・inspectroutes）
-OS_BOUND={'test_rust_diagworker':None,
- 'test_rust_validate':frozenset({'test_rne_jobs','test_accdb_template_missing_and_no_login','test_login_states','test_join_jobs','test_text_jobs','test_dll_and_empty','test_column_limit_edge_and_other_base'}),
- 'test_rust_releasestatus':frozenset({'test_status_full','test_variants','test_rel_root_follows_the_place_when_data_root_is_not_forced'}),
- 'test_rust_config':frozenset({'test_functions'}),
- 'test_rust_mfiles':None,   # ファイルの属性・リンク・作った時刻・時差は OS ごとの意味（Windows は隠し属性・作成時刻・リンクの作れるかが別）。Windows は生の Python と比べる
- 'test_rust_jobrun':frozenset({'test_extra_formats_failure'}),   # 公開先をフォルダーにして断つ動き（OS の答えが違う）
- 'test_rust_exit':frozenset({'test_dir_save'}),   # 配る入口のショートカットを作れるか（shortcut.available が Windows では True）
- 'test_rust_usersroot':None,   # ホームの場所の示し方（%USERPROFILE%）・届くかの確かめ方が OS で違う
- 'test_rust_naviscan':None,   # 候補の並び（Windows は x64 が先）・VC ランタイムの有無・根の無い道の扱い
- 'test_rust_releasedir':frozenset({'test_dry'}),   # `a\\..` のように無いフォルダーを経由する道を、Windows は解けない（reachable が False）
- **{m:None for m in ('test_rust_inspectroutes','test_rust_rnemaster','test_rust_splittrial','test_rust_runsplit','test_rust_axisblock','test_rust_variantscount','test_rust_rnelayout','test_rust_navidiag','test_rust_variantspreview')},
- # 場所の書き方が答え・頼みの鍵に入る（`\\` と `/`・ドライブ名・一時フォルダーの長さ・根の無い道の扱い）。Windows の写しを録るまで、Windows は生の Python と比べる
- # （PR #265 の Windows CI の実測: 写しでは 17 本が食い違い、同じ試験が生の Python とは一致した）
- **{m:None for m in ('test_rust_diag','test_rust_inspecttask','test_rust_join','test_rust_login','test_rust_mfolder','test_rust_splitbatch','test_rust_text','test_rust_viewer',
-                     'test_rust_navistatus_route','test_rust_runner','test_rust_localrun','test_rust_mpreview','test_rust_mpostpreview')}}
+# 答えが OS で正しく違う試験。Linux の写しと、Windows の Python が答えた写し（<置き場>_nt）の両方を持ち、その OS の物と比べる。
+# 理由（どれも Windows の CI の実測）:
+#  diagworker・validate・naviscan・navidiag: 本物の DLL を読めるか・DLL の候補の並び（Windows は x64 が先）・VC ランタイムの有無
+#  releasestatus・releasedir: `C:\\dl\\x.zip` の名前取り・`a\\..` のように無いフォルダーを経由する道
+#  config: strftime・basename が、その OS の Python のまね
+#  mfiles: ファイルの属性・リンク・作った時刻・時差の意味
+#  jobrun・localrun: 公開先をフォルダーにして断ったときの動き
+#  exit・usersroot: ショートカットを作れるか・ホームの場所の示し方（%USERPROFILE%）
+#  rnemaster・splittrial・runsplit・axisblock・rnelayout・variantspreview・variantscount・inspectroutes: RNE の鍵が os.path.normcase（Windows は小文字）を通る
+#  残り: 場所の書き方（`\\` と `/`・ドライブ名・一時フォルダーの長さ）が、答えや頼みの鍵に入る
+OS_BOUND=frozenset('test_rust_'+x for x in (
+ 'axisblock config diag diagworker exit inspectroutes inspecttask jobrun join localrun login mfiles mfolder mpostpreview mpreview navidiag naviscan '
+ 'navistatus_route releasedir releasestatus rnelayout rnemaster runner runsplit splitbatch splittrial text usersroot validate variantscount variantspreview viewer').split())
 
 
-def use_gold(mod,store=EXPECTED,force=False):
+def use_gold(mod,store=EXPECTED):
  """写した答えで比べるか（取り直すとき〈RECORD〉と、写しの無い試験ファイルは False）。
  Linux 以外では、浮動小数の最後の桁・errno の文言・パス区切りが写し（Linux）と違いうるので、写しを使った試験の assertEqual は
  tests/golden_cmp.py の「許し付きの比べ方」になる（Linux は厳密）。"""
- if RECORD or not path_of(mod,store).exists():return False
- if mod in OS_BOUND and not force and not same_os(mod,store):
-  only=OS_BOUND[mod]
-  if only is None or golden_cmp.current_test() in only:return False
+ if RECORD:return False
+ if not path_of(mod,store).exists():
+  if (Path(store)/f'{mod}.json.gz').exists():raise AssertionError(f'Windows の写しがありません: {path_of(mod,store)}')
+  return False
  golden_cmp.mark_gold()   # この試験は写しを使う（Linux 以外では、以後の assertEqual が許し付きになる）
  return True
 
@@ -181,8 +163,7 @@ def _is_utf8(b):
 def key_of(*parts):return hashlib.sha256(json.dumps(parts,ensure_ascii=False,sort_keys=True,default=str).encode('utf-8')).hexdigest()
 
 
-# 段 9g: 写しを使う道（Linux）と、写し取る道では、「いま」を決めた日時にする（答えに今日が入る試験が、写した日と違う日に赤くならないように）。
-# Windows と、写しの無い試験（生の Python）は、本物の今日のまま。写した日の答えと同じ日にするので、写しの中身は変わらない。
+# 段 9g: 写しを使う道と、写し取る道では、「いま」を決めた日時にする（答えに今日が入る試験が、写した日と違う日に赤くならないように）。
 FIXED_NOW='2026-12-18T12:00:00'
 FIXED_DAY='2026-12-18'
 FIXEDNOW_DIR=ROOT/'tests'/'fixednow'
@@ -395,7 +376,7 @@ def rt(v):
  return _dec(json.loads(json.dumps(_enc(v),ensure_ascii=False)))
 
 
-def answer(mod,tag,case,t,live,store=EXPECTED,salt='',dirs=False,restore=True,force=False):
+def answer(mod,tag,case,t,live,store=EXPECTED,salt='',dirs=False,restore=True):
  """Python 側の答え。写した答えが使えるときはそれを返し、そうでなければ live() を流して返す（取り直すときは写しへ入れる）。
  case: 頼み（Python の答えを決める入力の全部。一時フォルダー t の名前は直る）。salt: 流す Python の台本の文字（変えれば鍵が変わる）。
  restore: 写した答えの中の <T> を、いまの一時フォルダーに戻す（既定）。試験が自分で <T> に直した値を写すときは False（そのまま返す）。
@@ -405,7 +386,7 @@ def answer(mod,tag,case,t,live,store=EXPECTED,salt='',dirs=False,restore=True,fo
  troots=[t] if t is not None else []
  sh=hashlib.sha256(salt.encode('utf-8')).hexdigest() if salt else ''
  case_t=tok(case,*troots);key=key_of(tag,case_t,sh)
- if use_gold(mod,store,force):
+ if use_gold(mod,store):
   g=load(mod,store)
   if key not in g:
    # 写しは Linux の頼みで引いた鍵。Windows の頼みは、改行（\\r\\n）の中身の控えと、パスの区切りが違いうるので、そろえた形でも引く（どれも見つからなければ下で落ちる）

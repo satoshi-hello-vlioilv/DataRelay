@@ -343,16 +343,23 @@ class GoldenToolTest(unittest.TestCase):
   self.assertIn('写し取った Python の答えがありません',str(cm.exception))
 
  def test_windows_recordings_are_used_only_for_the_os_bound_tests_on_windows(self):
-  """段 8: OS に依る試験（OS_BOUND）は、Windows に Windows の写しがあればそれを使う。ほかの試験と Linux は、Linux の写しのまま。"""
+  """OS で答えが違う試験（OS_BOUND）は、Windows では Windows の写しを使う（無ければ落ちる）。ほかの試験と Linux は、Linux の写しを使う。"""
   from unittest import mock
   if golden.RECORD:self.skipTest('写しを使う道だけの確かめ')
-  st=self.store();mod='test_rust_mfiles';other='mod_free'
+  st=self.store();mod='test_rust_mfiles';other='mod_free';lin=st/f'{mod}.json.gz';empty=gzip.compress(b'{}');nt=golden.nt_path(mod,st)
+  lin.write_bytes(empty);nt.parent.mkdir();self.addCleanup(shutil.rmtree,nt.parent,True)
   with mock.patch.object(golden,'NT',True):
-   self.assertEqual(golden.path_of(mod,st),st/f'{mod}.json.gz','Windows の写しがまだ無ければ、Linux の写しの場所');self.assertFalse(golden.is_nt_gold(mod,st))
-   nt=golden.nt_path(mod,st);nt.parent.mkdir();self.addCleanup(shutil.rmtree,nt.parent,True);nt.write_bytes(gzip.compress(b'{}'));golden.nt_path(other,st).write_bytes(gzip.compress(b'{}'))
-   self.assertEqual(golden.path_of(mod,st),nt);self.assertTrue(golden.same_os(mod,st));self.assertTrue(golden.use_gold(mod,st))
+   self.assertEqual(golden.path_of(mod,st),nt)
+   with self.assertRaisesRegex(AssertionError,'Windows の写しがありません'):golden.use_gold(mod,st)
+   nt.write_bytes(empty);self.assertTrue(golden.use_gold(mod,st))
    self.assertEqual(golden.path_of(other,st),st/f'{other}.json.gz','OS に依らない試験は、写しを 1 つだけ持つ')
-  with mock.patch.object(golden,'NT',False):self.assertEqual(golden.path_of(mod,st),st/f'{mod}.json.gz')
+  with mock.patch.object(golden,'NT',False):self.assertEqual(golden.path_of(mod,st),lin)
+
+ def test_every_os_bound_test_has_a_windows_recording(self):
+  """OS_BOUND の試験は、Linux の写しがある置き場の全部に、Windows の写しも持つ（Windows の CI で初めて気づくことにならないように、どの OS でも確かめる）。"""
+  st=[ROOT/'tests'/'parity'/x for x in ('expected','materials','golden_m')]
+  self.assertEqual([str(golden.nt_path(m,d).relative_to(ROOT)) for m in sorted(golden.OS_BOUND) for d in st if (d/f'{m}.json.gz').exists() and not golden.nt_path(m,d).exists()],[])
+  self.assertEqual([str(p.relative_to(ROOT)) for d in st for p in Path(str(d)+'_nt').glob('*.gz') if p.name.split('.')[0] not in golden.OS_BOUND],[],'使わない Windows の写し')
 
  def test_live_runs_when_there_is_no_recording(self):
   st=self.store();calls=[]
