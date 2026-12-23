@@ -137,8 +137,11 @@ class UsersRootParityTest(unittest.TestCase):
   """小さなアプリの場所（Python の BASE にも Rust の --base にもなる）と、配布の置き場。"""
   top=self.t/name;app=top/'app';place=top/'place'
   app.mkdir(parents=True);place.mkdir(parents=True)
-  shutil.copy2(ROOT/'app.py',app/'app.py')
-  for d in ('lib','templates','static'):shutil.copytree(ROOT/d,app/d,ignore=shutil.ignore_patterns('__pycache__'))
+  live=not self.gold_on()   # 写しを使うときは Python を流さないので、Python のソースは要らない。配る zip と同じ形（中身の無い app.py と、版の印の lib/navi_version.py）を置く
+  if live:shutil.copy2(ROOT/'app.py',app/'app.py')
+  else:(app/'app.py').write_text('# 目印\n',encoding='utf-8')
+  skip=lambda d,names:[n for n in names if n=='__pycache__' or (not live and n.endswith('.py') and n!='navi_version.py')]
+  for d in ('lib','templates','static'):shutil.copytree(ROOT/d,app/d,ignore=skip)
   (app/'config').mkdir()
   for f in (ROOT/'config').iterdir():
    if f.is_file() and f.name not in ('update.json','local.json','install.json'):shutil.copy2(f,app/'config'/f.name)
