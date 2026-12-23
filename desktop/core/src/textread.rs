@@ -802,7 +802,7 @@ pub(crate) fn preview_text(l: &Value, path: &str, lines: i64) -> R<Value> {
     if named["name"].as_str().unwrap_or("").is_empty() {
         named["name"] = json!("下読み");
     }
-    let bad = masters::validate_layout(&named)?;
+    let bad = masters::validate_layout(&named);
     if !bad.is_empty() {
         return fail(out, bad.join("／"));
     }

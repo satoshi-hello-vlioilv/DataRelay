@@ -120,7 +120,7 @@ fn file_name(p: &Path) -> String {
 fn read_rows(p: &Path) -> R<Vec<Vec<String>>> {
     let bytes = std::fs::read(p).map_err(|_| MergeErr::Unsure)?;
     let text = navi::cp932_decode_strict(&bytes).ok_or(MergeErr::Unsure)?;
-    viewer::read_csv(&text, ',').map_err(|_| MergeErr::Unsure)
+    Ok(viewer::read_csv(&text, ','))
 }
 
 /// 書き出す（cp932・csv.writer）。書けなければ Unsure。`mkdir` は、置き場のフォルダーが無ければ作るか（merge_row_parts だけが作る）。

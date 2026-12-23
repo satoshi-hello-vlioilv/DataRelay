@@ -102,8 +102,6 @@ pub fn eligible(job: &Map<String, Value>, cfg: &Map<String, Value>) -> Result<()
             return Err("値ごとに分けて出す取り方を決められない対象は、Python のワーカー");
         }
     }
-    // 後処理: 取り出した表に M の式を当ててから変換へ渡す（クエリで選ぶ後処理は、その式を Rust の M が読めるときだけ）
-    crate::postrun::route(job, cfg)?;
     // 同時出力: 主の形式の公開のあと、同じ中間データから残りの形式も作る（値ごとに分けて出す回も、値ごとに作る）
     match naming::job_extra_formats(job) {
         None => return Err("同時出力の形式を決められない対象は、Python のワーカー"),

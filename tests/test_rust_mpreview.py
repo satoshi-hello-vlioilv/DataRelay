@@ -72,7 +72,7 @@ class MPreviewParityTest(unittest.TestCase):
   py=self.py(ASK,tag+'py',json.dumps(reqs,ensure_ascii=False),NOW)
   rs=self.rust_q(tag+'rs',reqs);used=0
   for r,p,x in zip(reqs,py,rs):
-   if x['status']==0:continue
+   if golden.beyond(x):continue
    code=self.code_of(r)
    self.assertEqual((x['status'],path_spans(mask(json.loads(x['body'].replace(tag+'rs',tag+'py'))),code,str(self.t))),(p['status'],path_spans(mask(json.loads(p['body'])),code,str(self.t))),f'{r.get("body","")[:600]}');used+=1
   return used,py,rs
@@ -147,9 +147,8 @@ class MPreviewParityTest(unittest.TestCase):
   trunc=[b for b in by if b.get('ok') and b.get('row_count',0)>200]
   self.assertTrue(any(len(b['rows'])==200 for b in trunc))
   self.assertTrue(any(b.get('notes') and 'Excel' not in str(b['notes']) and '1000' in str(b['notes']) for b in by),'下読みの上限の知らせ')
-  # 取り出した表を使う式は、見本が見つからなければ Python へ回す（見本の置き場が無い）
-  rq=self.rust_q('mprr',[post(PREVIEW,{'code':'let a = 取り出した表 in a'})])
-  self.assertEqual(rq[0]['status'],0)
+  # 計算できない形は、画面に理由を出す（答えないまま失敗にしない）
+  self.assertEqual([r['body'][:200] for r,x in zip(reqs,rs) if not x['status']],[])
 
  def test_inputs_from_post_sample(self):
   """取り出した表（後処理の前の見本）を使う式の下読み。見本は対象を指定するか、クエリを後処理に使っている対象から探す。"""
@@ -180,7 +179,7 @@ class MPreviewParityTest(unittest.TestCase):
   py=self.py(ASK,tag+'py',json.dumps(reqs,ensure_ascii=False),NOW)
   rs=self.rust_q(tag+'rs',reqs);used=0
   for r,p,x in zip(reqs,py,rs):
-   if x['status']==0:continue
+   if golden.beyond(x):continue
    self.assertEqual((x['status'],mask(json.loads(x['body']))),(p['status'],mask(json.loads(p['body']))),r.get('body','')[:300]);used+=1
   by=[json.loads(p['body']) for p in py]
   self.assertGreater(used,len(reqs)*0.5,f'{used}/{len(reqs)}')

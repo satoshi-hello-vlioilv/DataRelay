@@ -17,7 +17,7 @@ use super::table::promote_headers;
 use super::value::{force, merr, EvalErr, MErr, MTable, Thunk, Value, R};
 use super::xmlmini::{parse, read_element, El, Ev, Reader};
 use super::zipmini::Zip;
-use chrono::{Datelike, Duration as Cd, NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{Datelike, Duration as Cd, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -61,9 +61,7 @@ type Used = (Option<i64>, Option<i64>, Option<i64>, Option<i64>);
 
 /// Python の int(s)。読めなければ None（ValueError）。非 ASCII の数字・空白は決まらないので Unsupported。
 pub(super) fn py_int(s: &str) -> R<Option<i128>> {
-    if !s.is_ascii() {
-        return unsupported();
-    }
+    let s = crate::pyish::ascii_number(s);
     let t = s.trim_matches(|c: char| matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r' | '\x1c'..='\x1f'));
     let (neg, d) = match t.as_bytes().first() {
         Some(b'-') => (true, &t[1..]),
@@ -1294,6 +1292,90 @@ pub fn header_names(data: Rc<Vec<u8>>, wanted: Option<&str>) -> Option<Vec<Strin
         }
     }
     Some(out)
+}
+
+/// 1 つのセルの字（Python の openpyxl の値の `str()` と同じ形。空のセルは空）。
+fn cell_text(c: &Cell) -> String {
+    let time = |t: NaiveTime| {
+        let micro = t.nanosecond() / 1000;
+        t.format(if micro == 0 { "%H:%M:%S" } else { "%H:%M:%S%.6f" }).to_string()
+    };
+    match c {
+        Cell::Null => String::new(),
+        Cell::Int(i) => i.to_string(),
+        Cell::Float(f) => serde_json::Number::from_f64(*f).map(|n| crate::pyish::py_str(&n.into())).unwrap_or_default(),
+        Cell::Str(t) | Cell::Err(t) => t.clone(),
+        Cell::Bool(b) => if *b { "True" } else { "False" }.into(),
+        Cell::DateTime(d) => format!("{} {}", d.date().format("%Y-%m-%d"), time(d.time())),
+        Cell::Date(d) => d.format("%Y-%m-%d").to_string(),
+        Cell::Time(t) => time(*t),
+        Cell::Span(us) => {
+            let (days, rest) = (us.div_euclid(86_400_000_000), us.rem_euclid(86_400_000_000));
+            let (sec, micro) = (rest / 1_000_000, rest % 1_000_000);
+            let head = match days {
+                0 => String::new(),
+                1 | -1 => format!("{days} day, "),
+                _ => format!("{days} days, "),
+            };
+            let tail = if micro == 0 { String::new() } else { format!(".{micro:06}") };
+            format!("{head}{}:{:02}:{:02}{tail}", sec / 3600, sec / 60 % 60, sec % 60)
+        }
+    }
+}
+
+/// 表のかたちで読んだシート。
+pub struct SheetTable {
+    pub headers: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+    /// 見出しを除いた行の数（limit で切る前）
+    pub total: usize,
+    /// ブックのシートの名前（並びどおり）
+    pub sheets: Vec<String>,
+}
+
+/// EXCEL の 1 シートを、1 行目を見出しにした表で読む（データビュワー・結合の材料・後処理の見本）。
+/// シートは、wanted の名前があればそれ、無ければ先頭。行は先頭の limit 行まで。
+pub fn sheet_table(data: Vec<u8>, wanted: &str, limit: usize) -> Result<SheetTable, String> {
+    let why = |e: EvalErr| match e {
+        EvalErr::M(m) => m.message(),
+        EvalErr::Unsupported => "EXCEL のブックとして読めません（壊れているか、対応していない形です）".to_string(),
+    };
+    let book = Book::open(Rc::new(data)).map_err(why)?;
+    let sheets: Vec<String> = book.sheets.iter().map(|(n, _, _)| n.clone()).collect();
+    let name = sheets.iter().find(|n| n.as_str() == wanted).or(sheets.first()).ok_or("このブックには、読めるシートがありません")?;
+    // 書いてある使っている範囲があれば、行の数はそこから分かる（後ろの行は読まない）
+    let used = book.dimension(name).map_err(why)?.filter(|d| d.2 > 1 || d.3 > 1);
+    let rows = book.rows(name, used.map(|_| limit as i64 + 1)).map_err(why)?;
+    let last = used.map(|d| d.2).unwrap_or(0).max(rows.last().map_or(0, |r| r.0));
+    let width = rows.iter().flat_map(|r| r.1.last()).map(|c| c.0).max().unwrap_or(0).max(used.map_or(0, |d| d.3));
+    let width = usize::try_from(width).unwrap_or(0).min(16_384);
+    let line = |cells: &[(i64, Cell)]| {
+        let mut out = vec![String::new(); width];
+        for (c, v) in cells {
+            if let Some(slot) = usize::try_from(*c - 1).ok().and_then(|i| out.get_mut(i)) {
+                *slot = cell_text(v);
+            }
+        }
+        out
+    };
+    // 行番号の抜けは、空の行として数える
+    let shown = usize::try_from(last - 1).unwrap_or(0).min(limit);
+    let mut body = vec![Vec::new(); shown];
+    let mut headers = Vec::new();
+    for (n, cells) in rows.iter() {
+        if *n == 1 {
+            headers = line(cells);
+        } else if let Some(slot) = usize::try_from(*n - 2).ok().and_then(|i| body.get_mut(i)) {
+            *slot = line(cells);
+        }
+    }
+    for b in body.iter_mut().filter(|b| b.is_empty()) {
+        *b = line(&[]);
+    }
+    if headers.is_empty() {
+        headers = line(&[]);
+    }
+    Ok(SheetTable { headers, rows: body, total: usize::try_from(last - 1).unwrap_or(0), sheets })
 }
 
 /// マスタの EXCEL（lib/navi_book._read_sheet）。シートの 1 行目を見出しに、2 行目から「見出し→文字」の辞書の並びにする。

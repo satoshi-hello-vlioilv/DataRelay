@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 /// 後処理の下読みのために控える、後処理の前の表の行数（POST_SAMPLE_ROWS）。
-const SAMPLE_ROWS: usize = 1000;
+pub(crate) const SAMPLE_ROWS: usize = 1000;
 
 /// 後処理を当てるのに要る物（クエリで選ぶときの「クエリの一覧」を設定から引く）。
 #[derive(Clone, Copy)]
@@ -46,25 +46,6 @@ pub fn active(job: &Map<String, Value>) -> bool {
     } else {
         !p["query_id"].as_str().unwrap_or("").is_empty()
     }
-}
-
-/// Rust のワーカーで後処理を当てられるか。当てられなければ理由（親は Python のワーカーへ回す）。
-/// クエリで選ぶ後処理は、そのクエリの式を Rust の M が読めるときだけ。
-pub fn route(job: &Map<String, Value>, cfg: &Map<String, Value>) -> Result<(), &'static str> {
-    if !active(job) {
-        return Ok(());
-    }
-    let Some(p) = normalized(job) else { return Err("後処理の取り決めを読めない対象は、Python のワーカー") };
-    if p["mode"] == json!("query") {
-        let qid = p["query_id"].as_str().unwrap_or("");
-        // 選んだクエリが無い・使えないときは、Python と同じ文で止まる（run_post の中で言う）。式が読めるかだけを見る
-        if let Some(q) = masters::list(cfg, "m_queries").iter().find(|x| x["id"].as_str() == Some(qid)) {
-            if queryrun::route(q).is_err() {
-                return Err("後処理のクエリの式は Rust の M では読めないので、Python のワーカー");
-            }
-        }
-    }
-    Ok(())
 }
 
 /// navi_post.summary（一覧の行・実行結果に添える 1 行。例: 後処理 ピボット解除 → ピボット）。使っていなければ ""。
@@ -119,7 +100,7 @@ fn document(cfg: &Map<String, Value>, p: &Value) -> Result<(Document, String, St
         let Some(q) = found else {
             return Err("後処理のクエリが選ばれていません（または削除されています）。対象の「後処理」で選び直してください".into());
         };
-        let (bad, _) = crate::mqueries::validate(q).map_err(|_: Pass| NOT_HERE.to_string())?;
+        let (bad, _) = crate::mqueries::validate(q);
         let qname = pyish::text_or_empty(q.get("name"));
         if !bad.is_empty() {
             return Err(format!("後処理のクエリ「{qname}」が使えません: {}", bad.join("／")));

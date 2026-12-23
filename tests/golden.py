@@ -26,6 +26,10 @@ _STORES={}   # (置き場, 試験の名前) → {鍵: 答え}
 _DIRTY=set()
 
 
+# Rust の M が、まだ計算できない形（desktop/core/src/queryrun.rs の NOT_HERE）。2.229.0 までは答えずに Python へ回していた。いまは理由として返す
+NOT_HERE='この形の式（または値）は、このアプリではまだ計算できません'
+def beyond(x):return x['status']==0 or NOT_HERE in (x.get('body') or '')
+
 def path_of(mod,store=EXPECTED):return Path(store)/f'{mod}.json.gz'
 
 

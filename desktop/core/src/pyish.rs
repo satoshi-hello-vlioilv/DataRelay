@@ -21,6 +21,20 @@ pub fn digit(c: char) -> Option<u32> {
     ND_ZEROS.iter().find(|&&z| (z..z + 10).contains(&c)).map(|z| c - z)
 }
 
+/// `int()`・`float()` が読む前に、字を ASCII にそろえた物（全角などの数字は半角、空白は半角の空白、ほかの字は `?`）。
+pub fn ascii_number(s: &str) -> std::borrow::Cow<'_, str> {
+    if s.is_ascii() {
+        return s.into();
+    }
+    let one = |c: char| match digit(c) {
+        _ if c.is_ascii() => c,
+        Some(d) => char::from_digit(d, 10).unwrap_or('?'),
+        None if is_space(c) => ' ',
+        None => '?',
+    };
+    s.chars().map(one).collect::<String>().into()
+}
+
 /// `str.isspace()`・正規表現の `\s` に当たる文字（Rust の char::is_whitespace に、区切りの制御文字 0x1C〜0x1F を足した物）。
 pub fn is_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)

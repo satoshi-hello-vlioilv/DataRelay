@@ -461,8 +461,7 @@ impl Board {
             return None;
         }
         let exe = std::env::current_exe().ok().filter(|p| p.is_file())?;
-        let cfg = self.s.cfg.as_object()?;
-        match crate::localrun::route(core, cfg, job) {
+        match crate::localrun::route(job) {
             Ok(()) => Some(exe),
             Err(why) => {
                 core.log(&format!("LOCAL_WORKER_PYTHON job={} 理由={why}", name_of(job)));

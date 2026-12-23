@@ -131,22 +131,26 @@ fn inspect_folder(core: &Core, folder: &str) -> Option<Value> {
         })
         .map(|(p, r)| (casefold(&p), p, r))
         .collect();
-    files.sort_by(|a, b| a.0.cmp(&b.0));
-    if files.windows(2).any(|w| w[0].0 == w[1].0) {
-        return None; // 大文字小文字だけが違う名前の並びは決まらない
-    }
-    let mut sheets: Vec<String> = Vec::new();
+    files.sort(); // 大文字小文字だけが違う名前は、名前の順
+    let (mut sheets, mut unreadable): (Vec<String>, Vec<String>) = Default::default();
     for (_, p, _) in files.iter().take(5) {
-        let data = std::fs::read(p).ok()?;
-        for t in mlang::sheet_titles(Rc::new(data))? {
-            if !sheets.contains(&t) {
-                sheets.push(t);
+        let read = std::fs::read(p).map_err(|e| crate::publish::busy_reason(Some(&e)));
+        match read.and_then(|data| mlang::sheet_table(data, "", 0)) {
+            Ok(t) => {
+                for t in t.sheets {
+                    if !sheets.contains(&t) {
+                        sheets.push(t);
+                    }
+                }
             }
+            Err(why) => unreadable.push(format!("{}: {why}", paths::py_name(p))),
         }
     }
-    Some(
-        json!({"ok": true, "folder": root, "files": files.iter().take(200).map(|f| f.2.clone()).collect::<Vec<_>>(), "sheets": sheets, "total": files.len()}),
-    )
+    let mut out = json!({"ok": true, "folder": root, "files": files.iter().take(200).map(|f| f.2.clone()).collect::<Vec<_>>(), "sheets": sheets, "total": files.len()});
+    if !unreadable.is_empty() {
+        out["unreadable"] = json!(unreadable);
+    }
+    Some(out)
 }
 
 /// POST /api/m-query/folder … フォルダーの中の Excel と、シートの候補（「フォルダーから作る」で選ぶため）。

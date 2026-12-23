@@ -286,7 +286,7 @@ fn answer(core: &Core) -> R<Reply> {
                 json!({"job_id": id, "item": ""}),
             ),
             Some(rp) => {
-                let bad = masters::validate_recipe(rp)?;
+                let bad = masters::validate_recipe(rp);
                 let sources = rp["sources"].as_array().map(Vec::as_slice).unwrap_or(&[]);
                 let mut miss: Vec<String> = vec![];
                 for x in sources {
@@ -376,7 +376,7 @@ fn answer(core: &Core) -> R<Reply> {
                 json!({"job_id": id, "item": ""}),
             ),
             Some(lay) => {
-                let bad = masters::validate_layout(lay)?;
+                let bad = masters::validate_layout(lay);
                 let detail = if bad.is_empty() {
                     format!("{} / {}", pyish::text_or_empty(lay.get("name")), masters::layout_shape(lay))
                 } else {

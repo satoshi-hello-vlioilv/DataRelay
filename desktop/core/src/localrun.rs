@@ -64,15 +64,14 @@ impl Kind {
 }
 
 /// この対象を、Rust のワーカーで取れるか。取れなければ理由（親は Python のワーカーへ回す）。
-pub fn route(core: &Core, cfg: &Map<String, Value>, job: &Map<String, Value>) -> Result<(), String> {
-    let Some(kind) = Kind::of(job) else {
+pub fn route(job: &Map<String, Value>) -> Result<(), String> {
+    if Kind::of(job).is_none() {
         return Err("Navigator から取る対象は、手元のワーカーでは取れません".into());
-    };
+    }
     let fmt = naming::normalize_output_format(job.get("output_format"), job.get("output_file"));
     if fmt == "accdb" && !crate::accdb::rust_enabled() {
         return Err("ACCESS は Access（COM）を起動するので、Python のワーカー".into());
     }
-    crate::postrun::route(job, cfg).map_err(String::from)?;
     // 同時出力: 主の形式の公開のあと、同じ中間データから残りの形式も作る（finish）。形式を決められないものと、ACCESS を含むもの（Rust が Access を起こさない PC）は Python
     match naming::job_extra_formats(job) {
         None => return Err("同時出力の形式を決められない対象は、Python のワーカー".into()),
@@ -81,30 +80,7 @@ pub fn route(core: &Core, cfg: &Map<String, Value>, job: &Map<String, Value>) ->
         }
         Some(_) => {}
     }
-    match kind {
-        Kind::Text => {
-            // 読取マスタの区切りが正規表現のときは、Python の re でしか確かめられない
-            if let Some(l) = find(cfg, "text_layouts", job.get("layout_id")) {
-                if masters::validate_layout(&l).is_err() {
-                    return Err("正規表現の区切りの読取マスタは、Python のワーカー".into());
-                }
-            }
-            Ok(())
-        }
-        // 選ばれていない・消えている取り決めは、実行の中で Python と同じ文で断る（ここで Python へ回さない）
-        Kind::Join => match find(cfg, "join_recipes", job.get("recipe_id")) {
-            Some(r) => {
-                let b = core.bases().ok_or("基準の場所を決められません")?;
-                joinrun::route(&b, cfg, &r)
-            }
-            None => Ok(()),
-        },
-        Kind::Query => match find(cfg, "m_queries", job.get("query_id")) {
-            Some(q) => queryrun::route(&q),
-            None => Ok(()),
-        },
-        Kind::Folder => Ok(()),
-    }
+    Ok(())
 }
 
 /// 設定のマスタ（key の配列）から、id で選んだ 1 件（find_text_layout・find_join_recipe・find_m_query）。
@@ -188,7 +164,7 @@ fn check_source(kind: Kind, j: &mut Map<String, Value>, cfg: &Map<String, Value>
             let Some(query) = find(cfg, "m_queries", j.get("query_id")) else {
                 return Err("クエリが選ばれていません（または削除されています）。対象の設定で、どのクエリで作るかを選んでください".into());
             };
-            let (bad, _) = crate::mqueries::validate(&query).map_err(|_| "この式は Rust のワーカーでは評価できません".to_string())?;
+            let (bad, _) = crate::mqueries::validate(&query);
             if !bad.is_empty() {
                 return Err(format!("クエリ「{}」が使えません: {}", text(query.get("name")), bad.join("／")));
             }
@@ -198,7 +174,7 @@ fn check_source(kind: Kind, j: &mut Map<String, Value>, cfg: &Map<String, Value>
             let Some(recipe) = find(cfg, "join_recipes", j.get("recipe_id")) else {
                 return Err("結合マスタが選ばれていません。対象の設定で、どの繋ぎ方で作るかを選んでください".into());
             };
-            let bad = masters::validate_recipe(&recipe).map_err(|_| "この結合は Rust のワーカーでは読めません".to_string())?;
+            let bad = masters::validate_recipe(&recipe);
             if !bad.is_empty() {
                 return Err(format!("結合マスタ「{}」が使えません: {}", text(recipe.get("name")), bad.join("／")));
             }
@@ -210,7 +186,7 @@ fn check_source(kind: Kind, j: &mut Map<String, Value>, cfg: &Map<String, Value>
             let Some(layout) = find(cfg, "text_layouts", j.get("layout_id")) else {
                 return Err("読取マスタが選ばれていません。対象の設定で、どの読み方で切るかを選んでください".into());
             };
-            let bad = masters::validate_layout(&layout).map_err(|_| "読取マスタを確かめられません".to_string())?;
+            let bad = masters::validate_layout(&layout);
             if !bad.is_empty() {
                 return Err(format!("読取マスタ「{}」が使えません: {}", text(layout.get("name")), bad.join("／")));
             }

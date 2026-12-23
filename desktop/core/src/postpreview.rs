@@ -2,14 +2,15 @@
 //!
 //! 対象の見本（後処理の前の表）に、画面でいま組んでいる後処理を当てる。step は何番目の手順まで（0 から）。
 //! 見本は、この PC で後処理を当てた回の控え（post_sample の JSON）。控えが無く、対象にいま後処理が掛かっていなければ、
-//! 出力ファイルから読む道があるが、それは Python（ここでは Pass）。評価は Rust の M。
+//! いまの出力ファイルの先頭。評価は Rust の M。
 
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
 use crate::mlang::parse::MType;
-use crate::mlang::value::{EvalErr, MTable, Value as MV};
+use crate::mlang::value::{MTable, Value as MV};
 use crate::mlang::{self, host};
 use crate::mpreview::{as_table, column_type, force_rows, preview};
+use crate::postrun::SAMPLE_ROWS;
 use crate::poststeps::{compile_steps, steps_problems};
 use crate::{masters, paths, pyish, routes::Core};
 use chrono::{NaiveDate, NaiveDateTime};
@@ -18,6 +19,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 type R<T> = Result<T, Pass>;
+
+/// 対象ごとの最後の実行（schedule::job_runs）。
+type Runs = [(Value, Map<String, Value>)];
 
 /// 見本（後処理の前の表の先頭と、控えの情報）。
 struct Sample {
@@ -54,31 +58,47 @@ fn post_active(job: &Value) -> R<bool> {
     })
 }
 
-/// post_sample: この PC で後処理を当てた回の控え。控えが無く後処理が掛かっていなければ、出力ファイルから読む道（Python）。
-fn post_sample(job: &Value) -> R<Option<Sample>> {
+/// この PC に控えた見本。壊れていて読めなければ None。
+fn saved_sample(id: &str) -> Option<Sample> {
+    let text = std::fs::read_to_string(sample_path(id)).ok()?;
+    let mut raw = serde_json::from_str::<Value>(&text).ok()?.as_object()?.clone();
+    raw.insert("source".into(), json!("sample"));
+    let headers = raw.get("headers")?.as_array()?.iter().map(|x| x.as_str().map(String::from)).collect::<Option<_>>()?;
+    let rows = raw.get("rows")?.as_array()?.iter().map(|r| r.as_array().cloned()).collect::<Option<_>>()?;
+    let types = raw.get("types").and_then(Value::as_object).cloned().unwrap_or_default();
+    Some(Sample { headers, rows, types, raw })
+}
+
+/// post_sample: 後処理の下読みに使う、後処理の前の表。
+/// この PC で後処理を当てた回の控え（いちばん確か）→ 後処理を使っていない対象なら、いまの出力ファイル（＝後処理の前の表）。どちらも無ければ None。
+fn post_sample(core: &Core, cfg: &Map<String, Value>, runs: &Runs, job: &Value) -> R<Option<Sample>> {
     let id = pyish::text_or_empty(job.get("id"));
-    let path = sample_path(&id);
-    if path.is_file() {
-        let text = std::fs::read_to_string(&path).map_err(|_| Pass)?;
-        let Value::Object(mut d) = serde_json::from_str::<Value>(&text).map_err(|_| Pass)? else { return Err(Pass) };
-        d.insert("source".into(), json!("sample"));
-        let strs = |v: Option<&Value>| -> R<Vec<String>> {
-            v.and_then(Value::as_array).ok_or(Pass)?.iter().map(|x| x.as_str().map(String::from).ok_or(Pass)).collect()
-        };
-        let headers = strs(d.get("headers"))?;
-        let rows: Vec<Vec<Value>> =
-            d.get("rows").and_then(Value::as_array).ok_or(Pass)?.iter().map(|r| r.as_array().cloned().ok_or(Pass)).collect::<R<_>>()?;
-        let types = match d.get("types") {
-            None | Some(Value::Null) => Map::new(),
-            Some(Value::Object(m)) => m.clone(),
-            Some(_) => return Err(Pass),
-        };
-        return Ok(Some(Sample { headers, rows, types, raw: d }));
+    if let Some(s) = saved_sample(&id) {
+        return Ok(Some(s));
     }
     if post_active(job)? {
         return Ok(None);
     }
-    Err(Pass) // 出力ファイルから読む道は Python
+    let Value::Object(j) = job else { return Ok(None) };
+    let (value, path, d) = match crate::viewer::current_output(core, cfg, runs, j, SAMPLE_ROWS) {
+        Ok(Some(x)) => x,
+        Ok(None) => return Ok(None),
+        Err(e) => {
+            core.log(&format!("POST_SAMPLE_OUTPUT_UNREADABLE job={} error={e}", pyish::text_or_empty(j.get("name"))));
+            return Ok(None);
+        }
+    };
+    let total = d.total;
+    let saved_at = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    let saved_at = saved_at.map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%Y-%m-%dT%H:%M:%S").to_string());
+    let (headers, rows) = d.into_table();
+    let raw = [("total_rows", json!(total)), ("source", json!("output")), ("saved_at", json!(saved_at)), ("value", json!(value))];
+    Ok(Some(Sample {
+        headers,
+        rows: rows.into_iter().map(|r| r.into_iter().map(Value::String).collect()).collect(),
+        types: Map::new(),
+        raw: raw.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+    }))
 }
 
 /// 見本のセル（文字・null だけ。ほかは Python の str() の形が決まらないので Pass）→ Python の str(v)。null は空。
@@ -91,37 +111,35 @@ fn cell_text(row: &[Value], i: usize) -> R<String> {
 }
 
 /// _typed: 中間 CSV の文字を、列の型の値へ戻す。戻せなければ文字のまま。
-fn typed(v: &str, kind: &str) -> R<MV> {
+fn typed(v: &str, kind: &str) -> MV {
     let plain = v.replace(',', "");
     match kind {
-        "integer" => Ok(mlang::py_int(&plain).map_err(|_| Pass)?.map_or_else(|| MV::Text(v.to_string()), MV::Int)),
-        "numeric" => match mlang::py_float(&plain).map_err(|_| Pass)? {
-            None => Ok(MV::Text(v.to_string())),
+        "integer" => mlang::py_int(&plain).ok().flatten().map_or_else(|| MV::Text(v.to_string()), MV::Int),
+        "numeric" => match mlang::py_float(&plain).ok().flatten() {
+            None => MV::Text(v.to_string()),
             Some(x) => {
-                if x.is_finite() && x.fract() == 0.0 && !v.contains('.') && !v.to_lowercase().contains('e') {
-                    if x.abs() >= 1.0e38 {
-                        return Err(Pass);
-                    }
-                    Ok(MV::Int(x as i128))
+                // 38 桁を超える整数は、小数として持つ
+                if x.fract() == 0.0 && x.abs() < 1.0e38 && !v.contains('.') && !v.to_lowercase().contains('e') {
+                    MV::Int(x as i128)
                 } else {
-                    Ok(MV::Float(x))
+                    MV::Float(x)
                 }
             }
         },
         "datetime" | "date" => {
             let t = v.replace('/', "-");
-            match iso_datetime(&t)? {
-                Some(dt) => Ok(if kind == "date" { MV::Date(dt.date()) } else { MV::DateTime(dt) }),
-                None => Ok(MV::Text(v.to_string())),
+            match iso_datetime(&t) {
+                Some(dt) if kind == "date" => MV::Date(dt.date()),
+                Some(dt) => MV::DateTime(dt),
+                None => MV::Text(v.to_string()),
             }
         }
-        _ => Ok(MV::Text(v.to_string())),
+        _ => MV::Text(v.to_string()),
     }
 }
 
-/// datetime.fromisoformat（よくある形だけ: YYYY-MM-DD と、続く「 」か「T」の時刻 HH:MM[:SS[.f…]]）。
-/// 読めない文字は None（Python は ValueError で、文字のまま）。書き方が広くて決められない形は Pass。
-fn iso_datetime(t: &str) -> R<Option<NaiveDateTime>> {
+/// datetime.fromisoformat（YYYYMMDD・YYYY-MM-DD と、続く「 」か「T」の時刻 HH:MM[:SS[.f…]]）。ほかの形は None（文字のまま）。
+fn iso_datetime(t: &str) -> Option<NaiveDateTime> {
     let b = t.as_bytes();
     let num = |i: usize, n: usize| -> Option<u32> {
         let s = b.get(i..i + n)?;
@@ -159,21 +177,11 @@ fn iso_datetime(t: &str) -> R<Option<NaiveDateTime>> {
         }
         (end == b.len()).then_some((h, mi, s, micro))
     })();
-    match shape_ok {
-        Some((h, mi, s, micro)) => {
-            let date = NaiveDate::from_ymd_opt(t[0..4].parse().unwrap_or(0), t[5..7].parse().unwrap_or(0), t[8..10].parse().unwrap_or(0));
-            Ok(date.and_then(|d| d.and_hms_micro_opt(h, mi, s, micro)))
-        }
-        None => {
-            // 年（ASCII の数字 4 つ）で始まらない文字は、Python も ValueError（文字のまま）。数字で始まって形が合わない物は、
-            // Python の読み方が広い（区切りは何の 1 字でもよい・週の書き方・コンパクトな書き方・時差）ので決められない
-            if t.bytes().next().is_some_and(|c| c.is_ascii_digit()) {
-                Err(Pass)
-            } else {
-                Ok(None)
-            }
-        }
+    if b.len() == 8 && num(0, 8).is_some() {
+        return NaiveDate::from_ymd_opt(num(0, 4)? as i32, num(4, 2)?, num(6, 2)?)?.and_hms_opt(0, 0, 0);
     }
+    let (h, mi, s, micro) = shape_ok?;
+    NaiveDate::from_ymd_opt(num(0, 4)? as i32, num(5, 2)?, num(8, 2)?)?.and_hms_micro_opt(h, mi, s, micro)
 }
 
 /// 列の型（読取マスタ・クエリの入力で決めた型。無ければ text）。
@@ -201,7 +209,7 @@ fn build_table(headers: &[String], kinds: &[String], rows_in: Vec<Vec<String>>) 
             } else if k == "text" {
                 MV::Text(v)
             } else {
-                typed(&v, k)?
+                typed(&v, k)
             });
         }
         rows.push(row);
@@ -245,7 +253,7 @@ pub(crate) fn table_of(headers: &[String], body: &[Vec<String>], types: &Map<Str
 /// post_inputs_for: クエリの編集で「取り出した表」を下読みするための見本。→（取り出した表, 見本の説明）。
 /// 対象を指定されればその対象の見本、無ければこのクエリを後処理に使っている対象のうち、見本があるもの。見つからなければ None（Python も None）。
 pub(crate) fn inputs_for(core: &Core, job_id: &str, query_id: &str) -> R<Option<(MV, Value)>> {
-    let cfg = config::read(core)?;
+    let (cfg, runs) = config::read_with(core, |_, conn| crate::schedule::job_runs(conn))?;
     let jobs = masters::jobs(&cfg);
     let mut cands: Vec<&Value> =
         if job_id.is_empty() { vec![] } else { jobs.iter().filter(|j| j.get("id").and_then(Value::as_str) == Some(job_id)).collect() };
@@ -257,7 +265,7 @@ pub(crate) fn inputs_for(core: &Core, job_id: &str, query_id: &str) -> R<Option<
         }
     }
     for j in cands {
-        let Some(s) = post_sample(j)? else { continue };
+        let Some(s) = post_sample(core, &cfg, &runs, j)? else { continue };
         let pick = |k: &str| s.raw.get(k).cloned().unwrap_or(Value::Null);
         let value = s.raw.get("value").filter(|v| pyish::truthy(v)).cloned().unwrap_or(json!(""));
         let info = json!({"job": j.get("name").cloned().unwrap_or(json!("")), "job_id": j.get("id").cloned().unwrap_or(Value::Null),
@@ -275,10 +283,10 @@ fn input_cell(row: &[Value], i: usize) -> R<MV> {
         return Ok(MV::Null);
     }
     let plain = v.replace(',', "");
-    if let Some(n) = mlang::py_int(&plain).map_err(|_| Pass)? {
+    if let Some(n) = mlang::py_int(&plain).ok().flatten() {
         return Ok(MV::Int(n));
     }
-    Ok(match mlang::py_float(&plain).map_err(|_| Pass)? {
+    Ok(match mlang::py_float(&plain).ok().flatten() {
         Some(f) => MV::Float(f),
         None => MV::Text(v),
     })
@@ -299,7 +307,7 @@ fn step_info(
     }
     let doc = match mlang::document::Document::from_text(code, "後処理") {
         Ok(d) => d,
-        Err(_) => return Err(Pass),
+        Err(_) => return Ok(info),
     };
     let mut last = std::collections::HashMap::new();
     for (i, n) in made {
@@ -317,14 +325,10 @@ fn step_info(
         let r = doc.evaluate(Some("後処理"), Some(step), inputs.to_vec());
         host::end();
         host::set_resolver(None);
-        let table = match r.and_then(as_table) {
-            Ok(t) => t,
-            Err(EvalErr::M(_)) => break,
-            Err(_) => return Err(Pass),
-        };
-        let (cols, rows, types) = table;
+        // 計算できなければ、ここまで（どこで止まったかは、下読みの答えの error に出る）
+        let Ok((cols, rows, types)) = r.and_then(as_table) else { break };
         let nrows = rows.len();
-        let forced = force_rows(rows).map_err(|_| Pass)?;
+        let Ok(forced) = force_rows(rows) else { break };
         let kinds: Vec<&str> = (0..cols.len())
             .map(|k| {
                 let vals: Vec<&MV> = forced.iter().map(|r| &r[k]).collect();
@@ -387,8 +391,7 @@ fn preview_post(core: &Core, cfg: &Map<String, Value>, post: &Value, sample: Opt
             None,
             false,
             &inputs,
-        )
-        .map_err(|_| Pass)?;
+        );
         out["code"] = json!(code);
     } else {
         let steps: Vec<Value> = p.get("steps").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -399,7 +402,7 @@ fn preview_post(core: &Core, cfg: &Map<String, Value>, post: &Value, sample: Opt
             let k = s.clamp(0, steps.len() as i64 - 1) as usize;
             want = made.iter().rfind(|(i, _)| *i == k).map(|(_, n)| n.clone());
         }
-        out = preview(core, &code, "後処理", None, want.as_deref(), false, &inputs).map_err(|_| Pass)?;
+        out = preview(core, &code, "後処理", None, want.as_deref(), false, &inputs);
         out["code"] = json!(code);
         out["step_names"] = json!(made.iter().map(|(i, n)| json!([i, n])).collect::<Vec<_>>());
         out["problems"] = if steps.is_empty() { json!([]) } else { json!(steps_problems(&steps)?) };
@@ -442,11 +445,11 @@ pub(crate) fn post_preview(core: &Core, ask: &Ask, _: &[String]) -> Reply {
 
 fn answer(core: &Core, ask: &Ask) -> R<Reply> {
     let d = crate::writer::body_object(ask, true)?;
-    let cfg = config::read(core)?;
+    let (cfg, runs) = config::read_with(core, |_, conn| crate::schedule::job_runs(conn))?;
     let job_id = pyish::text_or_empty(d.get("job_id"));
     let saved = masters::jobs(&cfg).iter().find(|j| j["id"].as_str() == Some(job_id.as_str()));
     let sample = match saved {
-        Some(j) => post_sample(j)?,
+        Some(j) => post_sample(core, &cfg, &runs, j)?,
         None => None,
     };
     let null = Value::Null;
@@ -475,7 +478,7 @@ mod tests {
 
     #[test]
     fn typed_cells_like_the_python_helper() {
-        let t = |v: &str, k: &str| typed(v, k).ok().unwrap();
+        let t = typed;
         assert_eq!(t("1,234", "integer"), MV::Int(1234));
         assert_eq!(t("1.5", "integer"), MV::Text("1.5".into()));
         assert_eq!(t("1,234", "numeric"), MV::Int(1234));
@@ -491,9 +494,10 @@ mod tests {
         assert_eq!(t("2024-01-05T09:03:07.000005", "datetime"), MV::DateTime(d.and_hms_micro_opt(9, 3, 7, 5).unwrap()));
         assert_eq!(t("2024-13-45", "date"), MV::Text("2024-13-45".into()));
         assert_eq!(t("2024-01-05 24:00", "datetime"), MV::Text("2024-01-05 24:00".into()));
-        // 数字で始まって形が合わない物は、Python の読み方が広くて決められない（Pass）
-        assert!(typed("2024-01-05 09:03:07.1234567", "datetime").is_err());
-        assert!(typed("20240105", "date").is_err());
-        assert!(typed("2024-01-05x09:03", "datetime").is_err());
+        assert_eq!(t("20240105", "date"), MV::Date(d));
+        // ほかの書き方は、文字のまま
+        for v in ["2024-01-05 09:03:07.1234567", "2024-01-05x09:03", "2024-1-5"] {
+            assert_eq!(t(v, "datetime"), MV::Text(v.into()));
+        }
     }
 }
