@@ -599,34 +599,10 @@ class MXlsxTest(unittest.TestCase):
   srcs=[f'Excel.Workbook(File.Contents({mp(p)})){{0}}[Data]' for p in paths]
   used=self.check(srcs);self.assertEqual(used,len(srcs))
 
- def realistic_books(self):
-  """Excel 風に書く道具（xlsxwriter）で作ったブック。共有文字・書式・テーブル・名前付き範囲・結合・隠しシートなど。"""
-  import xlsxwriter
-  out=[]
-  for d1904 in (False,True):
-   p=self.path()
-   wb=xlsxwriter.Workbook(str(p),{'date_1904':d1904})
-   ws=wb.add_worksheet('売上');ws2=wb.add_worksheet('My Sheet');ws3=wb.add_worksheet('hidden');ws3.hide()
-   fd=wb.add_format({'num_format':'yyyy/m/d'});fdt=wb.add_format({'num_format':'yyyy-mm-dd hh:mm:ss'});ft=wb.add_format({'num_format':'h:mm:ss'});fh=wb.add_format({'num_format':'[h]:mm:ss'})
-   fj=wb.add_format({'num_format':'[$-411]ggge"年"m"月"d"日"'});fp=wb.add_format({'num_format':'0.0%'});fc=wb.add_format({'num_format':'¥#,##0'});fb=wb.add_format({'bold':True})
-   ws.write_row(0,0,['日付','日時','時刻','経過','和暦','率','金額','品名','真偽'],fb)
-   for i in range(1,40):
-    ws.write_datetime(i,0,datetime(2024,1,1)+timedelta(days=i*9),fd);ws.write_datetime(i,1,datetime(2024,1,1,i%24,i%60,i%60),fdt);ws.write_datetime(i,2,datetime(1900,1,1,i%24,i%60,i%60),ft)
-    ws.write_number(i,3,i*0.4375,fh);ws.write_datetime(i,4,datetime(2020,1,1)+timedelta(days=i),fj);ws.write_number(i,5,i/37,fp);ws.write_number(i,6,i*1234.5,fc)
-    ws.write_string(i,7,f'品{i}<&>' if i%5 else '');ws.write_boolean(i,8,i%2==0)
-   ws.write_formula(1,10,'=A2+1',fd,44000);ws.write_formula(2,10,'=1/0',None,'#DIV/0!');ws.write_formula(3,10,'="x"',None,'x');ws.write_formula(4,10,'=1+1')
-   ws.merge_range('M1:N2','結合',fb);ws.write_rich_string('P1','a ',fb,'bold',' c');ws.write_url('Q1','https://example.com','',None,'リンク')
-   ws.add_table('A1:I40',{'name':'売上表','columns':[{'header':h} for h in ['日付','日時','時刻','経過','和暦','率','金額','品名','真偽']]})
-   ws2.write_row(0,0,['a','b']);ws2.write_row(1,0,[1,2]);ws2.write_row(2,0,[3,4])
-   wb.define_name('Rng','=売上!$A$1:$C$3');wb.define_name('Cell',"='My Sheet'!$A$2");wb.define_name('Two',"='My Sheet'!$A$1:$B$3");wb.define_name('Const','=5')
-   wb.define_name('Local','売上!$A$1') if False else None
-   wb.close();out.append(p)
-  return out
-
  def test_realistic_books(self):
-  try:import xlsxwriter  # noqa: F401
-  except ImportError:self.skipTest('xlsxwriter が無い')
-  paths=self.realistic_books()
+  """Excel 風に書く道具（xlsxwriter）で作ったブック（tests/parity/books。起点が 1900 年と 1904 年）。共有文字・書式・テーブル・名前付き範囲・結合・隠しシートなど。"""
+  paths=[]
+  for n in ('excel_1900','excel_1904'):p=self.path();shutil.copy(ROOT/'tests'/'parity'/'books'/f'{n}.xlsx',p);paths.append(p)
   self.compare(paths)
   m=mp(paths[0]);b=f'Excel.Workbook(File.Contents({m}),true)'
   cs=[f'{b}{{[Item="売上"]}}[Data]',f'{b}{{[Item="売上表"]}}[Data]',f'{b}{{[Item="Rng"]}}[Data]',f'{b}{{[Item="Two"]}}[Data]',f'{b}{{[Item="hidden"]}}[Data]',f'Table.Schema({b}{{[Item="売上"]}}[Data])[Name]']
