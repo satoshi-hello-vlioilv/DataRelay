@@ -30,7 +30,18 @@ _DIRTY=set()
 NOT_HERE='この形の式（または値）は、このアプリではまだ計算できません'
 def beyond(x):return x['status']==0 or NOT_HERE in (x.get('body') or '')
 
-def path_of(mod,store=EXPECTED):return Path(store)/f'{mod}.json.gz'
+NT=os.name=='nt'
+
+
+def nt_path(mod,store=EXPECTED):
+ """Windows の Python が答えた写しの置き場（OS_BOUND の試験だけ。<置き場>_nt/<試験ファイル名>.json.gz）。"""
+ return Path(str(store)+'_nt')/f'{mod}.json.gz'
+
+
+def path_of(mod,store=EXPECTED):
+ """この OS で使う写し。Windows で、OS に依る試験（OS_BOUND）の Windows の写しがあれば（写し取るときは、これから作る物も）、それ。"""
+ if NT and mod in OS_BOUND and (RECORD or nt_path(mod,store).exists()):return nt_path(mod,store)
+ return Path(store)/f'{mod}.json.gz'
 
 
 USE=os.environ.get('DATARELAY_GOLDEN_USE','')   # ''（既定）・'force'・'live'（段 9h）。下の use_gold
@@ -66,7 +77,7 @@ def use_gold(mod,store=EXPECTED,force=False):
  Linux 以外では、浮動小数の最後の桁・errno の文言・パス区切りが写し（Linux）と違いうるので、写しを使った試験の assertEqual は
  tests/golden_cmp.py の「許し付きの比べ方」になる（Linux は厳密）。"""
  if RECORD or USE=='live' or not path_of(mod,store).exists():return False
- if mod in OS_BOUND and not force and not sys.platform.startswith('linux'):
+ if mod in OS_BOUND and not force and not sys.platform.startswith('linux') and path_of(mod,store)!=nt_path(mod,store):
   only=OS_BOUND[mod]
   if only is None or golden_cmp.current_test() in only:return False
  golden_cmp.mark_gold()   # この試験は写しを使う（Linux 以外では、以後の assertEqual が許し付きになる）
@@ -94,7 +105,7 @@ def flush():
 golden_cmp.install_if_needed()
 
 if RECORD:
- assert sys.platform.startswith('linux'),'写した答えは Linux で取る'
+ assert sys.platform.startswith('linux') or NT,'写した答えは Linux で取る（OS に依る試験だけ、Windows でも取る）'
  atexit.register(flush)
 
 
@@ -398,6 +409,7 @@ def answer(mod,tag,case,t,live,store=EXPECTED,salt='',dirs=False,restore=True,fo
   return _dec(untok(e,t if restore else None))
  v=rt(live())
  if RECORD:
+  assert not NT or mod in OS_BOUND,f'{mod} の写しは Linux で取る（Windows で取るのは OS_BOUND の試験だけ）'
   e=tok(_enc(v),*([t] if t is not None else []))
   if key in load(mod,store) and load(mod,store)[key]!=e and not dirs:
    raise AssertionError(f'同じ頼みで Python の答えが違います（{mod}・{tag}）。答えを決める入力が、頼み（case）に入っていません')

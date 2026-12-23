@@ -1,0 +1,29 @@
+name: golden-nt
+# 一時の仕事: OS に依る試験の Python の答えを Windows で写し取る（録れたら、この仕事は消す）
+on:
+  push:
+    branches: ["claude/golden-nt"]
+permissions:
+  contents: read
+jobs:
+  record:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r config/requirements.txt
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - working-directory: desktop
+        run: cargo build --locked -p datarelay-core -p datarelay-fakenavi
+      - run: python .github/scripts/record_nt.py
