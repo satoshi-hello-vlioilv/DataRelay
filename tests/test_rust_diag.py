@@ -117,6 +117,9 @@ class DiagParityTest(unittest.TestCase):
    self.assertNotEqual(rs['status'],0,f'Rust が答えなかった: {base}')
    same=lambda body,n:json.loads(body.replace(json.dumps(str(self.t/n))[1:-1],'ENV'))
    a,b=same(rs['body'],base+'rs'),same(py['body'],base+'py')
+   # 作業フォルダーの説明は、している事に合わせて書き直した（2.234.0。旧 Python の「起動時に空にします」は、していなかった）。ほかの字は写しと同じ
+   ra,rb=([x for x in v['fixed'] if x['label']=='作業フォルダー'][0] for v in (a,b))
+   self.assertIn('次に開いたときに片づけます',ra['note']);self.assertIn('起動時に空にします',rb['note']);rb['note']=ra['note']
    self.assertEqual((rs['status'],a),(py['status'],b),base)
    d=json.loads(py['body']);st={x['key']:(x['state'],x['role']) for x in d['rows']}
    # 見本が中身を持っていること
