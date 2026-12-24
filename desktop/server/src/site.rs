@@ -1,10 +1,17 @@
-//! 問い合わせの振り分け。窓（desktop/src/router.rs）と同じ順で、同じ部品を使う:
-//!   - 口の守り（guard.rs）を通らない物は、ここで断る
-//!   - 窓だけができる操作（ファイル選択・エクスプローラー・窓の終了など） … サーバーには窓が無いので、使えないと答える
-//!   - / と /static/… … アプリのフォルダーからじかに返す
-//!   - それ以外 … 中身（datarelay-core）。「保存してください」の答えは、そのままブラウザーに保存させる
+//! 問い合わせの振り分け。順番に確かめ、通った物だけを中身へ渡す:
+//!   1. この画面からの問い合わせか（guard.rs）
+//!   2. だれか（session.rs）。鍵つきの URL とログインの頁だけは、だれでも送れる
+//!   3. その人の役割でできることか（roles.rs。表に無い物は通さない）
+//!
+//! 通ったあとの振り分けは、窓（desktop/src/router.rs）と同じ部品を使う。窓だけができる操作は、使えないと答える。
+//! 何かを変える操作は、だれがしたかを残す（audit.rs）。
 
-use crate::guard::{Guard, Seen, Verdict};
+use crate::accounts::{Account, Accounts, Change};
+use crate::audit::Audit;
+use crate::guard::{same, Guard};
+use crate::pages;
+use crate::roles::{self, Role, ROLES};
+use crate::session::{Sessions, Who};
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, Response};
@@ -13,9 +20,12 @@ use datarelay_core::{Ask, Core, Reply};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 /// 1 回に受け取る本文の大きさの上限。画面が送る物のうち一番大きいのは、見本のファイルと設定のひとまとめ。
 const BODY_LIMIT: usize = 64 * 1024 * 1024;
+/// ログインの前の人から受け取る大きさの上限
+const LOGIN_LIMIT: usize = 8 * 1024;
 
 /// 窓だけができる操作。サーバーでそのまま行うと、サーバーの画面にダイアログが出る・全員の画面が止まる。
 /// ブラウザーで使える形にするのは段 3（docs/SERVER_PLAN.md）。
@@ -25,25 +35,269 @@ const WINDOW_ONLY: [&str; 6] =
 pub struct Site {
     pub program: PathBuf,
     pub core: Arc<Core>,
+    pub port: u16,
     pub guard: Guard,
+    /// サーバー本体で開くための鍵（起動のたびに変わる）
+    pub key: String,
+    pub accounts: Accounts,
+    pub sessions: Sessions,
+    pub audit: Audit,
     /// 名乗り（GET /api/desktop-status。画面の「アプリ監視」が読む）
     pub info: Value,
 }
 
+/// いま使っている人。
+struct Person {
+    /// 利用者の番号。サーバー本体で開いた人は None
+    id: Option<String>,
+    name: String,
+    role: Role,
+    token: String,
+}
+
+/// 通す問い合わせの中身。
+struct Call {
+    method: String,
+    path: String,
+    query: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
 impl Site {
-    /// 守りを通ったあとの答え。中身は待つ処理をするので、裏の糸で呼ぶ。
-    fn answer(&self, ask: &Ask) -> Reply {
-        if ask.method == "POST" && WINDOW_ONLY.contains(&ask.path) {
-            return web::dress(error_reply(501, "window_only", "サーバー版では、この操作はまだ使えません。"), "server");
-        }
-        if (ask.method, ask.path) == ("GET", "/api/desktop-status") {
-            return web::dress(Reply::json(200, &self.info), "server");
-        }
-        match web::screen(&self.program, ask.method, ask.path, ask.query) {
-            Some(r) => web::dress(r, "server"),
-            None => web::dress(self.core.answer(ask), "core"),
+    /// サーバー本体で開くときの URL（鍵つき）。記録（ログ）には書かない。
+    pub fn url(&self) -> String {
+        format!("http://127.0.0.1:{}/?key={}", self.port, self.key)
+    }
+
+    /// クッキーの名前。クッキーはポートを区別しないので、名前にポートを入れて、別のポートで動く物と混ざらないようにする。
+    fn cookie_name(&self) -> String {
+        format!("datarelay_login_{}", self.port)
+    }
+
+    /// 画面の JS からは読めない・よその頁からは送られないクッキー。token が空なら消す。
+    fn cookie(&self, token: &str) -> (String, String) {
+        let end = if token.is_empty() { "; Max-Age=0" } else { "" };
+        ("Set-Cookie".into(), format!("{}={token}; Path=/; HttpOnly; SameSite=Strict{end}", self.cookie_name()))
+    }
+
+    /// クッキーの印から、いま使っている人。止められた・消された利用者は None。
+    fn person(&self, cookie: Option<&str>) -> Option<Person> {
+        let name = self.cookie_name();
+        let token = cookie?.split(';').filter_map(|kv| kv.trim().split_once('=')).find(|(k, _)| *k == name)?.1;
+        let token = token.to_string();
+        match self.sessions.who(&token, Instant::now())? {
+            Who::Local => Some(Person { id: None, name: "サーバー本体".into(), role: Role::Manage, token }),
+            Who::Account(id) => {
+                let a = self.accounts.get(&id).filter(|a| a.active)?;
+                Some(Person { id: Some(id), name: a.name, role: a.role, token })
+            }
         }
     }
+
+    fn note(&self, who: &str, act: &str, target: &str, status: u16) {
+        if !self.audit.add(&self.core.stamp(), who, act, target, status) {
+            self.core.log("ACTIONS_LOG_FAILED 操作の記録を書けませんでした");
+        }
+    }
+
+    /// ログイン（POST /login。頁のフォームから）。
+    fn log_in(&self, form: &[u8]) -> Reply {
+        let text = String::from_utf8_lossy(form).replace('+', " ");
+        let field = |k: &str| {
+            text.split('&')
+                .filter_map(|kv| kv.split_once('='))
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| web::percent_decode(v))
+                .unwrap_or_default()
+        };
+        let (name, password) = (field("name"), field("password"));
+        if let Err(left) = self.sessions.attempt(&name, Instant::now()) {
+            return pages::login(429, &name, &format!("続けて間違えたため、{left} 秒待ってからもう一度試してください。"), false);
+        }
+        let found = self.accounts.verify(&name, &password);
+        // 名前の欄にパスワードを打ってしまうことがあるので、登録の無い名前は、そのまま残さない
+        let known = found.clone().or_else(|| self.accounts.find(&name)).map_or("（登録の無い名前）".to_string(), |a| a.name);
+        match found {
+            Some(a) => {
+                self.sessions.passed(&name);
+                self.note(&known, "ログイン", "", 200);
+                self.enter(Who::Account(a.id))
+            }
+            None => {
+                self.note(&known, "ログイン", "", 401);
+                pages::login(401, &name, "名前かパスワードが違います。", false)
+            }
+        }
+    }
+
+    /// 印を渡して、画面へ送る。
+    fn enter(&self, who: Who) -> Reply {
+        let token = self.sessions.start(who, Instant::now());
+        self.to_top(&token)
+    }
+
+    /// 画面（/）へ送り直す。鍵やフォームを、履歴・画面の URL に残さない。
+    fn to_top(&self, token: &str) -> Reply {
+        let headers = vec![("Location".into(), "/".into()), self.cookie(token), ("Cache-Control".into(), "no-store".into())];
+        Reply { status: 303, headers, body: vec![] }
+    }
+
+    /// だれか分かったあとの答え。中身は待つ処理をするので、裏の糸で呼ぶ。
+    fn answer(&self, me: &Person, c: &Call) -> Reply {
+        let (method, path) = (c.method.as_str(), c.path.as_str());
+        if let Some(rest) = path.strip_prefix("/api/server/") {
+            return web::dress(self.own(me, method, rest, &c.body), "server");
+        }
+        if method == "POST" && WINDOW_ONLY.contains(&path) {
+            return web::dress(error_reply(501, "window_only", "サーバー版では、この操作はまだ使えません。"), "server");
+        }
+        if (method, path) == ("GET", "/api/desktop-status") {
+            return web::dress(Reply::json(200, &self.info), "server");
+        }
+        if let Some(r) = web::screen(&self.program, method, path, &c.query) {
+            return web::dress(r, "server");
+        }
+        let rule = roles::rule(method, path);
+        let need = match &rule {
+            None => return web::dress(error_reply(404, "not_found", "ありません。"), "server"),
+            Some(r) if me.role < r.role => Some(format!("この操作は「{}」から使えます。", r.role.label())),
+            Some(_) if me.role == Role::Edit => {
+                let now = || {
+                    let ask = Ask { method: "GET", path: "/api/config", query: "", headers: vec![], body: &[] };
+                    serde_json::from_slice(&self.core.answer(&ask).body).unwrap_or(Value::Null)
+                };
+                roles::beyond_edit(method, path, &c.body, now)
+                    .map(|what| format!("共通設定（{what}）を変えられるのは「{}」だけです。", Role::Manage.label()))
+            }
+            Some(_) => None,
+        };
+        let act = rule.map_or("", |r| r.act);
+        let reply = match need {
+            Some(why) => web::dress(error_reply(403, "role", &why), "server"),
+            None => {
+                let ask = Ask { method, path, query: &c.query, headers: c.headers.clone(), body: &c.body };
+                web::dress(self.core.answer(&ask), "core")
+            }
+        };
+        if !act.is_empty() {
+            self.note(&me.name, act, &target(path, &c.body), reply.status);
+        }
+        reply
+    }
+
+    /// サーバー版だけの問い合わせ（/api/server/…）: 自分のこと・利用者の一覧・操作の記録。
+    fn own(&self, me: &Person, method: &str, rest: &str, body: &[u8]) -> Reply {
+        let sent: Value = if body.is_empty() { json!({}) } else { serde_json::from_slice(body).unwrap_or(Value::Null) };
+        let done = |r: Result<Value, String>| match r {
+            Ok(v) => Reply::json(200, &v),
+            Err(e) => error_reply(400, "refused", &e),
+        };
+        match (method, rest) {
+            ("GET", "me") => {
+                let can = json!({"run": me.role >= Role::Run, "edit": me.role >= Role::Edit, "manage": me.role >= Role::Manage});
+                return Reply::json(
+                    200,
+                    &json!({"ok": true, "name": me.name, "role": me.role.id(), "role_label": me.role.label(), "local": me.id.is_none(), "can": can}),
+                );
+            }
+            ("POST", "password") => return done(self.own_password(me, &sent)),
+            _ => {}
+        }
+        if me.role < Role::Manage {
+            return error_reply(403, "role", &format!("この操作は「{}」から使えます。", Role::Manage.label()));
+        }
+        match (method, rest.split_once('/')) {
+            ("GET", None) if rest == "accounts" => {
+                let roles: Vec<Value> = ROLES.iter().map(|(_, id, label)| json!({"id": id, "label": label})).collect();
+                let list: Vec<Value> = self.accounts.all().iter().map(Account::public).collect();
+                Reply::json(200, &json!({"ok": true, "accounts": list, "roles": roles, "me": me.id}))
+            }
+            ("GET", None) if rest == "actions" => Reply::json(200, &json!({"ok": true, "actions": self.audit.last(200)})),
+            ("POST", None) if rest == "accounts" => done(self.add_account(me, &sent)),
+            ("PUT", Some(("accounts", id))) => done(self.change_account(me, id, &sent)),
+            ("DELETE", Some(("accounts", id))) => done(self.remove_account(me, id)),
+            _ => error_reply(404, "not_found", "ありません。"),
+        }
+    }
+
+    fn own_password(&self, me: &Person, sent: &Value) -> Result<Value, String> {
+        let id = me.id.as_deref().ok_or("サーバー本体で開いているときは、利用者の一覧からパスワードを付け直してください")?;
+        let (now, new) = (sent["current"].as_str().unwrap_or(""), sent["new"].as_str().unwrap_or(""));
+        let slow = |left| format!("続けて間違えたため、{left} 秒待ってからもう一度試してください");
+        self.sessions.attempt(&me.name, Instant::now()).map_err(slow)?;
+        if !self.accounts.verify(&me.name, now).is_some_and(|a| a.id == id) {
+            return Err("いまのパスワードが違います".into());
+        }
+        self.sessions.passed(&me.name);
+        self.accounts.change(id, Change { password: Some(new.into()), ..Change::default() }, &self.core.stamp())?;
+        self.sessions.end_all(id, Some(&me.token));
+        self.note(&me.name, "自分のパスワードを変える", "", 200);
+        Ok(json!({"ok": true}))
+    }
+
+    fn add_account(&self, me: &Person, sent: &Value) -> Result<Value, String> {
+        let role = sent["role"].as_str().and_then(Role::parse).ok_or("役割を選んでください")?;
+        let (name, password) = (sent["name"].as_str().unwrap_or(""), sent["password"].as_str().unwrap_or(""));
+        let a = self.accounts.add(name, role, password, &self.core.stamp())?;
+        self.note(&me.name, "利用者を追加", &format!("{}（{}）", a.name, a.role.label()), 200);
+        Ok(json!({"ok": true, "account": a.public()}))
+    }
+
+    fn change_account(&self, me: &Person, id: &str, sent: &Value) -> Result<Value, String> {
+        let before = self.accounts.get(id).ok_or("この利用者は、もう登録されていません")?;
+        let word = |k: &str| sent.get(k).filter(|v| !v.is_null()).map(|v| v.as_str().ok_or("送られた形が正しくありません"));
+        let c = Change {
+            name: word("name").transpose()?.map(str::to_string),
+            role: word("role").transpose()?.map(|r| Role::parse(r).ok_or("役割を選んでください")).transpose()?,
+            active: sent.get("active").filter(|v| !v.is_null()).map(|v| v.as_bool().ok_or("送られた形が正しくありません")).transpose()?,
+            password: word("password").transpose()?.map(str::to_string),
+        };
+        // 自分を締め出さない（最後の 1 人が自分の役割を下げると、だれも管理できなくなる）
+        if me.id.as_deref() == Some(id) && (c.role.is_some_and(|r| r != before.role) || c.active == Some(false)) {
+            return Err("自分の役割を下げる・自分を止めることはできません。ほかの管理する人か、サーバー本体で行ってください".into());
+        }
+        let new_password = c.password.is_some();
+        let a = self.accounts.change(id, c, &self.core.stamp())?;
+        if new_password || !a.active {
+            self.sessions.end_all(id, Some(&me.token));
+        }
+        let mut what = vec![];
+        if a.name != before.name {
+            what.push(format!("名前 {} → {}", before.name, a.name));
+        }
+        if a.role != before.role {
+            what.push(format!("役割 {} → {}", before.role.label(), a.role.label()));
+        }
+        if a.active != before.active {
+            what.push(if a.active { "使えるように戻す".into() } else { "止める".into() });
+        }
+        if new_password {
+            what.push("パスワードを付け直す".into());
+        }
+        if !what.is_empty() {
+            self.note(&me.name, "利用者を直す", &format!("{}: {}", a.name, what.join("・")), 200);
+        }
+        Ok(json!({"ok": true, "account": a.public()}))
+    }
+
+    fn remove_account(&self, me: &Person, id: &str) -> Result<Value, String> {
+        if me.id.as_deref() == Some(id) {
+            return Err("自分を消すことはできません。ほかの管理する人か、サーバー本体で行ってください".into());
+        }
+        let a = self.accounts.remove(id)?;
+        self.sessions.end_all(id, None);
+        self.note(&me.name, "利用者を消す", &a.name, 200);
+        Ok(json!({"ok": true}))
+    }
+}
+
+/// 記録に残す相手。まとめて行う操作は本文で相手を選ぶので、その番号を足す（ほかの中身は残さない）。
+fn target(path: &str, body: &[u8]) -> String {
+    let sent: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let ids: Vec<&str> = sent["job_ids"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let more = if ids.len() > 20 { format!(" ほか {} 件", ids.len() - 20) } else { String::new() };
+    [path.to_string(), ids.iter().take(20).copied().collect::<Vec<_>>().join(",") + &more].join(" ").trim_end().to_string()
 }
 
 fn text(h: &HeaderMap, name: header::HeaderName) -> Option<&str> {
@@ -58,15 +312,15 @@ fn respond(r: Reply) -> Response<Body> {
 /// 断る答え。画面を開こうとしたのなら読める頁で、API なら JSON で返す。
 fn refuse(status: u16, message: &str, api: bool) -> Reply {
     if api {
-        return web::dress(error_reply(status, "refused", message), "server");
+        web::dress(error_reply(status, "refused", message), "server")
+    } else {
+        pages::refused(status, message)
     }
-    let page = format!(
-        "<!doctype html><html lang=\"ja\"><meta charset=\"utf-8\"><title>DataRelay</title>\
-         <body style=\"font:16px/1.8 'Yu Gothic UI',sans-serif;max-width:36em;margin:12vh auto;padding:0 24px;color:#20313a\">\
-         <h1 style=\"font-size:20px\">開けませんでした</h1><p>{message}</p></body></html>"
-    );
-    let headers = vec![("Content-Type".into(), "text/html; charset=utf-8".into()), ("Cache-Control".into(), "no-store".into())];
-    web::dress(Reply { status, headers, body: page.into_bytes() }, "server")
+}
+
+/// 裏の糸で行う（パスワードの計算・抽出の問い合わせは待つので、通信の係を止めない）。
+async fn aside(api: bool, f: impl FnOnce() -> Reply + Send + 'static) -> Response<Body> {
+    respond(tokio::task::spawn_blocking(f).await.unwrap_or_else(|_| refuse(500, "処理が途中で止まりました。", api)))
 }
 
 pub async fn handle(State(site): State<Arc<Site>>, req: Request) -> Response<Body> {
@@ -74,39 +328,48 @@ pub async fn handle(State(site): State<Arc<Site>>, req: Request) -> Response<Bod
     let (method, path) = (parts.method.as_str().to_string(), parts.uri.path().to_string());
     let query = parts.uri.query().unwrap_or("").to_string();
     let api = path.starts_with("/api/");
-    let seen = Seen {
-        method: &method,
-        path: &path,
-        query: &query,
-        host: text(&parts.headers, header::HOST),
-        origin: text(&parts.headers, header::ORIGIN),
-        cookie: text(&parts.headers, header::COOKIE),
-    };
-    match site.guard.check(&seen) {
-        Verdict::Pass => {}
-        Verdict::Enter => {
-            let headers = vec![
-                ("Location".into(), "/".into()),
-                ("Set-Cookie".into(), site.guard.cookie()),
-                ("Cache-Control".into(), "no-store".into()),
-            ];
-            return respond(Reply { status: 303, headers, body: vec![] });
-        }
-        Verdict::Refuse(status, why) => return respond(refuse(status, why, api)),
+    if let Err((status, why)) = site.guard.check(&method, text(&parts.headers, header::HOST), text(&parts.headers, header::ORIGIN)) {
+        return respond(refuse(status, why, api));
     }
-    let Ok(body) = axum::body::to_bytes(body, BODY_LIMIT).await else {
-        return respond(refuse(413, "送られた物が大きすぎるか、途中で切れました。", api));
+    if let (true, Some(k)) = (method == "GET" && path == "/", query.split('&').find_map(|kv| kv.strip_prefix("key="))) {
+        if !same(k, &site.key) {
+            return respond(refuse(
+                401,
+                "鍵が違います。サーバーの画面に出ている URL で開き直してください（URL は起動のたびに変わります）。",
+                false,
+            ));
+        }
+        site.note("サーバー本体", "鍵で開く", "", 200);
+        return respond(site.enter(Who::Local));
+    }
+    if (method.as_str(), path.as_str()) == ("POST", "/login") {
+        let Ok(form) = axum::body::to_bytes(body, LOGIN_LIMIT).await else { return respond(refuse(413, TOO_LARGE, false)) };
+        return aside(false, move || site.log_in(&form)).await;
+    }
+    let Some(me) = site.person(text(&parts.headers, header::COOKIE)) else {
+        return respond(match api {
+            true => web::dress(error_reply(401, "login", "ログインし直してください。"), "server"),
+            false => pages::login(401, "", "", site.accounts.all().is_empty()),
+        });
     };
-    // 鍵の入ったクッキーは、中身には渡さない
-    let headers: Vec<(String, String)> = parts
+    if (method.as_str(), path.as_str()) == ("POST", "/logout") {
+        site.sessions.end(&me.token);
+        site.note(&me.name, "ログアウト", "", 200);
+        return respond(site.to_top(""));
+    }
+    let Ok(body) = axum::body::to_bytes(body, BODY_LIMIT).await else { return respond(refuse(413, TOO_LARGE, api)) };
+    // ログインの印の入ったクッキーは、中身には渡さない
+    let headers = parts
         .headers
         .iter()
         .filter(|(k, _)| **k != header::COOKIE)
         .filter_map(|(k, v)| Some((k.as_str().to_string(), v.to_str().ok()?.to_string())))
         .collect();
-    let done = tokio::task::spawn_blocking(move || site.answer(&Ask { method: &method, path: &path, query: &query, headers, body: &body }));
-    respond(done.await.unwrap_or_else(|_| refuse(500, "処理が途中で止まりました。", api)))
+    let call = Call { method, path, query, headers, body: body.to_vec() };
+    aside(api, move || site.answer(&me, &call)).await
 }
+
+const TOO_LARGE: &str = "送られた物が大きすぎるか、途中で切れました。";
 
 /// 名乗り。画面の「アプリ監視」が、窓の答え（desktop-status）と同じ形で読む。
 pub fn info(version: &str, started: &str, program: &std::path::Path, exe: &std::path::Path) -> Value {

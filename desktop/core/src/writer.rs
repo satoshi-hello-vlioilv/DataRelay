@@ -264,7 +264,8 @@ pub fn save(core: &Core, v: &Map<String, Value>, want: Option<i64>, quiet: bool)
     })
 }
 
-const SKIP_TOP: [&str; 7] =
+/// 設定のうち、`app_settings` に入れない物（別の表に持つ中身と、読むときに付け足す物）。残りが「共通設定」。
+pub const SKIP_TOP: [&str; 7] =
     ["jobs", "credential_status", "text_layouts", "join_recipes", "m_queries", "settings_revision", "setting_defaults"];
 
 fn exec(c: &Connection, sql: &str, params: Vec<rusqlite::types::Value>) -> R<()> {
