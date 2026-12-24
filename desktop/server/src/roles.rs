@@ -17,16 +17,17 @@ pub enum Role {
     Manage,
 }
 
-pub const ROLES: [(Role, &str, &str); 4] = [
-    (Role::View, "view", "見る人"),
-    (Role::Run, "run", "実行する人"),
-    (Role::Edit, "edit", "編集する人"),
-    (Role::Manage, "manage", "管理する人"),
+/// 役割と、その番号・名前・できること（前の役割に加わる分）。
+pub const ROLES: [(Role, &str, &str, &str); 4] = [
+    (Role::View, "view", "見る人", "一覧と結果を見る・ダウンロードする"),
+    (Role::Run, "run", "実行する人", "登録済みの対象を実行する・止める"),
+    (Role::Edit, "edit", "編集する人", "対象や予定を作る・直す・消す"),
+    (Role::Manage, "manage", "管理する人", "利用者・接続情報・共通設定を扱う"),
 ];
 
 impl Role {
     pub fn parse(s: &str) -> Option<Role> {
-        ROLES.iter().find(|(_, id, _)| *id == s).map(|(r, _, _)| *r)
+        ROLES.iter().find(|r| r.1 == s).map(|r| r.0)
     }
     pub fn id(self) -> &'static str {
         ROLES[self as usize].1
@@ -248,7 +249,7 @@ mod tests {
     #[test]
     fn roles_are_ordered_and_named() {
         assert!(Role::View < Role::Run && Role::Run < Role::Edit && Role::Edit < Role::Manage);
-        for (r, id, label) in ROLES {
+        for (r, id, label, _) in ROLES {
             assert_eq!((Role::parse(id), r.id(), r.label()), (Some(r), id, label));
         }
         assert_eq!(Role::parse("root"), None);

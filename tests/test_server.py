@@ -224,6 +224,27 @@ class PeopleTest(unittest.TestCase):
   self.assertEqual(self.s.json('DELETE','/api/server/accounts/'+i)[0],200)
   self.assertEqual(put({'active':True})[0],400,'消した人は直せない')
 
+ def test_the_server_makes_the_password_and_tells_it_once(self):
+  s,b=self.s.json('POST','/api/server/accounts',{'name':'任せる人','role':'view'});self.assertEqual(s,200,b)
+  first,i=b['password'],b['account']['id'];self.assertRegex(first,r'^[a-z0-9]{4}(-[a-z0-9]{4}){2}$')
+  self.assertEqual(b['account']['last_login'],'')
+  s,t=self.s.login('任せる人',first);self.assertEqual(s,303)
+  got=next(a for a in self.s.json('GET','/api/server/accounts')[1]['accounts'] if a['id']==i)
+  self.assertRegex(got['last_login'],r'^\d{4}-\d\d-\d\d \d\d:\d\d');self.assertNotIn('password',got)
+  s,b=self.s.json('PUT','/api/server/accounts/'+i,{'new_password':True});self.assertEqual(s,200,b);self.assertNotEqual(b['password'],first)
+  self.assertEqual(self.s.ask('GET','/api/config',cookie=t)[0],401,'付け直したら、前のログインは切れる')
+  self.assertEqual((self.s.login('任せる人',first)[0],self.s.login('任せる人',b['password'])[0]),(401,303))
+  self.assertIsNone(self.s.json('PUT','/api/server/accounts/'+i,{'role':'run'})[1]['password'],'頼まれないときは作らない')
+  self.assertNotIn(first,(self.home/'logs'/'actions.jsonl').read_text('utf-8'))
+
+ def test_the_page_carries_the_role_and_the_server_parts(self):
+  for role,(_,t) in self.who.items():
+   s,_,b=self.s.ask('GET','/',cookie=t);h=b.decode();self.assertEqual(s,200)
+   self.assertEqual(h.count(f'<body data-sv-role="{role}"'),1);self.assertLess(h.index('/static/app.js'),h.index('/server/ui.js'))
+  for p,k in (('/server/ui.js','text/javascript'),('/server/ui.css','text/css')):
+   s,h,_=self.s.ask('GET',p,cookie=self.who['view'][1]);self.assertEqual(s,200);self.assertIn(k,str(h))
+   self.assertEqual(self.s.ask('GET',p,cookie=None)[0],401)
+
  def test_managers_cannot_shut_themselves_out(self):
   i,t=self.who['manage']
   for m,b in (('PUT',{'role':'view'}),('PUT',{'active':False}),('DELETE',None)):
