@@ -17,6 +17,7 @@ mod pages;
 mod roles;
 mod session;
 mod site;
+mod words;
 
 use datarelay_core::{paths, program, runner, secret, Core};
 use std::path::{Path, PathBuf};
