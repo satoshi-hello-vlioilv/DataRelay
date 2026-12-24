@@ -354,6 +354,77 @@ class SafeScreenTest(unittest.TestCase):
   self.assertEqual(['繰り返しの中に繰り返し' in x for x in json.loads(r.stdout)],[True,True,False],'ふつうの正規表現は使える')
 
 
+def js_block(start,end):
+ """app.js から、start の行頭から end の手前までを取り出す（node で動かして確かめる）。"""
+ a=JS.index(start);return JS[a:JS.index(end,a)]
+
+
+class MasterScreenTest(unittest.TestCase):
+ """読取マスタ・ファイル結合の設定画面（2.240.0）。直した不具合が戻っていないか。"""
+ CSS=(ROOT/'static'/'app.css').read_text(encoding='utf-8')
+
+ def run_js(self,code):
+  r=subprocess.run(['node','-e',code],capture_output=True,text=True,encoding='utf-8',timeout=60);self.assertEqual(r.returncode,0,r.stderr)
+  return json.loads(r.stdout)
+
+ def test_columns_have_no_height_of_their_own(self):
+  """列の一覧に高さの上限と自前の送りを付けると、窓の高さが足りないとき、そこだけが 0 までつぶれて列を直せない。"""
+  rule=re.search(r'^\.lay-cols\{([^}]*)\}',self.CSS,re.M).group(1)
+  self.assertNotIn('max-height',rule);self.assertNotIn('overflow',rule)
+
+ def test_spaces_in_the_sample_are_kept(self):
+  """位置で切る読み方では、空白の数が読み取りの手がかり。HTML の決まりで 1 つに縮めない。"""
+  self.assertRegex(self.CSS,r'\.lay-preview \.lay-raw code\{white-space:pre\}')
+  self.assertRegex(self.CSS,r'\.lay-preview td\{[^}]*white-space:pre\}')
+
+ def test_last_run_is_painted_in_one_place(self):
+  self.assertNotRegex(JS,r'textContent=[^;\n]*(?<!lastDoneLabel\()\bst?\.last_finished_at','日時をそのままの形（2026-12-24T09:05:16）で出さない')
+  self.assertIn('paintRuntimeChip(latestStatus)',js_block('function paintSchedPause','\n}\n'))
+
+ def test_word_is_one(self):
+  self.assertNotIn('繋',JS+HTML,'画面の言葉は「つなぐ」にそろえる')
+
+ @unittest.skipUnless(shutil.which('node'),'node がありません')
+ def test_late_answer_is_dropped(self):
+  """見本を読んだ返事が、別のマスタを開いたあとに届いても、いま開いているマスタの所には出さない。"""
+  body=js_block('let layPreviewSeq=0;','\n}\n')+'\n}\n'
+  code="""const E=x=>String(x),els={},$$=()=>[],$=s=>els[s]??={value:'x.txt',innerHTML:'',classList:{toggle(){},add(){},remove(){}},querySelector:()=>null};
+let layEditing={name:'A'},wait=[];const layCollect=()=>({}),layMarkCol=()=>{},toast=()=>{},layIsDelim=()=>false,layTypeLabel=()=>'';
+const fetch=()=>new Promise(ok=>wait.push(v=>ok({json:async()=>v})));
+"""+body+"""
+const ans=t=>({ok:true,headers:['列'],columns:[],types:[],rows:[[t]],raw:[t],notes:[],stat:{rows:1,lines:1,width:1,unit:'byte'}}),tick=()=>new Promise(r=>setTimeout(r,5));
+(async()=>{const out=[];
+ let a=layPreview(true);layEditing={name:'B'};let b=layPreview(true);await tick();
+ wait[1](ans('あと'));await tick();wait[0](ans('まえ'));await tick();out.push(els['#lay-preview-result'].innerHTML);
+ els['#lay-preview-result'].innerHTML='';let c=layPreview(true);await tick();layEditing={name:'C'};wait[2](ans('古い'));await tick();out.push(els['#lay-preview-result'].innerHTML);
+ console.log(JSON.stringify(out))})()"""
+  a,b=self.run_js(code)
+  self.assertIn('あと',a);self.assertNotIn('まえ',a);self.assertNotIn('古い',b)
+
+ @unittest.skipUnless(shutil.which('node'),'node がありません')
+ def test_bulk_change_can_be_taken_back(self):
+  code="""const layRenderCols=()=>{},layRenderWidth=()=>{},layRenderRead=()=>{},layScheduleSave=()=>{},btn={value:''},$=()=>btn,clearTimeout=()=>{},setTimeout=()=>0;let layPreviewTimer=0;
+let layEditing={columns:[{name:'a'},{name:'b'}]};
+"""+js_block('let layUndo=null;','/* いま直している列を')+js_block('function layChanged(','\n}\n')+"""\n}
+const out=[];layBulk('削除',()=>layEditing.columns.splice(0,1));
+out.push([layEditing.columns.length,layUndo.before.length,btn.hidden,btn.textContent]);
+layChanged();out.push([btn.hidden,layUndo]);console.log(JSON.stringify(out))"""
+  self.assertEqual(self.run_js(code),[[1,2,False,'元に戻す（削除）'],[True,None]],'次に何かを変えたら、古い控えへは戻さない')
+
+ @unittest.skipUnless(shutil.which('node'),'node がありません')
+ def test_head_row_is_guessed_only_when_sure(self):
+  code=js_block('function layLooksLikeHead','\n')+"""
+console.log(JSON.stringify([['品番','品名','単価'],['P1000','軸受','機械'],['品番','品番'],['品番',''],['品番'],null].map(layLooksLikeHead)))"""
+  self.assertEqual(self.run_js(code),[True,False,False,False,False,False])
+
+ @unittest.skipUnless(shutil.which('node'),'node がありません')
+ def test_result_heads_name_their_file(self):
+  code="""let jnColMode='auto';const jnEditing={sources:[{alias:'A'},{alias:'B'}],columns:[{source:'B'}]},cols=[['番号','品番'],['品番','品名']],jnColsOf=i=>cols[i];
+"""+js_block('function jnColFrom','\n}\n')+"""\n}
+const out=[jnColFrom(['番号','品番','品名','知らない列'])];jnColMode='pick';out.push(jnColFrom(['品名']),jnColFrom(['品名','ほか']));console.log(JSON.stringify(out))"""
+  self.assertEqual(self.run_js(code),[['A','A','B',''],['B'],[]],'決められないときは印を付けない')
+
+
 class SettingsAgreementTest(unittest.TestCase):
  """設定の一覧・ひな形・見本と、中身（desktop/core/src/config.rs）の決まりが揃っているか（2.1.2）。"""
  @classmethod

@@ -2021,11 +2021,65 @@ body>main{width:var(--app-shell);max-width:var(--app-shell);
 .ml-group span{margin-left:auto;font-weight:600;color:var(--sub);font-size:10.5px}
 .ml-group b{font-weight:700;color:var(--sub)}
 .lay-empty-note{margin:0;font-size:11px;color:var(--sub)}
-.lay-edit{padding:14px 16px;display:grid;gap:10px}
-/* 見出しの段: 名前・読み方の切り替え・使っている対象・保存。保存は見出しの右（下の帯に隠れない、どこまで送っても届く）。 */
-.lay-head{display:flex;align-items:center;gap:12px;position:sticky;top:-14px;z-index:4;background:#fff;margin:-14px -16px 0;padding:12px 16px 10px;border-bottom:1px solid #eef3f5;border-radius:10px 10px 0 0}
-.lay-head h2{margin:0;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.lay-head-sp{flex:1}
+/* 読取マスタ・ファイル結合の編集（2.240.0。案の比べ方は tests/ui-proposals/2026-12-masters）。2 つの画面で同じ組み立て:
+   名前の段（上に残る）→ 1 決まり（読み方／つなぎ方）→ 2 列（左）と 3 できあがり（右）→ 削除（いちばん下）。
+   直す所と結果を左右に並べるのは、直すたびに下へ送って確かめる往復を無くすため。枠の中だけで送る。 */
+.mst-edit{display:grid;gap:8px 16px;align-content:start;padding:0 14px}
+.mst-edit>*{grid-column:1/-1;min-width:0}
+.lay-edit{grid-template-columns:minmax(0,1.75fr) minmax(0,1fr)}
+.jn-edit{grid-template-columns:minmax(0,1fr) minmax(0,2.1fr)}
+.mst-edit>.is-make{grid-column:1}
+/* できあがりは、列が何百本あっても横に残る */
+.mst-edit>.is-out{grid-column:2;position:sticky;top:66px;align-self:start;border-left:1px solid #e3ebee;padding-left:14px}
+.lay-edit.no-sample>.is-make{grid-column:1/-1}.lay-edit.no-sample>.is-out{display:none}
+.mst-step{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-content:start}
+.mst-edit .sectiontitle{margin:0;padding:4px 0;min-height:32px;box-sizing:border-box}
+.jn-edit>:is(.is-make,.is-out)>.sectiontitle{min-height:40px}
+/* 手順の番号は濃い丸で、段の頭がひと目で分かるように。 */
+.mst-edit .sect-badge{border-radius:50%;background:var(--act);color:#fff}
+.mst-edit input,.mst-edit select{height:30px}
+/* 名前の段。保存の状態は右（どこまで送っても届く）。 */
+.mst-head{display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:4;background:#fff;margin:0 -14px;padding:7px 14px 8px;border-bottom:1px solid #e6eef0}
+.mst-f{display:grid;gap:1px;min-width:0;flex:0 1 230px}
+.mst-f>small{font-size:11px;font-weight:700;color:#3f5966}
+.mst-f.is-name input{font-size:15px;font-weight:700}
+.mst-f.is-memo{flex:0 1 300px}.mst-f.is-memo input{font-size:12.5px}
+.mst-head .lay-mode{align-self:end}
+.mst-head .lay-autosave{margin-left:auto}
+/* 決まっている読み方は 1 行の文にし、変えるときだけ欄を出す */
+.mst-sum{display:flex;align-items:center;gap:10px}
+.mst-sum button{margin-left:auto}
+.mst-step:not(.is-fold)>.mst-sum{position:absolute;top:2px;right:0}
+#lay-read{position:relative}
+.mst-step.is-fold .mst-sum{padding:7px 12px;border:1px solid #dbe6ea;border-radius:9px;background:#f8fbfc}
+.mst-step.is-fold .mst-fields,.mst-step:not(.is-fold) .mst-says{display:none}
+.mst-fields{display:grid;gap:8px}
+.mst-says{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 9px;font-size:13px;color:#24404c;min-width:0}
+.mst-says b{font-weight:700}.mst-says b+b::before{content:"·";margin-right:9px;color:var(--sub);font-weight:400}
+.mst-says small{font-size:12px;font-weight:600;color:var(--sub);margin-right:6px}
+.mst-ask{display:none;align-items:center;gap:12px;padding:8px 12px;border:1px dashed #9ec8d2;border-radius:9px;background:#f7fbfc;font-size:13px;color:#24404c}
+.mst-ask button{height:30px;padding:0 14px;white-space:nowrap}
+.lay-edit.no-sample .is-fold~.is-make .mst-ask{display:flex}
+/* 小さく押す物と、どれか1つを選ぶ帯。形はこの2つだけにする。 */
+.mbtn{height:28px;padding:0 11px;border-radius:7px;font-size:12px;white-space:nowrap}
+.mseg{display:inline-flex;flex:none;border:1px solid #c8d6dc;border-radius:8px;overflow:hidden;background:#fff}
+.mseg button{flex:1 1 auto;height:28px;padding:0 12px;border:0;border-left:1px solid #e3ebee;border-radius:0;background:#fff;color:#4d6a75;font-size:12px;font-weight:700;white-space:nowrap}
+.mseg button:first-child{border-left:0}
+.mseg button.on{background:var(--act);color:#fff}
+/* 何も選んでいないとき: 作り方の入口と、最近直した物。一覧に無いこと（中身・使っている数・日時）を出す。 */
+.mst-guide:empty{display:none}
+.mst-guide{display:grid;gap:12px;padding:16px 18px}
+.mst-guide h2{margin:0;font-size:17px}.mst-guide h3{margin:6px 0 0;font-size:13px;color:#3f5966}
+.mst-guide p{margin:0;font-size:12.5px;color:var(--sub);line-height:1.6}
+.mst-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px}
+.mst-cards button{display:grid;gap:3px;align-content:start;height:auto;padding:11px 14px;border-radius:10px;text-align:left;min-width:0}
+.mst-cards b{font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mst-cards small{font-size:12px;font-weight:400;color:var(--sub);line-height:1.5;overflow:hidden;text-overflow:ellipsis}
+.mst-cards.is-ways b{color:var(--act)}.mst-cards.is-recent b{color:#17232d}
+.mst-cards.is-recent small{white-space:nowrap}
+/* 左の一覧と同じ色で、固定長・区切りを見分ける */
+.mst-cards [data-kind]{border-left:4px solid #8fcdd3}.mst-cards [data-kind="delimited"]{border-left-color:#b9a3e0}
+.mst-cards .is-used{font-style:normal;color:#0b6b48;font-weight:700}
 .lay-mode{display:inline-flex;flex:none;border:1px solid #c8d6dc;border-radius:9px;overflow:hidden;background:#fff}
 .lay-mode button{display:grid;height:auto;padding:5px 14px;border-radius:0;background:#fff;color:#5a727c;font-size:12.5px;font-weight:800;line-height:1.35;border-left:1px solid #e3ebee;text-align:left}
 .lay-mode button:first-child{border-left:0}
@@ -2044,9 +2098,6 @@ body>main{width:var(--app-shell);max-width:var(--app-shell);
 /* 読み方の印（一覧・切り替え・まとめの見出しで同じ言葉と色）。 */
 .lay-tag{display:inline-block;font-style:normal;font-size:10.5px;font-weight:900;border-radius:5px;padding:1px 6px;white-space:nowrap}
 .lay-tag.fx{background:#e3f1f4;color:#0b6577}.lay-tag.dl{background:#efe8f8;color:#5c3f96}
-.lay-edit .sectiontitle{margin:4px 0 0}
-/* 手順の番号（① 読み方 → ② 切り出す列 → ③ できあがり）は濃い丸で、段の頭がひと目で分かるように。 */
-.lay-edit .sect-badge{border-radius:50%;background:var(--act);color:#fff}
 .lay-delim{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .lay-delim-cap{font-size:12px;font-weight:700;color:#435661}
 .lay-chips{display:flex;gap:5px;flex-wrap:wrap}
@@ -2067,149 +2118,141 @@ body>main{width:var(--app-shell);max-width:var(--app-shell);
 .lay-sample button{height:32px;white-space:nowrap}
 .lay-found{grid-column:1/-1;display:flex;gap:8px;align-items:center;font-size:12px;color:#087a57;font-weight:700;flex-wrap:wrap}
 .lay-found .ok{background:#e2f4ec;border-radius:999px;padding:2px 10px;font-weight:800}
-.lay-type-note{margin-left:auto;font-size:10.5px;font-weight:600;color:var(--sub)}
 /* 区切りの列: 項目番号と、その番号の見本の値（番号を直すと、その場で値が変わる）。 */
 .lay-edit[data-mode="delimited"] .lay-cols-head,.lay-edit[data-mode="delimited"] .lay-col{grid-template-columns:minmax(110px,1.1fr) 58px minmax(100px,1fr) 116px 118px minmax(80px,.9fr) 30px}
+/* 見本が無いうちは、空の「見本の値」を並べない */
+.lay-edit.no-sample[data-mode="delimited"] :is(.lay-cols-head,.lay-col){grid-template-columns:minmax(110px,1.1fr) 58px 116px 118px minmax(80px,.9fr) 30px}
+.lay-edit.no-sample[data-mode="delimited"] :is(.lay-smp,.lay-cols-head span:nth-child(3)){display:none}
 .lay-col .lay-field{text-align:center;font-weight:800;color:#5c3f96;background:#f6f1fc;border-color:#d9cdee}
 .lay-col .lay-smp{font-family:Consolas,"Yu Gothic UI",monospace;font-size:11.5px;color:#2b4d59;background:#f7fafb;border:1px solid #e2eaee;border-radius:6px;height:29px;display:flex;align-items:center;padding:0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 /* 取り消せない削除は、保存から離して下に置く。 */
-.lay-remove{display:flex;justify-content:flex-end;padding-top:6px;border-top:1px dashed #e3ebee}
+.lay-remove{display:flex;justify-content:flex-end;padding:6px 0 10px;border-top:1px dashed #e3ebee}
+.lay-remove:has(>[hidden]){border-top:0}
 .lay-remove button{background:transparent;color:#a4463d;font-size:12px;padding:4px 8px}
 .lay-remove button:hover{background:#fff0ee}
-.lay-width{margin-left:auto;font-size:10.5px;font-weight:700;color:#0b6570;background:#eaf6f9;
+.lay-width{margin-left:auto;font-size:11px;font-weight:700;color:#0b6570;background:#eaf6f9;
  border-radius:6px;padding:2px 8px}
 .lay-cols-head,.lay-col{display:grid;grid-template-columns:minmax(96px,1.3fr) 58px 58px 58px 116px 118px minmax(80px,1fr) 30px;gap:5px;align-items:center}
-.lay-cols-head{padding:0 4px;font-size:9.5px;font-weight:900;color:var(--sub)}
-/* 見出しと1行目は1つの表。編集欄の段の間（gap）を、ここだけ詰める。 */
-.lay-edit .lay-cols-head{margin-bottom:-6px}
-.lay-cols{display:grid;gap:4px;max-height:min(52vh,560px);overflow:auto;padding:1px}
-.lay-col input,.lay-col select{height:29px;font-size:11.5px}
+/* 見出しは、列を何百本送っても名前の段の下に残る。見出しと1行目は1つの表なので、段の間を詰める。 */
+.lay-cols-head{position:sticky;top:59px;z-index:3;background:#fff;padding:2px 4px;margin-bottom:-6px;font-size:11px;font-weight:700;color:var(--sub)}
+/* 高さは決めない（2.239.0 まで、窓の高さが足りないと、ここだけが 0 までつぶれて列を直せなかった） */
+.lay-cols{display:grid;gap:4px;padding:1px}
+.lay-edit .lay-col input,.lay-edit .lay-col select{height:28px;font-size:12.5px}
+/* 書いていないメモは、直す欄（列名・開始・長さ）より控えめに */
+.lay-col .lay-memo:placeholder-shown:not(:focus){border-color:#e3ebee}
 .lay-col select{padding:0 4px}
 .lay-col .lay-end{background:#f2f7f8;color:var(--sub);text-align:center;border-style:dashed}
 /* 型を決めた列は、ひと目で分かるようにする。300本並ぶ一覧で、どこに型が入っているかを
    1本ずつ開いて確かめるのは現実的でない。 */
 .lay-col.is-typed .lay-type{background:#eaf6f9;border-color:#bcdfe6;color:#0b6570;font-weight:700}
-/* 文字の列に「小数桁も書式も無い」ことを、空欄ではなく見た目で示す（押しても効かない欄を
-   触らせない）。 */
-.lay-col .lay-fmt[disabled]{background:#f5f7f8;border-style:dashed;color:#a8b8be}
+/* 決めるものが無い型には、欄を出さない（場所だけ残して、列の位置をそろえる）。 */
+.lay-col .lay-fmt[disabled]{visibility:hidden}
 .lay-col .lay-del{height:29px;padding:0;background:#fff;border:1px solid #e0d0ce;color:#a4463d;border-radius:7px}
 .lay-type-bar{display:flex;align-items:center;gap:6px}
-.lay-type-bar select{height:29px;font-size:11.5px}
-.lay-cols-actions{display:flex;align-items:center;gap:10px;margin-top:7px}
-.lay-preview{margin-top:8px}
-.lay-preview table{width:100%;border-collapse:collapse;font-size:11px}
+.lay-edit .lay-type-bar select{height:28px;width:auto;font-size:12px}
+.lay-type-bar{margin-left:auto}.lay-type-bar>span{font-size:11.5px;color:var(--sub);white-space:nowrap}
+/* 列の道具も、送らずに手が届く所に残す。まとめて変える物は「列を追加」から離す。 */
+.lay-cols-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;position:sticky;bottom:0;z-index:2;background:#fff;padding:5px 0}
+.lay-cols-note{margin:0;font-size:12px;color:#7a5c22}.lay-cols-note:empty{display:none}
+.lay-preview table{width:100%;border-collapse:collapse;font-size:12px}
 .lay-preview th,.lay-preview td{border:1px solid #e2eaee;padding:3px 6px;text-align:left;white-space:nowrap}
-.lay-preview th{background:#eef5f6;color:#31505d;font-size:10px}
-.lay-preview .lay-th-type{display:block;font-weight:700;font-size:9px;color:#0b6570}
-.lay-preview td{font-family:Consolas,"Yu Gothic UI",monospace;color:#2b4d59}
-.lay-preview .lay-raw{color:#7f939b;font-size:10px}
+.lay-preview th{background:#eef5f6;color:#31505d;font-size:11px}
+.lay-preview .lay-th-type{display:block;font-weight:700;font-size:10.5px;color:#0b6570}
+/* いま直している列 */
+.lay-preview .is-at{background:#fff6dd}
+.lay-preview .hint{margin:4px 0 0;font-size:12px}
+.lay-preview td{font-family:Consolas,"Yu Gothic UI",monospace;color:#2b4d59;white-space:pre}
+/* 元の行は桁を数えるための物。続いた空白を1つに詰めない */
+.lay-preview .lay-raw{color:var(--sub);font-size:11.5px;overflow-x:auto}
+.lay-preview .lay-raw code{white-space:pre}
 .lay-scroll{overflow-x:auto}
 .lay-note{margin:6px 0 0;padding:7px 9px;background:#fdf6e8;border:1px solid #ecdcb8;border-radius:8px;
- font-size:10.5px;color:#7a5c22;line-height:1.6}
+ font-size:12px;color:#7a5c22;line-height:1.6}
 .lay-note.is-ng{background:#fdecea;border-color:#f0cbc5;color:#8f3a30}
-/* 保存は、どこまで送っても手の届くところに置く。列が200本あるマスタでは、
-   下まで送らないと押せない＝保存できない、が実際に起きていた。 */
-.lay-foot{display:flex;align-items:center;gap:8px;margin:12px -16px -14px;padding:10px 16px;
- border-top:1px solid #e6eef0;background:#fff;position:sticky;bottom:-14px;z-index:3;
- border-radius:0 0 10px 10px}
-.lay-foot .hint{flex:1;margin:0}
 @media(max-width:1000px){.lay-wrap{grid-template-columns:1fr}.lay-opts{grid-template-columns:1fr 1fr 1fr}
+ .mst-edit>.is-make,.mst-edit>.is-out{grid-column:1/-1;position:static;border-left:0;padding-left:0}
  .lay-cols-head,.lay-col{grid-template-columns:minmax(90px,1.2fr) 58px 58px 58px 78px 30px}
  .lay-cols-head span:nth-child(6),.lay-cols-head span:nth-child(7),
  .lay-col .lay-fmt,.lay-col .lay-memo{display:none}}
 
 /* V1.80: ファイル結合。繋がっているものを、繋がって見えるように置く。
-   カードを左から右へ並べ、その「あいだ」に、つなぎ方そのものを置く ――
-   離れた場所にある設定欄と線を頭の中で結び直す作業を、無くすため。 */
+   ファイルのカードを横に並べ、
+   そのすぐ下に「A と B をつなぐ」の帯を置く（2.240.0。あいだに挟むと、カードの下が大きく空き、結果が画面の外へ出た）。 */
 .jn-wrap{display:grid;grid-template-columns:330px minmax(0,1fr);gap:10px;align-items:start}
-.jn-edit{padding:14px 16px}
-.jn-flow-note{margin-left:auto;font-size:10.5px;font-weight:700;color:#0b6570;background:#eaf6f9;
+.jn-flow-note{margin-left:auto;font-size:11px;font-weight:700;color:#0b6570;background:#eaf6f9;
  border-radius:6px;padding:2px 8px}
-.jn-flow{display:flex;align-items:stretch;gap:0;overflow-x:auto;padding:4px 2px 10px}
+.jn-flow{display:grid;gap:8px}
+.jn-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(236px,1fr));gap:8px 10px;align-items:start}
 /* カード。1枚＝1ファイル。左肩の記号（A・B…）は、キーの行と対応させるための目印。 */
-.jn-card{flex:0 0 258px;display:grid;align-content:start;gap:6px;padding:10px;background:#fff;
- border:1px solid #cfdee3;border-radius:11px;box-shadow:0 4px 14px #15384d0d}
+.jn-card{display:grid;align-content:start;gap:6px;padding:9px 12px;background:#fff;border:1px solid #cfdee3;border-radius:10px;min-width:0}
 .jn-card-head{display:flex;align-items:center;gap:7px}
 .jn-alias{display:grid;place-items:center;width:22px;height:22px;border-radius:7px;background:var(--act);
  color:#fff;font-style:normal;font-size:11px;font-weight:900;flex:none}
-.jn-card-head b{font-size:12px;color:#22404d;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
-.jn-card-del{height:22px;padding:0 7px;background:#fff;border:1px solid #e0d0ce;color:#a4463d;border-radius:6px;font-size:11px}
-.jn-card input,.jn-card select{height:29px;font-size:11.5px}
+.jn-card-head b{font-size:13px;color:#22404d;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.jn-card-del{height:28px;padding:0 9px;background:#fff;border:1px solid #e0d0ce;color:#a4463d;border-radius:6px;font-size:11px}
+.jn-card input,.jn-card select{font-size:12.5px}
 .jn-card-extra{display:grid;gap:4px}
-.jn-card-stat{display:flex;gap:6px;flex-wrap:wrap;font-size:10px;color:var(--sub)}
+.jn-card-stat{display:flex;gap:4px 9px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--sub)}
 .jn-card-stat b{color:#0b6570}
 .jn-card-stat.is-ng{color:#a4463d}
 .jn-cols{display:flex;flex-wrap:wrap;gap:3px;max-height:78px;overflow:auto}
-.jn-cols span{font-size:9.5px;color:#4d6a75;background:#f0f5f6;border:1px solid #e2eaee;
+.jn-cols span{font-size:11px;color:#4d6a75;background:#f0f5f6;border:1px solid #e2eaee;
  border-radius:999px;padding:1px 7px;white-space:nowrap}
 .jn-cols span.is-key{background:#eaf6f9;border-color:#8ecdd9;color:#0b6570;font-weight:700}
-/* つなぎ目。カードとカードの「あいだ」に置き、左右へ線を伸ばして繋がりを描く。 */
-.jn-link{flex:0 0 262px;position:relative;display:grid;align-content:start;gap:6px;
- margin:14px 0;padding:9px 11px;background:#f7fbfc;border:1px dashed #b6d3da;border-radius:11px}
-.jn-link::before,.jn-link::after{content:"";position:absolute;top:50%;width:12px;height:2px;background:#b6d3da}
-.jn-link::before{left:-12px}
-.jn-link::after{right:-12px}
-.jn-link-head{display:flex;align-items:center;gap:6px;font-size:10px;font-weight:900;color:var(--sub)}
-.jn-types{display:grid;grid-template-columns:repeat(3,1fr);gap:3px}
-.jn-types button{padding:4px 3px;font-size:9.5px;min-height:32px;font-weight:700;background:#fff;color:#4d6a75;
- border:1px solid #d5e2e6;border-radius:7px;height:auto;line-height:1.35}
-.jn-types button.on{background:var(--act);border-color:var(--act);color:#fff}
-.jn-key{display:grid;grid-template-columns:1fr 16px 1fr 22px;gap:3px;align-items:center}
-.jn-key select{height:27px;font-size:10.5px;padding:2px 4px}
-.jn-key i{font-style:normal;text-align:center;color:#0d8191;font-size:14px;font-weight:700;line-height:1}
-.jn-key button{height:27px;padding:0;background:#fff;border:1px solid #e0d0ce;color:#a4463d;border-radius:6px;font-size:11px}
-.jn-key-add{padding:3px 8px;font-size:10px;background:#eef5f6;color:#31505d;border:1px solid #d5e2e6;justify-self:start}
+/* つなぎ目。1つにつき横1本の帯で、左から「何と何を・どう残すか・どの列で」と読む。 */
+.jn-link{display:flex;flex-wrap:wrap;align-items:center;gap:7px 12px;padding:8px 12px;background:#f7fbfc;border:1px dashed #b6d3da;border-radius:10px}
+.jn-link-head{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:#24404c;white-space:nowrap}
+.jn-link-head .jn-alias,.jn-src{width:19px;height:19px;border-radius:6px}
+.jn-keys{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.jn-keys>small{font-size:12px;font-weight:700;color:var(--sub)}
+.jn-key{display:flex;align-items:center;gap:5px}
+.jn-key select{height:28px;width:136px;font-size:12.5px;padding:2px 4px}
+.jn-key i{font-style:normal;color:#0d8191;font-size:14px;font-weight:700;line-height:1}
+.jn-key button{height:28px;padding:0 8px;background:#fff;border:1px solid #e0d0ce;color:#a4463d;border-radius:6px;font-size:11px}
 /* 一致の内訳。結合の失敗は静かなので、走らせる前に必ず目に入る場所へ置く。 */
-.jn-match{display:grid;gap:3px;margin-top:2px}
-.jn-bar{display:flex;height:9px;border-radius:999px;overflow:hidden;background:#e7eef0}
+.jn-match{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;flex:1 1 100%}
+.jn-bar{display:flex;width:220px;height:8px;border-radius:999px;overflow:hidden;background:#e7eef0}
 .jn-bar i{display:block;height:100%}
 .jn-bar .b-left{background:#e0a44a}
 .jn-bar .b-both{background:#12909f}
 .jn-bar .b-right{background:#c3ced3}
-.jn-match small{font-size:9.5px;color:var(--sub);line-height:1.5}
+.jn-match small{font-size:12px;color:var(--sub);line-height:1.5}
 .jn-match small b{color:#0b6570}
 .jn-match.is-ng .jn-bar{background:#f3d9d5}
 .jn-match.is-ng small{color:#a4463d}
-.jn-flow-actions{display:flex;align-items:center;gap:10px;margin-top:2px}
-.jn-col-mode{margin-left:auto;display:flex;gap:3px}
-.jn-col-mode button{padding:3px 11px;font-size:10px;background:#fff;color:#4d6a75;border:1px solid #d5e2e6;border-radius:999px}
-.jn-col-mode button.on{background:var(--act);border-color:var(--act);color:#fff}
+.jn-flow-actions{display:flex;align-items:center;gap:10px}
+.jn-flow-actions .hint{margin:0}
+.sectiontitle>.mseg{margin-left:auto}
 .jn-columns{display:grid;gap:6px}
 .jn-colgroup{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
-.jn-colgroup>i{font-style:normal;display:grid;place-items:center;width:19px;height:19px;border-radius:6px;
- background:var(--act);color:#fff;font-size:10px;font-weight:900;flex:none}
-.jn-colgroup button{font-size:10px;padding:3px 9px;border-radius:999px;background:#f0f5f6;color:var(--sub);
+.jn-colgroup button{font-size:12px;padding:3px 10px;border-radius:999px;background:#f0f5f6;color:var(--sub);
  border:1px solid #e2eaee}
 .jn-colgroup button.on{background:#eaf6f9;border-color:#8ecdd9;color:#0b6570;font-weight:700}
-.jn-columns.is-auto{opacity:.55;pointer-events:none}
-.jn-preview{margin-top:2px}
-.jn-preview table{width:100%;border-collapse:collapse;font-size:11px}
+/* 自動のときは押せない。薄くするのは出さない列だけ（全部を薄くすると、出る列まで読めない） */
+.jn-columns.is-auto{pointer-events:none}.jn-columns.is-auto button:not(.on){opacity:.55}
+.jn-preview table{width:100%;border-collapse:collapse;font-size:12px}
 .jn-preview th,.jn-preview td{border:1px solid #e2eaee;padding:3px 6px;text-align:left;white-space:nowrap}
-.jn-preview th{background:#eef5f6;color:#31505d;font-size:10px}
+.jn-preview th{background:#eef5f6;color:#31505d;font-size:11px}
+.jn-preview .jn-src{display:inline-grid;margin-right:5px}
 .jn-preview td{font-family:Consolas,"Yu Gothic UI",monospace;color:#2b4d59}
-.jn-preview td:empty::after{content:"（空）";color:#b4c2c8;font-size:9.5px}
-.jn-sql{margin-top:8px}
-.jn-sql summary{font-size:10.5px;color:var(--sub);cursor:pointer}
+.jn-preview td:empty::after{content:"（空）";color:var(--sub);font-size:11px}
+.jn-sql summary{font-size:12px;color:var(--sub);cursor:pointer}
 .jn-sql pre{height:auto;max-height:180px;font-size:11px;margin:6px 0 0}
 @media(max-width:1000px){.jn-wrap{grid-template-columns:1fr}}
 
 /* ---- 繋ぐ相手を選ぶ（候補／直接入力の切り替えと、候補の一覧）------------------
    候補と直接入力を並べて置くと、どちらが効いているのかを毎回読み解くことになる。
    出るのは常に片方だけにして、切り替えの帯だけを常に見えるところへ置く。 */
-.jn-how{display:grid;grid-template-columns:1fr 1fr;gap:2px;padding:2px;background:#eef4f5;
- border:1px solid #dfe8eb;border-radius:8px}
-.jn-how button{padding:4px 2px;font-size:10px;font-weight:700;color:var(--sub);background:transparent;
- border:0;border-radius:6px;line-height:1.4}
-.jn-how button.on{background:#fff;color:#0b6570;box-shadow:0 1px 2px rgba(18,60,72,.12)}
+.jn-how{display:flex}
 .jn-pick-btn{display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px;width:100%;
  min-height:29px;padding:4px 8px;text-align:left;background:#fff;border:1px solid #cfdde2;border-radius:8px}
-.jn-pick-btn b{grid-column:1;font-size:11.5px;color:#22404d;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.jn-pick-btn span{grid-column:1;font-size:9.5px;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.jn-pick-btn b{grid-column:1;font-size:12.5px;color:#22404d;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.jn-pick-btn span{grid-column:1;font-size:11px;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .jn-pick-btn i{grid-column:2;grid-row:1/3;font-style:normal;color:#0d8191;font-size:11px}
 .jn-pick-btn.is-empty{border-style:dashed;border-color:#9ec8d2;background:#f7fbfc}
 .jn-pick-btn.is-empty b{color:#0b6570}
 .jn-local{font-style:normal;padding:1px 6px;border-radius:999px;background:#eaf6f9;border:1px solid #b9dee6;
- color:#0b6570;font-size:9px;font-weight:700}
+ color:#0b6570;font-size:11px;font-weight:700}
 .jn-local.is-part{background:#fdf3e3;border-color:#e6cb9a;color:#8a6114}
 /* 候補の一覧は1枚を使い回す。カードごとに持つと、開いたまま裏で消える窓が増える。 */
 .jn-pick{position:fixed;z-index:60;min-width:340px;max-width:520px;background:#fff;border:1px solid #cfdde2;
@@ -2240,22 +2283,18 @@ body>main{width:var(--app-shell);max-width:var(--app-shell);
 .jn-pick-foot button{margin-left:auto;padding:4px 10px;font-size:10px;background:#fff;color:#0b6570;
  border:1px solid #cfdde2;border-radius:999px;font-weight:700}
 /* ---- キーの見当 ---- */
-.jn-hint{display:grid;gap:3px;padding:6px;background:#f7fbfc;border:1px solid #dcebef;border-radius:8px}
-.jn-hint-head{font-size:9px;font-weight:900;color:#0b6570;letter-spacing:.02em}
+.jn-hint{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:5px;flex:1 1 100%;padding:7px;background:#fff;border:1px solid #dcebef;border-radius:8px}
+.jn-hint-head{grid-column:1/-1;font-size:12px;font-weight:700;color:#0b6570}
 .jn-hint-item{display:grid;gap:1px;width:100%;padding:5px 7px;text-align:left;background:#fff;
  border:1px solid #d7e6ea;border-radius:7px}
-.jn-hint-item b{font-size:10.5px;color:#22404d;font-weight:700;overflow:hidden;text-overflow:ellipsis;
+.jn-hint-item b{font-size:12.5px;color:#22404d;font-weight:700;overflow:hidden;text-overflow:ellipsis;
  white-space:nowrap}
 .jn-hint-item b i{font-style:normal;color:#0d8191;padding:0 2px}
-.jn-hint-item span{font-size:9px;color:var(--sub)}
+.jn-hint-item span{font-size:11px;color:var(--sub)}
 .jn-hint-item span em{font-style:normal;color:#8a6114;font-weight:700}
 .jn-hint-item:hover{background:#eaf6f9;border-color:#8ecdd9}
-.jn-hint.is-busy,.jn-hint.is-none,.jn-hint.is-ng{font-size:9.5px;color:var(--sub);line-height:1.6}
+.jn-hint.is-busy,.jn-hint.is-none,.jn-hint.is-ng{display:block;font-size:12px;color:var(--sub);line-height:1.6}
 .jn-hint.is-ng{background:#fdf4f2;border-color:#f0d8d3;color:#a4463d}
-
-.jn-hint-again{padding:3px 9px;font-size:9.5px;background:#fff;color:var(--sub);border:1px solid #dfe8eb;
- border-radius:999px;justify-self:start}
-.jn-hint-again:hover{background:#f2f8f9;border-color:#cfe6ec;color:#0b6570}
 
 /* ---- 共通設定の下の段 -------------------------------------------------------
    読取マスタと結合マスタは「一度決めて、いくつもの対象から使い回すもの」で、
@@ -3014,9 +3053,6 @@ body>main{width:var(--app-shell);max-width:var(--app-shell);
 
 /* ==== Power Query（クエリの編集。2.4.0。案 I: Power Query エディターと同じ並び）================= */
 /* 一覧の画面: 左に一覧、右に始め方の3つ（エディターは別の窓） */
-.mq-guide-ways{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;padding:4px 16px 16px}
-.mq-guide-ways button{display:flex;flex-direction:column;align-items:flex-start;gap:4px;height:auto;min-height:0;padding:12px 14px;text-align:left;border-radius:10px}
-.mq-guide-ways b{font-size:13.5px;color:#0b6577}.mq-guide-ways small{font-size:11.5px;color:#5b707a;font-weight:600;line-height:1.5}
 /* エディター: 本家と同じく画面いっぱいの別の窓。上の帯に題名・保存の状態・閉じ方、下は3つの欄で残りをすべて使う */
 dialog.mq-editor-dialog{width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:0;border:0;border-radius:0;background:#f4f8f9;overflow:hidden}
 dialog.mq-editor-dialog::backdrop{background:rgba(16,40,52,.35)}
@@ -3369,14 +3405,6 @@ main:has(#layouts.on,#joins.on,#mqueries.on)>.subnav{margin-bottom:0}
 .ml-scroll{max-height:none;flex:1;min-height:0}
 .lay-wrap>.panel,.jn-wrap>.panel{margin:0;min-height:0;max-height:100%;overflow:auto;align-self:stretch}
 .lay-wrap>.lay-empty,.jn-wrap>.lay-empty{align-self:start}
-.lay-edit,.jn-edit{align-content:start}
-.lay-edit{padding:10px 14px;gap:7px}
-.jn-edit{padding:10px 14px}
-.lay-edit .lay-head{position:sticky;top:-10px;z-index:4;background:#fff;margin:-10px -14px 0;padding:8px 14px 6px;border-bottom:1px solid #e6eef0}
-.jn-edit>.fieldgrid:first-child{position:sticky;top:-10px;z-index:4;background:#fff;margin:-10px -14px 0;padding:8px 14px 8px;border-bottom:1px solid #e6eef0}
-.lay-edit input,.lay-edit select,.jn-edit input,.jn-edit select{height:30px}
-.lay-edit .lay-col input,.lay-edit .lay-col select{height:28px}
-.lay-edit .sectiontitle,.jn-edit .sectiontitle{padding:4px 0;margin-bottom:4px}
 /* 小窓: 絞り込み（検索・種類）と、検索だけ */
 .mpop{display:grid;gap:9px;width:440px}
 .mpop.only-search{width:340px;left:auto;right:0}
@@ -3390,11 +3418,6 @@ main:has(#layouts.on,#joins.on,#mqueries.on)>.subnav{margin-bottom:0}
 /* 共通設定の左の枠は、どの画面でも同じ幅（切り替えても左端と境目が動かない） */
 .settings-shell{grid-template-columns:330px minmax(0,1fr);gap:10px}
 #paths.on{padding-top:6px}
-/* ファイル結合の［削除］は［保存］の隣から離す（読取マスタと同じく、下に文字で） */
-.jn-edit .lay-foot{flex-wrap:wrap}
-.jn-edit .lay-foot #jn-autosave{margin-left:auto}
-.jn-edit #jn-delete{order:9;flex-basis:100%;margin-left:auto;text-align:right;background:transparent;color:#a4463d;font-size:12px;padding:6px 0 0;border:0;border-top:1px dashed #e3ebee;border-radius:0}
-.jn-edit #jn-delete:hover{text-decoration:underline;filter:none}
 /* 対象のグループ（2.11.0。2.225.0 で見た目を一新。案の比べ方は tests/ui-proposals/2026-12-group-look）。
    いちばん上の段のグループ1つを、白いカード1枚にする。グループごとの色は持たない（色は状態と操作だけに使う）。
    見出しは表の見出しの下に残る。地と角丸は .grp-bar が持ち、td は画面の地色（角の外から、下を通る行が透けない） */

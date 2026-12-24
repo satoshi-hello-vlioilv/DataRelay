@@ -1239,7 +1239,7 @@ if($('#job-context-menu')){$('#job-context-menu').onclick=e=>{
  else if(act==='group')askGroup({title:ids.length>1?`選んだ ${ids.length}件をグループへ移す`:`「${j.name}」をグループへ移す`,note:GROUP_NOTE,value:ids.length>1?'':groupOf(j),ok:'移す',clear:ids.some(id=>groupOf(cfg.jobs.find(x=>x.id===id))),onOk:v=>setJobsGroup(ids,v)});
  else if(act==='open-output')openJobOutput(j);
  else if(act==='open-rne'){
-  // 開く先は入力の種類しだい。結合は複数のファイルを読むので、繋ぎ方の画面へ送る。
+  // 開く先は入力の種類しだい。結合は複数のファイルを読むので、つなぎ方の画面へ送る。
   let src=j.source||'rne';
   if(src==='join')document.querySelector('[data-p="joins"]')?.click();
   else if(src==='mquery'){let it=mqCache.find(x=>x.id===j.query_id);if(it)mqOpen(it);else document.querySelector('[data-p="mqueries"]')?.click()}
@@ -2665,7 +2665,7 @@ function paintSchedPause(){
   chip.title=`${p.since?String(p.since).slice(11,16)+' から':''}止めています（${p.jobs}件の対象・${p.rules}ルール）。\n`
    +`止めている間に来る予定は実行しません（一覧は「止めています」、カレンダーは斜線）。ルールごとの設定は変えていません。手動の実行はできます。`;
  }
- let st=latestStatus;if(st&&!st.running&&$('#sub'))$('#sub').textContent=on?'手動の実行だけ':(st.last_finished_at||'実行待ち');
+ if(latestStatus&&!latestStatus.running)paintRuntimeChip(latestStatus);   // 言葉と日時の形は 1 か所で決める
  if($('#leg-paused'))$('#leg-paused').hidden=!on;
  let note=$('#exit-tray-note');if(note)note.textContent=on?`窓を通知領域に隠します。自動実行は止めたままです（${pauseWhenPlain(p)}）`:'窓を通知領域に隠します。予定した自動実行はそのまま動きます';
 }
@@ -5254,6 +5254,20 @@ function layTypeNote(t){return (layoutMeta.types.find(x=>x.value===t)||{}).note|
 function layFillSelect(el,items,value){
  if(!el)return;el.innerHTML=items.map(x=>`<option value="${E(x.value)}">${E(x.label)}</option>`).join('');el.value=value;
 }
+/* 何も選んでいないときの右側（読取マスタ・ファイル結合・Power Query で共通）。作り方の入口と、最近直した物。
+   opt: title・note・ways [{label,note,run}]・items・line(x)（中身の1行）・open(id) */
+function renderMasterGuide(el,opt){
+ if(!el)return;
+ let recent=(opt.items||[]).filter(x=>x.updated_at).sort((a,b)=>String(b.updated_at).localeCompare(String(a.updated_at))).slice(0,6);
+ let used=x=>(x.used_by||[]).length?` · <i class="is-used">${x.used_by.length}件の対象が使用中</i>`:'';
+ el.innerHTML=`<h2>${E(opt.title)}</h2><div class="mst-cards is-ways">`
+  +opt.ways.map((w,i)=>`<button type="button" class="secondary" data-way="${i}"><b>${E(w.label)}</b><small>${E(w.note)}</small></button>`).join('')+'</div>'
+  +(recent.length?'<h3>最近直した物</h3><div class="mst-cards is-recent">'+recent.map(x=>`<button type="button" class="secondary"${x.mode?` data-kind="${E(x.mode)}"`:''} data-id="${E(x.id)}" title="${E(x.name)}">`
+    +`<b>${E(x.name)}</b><small>${E(opt.line(x))}</small>${x.description?`<small>${E(x.description)}</small>`:''}<small>${E(layWhen(x.updated_at))} に保存${used(x)}</small></button>`).join('')+'</div>':'')
+  +`<p>${E(opt.note)}</p>`;
+ el.querySelectorAll('[data-way]').forEach(b=>b.onclick=()=>opt.ways[Number(b.dataset.way)].run());
+ el.querySelectorAll('[data-id]').forEach(b=>b.onclick=()=>opt.open(b.dataset.id));
+}
 /* 読み方の印。一覧・切り替え・まとめの見出しで同じ言葉と色にする（固定長＝青緑、区切り＝紫）。 */
 function layRenderList(){
  renderMasterList($('#lay-list'),{items:layoutCache,query:laySearch,current:layEditing?.id,
@@ -5263,8 +5277,14 @@ function layRenderList(){
   meta:x=>`${x.columns.length}列`,
   title:x=>[x.name,x.shape,x.encoding,(x.used_by||[]).length?`${x.used_by.length}件の対象が使用中`:'',x.description].filter(Boolean).join('\n'),
   empty:'まだ登録がありません。「新規作成」から作れます。',
-  open:async id=>{if(id!==layEditing?.id&&await layLeave())layOpen(layoutCache.find(x=>x.id===id))}});
+  open:layPick});
+ renderMasterGuide($('#lay-empty'),{title:'読取マスタを開くか、作ります',items:layoutCache,line:x=>x.shape||`${x.columns.length}列`,open:layPick,
+  note:'作ったマスタは、対象ファイルの登録で「テキスト」を選ぶと使えます。',
+  ways:[{label:'見本のファイルから作る',note:'見本から、区切りと列を見つけます',run:layFromSample},
+        {label:'位置で切る決まりを作る',note:'開始位置と長さを、1列ずつ決めます',run:async()=>{if(await layLeave())layOpen(null)}},
+        {label:'ファイルから取り込む',note:'書き出した EXCEL・JSON を読みます',run:()=>$('#lay-import').click()}]});
 }
+async function layPick(id){if(id!==layEditing?.id&&await layLeave())layOpen(layoutCache.find(x=>x.id===id))}
 /* 型の詳細欄は、型によって意味が変わる1つの欄にした。列を2つに増やすと、300本並ぶ
    一覧で横に伸びすぎる。小数なら桁数、日付・日時なら書式、それ以外では使えない。 */
 function layFmtCell(c){
@@ -5276,9 +5296,9 @@ function layFmtCell(c){
 }
 /* 列の欄。読み方で違うのは「どこを取るか」の欄だけ（固定長は開始・長さ・終了、区切りは項目と見本の値）。 */
 const LAY_COLS={
- fixed:{head:['列名','開始','長さ','終了'],
+ fixed:{head:['列名',['開始','1文字目を1として数えます'],'長さ','終了'],
   cells:c=>`<input class="lay-start" type="number" min="1" step="1" value="${Number(c.start||1)}"><input class="lay-len" type="number" min="1" step="1" value="${Number(c.length||0)}"><input class="lay-end" value="${Number(c.start||1)+Number(c.length||0)-1}" readonly tabindex="-1">`},
- delimited:{head:['列名','項目','見本の値（1件目）'],
+ delimited:{head:['列名',['項目','区切りで分けた何番目か（1から）'],'見本の値（1件目）'],
   cells:(c,i)=>`<input class="lay-field" type="number" min="1" step="1" value="${Number(c.field||i+1)}" title="区切りで分けた何番目の項目か（1から）"><span class="lay-smp" title="${E(laySampleOf(c,i))}">${E(laySampleOf(c,i))}</span>`},
 };
 let laySample=null;   // 見本の1件目（区切りのとき、列の横に値を出すため）。{fields:[...]}
@@ -5288,7 +5308,7 @@ function layRenderCols(){
  let mode=layIsDelim(layEditing)?'delimited':'fixed',spec=LAY_COLS[mode];
  let opts=(layoutMeta.types.length?layoutMeta.types:[{value:'text',label:'文字'}]);
  $('#lay-edit').dataset.mode=mode;
- $('#lay-cols-head').innerHTML=spec.head.concat(['型','書式・小数桁','メモ','']).map(h=>`<span>${E(h)}</span>`).join('');
+ $('#lay-cols-head').innerHTML=spec.head.concat([['型','型を決めた列は、SQLite3・EXCEL・ACCESS では数値・日付として出ます（CSV・TXT は値の形だけそろいます）'],'書式・小数桁','メモ','']).map(h=>[].concat(h)).map(([h,t])=>`<span${t?` title="${E(t)}"`:''}>${E(h)}</span>`).join('');
  box.innerHTML=(layEditing.columns||[]).map((c,i)=>`<div class="lay-col${(c.type&&c.type!=='text')?' is-typed':''}" data-i="${i}">`
   +`<input class="lay-name" value="${E(c.name||'')}" placeholder="列名">`
   +spec.cells(c,i)
@@ -5325,7 +5345,7 @@ function layRenderCols(){
    layBindFmt(row,i);layChanged();
   };
   layBindFmt(row,i);
-  row.querySelector('.lay-del').onclick=()=>{layEditing.columns.splice(i,1);layRenderCols();layChanged()};
+  row.querySelector('.lay-del').onclick=()=>layBulk(`「${layEditing.columns[i].name||'名前なし'}」の削除`,()=>layEditing.columns.splice(i,1));
  });
  layRenderWidth();
 }
@@ -5352,7 +5372,34 @@ function layRenderWidth(){
  let note=$('#lay-cols-note');
  if(note)note.textContent=[over.length?(delim?`同じ項目を取る列: `:`重なり: `)+over.slice(0,3).join('・'):'',
    gap.length?(delim?`取っていない項目: `:`どの列にも入らない範囲: `)+gap.slice(0,3).join('・'):''].filter(Boolean).join(' / ')
-   ||(delim?'項目は、区切りで分けた何番目か（1から）です。':'開始位置は1文字目を1として数えます。');
+;
+}
+/* 読み方は、決まっていれば1行の文にたたむ（列とできあがりに場所を使う）。変えるときだけ欄を出す。 */
+let layFold=false;
+function layRenderRead(){
+ let label=id=>$(id).selectedOptions[0]?.textContent||'',path=$('#lay-sample').value.trim(),n=id=>Number($(id).value)||0;
+ $('#lay-read').classList.toggle('is-fold',layFold);
+ $('#lay-edit').classList.toggle('no-sample',!path);
+ $('#lay-fold').textContent=layFold?'読み方を変える':'たたむ';$('#lay-fold').setAttribute('aria-expanded',String(!layFold));
+ $('#lay-says').innerHTML=[label('#lay-enc'),layIsDelim(layEditing)?layDelimLabel()+'区切り':label('#lay-unit'),label('#lay-trim'),
+   $('#lay-header-row').checked?'1行目は見出し':'見出しなし',n('#lay-skip-head')?`先頭 ${n('#lay-skip-head')}行を飛ばす`:'',n('#lay-skip-tail')?`末尾 ${n('#lay-skip-tail')}行を飛ばす`:'']
+  .filter(Boolean).map(t=>`<b>${E(t)}</b>`).join('')+`<b title="${E(path)}"><small>見本</small>${E(path?jnBase(path):'なし')}</b>`;
+}
+/* 列をまとめて変える・消す操作。保存は自動なので、次に何かを変えるまでは1回で戻せるようにする。 */
+let layUndo=null;
+function layRenderUndo(){let b=$('#lay-undo');b.hidden=!layUndo;b.textContent=layUndo?`元に戻す（${layUndo.label}）`:''}
+function layBulk(label,run){
+ let before=structuredClone(layEditing.columns||[]);
+ run();layRenderCols();layChanged();
+ layUndo={label,before};layRenderUndo();
+}
+/* いま直している列を、できあがりの表でも示す（列が多いときは、そこまで横に送る）。 */
+let layAt=-1;
+function layMarkCol(){
+ let sc=$('#lay-preview-result .lay-scroll');if(!sc)return;
+ sc.querySelectorAll('tr').forEach(r=>[...r.cells].forEach((c,n)=>c.classList.toggle('is-at',layAt>=0&&n===layAt+1)));
+ let c=sc.querySelector('th.is-at');
+ if(c&&(c.offsetLeft<sc.scrollLeft||c.offsetLeft+c.offsetWidth>sc.scrollLeft+sc.clientWidth))sc.scrollLeft=c.offsetLeft-sc.clientWidth/3;
 }
 /* 読み方の切り替え。列の取り決めは消さずに持ち替える（固定長の開始・長さも、区切りの項目番号も残る）。
    区切りへ初めて切り替えたときは、並び順を項目番号にする（1列目は1番目）。 */
@@ -5411,7 +5458,7 @@ async function layAutoSave(){
  laySaved=JSON.stringify({...body,id:d.layout.id});
  let i=layoutCache.findIndex(x=>x.id===d.layout.id),keep=i>=0?{used_by:layoutCache[i].used_by}:{used_by:[]};
  if(i>=0)layoutCache[i]={...d.layout,...keep};else layoutCache.push({...d.layout,...keep});
- $('#lay-title').textContent=d.layout.name;$('#lay-delete').hidden=false;
+ $('#lay-delete').hidden=false;
  layRenderList();
  layEditing.updated_at=d.layout.updated_at;
  layAutoState('ok',first?'作成して保存しました':'自動で保存しました',layWhen(d.layout.updated_at));
@@ -5426,16 +5473,18 @@ async function layLeave(){
  return true;
 }
 function layChanged(refresh=true){
- layRenderWidth();layScheduleSave();
+ layUndo=null;layRenderUndo();
+ layRenderWidth();layRenderRead();layScheduleSave();
  // 見本があれば、直すたびに「できあがり」を取り直す（下読みを押しに行かなくても結果が見える）。
  if(refresh&&$('#lay-sample').value.trim()){clearTimeout(layPreviewTimer);layPreviewTimer=setTimeout(()=>layPreview(true),500)}
 }
 function layOpen(l){
+ if(!l?.id||l.id!==layEditing?.id)layFold=!!l?.id;      // 同じマスタの開き直しでは、たたみ方を変えない
  layEditing=structuredClone(l||layBlank());
+ clearTimeout(layPreviewTimer);layUndo=null;layAt=-1;
  if(!layEditing.mode)layEditing.mode='fixed';
  laySample=null;
  $('#lay-empty').hidden=true;$('#lay-edit').hidden=false;
- $('#lay-title').textContent=layEditing.id?layEditing.name:'新しい読取マスタ';
  $('#lay-name').value=layEditing.name||'';$('#lay-desc').value=layEditing.description||'';
  layFillSelect($('#lay-enc'),layoutMeta.encodings,layEditing.encoding);
  layFillSelect($('#lay-unit'),layoutMeta.units,layEditing.unit);
@@ -5456,7 +5505,7 @@ function layOpen(l){
  $('#lay-delete').hidden=!layEditing.id;
  $('#lay-state').textContent=(l&&l.used_by&&l.used_by.length)?`${l.used_by.length}件の対象が使用中`:'';
  $('#lay-state').title=(l&&l.used_by||[]).join('\n');
- layRenderMode();layRenderCols();layRenderList();
+ layRenderMode();layRenderCols();layRenderList();layRenderRead();layRenderUndo();
  laySaved=JSON.stringify(layCollect());clearTimeout(layAutoTimer);layAutoTimer=0;
  // いつ保存したかを出す（決まりの説明ではなく状態を。下の帯が決まりを言っている）。
  if(layEditing.id)layAutoState('ok','自動で保存しました',layWhen(layEditing.updated_at));else layAutoState('wait','マスタ名を入れると保存します');
@@ -5482,28 +5531,61 @@ async function layDelete(){
 /* 見本から列を作る（区切り）。区切りの記号と、1行目が見出しなら列名まで見つけて入れる。
    すでに列があるときは、置き換えてよいかを先に聞く（型やメモを丁寧に入れた列が一度で消えるため）。 */
 async function laySniff(){
- let path=$('#lay-sample').value.trim();
+ let path=$('#lay-sample').value.trim(),ed=layEditing;
  if(!path)return toast('見本のファイルを入れてください');
  let d=await fetch('/api/text-sniff',{method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({path,layout:layCollect()})}).then(r=>r.json()).catch(()=>null);
+ if(layEditing!==ed)return;      // 返事を待つ間に、別のマスタを開いた
  if(!d||!d.ok)return toast(d?.error||'見本を読めませんでした');
  let had=(layEditing.columns||[]).filter(c=>String(c.name||'').trim()).length;
  let keepCols=had>1&&!confirm(`見本から ${d.columns.length}列を見つけました（${d.label}区切り）。いまの ${had}列を置き換えますか？\n「キャンセル」なら、区切りだけを入れ替えて列はそのままにします。`);
  Object.assign(layEditing,{delimiter:d.delimiter,delimiter_text:d.delimiter_text||'',collapse:d.collapse,quote:d.quote});
  $('#lay-collapse').checked=!!d.collapse;$('#lay-quote').value=d.quote;$('#lay-delim-text').value=d.delimiter_text||'';
- if(!keepCols)layEditing.columns=d.columns.map(c=>({name:c.name,field:c.field,start:1,length:0,type:'text',scale:0,format:'',note:''}));
  laySample={fields:d.columns.map(c=>c.sample)};
  let f=$('#lay-found');f.hidden=false;
  f.dataset.sniffed='1';
  f.innerHTML=`<span class="ok">見本から見つけました</span>${E(d.label)}区切り · ${d.columns.length}列${$('#lay-header-row').checked?' · 1行目の見出しを列名にしました':''}${keepCols?' · 列はそのまま':''}`;
- layRenderMode();layRenderCols();layChanged();
+ layRenderMode();
+ if(keepCols){layRenderCols();return layChanged()}
+ layBulk('見本からの作り直し',()=>{layEditing.columns=d.columns.map(c=>({name:c.name,field:c.field,start:1,length:0,type:'text',scale:0,format:'',note:''}))});
+ if(!had){layUndo=null;layRenderUndo()}
 }
+const LAY_SAMPLE_KINDS=[['テキスト','*.txt;*.csv;*.tsv;*.dat'],['すべて','*.*']];
+/* 見本を選ぶ。区切りで列がまだ無いなら、そのまま列まで作る。 */
+async function layPickSample(){
+ let p=await browse('file',$('#lay-sample').value,LAY_SAMPLE_KINDS);if(!p)return;
+ $('#lay-sample').value=p;layChanged();
+ if(layIsDelim(layEditing)&&!(layEditing.columns||[]).some(c=>String(c.name||'').trim()))await laySniff();
+}
+async function layFromSample(){
+ if(!(await layLeave()))return;
+ let p=await browse('file','',LAY_SAMPLE_KINDS);if(!p)return;
+ layOpen({...layBlank(),mode:'delimited',columns:[],sample_path:p,encoding:await layGuessEncoding(p)});
+ let ed=layEditing;
+ await laySniff();
+ if(layEditing===ed&&layLooksLikeHead(laySample?.fields)){ed.columns=[];$('#lay-header-row').checked=true;await laySniff()}
+ $('#lay-name').focus();
+}
+/* 見本の文字コードの見当。UTF-8 として読んで壊れる字が無ければ UTF-8（Shift-JIS の日本語は、まず UTF-8 として読めない）。
+   日本語が無くて決められないときと読めないときは、既定のまま。 */
+async function layGuessEncoding(path){
+ let base=layBlank(),d=await fetch('/api/text-preview',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({path,lines:30,layout:{...base,mode:'delimited',encoding:'utf-8-sig'}})}).then(r=>r.json()).catch(()=>null);
+ let t=(d&&d.ok&&d.raw||[]).join('\n');
+ return /[^\x00-\x7f]/.test(t)&&!t.includes('\ufffd')?'utf-8-sig':base.encoding;
+}
+/* 1行目が見出しらしいか: 空も重なりも数字も無い。迷うときは見出しにしない（1件目のデータを捨てるほうが困るため）。 */
+function layLooksLikeHead(f){return !!f&&f.length>1&&new Set(f).size===f.length&&f.every(v=>String(v).trim()&&!/[0-9０-９]/.test(v))}
+let layPreviewSeq=0;
 async function layPreview(quiet){
- let path=$('#lay-sample').value.trim();
+ let path=$('#lay-sample').value.trim(),seq=++layPreviewSeq,ed=layEditing;
  if(!path){if(!quiet)toast('見本のファイルを入れてください');return}
  let box=$('#lay-preview-result');
  let d=await fetch('/api/text-preview',{method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({path,layout:layCollect(),lines:5})}).then(r=>r.json()).catch(()=>null);
+ // 返事が来るまでに、設定を変えた・別のマスタを開いたなら、この結果は古い。捨てる
+ // （2.239.0 まで、遅れて届いた前のマスタの結果が、いま開いているマスタの所に出ることがあった）
+ if(seq!==layPreviewSeq||layEditing!==ed)return;
  if(!d)return box.innerHTML='<p class="lay-note is-ng">下読みできませんでした（通信に失敗しました）</p>';
  if(!d.ok)return box.innerHTML=`<p class="lay-note is-ng">${E(d.error||'読み取れませんでした')}</p>`;
  // 見本の値（区切りの列の横に出す）は、項目番号で引けるよう、取った列ではなく1件目の項目そのものを持つ。
@@ -5524,6 +5606,7 @@ async function layPreview(quiet){
   +`<p class="hint">${d.stat.rows}行を切り出しました（読んだ行 ${d.stat.lines} / 1行あたり ${d.stat.width}${unit}必要）</p>`
   +(d.notes||[]).map(n=>`<p class="lay-note">${E(n)}</p>`).join('')
   +(d.raw&&d.raw.length?`<p class="lay-raw hint">元の1行目: <code>${E(d.raw[0])}</code></p>`:'');
+ layMarkCol();
 }
 async function openLayouts(){
  if(layEditing&&(layAutoTimer||laySaving)){clearTimeout(layAutoTimer);await layAutoSave()}
@@ -5534,9 +5617,11 @@ if($('#lay-add'))$('#lay-add').onclick=async()=>{if(await layLeave())layOpen(nul
 if($('#lay-delete'))$('#lay-delete').onclick=layDelete;
 if($('#lay-preview'))$('#lay-preview').onclick=()=>layPreview(false);
 if($('#lay-sniff'))$('#lay-sniff').onclick=laySniff;
-if($('#lay-sample-pick'))$('#lay-sample-pick').onclick=async()=>{
- let p=await browse('file',$('#lay-sample').value,[['テキスト','*.txt;*.csv;*.tsv;*.dat'],['すべて','*.*']]);
- if(p){$('#lay-sample').value=p;layChanged()}};
+if($('#lay-sample-pick'))$('#lay-sample-pick').onclick=layPickSample;
+if($('#lay-ask-sample'))$('#lay-ask-sample').onclick=layPickSample;
+if($('#lay-fold'))$('#lay-fold').onclick=()=>{layFold=!layFold;layRenderRead()};
+if($('#lay-undo'))$('#lay-undo').onclick=()=>{let u=layUndo;if(!u)return;layEditing.columns=u.before;layRenderCols();layChanged()};
+if($('#lay-cols'))$('#lay-cols').addEventListener('focusin',e=>{let r=e.target.closest('.lay-col');if(r){layAt=Number(r.dataset.i);layMarkCol()}});
 $$('#lay-mode button').forEach(b=>b.onclick=()=>laySetMode(b.dataset.mode));
 if($('#lay-search'))$('#lay-search').oninput=e=>{laySearch=e.target.value;layRenderList()};
 // 列以外の欄（名前・文字コード・読み飛ばし・見出し・区切りの文字 など）を直したときも、未保存の印と「できあがり」を取り直す。
@@ -5558,8 +5643,7 @@ if($('#lay-type-all'))$('#lay-type-all').onclick=()=>{
  let t=$('#lay-type-pick').value||'text';
  let target=t==='text'?cols.filter(c=>(c.type||'text')!=='text'):cols.filter(c=>(c.type||'text')==='text');
  if(!target.length)return toast(t==='text'?'型を決めている列がありません':`型を決めていない列がありません（すでに全${cols.length}列に型があります）`);
- target.forEach(c=>{c.type=t;c.scale=t==='real'?(Number(c.scale)||0):0;c.format=layTypeDefaultFormat(t)});
- layRenderCols();layChanged();
+ layBulk('型の変更',()=>target.forEach(c=>{c.type=t;c.scale=t==='real'?(Number(c.scale)||0):0;c.format=layTypeDefaultFormat(t)}));
  let kept=cols.length-target.length;
  toast(`${target.length}列を「${layTypeLabel(t)}」にしました`
   +(kept?(t==='text'?`（もともと文字の${kept}列はそのまま）`:`（すでに型を決めていた${kept}列はそのまま）`):''));
@@ -5573,8 +5657,7 @@ if($('#lay-swap'))$('#lay-swap').onclick=()=>{
  if(!cols.length)return toast('列がありません');
  let target=cols.filter(c=>String(c.note||'').trim());
  if(!target.length)return toast('メモが入っている列がありません。入れ替えるものがありません');
- target.forEach(c=>{let n=String(c.name||'');c.name=String(c.note).trim();c.note=n});
- layRenderCols();layChanged();
+ layBulk('列名とメモの入れ替え',()=>target.forEach(c=>{let n=String(c.name||'');c.name=String(c.note).trim();c.note=n}));
  let names=cols.map(c=>String(c.name||''));
  let dupes=[...new Set(names.filter((x,i)=>names.indexOf(x)!==i))];
  let skipped=cols.length-target.length;
@@ -5748,8 +5831,8 @@ function sourceCellBase(j){
   +`<div class="subtext pathtext">${E(lay?lay.name+'（'+lay.columns.length+'列）':'読取マスタ未選択')}</div>`;
 }
 
-/* ==== ファイル結合（複数ファイルをキーで繋ぐ）=============================
-   繋がっているものは、繋がって見えるように置く。カードを左から右へ並べ、
+/* ==== ファイル結合（複数ファイルをキーでつなぐ）=============================
+   つながっているものは、つながって見えるように置く。カードを左から右へ並べ、
    その「あいだ」につなぎ方そのもの（キーと結合の種類と一致の内訳）を置く。
    設定欄と線が離れていると、頭の中で結び直す作業が要る ―― それを無くす。
 
@@ -5773,6 +5856,7 @@ function jnBlank(){return {id:'',name:'',description:'',
  joins:[{type:'inner',keys:[{left:'',right:''}]}],columns:[]}}
 /* カードの印（2.10.1）。読み取りの結果・入れ方は、カードの番号ではなくこの印で覚える ――
    番号で覚えると、途中のカードを外したとき、別のカードに前の結果が付いた。 */
+let jnFold=new Set();   // 名前と中身だけにたたんでいるカード（印で覚える）
 function jnKey(s){if(s&&!s._k)s._k=uid();return s?s._k:''}
 function jnProbeOf(i){let s=jnEditing?.sources[i];return (s&&jnProbe[jnKey(s)])||null}
 function jnColsOf(i){return jnProbeOf(i)?.columns||[]}
@@ -5791,16 +5875,21 @@ function jnRenderList(){
   title:x=>[x.name,`${(x.sources||[]).length}ファイル / つなぎ目 ${(x.joins||[]).length}`,(x.sources||[]).map(s=>jnBase(s.path)).join(' → '),
    (x.used_by||[]).length?`${x.used_by.length}件の対象が使用中`:'',x.description].filter(Boolean).join('\n'),
   empty:'まだ登録がありません。「新規作成」から作れます。',
-  open:async id=>{if(id===jnEditing?.id)return;if(!(await jnLeave()))return;jnOpen(joinCache.find(x=>x.id===id))}});
+  open:jnPick});
+ renderMasterGuide($('#jn-empty'),{title:'結合マスタを開くか、作ります',items:joinCache,line:x=>(x.sources||[]).map(s=>jnBase(s.path)).join(' ＋ '),open:jnPick,
+  note:'作った結合マスタは、対象ファイルの登録で「複数ファイルの結合」を選ぶと使えます。',
+  ways:[{label:'2つのファイルをつなぐ',note:'つなぐ列は、中身を見て候補を出します',run:async()=>{if(await jnLeave())jnOpen(null)}},
+        {label:'ファイルから取り込む',note:'書き出した EXCEL・JSON を読みます',run:()=>$('#jn-import').click()}]});
 }
-/* ---- 繋ぐ相手を「選ぶ」 ----------------------------------------------------
+async function jnPick(id){if(id!==jnEditing?.id&&await jnLeave())jnOpen(joinCache.find(x=>x.id===id))}
+/* ---- つなぐ相手を「選ぶ」 ----------------------------------------------------
    場所を手で打たせるのは、いちばん間違えやすく、いちばん確かめにくい。打ち間違えても
    画面は何も言わず、実行して初めて「ファイルがありません」になる。
    出力先はこちらが知っているのだから、まず候補として出す ―― 打つのは、そこに無いものを
    指したいときだけでよい。
 
    ただし「候補しか選べない」にはしない。共有の受領ファイルなど、このアプリが作って
-   いないものも繋ぐ。そこで2つの入れ方を並べず、切り替えにした。画面に出ているのは
+   いないものもつなぐ。そこで2つの入れ方を並べず、切り替えにした。画面に出ているのは
    常に1つだけなので、見るものは増えない。 */
 async function jnLoadCandidates(force){
  if(jnCandLoaded&&!force)return jnCandidates;
@@ -5835,7 +5924,7 @@ function jnCandOf(path){
    自分が打ったものが別の見た目で出てくると、入れた場所が消えたのかと思う。
 
    見分けるのは「このアプリが作るファイルか」。ほかの結合マスタが使っている場所も
-   一覧には出すが（別の繋ぎ方でも使い回せる）、それは開き方を変える理由にはしない
+   一覧には出すが（別のつなぎ方でも使い回せる）、それは開き方を変える理由にはしない
    ―― 1回保存しただけで、手で打った場所まで候補側で開くようになってしまう。 */
 function jnModeOf(i){
  let k=jnKey(jnEditing?.sources[i]);
@@ -5926,20 +6015,25 @@ function jnCardHtml(s,i){
             :'<b>ファイルを選ぶ</b><span>作ったファイルから選べます</span>')
     +`<i>▾</i></button>`
   : `<input class="jn-path" value="${E(s.path)}" placeholder="例: .\\output\\juchu.csv">`;
+ // 保存してあるファイルは名前と中身だけにたたむ。選び直すときと、読めないときは欄を出す
+ let fold=s.path&&!p.error&&jnFold.has(jnKey(s)),kind=joinMeta.formats.find(f=>f.value===s.format)?.label||s.format;
+ let part=s.format==='sqlite3'?s.table:s.format==='xlsx'?s.sheet:s.format==='fixed'?joinMeta.layouts.find(l=>l.id===s.layout_id)?.name:'';
+ let cols=`<div class="jn-cols">${(p.columns||[]).map(c=>`<span class="${keys.has(c)?'is-key':''}">${E(c)}</span>`).join('')}</div>`;
+ let edit=s.path&&!p.error?`<button type="button" class="secondary mbtn jn-card-edit">${fold?'ファイルを変える':'たたむ'}</button>`:'';
  return `<div class="jn-card" data-i="${i}">`
-  +`<div class="jn-card-head"><i class="jn-alias">${E(s.alias)}</i><b title="${E(s.path)}">${E(jnBase(s.path)||'ファイル'+(i+1))}</b>`
+  +`<div class="jn-card-head"><i class="jn-alias">${E(s.alias)}</i><b title="${E(s.path)}">${E(jnBase(s.path)||'ファイル'+(i+1))}</b>${edit}`
   +(jnEditing.sources.length>2?'<button type="button" class="jn-card-del" title="このファイルを外す">×</button>':'')+`</div>`
-  +`<div class="jn-how"><button type="button" class="${mode==='pick'?'on':''}" data-how="pick">候補から選ぶ</button>`
+  +(fold?`<div class="jn-card-stat"><span>${E([kind,part].filter(Boolean).join(' · '))}</span>${stat}</div>${cols}</div>`
+  :`<div class="mseg jn-how"><button type="button" class="${mode==='pick'?'on':''}" data-how="pick">候補から選ぶ</button>`
   +`<button type="button" class="${mode==='manual'?'on':''}" data-how="manual">直接入力</button></div>`
   +picker
   +`<div class="jn-card-extra"><select class="jn-format">`
   +joinMeta.formats.map(f=>`<option value="${E(f.value)}"${f.value===s.format?' selected':''}>${E(f.label)}</option>`).join('')
   +`</select>${extra}</div>`
   +`<div class="jn-card-stat${p.error?' is-ng':''}">${stat}</div>`
-  +`<div class="jn-cols">${(p.columns||[]).map(c=>`<span class="${keys.has(c)?'is-key':''}">${E(c)}</span>`).join('')}</div>`
-  +`</div>`;
+  +cols+`</div>`);
 }
-/* ---- カードとカードの「あいだ」＝つなぎ方 ---- */
+/* ---- つなぎ目＝つなぎ方の帯 ---- */
 function jnLinkHtml(j,i){
  let left=jnColsOf(i),right=jnColsOf(i+1);
  let opt=(cols,v)=>`<option value="">（列を選ぶ）</option>`+cols.map(c=>`<option value="${E(c)}"${c===v?' selected':''}>${E(c)}</option>`).join('');
@@ -5950,17 +6044,18 @@ function jnLinkHtml(j,i){
   let pct=n=>((n||0)/tot*100).toFixed(1)+'%';
   bar=`<div class="jn-match${m.both?'':' is-ng'}"><div class="jn-bar">`
    +`<i class="b-left" style="width:${pct(m.left_only)}"></i><i class="b-both" style="width:${pct(m.both)}"></i><i class="b-right" style="width:${pct(m.right_only)}"></i>`
-   +`</div><small>両方に有る <b>${Number(m.both||0).toLocaleString()}</b> / 左だけ ${Number(m.left_only||0).toLocaleString()} / 右だけ ${Number(m.right_only||0).toLocaleString()}</small>`
+   +`</div><small>両方にある <b>${Number(m.both||0).toLocaleString()}</b> / 左だけ ${Number(m.left_only||0).toLocaleString()} / 右だけ ${Number(m.right_only||0).toLocaleString()}</small>`
    +(m.why?`<small>${E(m.why)}</small>`:'')+`</div>`;
  }
  return `<div class="jn-link" data-i="${i}">`
-  +`<div class="jn-link-head">${E(jnEditing.sources[i].alias)} と ${E(jnEditing.sources[i+1].alias)} を繋ぐ</div>`
-  +`<div class="jn-types">`+joinMeta.types.map(t=>`<button type="button" class="${t.value===j.type?'on':''}" data-type="${E(t.value)}" title="${E(t.note)}">${E(t.label)}</button>`).join('')+`</div>`
-  +jnHintHtml(i)
+  +`<div class="jn-link-head"><i class="jn-alias">${E(jnEditing.sources[i].alias)}</i>と<i class="jn-alias">${E(jnEditing.sources[i+1].alias)}</i>をつなぐ</div>`
+  +`<div class="mseg jn-types">`+joinMeta.types.map(t=>`<button type="button" class="${t.value===j.type?'on':''}" data-type="${E(t.value)}" title="${E(t.note)}">${E(t.label)}</button>`).join('')+`</div>`
+  +`<div class="jn-keys"><small>キー</small>`
   +(j.keys||[]).map((k,n)=>`<div class="jn-key" data-n="${n}"><select class="jn-key-l">${opt(left,k.left)}</select>`
     +`<i>&#8660;</i><select class="jn-key-r">${opt(right,k.right)}</select>`
-    +((j.keys||[]).length>1?'<button type="button" title="このキーを外す">×</button>':'<span></span>')+`</div>`).join('')
-  +`<button type="button" class="jn-key-add">＋ キーを追加</button>`
+    +((j.keys||[]).length>1?'<button type="button" title="このキーを外す">×</button>':'')+`</div>`).join('')
+  +`<button type="button" class="secondary mbtn jn-key-add">＋ キーを追加</button></div>`
+  +jnHintHtml(i)
   +bar+`</div>`;
 }
 /* ---- キーの見当 ------------------------------------------------------------
@@ -5974,7 +6069,7 @@ function jnHintHtml(i){
  // 2か所に出て、どちらが効いているのか読み解く手間だけが残る。呼べば戻ってくる。
  let j=jnEditing.joins[i]||{};
  if((j.keys||[]).some(k=>k.left&&k.right)&&!jnHintOpen[i])
-  return '<button type="button" class="jn-hint-again">実データからキーを探す</button>';
+  return '<button type="button" class="secondary mbtn jn-hint-again" title="両方のファイルの中身を見て、値が重なっている列の組を出します">キーを探す</button>';
  let h=jnHints[i];
  if(!h)return '';
  if(h.error)return `<div class="jn-hint is-ng">${E(h.error)}</div>`;
@@ -6016,12 +6111,8 @@ function jnRenderFlow(){
   keep={sel:`.${host.className.split(' ')[0]}[data-i="${host.dataset.i}"] `+(row?`[data-n="${row.dataset.n}"] `:'')+'.'+act.className.split(' ')[0],
         a:act.selectionStart,b:act.selectionEnd};
  }
- let html='';
- jnEditing.sources.forEach((s,i)=>{
-  html+=jnCardHtml(s,i);
-  if(i<jnEditing.sources.length-1)html+=jnLinkHtml(jnEditing.joins[i]||{type:'inner',keys:[{left:'',right:''}]},i);
- });
- box.innerHTML=html;
+ box.innerHTML='<div class="jn-cards">'+jnEditing.sources.map(jnCardHtml).join('')+'</div>'
+  +jnEditing.sources.slice(1).map((_,i)=>jnLinkHtml(jnEditing.joins[i]||{type:'inner',keys:[{left:'',right:''}]},i)).join('');
  if(keep){let el=box.querySelector(keep.sel);if(el){el.focus();try{if(keep.a!=null)el.setSelectionRange(keep.a,keep.b)}catch{}}}
  let note=$('#jn-flow-note');
  if(note)note.textContent=`${jnEditing.sources.length}ファイル / つなぎ目 ${jnEditing.joins.length}`
@@ -6031,20 +6122,23 @@ function jnRenderFlow(){
   let i=Number(card.dataset.i),s=jnEditing.sources[i];
   // 入れ方を切り替えても、入っている場所はそのまま持ち越す。切り替えで消えると、
   // 「戻せない」不安から片方しか使えなくなる。
+  let on=(sel,f)=>{let x=card.querySelector(sel);if(x)x.onchange=f};      // たたんだカードには欄が無い
   card.querySelectorAll('.jn-how button').forEach(b=>b.onclick=()=>{
    jnMode[jnKey(s)]=b.dataset.how;jnRenderFlow();
    if(jnMode[jnKey(s)]==='pick'&&!s.path)jnOpenPick(i,card.querySelector('.jn-pick-btn'));
   });
+  let ed=card.querySelector('.jn-card-edit');
+  if(ed)ed.onclick=()=>{let k=jnKey(s);jnFold.has(k)?jnFold.delete(k):jnFold.add(k);jnRenderFlow()};
   let pb=card.querySelector('.jn-pick-btn');
   if(pb)pb.onclick=()=>jnOpenPick(i,pb);
   let pi=card.querySelector('.jn-path');
   // 打つたびに覚える（描き直しで消えない）。読み取りは、欄を離れたときに1回
   if(pi){pi.oninput=e=>{s.path=e.target.value.trim()};
    pi.onchange=e=>{s.path=e.target.value.trim();delete jnHints[i];delete jnHints[i-1];jnProbeSource(i)}}
-  card.querySelector('.jn-format').onchange=e=>{s.format=e.target.value;jnProbeSource(i)};
-  let t=card.querySelector('.jn-table');if(t)t.onchange=e=>{s.table=e.target.value;jnProbeSource(i)};
-  let sh=card.querySelector('.jn-sheet');if(sh)sh.onchange=e=>{s.sheet=e.target.value;jnProbeSource(i)};
-  let l=card.querySelector('.jn-layout');if(l)l.onchange=e=>{s.layout_id=e.target.value;jnProbeSource(i)};
+  on('.jn-format',e=>{s.format=e.target.value;jnProbeSource(i)});
+  on('.jn-table',e=>{s.table=e.target.value;jnProbeSource(i)});
+  on('.jn-sheet',e=>{s.sheet=e.target.value;jnProbeSource(i)});
+  on('.jn-layout',e=>{s.layout_id=e.target.value;jnProbeSource(i)});
   let d=card.querySelector('.jn-card-del');
   if(d)d.onclick=()=>{
    let gone=jnEditing.sources.splice(i,1)[0];jnEditing.joins.splice(Math.max(0,i-1),1);
@@ -6105,7 +6199,7 @@ function jnRenderColumns(){
  box.innerHTML=jnEditing.sources.map((s,i)=>{
   let cols=jnColsOf(i);
   if(!cols.length)return '';
-  return `<div class="jn-colgroup" data-i="${i}"><i>${E(s.alias)}</i>`
+  return `<div class="jn-colgroup" data-i="${i}"><i class="jn-alias jn-src">${E(s.alias)}</i>`
    +cols.map(c=>`<button type="button" class="${(jnColMode==='auto'?auto.has(s.alias+' '+c):picked.has(s.alias+' '+c))?'on':''}" data-col="${E(c)}">${E(c)}</button>`).join('')
    +`</div>`;
  }).join('')||'<p class="hint">ファイルを選ぶと、出せる列がここに並びます。</p>';
@@ -6226,12 +6320,17 @@ async function jnRenderOrder(){
     +`待ちきれないときは止めずに実行し、材料が古いかもしれないとログへ残します</small>`
    :`<small class="is-ng">「材料がそろうのを待つ」が切られています。順番だけ整えて、待たずに実行します（共通設定で変えられます）</small>`);
 }
+function jnColFrom(headers){
+ let cols=jnEditing.columns||[];
+ if(jnColMode!=='auto')return cols.length===headers.length?cols.map(c=>c.source):[];
+ return headers.map(h=>jnEditing.sources.find((s,i)=>jnColsOf(i).includes(h))?.alias||'');
+}
 async function jnPreview(){
  let box=$('#jn-preview');if(!box||!jnEditing)return;
  let seq=++jnPreviewSeq;
  let ready=jnEditing.sources.every(s=>s.path)&&jnEditing.joins.every(j=>(j.keys||[]).some(k=>k.left&&k.right));
  if(!ready){box.innerHTML='<p class="hint">ファイルとキーがそろうと、できあがりの先頭12行がここに出ます。</p>';return}
- box.innerHTML='<p class="hint">繋いでいます…</p>';
+ box.innerHTML='<p class="hint">つないでいます…</p>';
  let d=await fetch('/api/join-preview',{method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({recipe:jnCollect(),lines:12})}).then(r=>r.json()).catch(()=>null);
  // 返事が来るまでに設定を変えていたら、この結果は古い。捨てる（新しい頼みの返事を待つ）
@@ -6239,11 +6338,13 @@ async function jnPreview(){
  if(!d)return box.innerHTML='<p class="lay-note is-ng">できあがりを取得できませんでした（通信に失敗しました）</p>';
  if(!d.ok){
   jnEditing._match=[];jnEditing._rows=null;jnRenderFlow();
-  return box.innerHTML=`<p class="lay-note is-ng">${E(d.error||'繋げませんでした')}</p>`;
+  return box.innerHTML=`<p class="lay-note is-ng">${E(d.error||'つなげませんでした')}</p>`;
  }
  jnEditing._match=(d.stats.joins||[]);jnEditing._rows=d.stats.rows;
  jnRenderFlow();
- let head='<tr>'+d.headers.map(h=>`<th>${E(h)}</th>`).join('')+'</tr>';
+ // 見出しに、どのファイルの列かの印を付ける（決められないときは付けない）
+ let from=jnColFrom(d.headers);
+ let head='<tr>'+d.headers.map((h,i)=>`<th>${from[i]?`<i class="jn-alias jn-src">${E(from[i])}</i>`:''}${E(h)}</th>`).join('')+'</tr>';
  let rows=d.rows.map(r=>'<tr>'+r.map(v=>`<td>${E(v)}</td>`).join('')+'</tr>').join('');
  box.innerHTML=`<div class="lay-scroll"><table>${head}${rows}</table></div>`
   +`<p class="hint">${Number(d.stats.rows).toLocaleString()}行 × ${d.headers.length}列（先頭${d.rows.length}行を表示）</p>`
@@ -6253,6 +6354,7 @@ async function jnPreview(){
 function jnOpen(r){
  jnEditing=structuredClone(r||jnBlank());
  jnEditing.columns=jnEditing.columns||[];
+ jnFold=new Set(jnEditing.sources.filter(s=>s.path).map(jnKey));
  jnEditing.sources.forEach(jnKey);
  clearTimeout(jnAutoTimer);jnAutoTimer=0;jnProbeSeq={};
  jnColMode=(jnEditing.columns.length?'pick':'auto');
@@ -6261,11 +6363,12 @@ function jnOpen(r){
  $('#jn-empty').hidden=true;$('#jn-edit').hidden=false;
  $('#jn-name').value=jnEditing.name||'';$('#jn-desc').value=jnEditing.description||'';
  $('#jn-delete').hidden=!jnEditing.id;
- $('#jn-state').textContent=(r&&r.used_by&&r.used_by.length)?`${r.used_by.length}件の対象が使用中: ${r.used_by.slice(0,3).join('・')}`:'';
+ $('#jn-state').textContent=(r&&r.used_by&&r.used_by.length)?`${r.used_by.length}件の対象が使用中`:'';
+ $('#jn-state').title=(r&&r.used_by||[]).join('\n');
  $('#jn-preview').innerHTML='';
  // 開いたときの形を覚える（新規でも。何も変えていないのに「保存します」と出さない・移るときに聞かない）
  jnSaved=JSON.stringify(jnCollect());
- jnAutoState(r&&r.updated_at?'ok':'',r&&r.updated_at?'保存済み':'',r&&r.updated_at?layWhen(r.updated_at):'');
+ jnAutoState(r?(r.updated_at?'ok':''):'wait',r&&r.updated_at?'自動で保存しました':(r?'':'結合マスタ名を入れると保存します'),r&&r.updated_at?layWhen(r.updated_at):'');
  jnRenderFlow();jnRenderColumns();jnRenderList();jnRenderOrder();
  jnEditing.sources.forEach((_,i)=>jnProbeSource(i));
 }
@@ -6283,7 +6386,7 @@ async function openJoins(){
  // 開いているマスタは開き直さない。2.10.0 までは、ほかの画面から戻るたびに保存済みの形で開き直し、
  // 保存前の変更を捨て、全部のファイルを読み直していた。使っている対象の数だけ新しくする
  if(jnEditing&&jnEditing.id){let cur=joinCache.find(x=>x.id===jnEditing.id);
-  if(cur)$('#jn-state').textContent=(cur.used_by&&cur.used_by.length)?`${cur.used_by.length}件の対象が使用中: ${cur.used_by.slice(0,3).join('・')}`:''}
+  if(cur)$('#jn-state').textContent=(cur.used_by&&cur.used_by.length)?`${cur.used_by.length}件の対象が使用中`:''}
 }
 /* 候補の一覧: 打って絞り、上下で選び、Enterで決める。マウスへ持ち替えずに済ませる。 */
 if($('#jn-pick-q'))$('#jn-pick-q').oninput=e=>{jnPickQ=e.target.value;jnPickIdx=0;jnRenderPick()};
@@ -6380,7 +6483,7 @@ async function fillRecipePicker(selected){
  if(note){
   let cur=items.find(x=>x.id===sel.value);
   note.textContent=cur?`${cur.name}: ${(cur.sources||[]).map(s=>jnBase(s.path)).join(' → ')}`
-   :(items.length?'どのファイルをどのキーで繋ぐかは「ファイル結合」で決めます。上から選んでください。'
+   :(items.length?'どのファイルをどのキーでつなぐかは「ファイル結合」で決めます。上から選んでください。'
     :'結合マスタがまだありません。上の「マスタを開く」から作成してください。');
  }
 }
@@ -7051,6 +7154,12 @@ function mqRenderList(){
    (x.used_by||[]).length?`${x.used_by.length}件の対象が使用中`:'',x.description].filter(Boolean).join('\n'),
   empty:'まだ登録がありません。「新規作成」で式を貼り付けるか、「取り込み」で Excel の .odc・ブックを読み込めます。',
   open:id=>mqOpen(mqCache.find(x=>x.id===id))});
+ renderMasterGuide($('#mq-empty'),{title:'クエリを開くか、作ります',items:mqCache,line:x=>x.broken?'式が読めません':`クエリ ${(x.queries||[]).length}本`,
+  open:id=>mqOpen(mqCache.find(x=>x.id===id)),
+  note:'エディターは画面いっぱいの別の窓で開き、閉じるときに保存します（Excel の「閉じて読み込む」と同じ）。作ったクエリは、対象ファイルの登録から選んで使います。',
+  ways:[{label:'式を貼り付けて作る',note:'詳細エディターの中身をそのまま貼ります',run:()=>mqOpen(mqNew())},
+        {label:'.odc・ブックから取り込む',note:'補助のクエリも、まとめて入ります',run:()=>$('#mq-file')?.click()},
+        {label:'フォルダーから作る',note:'「フォルダーから結合」と同じ式を書きます',run:()=>{mqOpen(mqNew());$('#mq-adv-dialog')?.close();mqBuildOpen()}}]});
 }
 /* エディターを開く。閉じるときに保存する（after(保存したクエリ) は閉じたあとに呼ぶ。対象の編集から開いたとき選び直すため） */
 function mqOpen(item,after,sampleJob=''){
@@ -7336,9 +7445,6 @@ async function mqDelete(){
 if($('#mq-search'))$('#mq-search').oninput=e=>{mqSearch=e.target.value;mqRenderList()};
 const mqNew=()=>({id:'',name:'新しいクエリ',description:'',code:'',output:''});
 if($('#mq-add'))$('#mq-add').onclick=()=>mqOpen(mqNew());
-if($('#mq-guide-new'))$('#mq-guide-new').onclick=()=>mqOpen(mqNew());
-if($('#mq-guide-import'))$('#mq-guide-import').onclick=()=>$('#mq-file')?.click();
-if($('#mq-guide-build'))$('#mq-guide-build').onclick=()=>{mqOpen(mqNew());$('#mq-adv-dialog')?.close();mqBuildOpen()};
 if($('#mq-export'))$('#mq-export').onclick=()=>{location.href='/api/m-queries/export'};
 if($('#mqe-close'))$('#mqe-close').onclick=()=>mqClose(true);
 if($('#mqe-discard'))$('#mqe-discard').onclick=()=>{if(!mqDirty||confirm('変更を保存せずに閉じますか？'))mqClose(false)};
