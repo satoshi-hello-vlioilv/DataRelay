@@ -1,0 +1,151 @@
+{
+ "topic": "同じ所を 2 人が直していたとき、どちらを残すかを聞く見せ方",
+ "proposals": "2026-12-clash.js",
+ "sizes": [
+  "1728x1152",
+  "1536x864（作った後）"
+ ],
+ "rounds": [
+  {
+   "n": 1,
+   "scores": {
+    "今": {
+     "order": 2,
+     "chunk": 3,
+     "hierarchy": 2,
+     "visual": 3,
+     "steps": 3,
+     "no_thinking": 2,
+     "intuitive": 3,
+     "beauty": 12,
+     "consistency": 12,
+     "deduct": -10,
+     "total": 32,
+     "why": "「読み直しました」と「保存できません」が同時に出て、自分の変更が消えたことが分からない"
+    },
+    "A": {
+     "order": 7,
+     "chunk": 6,
+     "hierarchy": 6,
+     "visual": 7,
+     "steps": 8,
+     "no_thinking": 7,
+     "intuitive": 9,
+     "beauty": 17,
+     "consistency": 18,
+     "deduct": 0,
+     "total": 85,
+     "why": "左右のカードで比べやすい。まとめて選べず、元の値が無い"
+    },
+    "B": {
+     "order": 7,
+     "chunk": 6,
+     "hierarchy": 6,
+     "visual": 7,
+     "steps": 9,
+     "no_thinking": 8,
+     "intuitive": 8,
+     "beauty": 17,
+     "consistency": 18,
+     "deduct": 0,
+     "total": 86,
+     "why": "3 件が一番小さく収まり、まとめて選べる。選択済みの側がボタンに出ない"
+    },
+    "C": {
+     "order": 6,
+     "chunk": 6,
+     "hierarchy": 5,
+     "visual": 4,
+     "steps": 9,
+     "no_thinking": 8,
+     "intuitive": 6,
+     "beauty": 14,
+     "consistency": 16,
+     "deduct": -5,
+     "total": 69,
+     "why": "比べる相手の値が小さな 1 行で見比べにくい。札がボタンに見える"
+    },
+    "D": {
+     "order": 6,
+     "chunk": 5,
+     "hierarchy": 6,
+     "visual": 5,
+     "steps": 9,
+     "no_thinking": 7,
+     "intuitive": 8,
+     "beauty": 16,
+     "consistency": 17,
+     "deduct": 0,
+     "total": 79,
+     "why": "1 件なら最短。3 件では同じ対象が離れて並ぶ"
+    },
+    "E": {
+     "order": 7,
+     "chunk": 6,
+     "hierarchy": 6,
+     "visual": 6,
+     "steps": 5,
+     "no_thinking": 7,
+     "intuitive": 7,
+     "beauty": 16,
+     "consistency": 16,
+     "deduct": -10,
+     "total": 66,
+     "why": "件数の分だけ押す。同じ言葉のボタンが隣り合う"
+    },
+    "F": {
+     "order": 5,
+     "chunk": 5,
+     "hierarchy": 5,
+     "visual": 4,
+     "steps": 9,
+     "no_thinking": 5,
+     "intuitive": 6,
+     "beauty": 13,
+     "consistency": 13,
+     "deduct": -10,
+     "total": 55,
+     "why": "知らせが一覧を隠す。自分の変更後の値が無い"
+    },
+    "G": {
+     "order": 8,
+     "chunk": 6,
+     "hierarchy": 6,
+     "visual": 8,
+     "steps": 7,
+     "no_thinking": 8,
+     "intuitive": 9,
+     "beauty": 15,
+     "consistency": 17,
+     "deduct": 0,
+     "total": 84,
+     "why": "分かれた事情が図で一番伝わる。縦に長く、まとめて選べない"
+    }
+   }
+  }
+ ],
+ "chosen": {
+  "id": "B",
+  "round": 1,
+  "why": "80 点以上。2 位 A（85）とは 1 点差なので、視覚化＋考えさせないの合計が高い B（15 対 14）にした。",
+  "merged": "採点の指摘から足した: 元の内容（G・E）、枠のある選択（A）、選択済みの「✓ すべてこちら」、消した側の赤とごみ箱、「あとで決める」"
+ },
+ "built": {
+  "scores": {
+   "order": 8,
+   "chunk": 7,
+   "hierarchy": 6,
+   "visual": 7,
+   "steps": 9,
+   "no_thinking": 8,
+   "intuitive": 9,
+   "beauty": 17,
+   "consistency": 18,
+   "deduct": 0,
+   "total": 89,
+   "why": "押す順に読める副文、元の内容、選択済みの見え方が良い。相手側が「直した（名前）」だけで、何に変えたかが無い"
+  },
+  "after": "採点のあと、指摘を直した（変えた先の値を出す・元の内容を 1 行にする・見出しを大きくする・下の帯に件数を出す）。直した後は採点し直していない"
+ },
+ "measured": "2 人が同時に直す 7 つの場面で、変更が残った数: 作る前 0/7、作った後 7/7"
+}

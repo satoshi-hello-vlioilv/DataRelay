@@ -12,7 +12,7 @@ sys.path.insert(0,str(ROOT/'lib'))
 import navi_version
 
 # 窓（desktop/src/locate.rs の is_program）がアプリのフォルダーと認める印と、起動に要るもの
-NEEDED=['DataRelay.exe','install_local.cmd','app.py','sidecar.py','lib/navi_version.py','static/app.js','static/viewer-model.js','templates/index.html',
+NEEDED=['DataRelay.exe','install_local.cmd','app.py','sidecar.py','lib/navi_version.py','static/app.js','static/viewer-model.js','static/config-merge.js','templates/index.html',
         'config/app_settings.template.sqlite3','assets/empty.accdb','README.md']
 # Python は配らない。旧い exe（2.198.0 以前）がアプリのフォルダーと見分ける app.py・sidecar.py だけ、1行の見張り（stub）で置く
 STUBS=['app.py','sidecar.py']
