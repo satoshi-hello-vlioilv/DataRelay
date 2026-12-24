@@ -195,21 +195,19 @@ function jobMetaCell(j,full){
  let src=j.source||'rne',f=jobFormats(j),bits=[];
  if(j.table&&f.some(x=>x==='sqlite3'||x==='accdb'))bits.push('テーブル '+j.table);
  if(j.sheet&&(src==='rne'||f.includes('xlsx')))bits.push('シート '+j.sheet);
- if(full&&src==='rne'&&j.type)bits.push('読込 '+j.type);
+ // 読込形式は、既定（詳細データ）と違うときだけ行に出す
+ if(src==='rne'&&j.type&&(full||j.type!=='詳細データ'))bits.push('読込 '+j.type);
  return bits.join(' / ');
 }
-function outputFileCell(j,noSub){
+/* 1行目は形式の札とファイル名、2行目は置く場所。入力データのセルと同じ組み方にして、左右を見比べられるようにする。
+   （2.238.0 で「出力先」の列をここへまとめた。案の比べ方は tests/ui-proposals/2026-12-rows） */
+function outputFileCell(j,common){
  // 変数扱いはバックエンドが実トークンの有無で判定した output_is_variable のみ。単に変数欄へ入力しただけでは変数バッジを出さない。
- if(j.output_is_variable){
-  let segs=j.output_file_segments||[];
-  let body=segs.length?segmentHtml(segs):E(j.output_file_preview||'(実行時に決定)');
-  return `<div class="primarytext" title="${E(j.output_pattern||'')}"><span class="name-var-badge">変数</span>${body}</div>`
-   +(noSub?'':`<div class="subtext" title="${E(j.output_pattern||'')}">${E(j.output_pattern||'')} / ${E(formatName(j.output_format))}${alsoBadge(j)}${variantBadge(j)}</div>`);
- }
- // 読込形式（詳細データ／集計表）はRNEの読み方。テキストや結合には無い区別なので出さない。
- let how=(j.source||'rne')==='rne'?` / ${E(j.type)}`:'';
- return `<div class="primarytext" title="${E(j.output_file)}">${E(j.output_file)}</div>`
-  +(noSub?'':`<div class="subtext">${E(formatName(j.output_format))}${alsoBadge(j)}${variantBadge(j)}${how}</div>`);
+ let isVar=j.output_is_variable,segs=j.output_file_segments||[];
+ let name=isVar?(segs.length?segmentHtml(segs):E(j.output_file_preview||'(実行時に決定)')):E(j.output_file);
+ let tag=colOpt('file','sub')?`<i class="src-tag">${E(formatName(j.output_format))}</i>`:'';
+ return `<div class="primarytext out-name" title="${E(isVar?j.output_pattern||'':j.output_file)}">${tag}${isVar?'<span class="name-var-badge">変数</span>':''}<span class="nm">${name}</span>${alsoBadge(j)}${variantBadge(j)}</div>`
+  +outputPlace(j,common);
 }
 function alsoBadge(j){
  // 1回の実行で複数の形式が出る対象は、一覧の時点で分かるようにする。
@@ -533,7 +531,7 @@ if($('#bulk-apply'))$('#bulk-apply').onclick=async()=>{
    1.88.0まで、6件すべてが同じ出力先でも、同じ文字列を6行ぶん全部書いていた。
    244px×6行のうち情報を持っているのは1行ぶんだけで、残りは目を通させるだけの面積
    だった。同じ値は一覧の上で一度だけ言い、行では「共通」と示す。逆に、そこだけ
-   違う対象は全文を出す ―― 見つけてほしいのはそちらなので。 */
+   違う対象は場所を出す ―― 見つけてほしいのはそちらなので。 */
 function commonOutputFolder(list){
  let n={};
  for(let j of list){let v=j.output_folder||cfg.default_output_folder||'';if(v)n[v]=(n[v]||0)+1}
@@ -542,13 +540,24 @@ function commonOutputFolder(list){
  return best&&best[1]>=2&&best[1]/list.length>=.6?best[0]:'';
 }
 function folderTail(v){let p=String(v||'').replace(/[\\/]+$/,'').split(/[\\/]/);return p[p.length-1]||v||''}
-function outputFolderCell(j,common){
- let v=j.output_folder||cfg.default_output_folder||'';
- let mode=colOpt('folder','mode');
- let a=(text,cls)=>`<a class="output-link ${cls}" href="#" data-path="${E(v)}" title="${E(v||'出力先')}">${E(text)}</a>`;
- if(mode==='full')return a(v,'');
- if(mode==='tail')return a(folderTail(v),'is-tail');
- return common&&v===common?a('共通','is-common'):a(v,v&&common?'is-different':'');
+function outputPlace(j,common){
+ let mode=colOpt('file','place');if(mode==='none')return '';
+ let v=j.output_folder||cfg.default_output_folder||'',same=mode==='smart'&&common&&v===common;
+ let text=same?'共通の出力先':mode==='tail'?folderTail(v):v;
+ return `<a class="output-link out-place ${same?'is-common':mode==='smart'&&common?'is-other':''}" href="#" data-path="${E(v)}"${text===v?` data-fit="${E(v)}"`:''} title="${E(v||'出力先')}">${E(text)}</a>`;
+}
+/* 列に入らない場所は、頭からフォルダーの区切りごとに省く。行どうしの違いは末尾に出るので、末尾を残す（全文は触れると出る）。
+   幅を全部読んでから書く（行ごとに読み書きを交ぜると、そのたびに並べ直しが走る）。 */
+function fitPath(full,width,font,pre=''){
+ let parts=full.split(/(?=[\\/](?![\\/]))/),n=0,text=pre+full;
+ while(textWidth(text,font)>width&&n<parts.length-1)text=pre+'…'+parts.slice(++n).join('');
+ return text;
+}
+function fitPaths(){
+ let fonts={},a=$$('#jobs .tablebox [data-fit]').map(e=>{
+  let f=fonts[e.className]||(fonts[e.className]=(c=>`${c.fontWeight} ${c.fontSize} ${c.fontFamily}`)(getComputedStyle(e)));
+  return [e,e.clientWidth,f]});
+ for(let [e,w,f] of a)if(w)e.textContent=fitPath(e.dataset.fit,w,f,e.dataset.pre||'');
 }
 /* ==== 一覧の列は、使う人が決める ===========================================
    1.88.0まで、列は8つで固定だった。出力先をフルパスで出すか「共通」と省略するかは
@@ -558,24 +567,23 @@ function outputFolderCell(j,common){
    ここで決められるのは3つ ―― 出すか出さないか、どの順で出すか、その列をどう見せるか。
    決めた内容は設定として残るので、次に開いたときも同じ並びになる。 */
 const COLUMNS=[
- {key:'check',name:'選択',w:34,cls:'c-check',head:'',
+ {key:'check',name:'選択',w:46,cls:'c-check',head:'',
   why:'まとめて実行・変更するための選択と、ドラッグで並べ替える取っ手'},
  {key:'state',name:'状態',w:58,cls:'c-state',why:'有効か無効か。押すと切り替わります'},
  {key:'name',name:'管理名称',w:168,sort:'name',lock:true,why:'この対象の呼び名。消せません',
   opts:{meta:true,comment:true},
   optUI:[{name:'meta',label:'表・シート名も出す',toggle:true},
          {name:'comment',label:'用途も出す',toggle:true}]},
- {key:'source',name:'入力データ',w:178,sort:'rne',why:'何から作るか（RNE・テキスト・結合・Power Query・フォルダー）'},
- {key:'file',name:'出力ファイル',w:228,why:'出来上がるファイルの名前と形式',
-  opts:{sub:true},optUI:[{name:'sub',label:'形式も出す',toggle:true}]},
- {key:'folder',name:'出力先',w:0,sort:'output',why:'どこへ置くか',
-  opts:{mode:'smart'},
-  optUI:[{name:'mode',label:'見せ方',
-          choices:[['smart','同じ場所は「共通」と省略'],['full','いつもフルパス'],['tail','いちばん下のフォルダー名だけ']]}]},
+ {key:'source',name:'入力データ',w:200,sort:'rne',why:'何から作るか（RNE・テキスト・結合・Power Query・フォルダー）'},
+ {key:'file',name:'出力ファイル',w:260,sort:'output',why:'出来上がるファイルの名前・形式と、置く場所',
+  opts:{sub:true,place:'smart'},
+  optUI:[{name:'sub',label:'形式も出す',toggle:true},
+         {name:'place',label:'出力先の見せ方',
+          choices:[['smart','同じ場所は「共通」と省略'],['full','いつも場所を出す'],['tail','いちばん下のフォルダー名だけ'],['none','出さない']]}]},
  {key:'progress',name:'進捗・次回実行',w:270,cls:'c-progress',
   why:'いつのデータか、次はいつ動くか。実行中はここが進捗になります',
   opts:{metrics:true},optUI:[{name:'metrics',label:'前回の実績も出す（所要・件数・速度）',toggle:true}]},
- {key:'action',name:'操作',w:176,cls:'c-action',why:'行から直接押せるボタン',
+ {key:'action',name:'操作',cls:'c-action',why:'行から直接押せるボタン',
   opts:{buttons:['run','edit']},
   optUI:[{name:'buttons',label:'出すボタン',
           multi:[['run','実行'],['edit','詳細'],['copy','複製'],['delete','削除']]}]},
@@ -600,25 +608,17 @@ function setColOpt(key,name,value){
  colPref.opt=colPref.opt||{};colPref.opt[key]=Object.assign({},colPref.opt[key],{[name]:value});
  saveColumns();
 }
-// 幅を決めない列（出力先）が、これ以上は狭くならない値。合計がこれを下回ると
-// 横スクロールが出るので、幅の合計はここまでしか詰めない。
-const COL_AUTO_MIN=90;
-function colMinWidth(cols){
- // 隠した列のぶんは詰める。固定のまま残すと、列を減らしたのに横スクロールが残る。
- return cols.reduce((a,k)=>a+(colDef(k).w||COL_AUTO_MIN),0);
-}
-/* 列の幅（2.12.0）: 決めた幅を下限にし、表の幅の余りを、文字が長くなりやすい列（名前・入力・出力ファイル・出力先）へ割合で配る。
-   全行が同じ出力先（「共通」）でも、出力先の列は見出しに共通の場所（長い）を出すので、割合は変えない */
-const COL_GROW={name:3,source:3,file:2,folder:2};
-// 全行が同じ出力先のとき、出力先の列は見出しの「共通: …」が1行で入る幅を下限にする（列が狭いと見出しだけ折れて高くなる）
-let colCommonPath='';
+/* 列の幅（2.12.0）: 決めた幅を下限にし、表の幅の余りを、文字が長くなりやすい列（名前・入力・出力ファイル）へ割合で配る。
+   隠した列のぶんは下限にも入れない（固定のまま残すと、列を減らしたのに横スクロールが残る） */
+const COL_GROW={name:3,source:4,file:4};
+// 操作の列は、出すボタンの数だけの幅（ボタン1つ 54px）
+const colBase=k=>k==='action'?24+54*Math.max(2,(colOpt('action','buttons')||[]).length):colDef(k).w;
+function colMinWidth(cols){return cols.reduce((a,k)=>a+colBase(k),0)}
 function textWidth(t,font){let c=textWidth.c||(textWidth.c=document.createElement('canvas').getContext('2d'));c.font=font;return Math.ceil(c.measureText(t).width)}
 function colWidths(cols){
  let box=document.querySelector('#jobs .tablebox'),avail=Math.max(0,(box?.clientWidth||0)-2),
-     common=colCommonPath&&colOpt('folder','mode')==='smart'?Math.min(340,textWidth('共通: '+colCommonPath,'600 10.5px "Yu Gothic UI",Meiryo,sans-serif')+20):0,
-     base=k=>k==='folder'?Math.max(colDef(k).w||COL_AUTO_MIN,common):(colDef(k).w||COL_AUTO_MIN),grow=k=>COL_GROW[k]||0,
-     extra=Math.max(0,avail-cols.reduce((a,k)=>a+base(k),0)),g=cols.reduce((a,k)=>a+grow(k),0);
- return Object.fromEntries(cols.map(k=>[k,Math.floor(base(k)+(g?extra*grow(k)/g:0))]));
+     grow=k=>COL_GROW[k]||0,extra=Math.max(0,avail-colMinWidth(cols)),g=cols.reduce((a,k)=>a+grow(k),0);
+ return Object.fromEntries(cols.map(k=>[k,Math.floor(colBase(k)+(g?extra*grow(k)/g:0))]));
 }
 function applyColWidths(){
  let ths=$$('#jobs-head th');if(!ths.length)return;
@@ -626,7 +626,7 @@ function applyColWidths(){
  ths.forEach((th,i)=>th.style.width=w[cols[i]]+'px');
 }
 // 窓の大きさを変えたときや、ほかの画面から戻って表が見えたとき（隠れている間は幅が測れない）に配り直す
-if(window.ResizeObserver){let box=document.querySelector('#jobs .tablebox');if(box)new ResizeObserver(()=>requestAnimationFrame(()=>{applyColWidths();pushGroupHeads()})).observe(box)}
+if(window.ResizeObserver){let box=document.querySelector('#jobs .tablebox');if(box)new ResizeObserver(()=>requestAnimationFrame(()=>{applyColWidths();fitPaths();pushGroupHeads()})).observe(box)}
 function renderJobsHead(cols){
  let head=$('#jobs-head');if(!head)return;
  let w=colWidths(cols);
@@ -654,8 +654,7 @@ function cellHtml(k,j,ctx){
   +(colOpt('name','meta')?`<div class="subtext" title="${E(jobMetaCell(j,true))}">${E(jobMetaCell(j))}</div>`:'')
   +(colOpt('name','comment')&&j.comment?`<div class="job-comment" title="${E(j.comment)}"><i class="jc-ic">用途</i><span>${E(j.comment)}</span></div>`:'');
  if(k==='source')return sourceCell(j);
- if(k==='file')return outputFileCell(j,!colOpt('file','sub'));
- if(k==='folder')return outputFolderCell(j,ctx.commonOut);
+ if(k==='file')return outputFileCell(j,ctx.commonOut);
  if(k==='progress')return rowProgressCell(j);
  if(k==='action')return rowActionsHtml();
  return '';
@@ -682,6 +681,10 @@ function loadColumns(){
  colPref={order:Array.isArray(v.order)?v.order.slice():[],
           hidden:Array.isArray(v.hidden)?v.hidden.slice():[],
           opt:(v.opt&&typeof v.opt==='object')?structuredClone(v.opt):{}};
+ // 2.237.0 までの「出力先」の列の決めごとは、出力ファイルの「出力先の見せ方」へ引き継ぐ
+ let {folder,...opt}=colPref.opt,old=colPref.hidden.includes('folder')?'none':folder?.mode;
+ if(old&&opt.file?.place===undefined)opt.file={...opt.file,place:old};
+ colPref={order:colPref.order.filter(k=>k!=='folder'),hidden:colPref.hidden.filter(k=>k!=='folder'),opt};
 }
 function moveColumn(key,step){
  let o=colOrder(),i=o.indexOf(key),n=i+step;
@@ -760,9 +763,9 @@ function render(){
  let a=sorted(jobView?all.filter(j=>jobState(j)===jobView):all),canReorder=!$('#search').value.trim()&&!jobView&&$('#filter-schedule').value==='all';
  secSig=stateSig();paintJobTabs(all);
  let cols=colVisible(),ctx={canReorder,commonOut:commonOutputFolder(a)};
- colCommonPath=ctx.commonOut||'';renderJobsHead(cols);
+ renderJobsHead(cols);
  // 子のグループの行は、管理名称を段の深さぶん字下げする（どの段の行か、見出しまで戻らずに分かる）
- let grouped=hasGroups(),rowHtml=({job:j,end,sec})=>`<tr data-id="${E(j.id)}" data-sec="${sec??''}" draggable="${canReorder}" class="${canReorder?'reorderable':''}${end?' grp-end':''}"${grouped&&sec===undefined&&groupParts(groupOf(j)).length>1?` style="--rd:${groupParts(groupOf(j)).length-1}"`:''}>`
+ let grouped=hasGroups(),rowHtml=({job:j,end,sec})=>`<tr data-id="${E(j.id)}" data-sec="${sec??''}" draggable="${canReorder}" class="${canReorder?'reorderable':''}${end?' grp-end':''}${j.enabled?'':' is-off'}"${grouped&&sec===undefined&&groupParts(groupOf(j)).length>1?` style="--rd:${groupParts(groupOf(j)).length-1}"`:''}>`
   +cols.map(k=>`<td class="col-${k} ${colDef(k).cls||''}">${k==='name'&&grouped&&sec!==undefined&&groupOf(j)?`<div class="sec-path">${E(groupLabel(groupOf(j)))}</div>`:''}${cellHtml(k,j,ctx)}</td>`).join('')
   +`</tr>`;
  // グループがあれば、見出しの行で区切る。畳んだグループの行は作らない（見出しに件数と状態が出る）
@@ -770,9 +773,10 @@ function render(){
  body.closest('.tablebox')?.classList.toggle('is-grouped',grouped);
  bindGroupHeads(body);bindListDnD(body);paintGroupFold();paintRowProgress();
  let tb=body.closest('.tablebox');if(tb&&!tb.dataset.grpPush){tb.dataset.grpPush='1';tb.addEventListener('scroll',()=>requestAnimationFrame(pushGroupHeads),{passive:true})}applyScheduleCells();updateSelCount();$('#empty').hidden=a.length>0;
- // 全行が同じ出力先なら、その場所は列の見出しに1度だけ書く（行には「共通」）。表の上に段を足さない
- let fth=$('#jobs-head th.col-folder');
- if(fth&&ctx.commonOut&&colOpt('folder','mode')==='smart')fth.insertAdjacentHTML('beforeend',`<span class="th-sub">共通: <a class="output-link" href="#" data-path="${E(ctx.commonOut)}" title="${E(ctx.commonOut)}">${E(ctx.commonOut).replace(/\\/g,'\\<wbr>')}</a></span>`);
+ // 大半が同じ出力先なら、その場所は列の見出しに1度だけ書く（行には「共通の出力先」）。表の上に段を足さない
+ let fth=$('#jobs-head th.col-file'),co=E(ctx.commonOut||'');
+ if(fth&&co&&colOpt('file','place')==='smart')fth.insertAdjacentHTML('beforeend',`<a class="th-sub output-link" href="#" data-path="${co}" data-pre="共通: " data-fit="${co}" title="${co}">共通: ${co}</a>`);
+ fitPaths();
  // グループの見出しは表の見出しのすぐ下に残す（長いグループの途中でも、どのグループの行か分かる）。
  // 表の見出しの高さは「共通: 出力先」を足したあとで測り、1px 下へ潜らせて隙間から行が透けないようにする
  let thead=$('#jobs-head');if(thead)body.parentElement.style.setProperty('--jobs-th',Math.max(0,thead.getBoundingClientRect().height-1)+'px');
@@ -2561,11 +2565,12 @@ function nextRunLabel(iso){
 function lastRunLabel(info){if(!info||!info.last_run)return '';let d=new Date(info.last_run);if(isNaN(d))return String(info.last_run);let hm=`${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;let st=info.last_status==='ok'?'✓完了':info.last_status==='failed'?'×失敗':info.last_status==='cancelled'?'▲中断':'';let trig=info.last_trigger==='schedule'?'定期':info.last_trigger==='manual'?'手動':'';return `${hm} ${st}${trig?' ('+trig+')':''}`.trim()}
 // 2行に収めるため、直前の実行は「日時＋記号」だけにする。完了/失敗の別は記号と色で示し、
 // 手動か定期かはマウスを載せたときに出す（列幅を食わずに情報は失わない）。
-function lastRunShort(info){
+// noMark: 結果の印を付けない（隣に「失敗」の札が出ている所では、同じことを2度言わない）
+function lastRunShort(info,noMark){
  if(!info||!info.last_run)return '履歴なし';
  let d=new Date(info.last_run);if(isNaN(d))return String(info.last_run);
  let hm=`${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
- return hm+({ok:' ✓',failed:' ×',cancelled:' ▲'}[info.last_status]||'');
+ return hm+(!noMark&&{ok:' ✓',failed:' ×',cancelled:' ▲'}[info.last_status]||'');
 }
 function lastRunTitle(info){
  if(!info||!info.last_run)return '実施履歴はまだありません';
@@ -2743,7 +2748,7 @@ function scheduleRowHtml(j,info){
  if(mins==null)return `<b class="rp-age none ${k}" title="実施履歴はまだありません">${word}</b>`;
  if(!freshInfo[j.id])tone='none';
  return (tone==='ng'?`<span class="rp-flag ng">${word}</span>`:'')+`<b class="rp-age ${tone}" title="${E(lastRunTitle(info))}">${E(ageShort(mins))}</b>`
-  +`<span class="rp-when ${lastStatusClass(info)}" title="${E(lastRunTitle(info))}">${E(lastRunShort(info))}</span>`
+  +`<span class="rp-when ${lastStatusClass(info)}" title="${E(lastRunTitle(info))}">${E(lastRunShort(info,tone==='ng'))}</span>`
   +(tone==='warn'?`<span class="rp-flag warn">${word}</span>`:'');
 }
 // 失敗の理由は、区切りが言っていないときだけ行に出す（同じことを2度言わない）
@@ -5678,6 +5683,7 @@ bindBundleIO();
 
 /* 一覧の「入力」欄。RNEはRNE名、固定長テキストはファイル名と読取マスタを出す。
    ここを1つの書き方で済ませると、テキストの行にだけ空欄が並ぶ。 */
+const pathLine=(p,full)=>`<div class="subtext pathtext" data-fit="${E(p||'')}" title="${E(full||p||'')}">${E(p||'')}</div>`;
 function sourceCell(j){return sourceCellBase(j)+postCellLine(j)}
 function sourceCellBase(j){
  if((j.source||'rne')==='mquery'){
@@ -5693,11 +5699,11 @@ function sourceCellBase(j){
  if(j.source==='folder'){
   let rules=folderRules(j.folder);
   return `<div class="primarytext" title="${E([j.folder?.path,...rules.full].filter(Boolean).join('\n'))}"><i class="src-tag src-tag-dir">フォルダー</i>${E(folderName(j.folder?.path)||'（未設定）')}${rules.brief?`<small class="fd-n">${E(rules.brief)}</small>`:''}</div>`
-   +`<div class="subtext pathtext">${E(j.folder?.path||'')}</div>`;
+   +pathLine(j.folder?.path);
  }
  if((j.source||'rne')!=='text')
   return `<div class="primarytext" title="${E(j.rne_path||j.rne)}">${E(j.rne)}</div>`
-   +`<div class="subtext pathtext">${E(j.rne_path||'')}</div>`;
+   +pathLine(String(j.rne_path||'').replace(/[\\/][^\\/]*$/,''),j.rne_path);      // ファイル名は上の行に出ているので、場所だけ
  let lay=layoutCache.find(x=>x.id===j.layout_id);
  let file=String(j.text_path||'').split(/[\\/]/).pop()||'（未設定）';
  return `<div class="primarytext" title="${E(j.text_path||'')}"><i class="src-tag">テキスト</i>${E(file)}</div>`
