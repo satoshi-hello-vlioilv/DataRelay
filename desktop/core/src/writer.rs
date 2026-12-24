@@ -643,6 +643,15 @@ fn is_json(ask: &Ask) -> bool {
     })
 }
 
+/// 設定の版が違うときの断り（409）。画面はこれを見て、いまの設定を読み、直した所だけを合わせて送り直す（static/config-merge.js）。
+pub fn moved_on(now: i64) -> Reply {
+    Reply::json(
+        409,
+        &json!({"ok": false, "conflict": true, "settings_revision": now,
+                "error": "ほかの画面で設定が変わっています。最新の内容を読み直してから、もう一度保存してください"}),
+    )
+}
+
 fn answer_put(core: &Core, ask: &Ask) -> R<Reply> {
     let shape = || Reply::json(400, &json!({"ok": false, "error": "設定の形が正しくありません（対象の一覧が含まれていません）"}));
     // request.get_json(silent=True): JSON の印が無い・読めない本文は None（→ 400）
@@ -664,11 +673,7 @@ fn answer_put(core: &Core, ask: &Ask) -> R<Reply> {
                 "CONFIG_PUT_CONFLICT client_rev={} server_rev={now}（ほかの画面の変更を上書きしません）",
                 want.unwrap_or_default()
             ));
-            Ok(Reply::json(
-                409,
-                &json!({"ok": false, "conflict": true, "settings_revision": now,
-                        "error": "ほかの画面で設定が変わっています。最新の内容を読み直してから、もう一度保存してください"}),
-            ))
+            Ok(moved_on(now))
         }
         Saved::Ok(rev) => {
             flush_soon(core, "config-save");

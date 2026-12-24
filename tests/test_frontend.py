@@ -61,6 +61,22 @@ class PivotDesignerTest(unittest.TestCase):
   self.assertRegex(HTML,r'id="pivot-rows"[^>]*class="pv-slot axis-drop"|class="pv-slot axis-drop"[^>]*data-role="rows"','D&D の落とし先も残す')
 
 
+class SharedSettingsTest(unittest.TestCase):
+ """何人かで同じ設定を直すとき（2.244.0）。合わせ方は tests/test_config_merge.py、画面とのつながりはここ"""
+ def test_merge_loads_before_the_script(self):
+  self.assertLess(HTML.index('/static/config-merge.js'),HTML.index('/static/app.js'))
+
+ def test_only_one_way_to_save(self):
+  """設定の全体を保存する所は、合わせてから送る sendConfig と、窓を閉じるときの最後の保存だけ"""
+  self.assertEqual(len(re.findall(r"fetch\('/api/config',\{method:'PUT'",JS)),2)
+  self.assertNotRegex(JS,r'cfg\.settings_revision=','版だけを進めると、ほかの人の変更を知らずに上書きする')
+
+ def test_every_field_named_in_the_choice_has_a_word(self):
+  words=set(re.findall(r'(\w+):\'',JS[JS.index('const JOB_WORD='):JS.index('const JOB_PLAIN=')]))
+  plain=set(re.findall(r"'(\w+)'",JS[JS.index('const JOB_PLAIN='):JS.index('function clashValue(')]))
+  self.assertEqual(plain-words,set())
+
+
 class ViewerColumnsTest(unittest.TestCase):
  """データビュワーの表示列・条件・日付のまとめ（2.2.0 案 K）。中身は static/viewer-model.js、画面は app.js"""
  def test_model_loads_before_the_script(self):

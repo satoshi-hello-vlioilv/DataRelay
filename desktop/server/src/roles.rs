@@ -197,16 +197,31 @@ pub fn rule(method: &str, path: &str) -> Option<Rule> {
     RULES.iter().find(|(m, p, _, _)| *m == method && p == pattern).map(|(_, _, role, act)| Rule { role: *role, act })
 }
 
-/// 編集する人が送った本文に、管理する人だけの所が入っているか。入っていれば、その名前。
+/// 編集する人の問い合わせを、中身を見て止める理由。
+#[derive(Debug, PartialEq)]
+pub enum Stop {
+    /// 管理する人だけの所（その名前）を変えようとしている
+    Common(String),
+    /// 設定が先へ進んでいる（いまの版）。変えたのか、古いだけなのかを見分けられないので、中身へは渡さずに断る
+    Moved(i64),
+}
+
+/// 編集する人が送った本文に、管理する人だけの所が入っているか。
 /// 1 つの問い合わせで両方を変えられる物（設定の丸ごとの保存・場所の修正）だけを見る。
 /// now は、いまの設定（GET /api/config の答え）。
-pub fn beyond_edit(method: &str, path: &str, body: &[u8], now: impl FnOnce() -> Value) -> Option<String> {
+pub fn beyond_edit(method: &str, path: &str, body: &[u8], now: impl FnOnce() -> Value) -> Option<Stop> {
     let sent = || serde_json::from_slice::<Value>(body).unwrap_or(Value::Null);
     match (method, path) {
-        ("PUT", "/api/config") => changed_setting(&now(), &sent()),
+        ("PUT", "/api/config") => {
+            let (now, sent) = (now(), sent());
+            match now["settings_revision"].as_i64() {
+                Some(rev) if sent.is_object() && sent["settings_revision"].as_i64() != Some(rev) => Some(Stop::Moved(rev)),
+                _ => changed_setting(&now, &sent).map(Stop::Common),
+            }
+        }
         ("POST", "/api/apply-path-suggestion") => {
             let item = sent()["item"].as_str().unwrap_or("").to_string();
-            (item != "rne").then_some(item)
+            (item != "rne").then_some(Stop::Common(item))
         }
         _ => None,
     }
@@ -273,7 +288,12 @@ mod tests {
     #[test]
     fn editors_cannot_touch_the_common_settings() {
         let now = json!({"navigator_api_dll": "C:\\a.dll", "settings": {"x": 2.0, "y": [1, 5.0]}, "jobs": [], "settings_revision": 3, "setting_defaults": {"x": 1}});
-        let ask = |v: Value| beyond_edit("PUT", "/api/config", v.to_string().as_bytes(), || now.clone());
+        let name = |s: Option<Stop>| match s {
+            Some(Stop::Common(x)) => Some(x),
+            None => None,
+            moved => panic!("{moved:?}"),
+        };
+        let ask = |v: Value| name(beyond_edit("PUT", "/api/config", v.to_string().as_bytes(), || now.clone()));
         let ok =
             json!({"navigator_api_dll": "C:\\a.dll", "settings": {"x": 2, "y": [1, 5]}, "jobs": [{"id": "a"}], "settings_revision": 3});
         assert_eq!(ask(ok.clone()), None, "対象だけを変えた（2.0 は 2 で返ってくる）");
@@ -289,8 +309,13 @@ mod tests {
         less.as_object_mut().unwrap().remove("settings");
         assert_eq!(ask(less).as_deref(), Some("settings"), "送らなければ消えるので、それも");
         assert!(ask(json!([])).is_some() && beyond_edit("PUT", "/api/config", b"{", || now.clone()).is_some(), "読めない本文は通さない");
-        let fix =
-            |item: &str| beyond_edit("POST", "/api/apply-path-suggestion", json!({"item": item}).to_string().as_bytes(), || now.clone());
+        for rev in [json!(2), json!(4), json!(null), json!("3")] {
+            let old = with("settings_revision", rev);
+            assert_eq!(beyond_edit("PUT", "/api/config", old.to_string().as_bytes(), || now.clone()), Some(Stop::Moved(3)), "{old}");
+        }
+        let fix = |item: &str| {
+            name(beyond_edit("POST", "/api/apply-path-suggestion", json!({"item": item}).to_string().as_bytes(), || now.clone()))
+        };
         assert_eq!((fix("rne"), fix("symnavim_conf").as_deref()), (None, Some("symnavim_conf")));
     }
 }

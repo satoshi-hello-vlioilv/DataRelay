@@ -3655,3 +3655,29 @@ main:has(#layouts.on,#joins.on,#mqueries.on)>.subnav{margin-bottom:0}
 .fd-ic.is-dir{width:15px;height:11px;margin:0 7px 0 0;border:0;background:#dfb052;vertical-align:-1px}.fd-ic.is-dir::before{content:"";position:absolute;left:0;top:-3px;width:7px;height:4px;border-radius:2px 2px 0 0;background:#dfb052}
 .fd-n{margin-left:8px;font-size:11px;font-weight:600;color:var(--sub)}
 .src-tag-dir{background:#eaeff2;color:#41586a}
+
+/* 同じ所を 2 人が直していたとき、どちらを残すかを選ぶ表（askClashes） */
+.clash-modal{width:min(980px,94vw)}
+.clash-modal .modalhead p{margin:5px 0 0;font-size:13px;color:var(--sub)}
+.clash-modal .modalfoot #clash-later{margin-right:auto}
+.cl-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px}
+.cl-table th{width:27%;padding:12px 12px 12px 0;text-align:left;vertical-align:top;font-weight:400}
+.cl-table thead th{padding:0 12px 10px 0;font-size:13.5px;font-weight:700;color:#17232d;vertical-align:middle;border-bottom:1px solid var(--line)}
+.cl-table thead th+th{width:36.5%;padding-left:12px}
+.cl-table tbody tr+tr>*{border-top:1px solid #e7edf0}
+.cl-table tbody th :is(b,span,small,i){display:block;font-style:normal;overflow-wrap:anywhere}
+.cl-table tbody th b{font-size:14px;color:#17232d}.cl-table tbody th span{margin-top:2px;color:#3c5561}.cl-table tbody th .cl-was{margin-top:6px;padding-left:9px;border-left:3px solid #dbe5e9;font-size:12px;line-height:1.6;color:var(--sub)}.cl-table tbody th .cl-was span{margin:0;color:inherit}
+.cl-table td{height:1px;padding:8px 0 8px 12px;vertical-align:top}
+.cl-pick{display:flex;gap:10px;align-items:center;height:100%;padding:11px 13px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
+.cl-pick:hover{border-color:#8fb3bd}.cl-pick:has(:checked){padding:10px 12px;border:2px solid var(--act);background:#eef7f8}
+.cl-pick:has(:focus-visible){outline:3px solid #0b657740;outline-offset:2px}
+.cl-pick input{width:17px;height:17px;margin:1px 0 0;flex:none}.cl-pick>span{display:grid;gap:5px;min-width:0}
+.cl-v{display:flex;gap:10px;align-items:baseline;color:var(--sub)}.cl-v small{flex:none;min-width:62px;font-size:12px}
+#clash-dialog .modalfoot button:focus-visible{outline:3px solid #0b657755;outline-offset:2px}
+.save-choose{height:22px;min-height:0;margin-left:10px;padding:0 10px;font-size:12px;background:#fff;color:var(--bad);border:1px solid #e7b5af;border-radius:6px}
+.cl-v b{font-weight:400;overflow-wrap:anywhere}.cl-v.is-new b{font-weight:700;color:#17232d}.cl-v.is-gone b{color:var(--bad)}
+.cl-v.is-gone b::before{content:"";display:inline-block;width:14px;height:14px;margin-right:6px;vertical-align:-2px;background:currentColor;
+ -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3'/%3E%3C/svg%3E") center/contain no-repeat;
+ mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3'/%3E%3C/svg%3E") center/contain no-repeat}
+.cl-table .cl-all{height:26px;min-height:0;margin-left:10px;padding:0 10px;font-size:12px;background:#fff;color:var(--quiet);border:1px solid var(--quiet-line);border-radius:7px}
+.cl-table .cl-all[aria-pressed=true]{background:#e2f1f3;border-color:#e2f1f3;color:#0b5160}.cl-table .cl-all[aria-pressed=true]::before{content:"✓ "}

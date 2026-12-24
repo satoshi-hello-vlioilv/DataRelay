@@ -131,6 +131,25 @@
     const sv = await r.json();
     const r2 = await fetch('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(conf) });
     ok('画面の API（設定の保存）は中身が答える（古い版は断る）', r.status === 200 && by(r) === 'core' && sv.ok && sv.settings_revision === conf.settings_revision + 1 && r2.status === 409 && by(r2) === 'core', `${r.status} ${by(r)} 版${conf.settings_revision}→${sv.settings_revision} / 古い版 ${r2.status}`);
+    // ほかの画面が先に保存していても、直した所だけを合わせて、両方の変更を残す（2.244.0〜。config-merge.js）
+    {
+      const read = async () => (await fetch('/api/config')).json();
+      const send = (c) => fetch('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(c) });
+      const before = await read();
+      const mk = (id) => ({ id, name: id, enabled: true, source: 'text', text_path: 'x.csv', output_folder: '<PC>/selftest', output_format: 'csv', output_file: `${id}.csv`, schedules: [] });
+      await send({ ...before, jobs: [...before.jobs, mk('selftest-a'), mk('selftest-b')] });
+      await init();
+      const other = await read();
+      other.jobs.find((j) => j.id === 'selftest-a').comment = '相手';
+      await send(other);
+      cfg.jobs.find((j) => j.id === 'selftest-b').comment = '自分';
+      const saved = await putConfig();
+      const after = await read();
+      const c = (id) => after.jobs.find((j) => j.id === id)?.comment;
+      ok('同時に直しても、両方の変更が残る', saved.ok && c('selftest-a') === '相手' && c('selftest-b') === '自分' && !$('#clash-dialog').open, `${JSON.stringify(saved)} ${c('selftest-a')} ${c('selftest-b')}`);
+      await send({ ...before, settings_revision: after.settings_revision });
+      await init();
+    }
     // 画面からの書き込み（2.23.0〜 Rust の中身）。どれも元へ戻す（列の並びは今のまま保存し直す・止めたら戻す・作ったマスタは消す）
     const post = (path, body) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     r = await post('/api/settings/columns', { layout: (conf.settings && conf.settings.column_layout) || {} });

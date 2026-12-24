@@ -1,7 +1,7 @@
 const UI_BUILD='1.72.0-web';
 // 固定長テキストの既定（本体の TEXT_TABLE_DEFAULT と同じ値。片方だけ変えない）。
 const TEXT_TABLE_DEFAULT='DATA';
-let cfg,editing=null,editingRule=null,sortDir=1,scheduleInfo={},freshInfo={},rowLive={},rowQueue={},statusFailCount=0,serverLostShown=false;
+let cfg,editing=null,editingFrom=null,editingRule=null,sortDir=1,scheduleInfo={},freshInfo={},rowLive={},rowQueue={},statusFailCount=0,serverLostShown=false;
 // 読取マスタは一覧の描画（sourceCell）からも読むので、ここで先に用意する。
 let layoutCache=[],layoutMeta={encodings:[],units:[],trims:[],modes:[],delimiters:[],quotes:[],types:[],stamp_formats:[],max_scale:9,date_format_default:'YYYYMMDD',datetime_format_default:'YYYYMMDDHHMMSS',type_formats:{}},layEditing=null,laySearch='';
 let joinCache=[],joinMeta={types:[],formats:[],layouts:[],max_sources:8},jnEditing=null,jnSearch='',
@@ -11,11 +11,15 @@ let joinCache=[],joinMeta={types:[],formats:[],layouts:[],max_sources:8},jnEditi
    実際に使われる設定が食い違うことがあったため、押す操作そのものを無くした。 */
 let saveTimer=null,saveSeq=0,saveRetry=0;
 function saveState(text,kind){let e=$('#dirty');if(e){e.textContent=text;e.className='autosave-state '+(kind||'')}}
-/* 共通設定の値は、欄を触った時点で cfg.settings へ入る（renderSettingFields）。送るのは cfg の写し */
-function settingsPayload(){return structuredClone(cfg||{})}
+/* 共通設定の値は、欄を触った時点で cfg.settings へ入る（renderSettingFields）。送る中身は cfg から作る（putConfig） */
+/* 「あとで決める」のあと。直した内容は画面に残っているので、選び直す入口を下の帯に置く */
+function saveLater(n){
+ saveState(`まだ保存していません（ほかの画面と重なった変更 ${n} 件）`,'is-ng');
+ let b=document.createElement('button');b.type='button';b.className='save-choose';b.textContent='残すほうを選んで保存する';b.onclick=()=>saveSettingsNow();$('#dirty')?.append(b);
+}
 function scheduleSave(delay=450){clearTimeout(saveTimer);saveTimer=setTimeout(()=>saveSettingsNow(),delay)}
 function saveFailed(why){if(saveRetry<3){saveRetry++;saveState(`保存できません（${why}）／${saveRetry}回目の再試行をします`,'is-ng');scheduleSave(3000)}else saveState(`保存できません（${why}）／画面を再読込してやり直してください`,'is-ng');return false}
-async function saveSettingsNow(){clearTimeout(saveTimer);saveTimer=null;if(!cfg)return false;let payload=settingsPayload(),seq=++saveSeq;saveState('保存しています','is-saving');try{let r=await putConfig(payload);if(seq!==saveSeq)return true;if(!r.ok){let d=await r.json().catch(()=>({}));return saveFailed(d.error||('HTTP '+r.status))}saveRetry=0;saveState('自動保存しました '+new Date().toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit',second:'2-digit'}),'is-ok');return true}catch(e){if(seq!==saveSeq)return true;return saveFailed('サーバーへ届きませんでした')}}
+async function saveSettingsNow(){clearTimeout(saveTimer);saveTimer=null;if(!cfg)return false;let seq=++saveSeq;saveState('保存しています','is-saving');try{let r=await putConfig();if(seq!==saveSeq)return true;if(r.later){saveLater(r.later);return false}if(!r.ok)return saveFailed(r.error);saveRetry=0;saveState('自動保存しました '+new Date().toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit',second:'2-digit'}),'is-ok');return true}catch(e){if(seq!==saveSeq)return true;return saveFailed('サーバーへ届きませんでした')}}
 /* 対象の編集画面は下書き（editing）を触っているので、閉じるまで保存しない。 */
 function dirty(){if($('#editor')?.open||$('#rule-editor')?.open)return;saveRetry=0;saveState('変更を保存しています','is-saving');scheduleSave()}
 /* 有効・無効は「設定」ではなく「状態」。一覧のバッジ・右クリック・編集画面の
@@ -46,7 +50,7 @@ async function setJobsEnabled(ids,on){
 }
 function setJobEnabled(id,on){return setJobsEnabled([id],on)}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&saveTimer)saveSettingsNow()});
-window.addEventListener('beforeunload',()=>{if(!saveTimer||!cfg)return;clearTimeout(saveTimer);saveTimer=null;try{fetch('/api/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(settingsPayload()),keepalive:true})}catch{}});const MASTER_TABS=['paths','layouts','joins','mqueries'];
+window.addEventListener('beforeunload',()=>{if(!saveTimer||!cfg)return;clearTimeout(saveTimer);saveTimer=null;try{fetch('/api/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(cfg),keepalive:true})}catch{}});const MASTER_TABS=['paths','layouts','joins','mqueries'];
 function showPane(p){
  $$('nav [data-p],#subnav button,section').forEach(x=>x.classList.remove('on'));   // data-p が画面を選ぶボタン（設定の左の一覧も nav の中にある）
  $('#'+p)?.classList.add('on');
@@ -529,9 +533,8 @@ if($('#bulk-apply'))$('#bulk-apply').onclick=async()=>{
  $('#bulk-dialog').close();
  showWaiting('まとめて変更中',`${jobs.length}件へ適用しています...`);
  try{
-  let payload=structuredClone(cfg);
-  let r=await putConfig(payload);
-  if(!r.ok)throw Error('保存できませんでした');
+  let r=await putConfig();
+  if(!r.ok)throw Error(r.later?r.error:'保存できませんでした');
   await init();toast(`${jobs.length}件へ変更を適用しました`);
  }catch(e){toast(e.message)}
  finally{hideWaiting()}
@@ -1173,8 +1176,7 @@ async function deleteJob(j){
  if(!confirm(`管理単位「${j.name}」を削除します。よろしいですか？\n登録内容と自動実行ルールが削除されます（この操作は元に戻せません）。`))return;
  let i=cfg.jobs.findIndex(x=>x.id===j.id);if(i<0)return;
  cfg.jobs.splice(i,1);render();
- let payload=structuredClone(cfg);
- try{let r=await putConfig(payload);if(r.ok){saveState('管理単位を削除しました','is-ok');await init();toast(`「${j.name}」を削除しました`)}else{dirty();toast('削除を保存できませんでした。自動で再試行します')}}catch{dirty();toast('削除を保存できませんでした。自動で再試行します')}
+ try{let r=await putConfig();if(r.ok){saveState('管理単位を削除しました','is-ok');await init();toast(`「${j.name}」を削除しました`)}else if(r.later)saveLater(r.later);else{dirty();toast('削除を保存できませんでした。自動で再試行します')}}catch{dirty();toast('削除を保存できませんでした。自動で再試行します')}
 }
 function fillSuggestions(){let sets={names:cfg.jobs.map(j=>j.name),rne:cfg.jobs.map(j=>j.rne_path),output:[cfg.default_output_folder,...cfg.jobs.map(j=>j.output_folder)],'output-file':cfg.jobs.map(j=>j.output_file),table:cfg.jobs.map(j=>j.table),sheet:cfg.jobs.map(j=>j.sheet),groups:groupOrder()};Object.entries(sets).forEach(([k,v])=>$('#suggest-'+k).innerHTML=[...new Set(v.filter(Boolean))].map(x=>`<option value="${E(x)}">`).join(''))}
 function rulesRender(){let box=$('#m-rules');box.innerHTML=editing.schedules.length?editing.schedules.map(r=>`<div class="rule-row" data-id="${E(r.id)}"><input class="rule-toggle" type="checkbox" ${r.enabled?'checked':''}><b>${E(r.name)}</b><span class="rule-type">${E(typeName(r.type))}</span><span class="rule-summary">${E(scheduleSummary(r))}</span><button class="rule-edit secondary" type="button">編集</button><button class="rule-delete danger" type="button">削除</button></div>`).join(''):'<div class="empty">自動実行ルールはありません。手動実行のみです。</div>';box.querySelectorAll('.rule-row').forEach(el=>{let r=editing.schedules.find(x=>x.id===el.dataset.id);el.querySelector('.rule-toggle').onchange=e=>{r.enabled=e.target.checked;dirty()};el.querySelector('.rule-edit').onclick=()=>openRule(r);el.querySelector('.rule-delete').onclick=()=>{editing.schedules=editing.schedules.filter(x=>x.id!==r.id);rulesRender()}});updateRuleCount()}
@@ -1306,7 +1308,7 @@ function refreshTypeHint(){
   box.hidden=false;
  },250);
 }
-function openEditor(job){editing=structuredClone(job||{id:uid(),name:'新しい対象',enabled:true,rne:'NEW.RNE',rne_path:cfg.rne_folder+'\\NEW.RNE',output_folder:cfg.default_output_folder,output_format:DEFAULT_FORMAT,output_file:'NEW'+expectedExt(DEFAULT_FORMAT),extra_formats:[],table:'仕掛',sheet:'Page1',type:'詳細データ',naming_mode:'fixed',output_pattern:'',comment:'',group:'',split_mode:'auto',split_shape:'auto',source:'rne',text_path:'',layout_id:'',recipe_id:'',query_id:'',query_out:'',period:{enabled:false,control_point:'',unit:'month',from_offset:-1,to_offset:0},schedules:[]});$('#modal-title').textContent=job?'対象を編集':'対象を追加';$('#m-id').value=editing.id;$('#m-name').value=editing.name;$('#m-enabled').checked=editing.enabled;$('#m-rne-path').value=editing.rne_path||'';$('#m-output').value=editing.output_folder||cfg.default_output_folder;refreshPathControls($('#editor'));editing.output_format=normalizeFormat(editing.output_format);editing.extra_formats=(editing.extra_formats||[]).map(normalizeFormat);editing.index_columns=(editing.index_columns||[]).map(String);if($('#m-skip-unchanged'))$('#m-skip-unchanged').checked=!!editing.skip_if_unchanged;if($('#m-index-columns'))$('#m-index-columns').value=(editing.index_columns||[]).join(', ');$('#m-format').value=editing.output_format;$('#m-output-file').value=editing.output_file;$('#m-table').value=editing.table;$('#m-sheet').value=editing.sheet;releaseTypeHint(false);$('#m-type').value=editing.type;if($('#m-comment'))$('#m-comment').value=editing.comment||'';if($('#m-group'))$('#m-group').value=editing.group||'';if($('#m-split-mode'))$('#m-split-mode').value=editing.split_mode||'auto';if($('#m-split-shape'))$('#m-split-shape').value=editing.split_shape||'auto';if($('#m-axis-mode'))$('#m-axis-mode').value=editing.row_axis_mode||'first';if($('#m-axis-index'))$('#m-axis-index').value=editing.row_axis_index||1;AXIS_PICK.forEach(g=>{if($(g.n))$(g.n).innerHTML=`<option value="${E(editing.row_axis_name||'')}">${E(editing.row_axis_name||'（先に「RNEを調査」）')}</option>`;if($(g.m))$(g.m).value=editing.row_axis_mode||'first';if($(g.i))$(g.i).value=editing.row_axis_index||1});syncAxisPick();setSource(editing.source||'rne');fillFolder(editing.folder);if($('#m-text-path'))$('#m-text-path').value=editing.text_path||'';fillLayoutPicker(editing.layout_id||'');fillRecipePicker(editing.recipe_id||'');fillQueryPicker(editing.query_id||'',editing.query_out||'');syncOutputExtension();initNaming(editing);setPeriodUI(editing.period);renderRuntimeSplit(null);inspReset();refreshTypeHint();loadMaster(false);splitTrialPoll();rulesRender();updatePeriodBadge();loadJobTrend(editing.id);fillVariants(editing);fillPost(editing);setEditorTab('basic');refreshPathControls($('.src-pane[data-src="folder"]'));askFolder(true);$('#editor').showModal()}
+function openEditor(job){editingFrom=job&&cfg.jobs.includes(job)?structuredClone(job):null;editing=structuredClone(job||{id:uid(),name:'新しい対象',enabled:true,rne:'NEW.RNE',rne_path:cfg.rne_folder+'\\NEW.RNE',output_folder:cfg.default_output_folder,output_format:DEFAULT_FORMAT,output_file:'NEW'+expectedExt(DEFAULT_FORMAT),extra_formats:[],table:'仕掛',sheet:'Page1',type:'詳細データ',naming_mode:'fixed',output_pattern:'',comment:'',group:'',split_mode:'auto',split_shape:'auto',source:'rne',text_path:'',layout_id:'',recipe_id:'',query_id:'',query_out:'',period:{enabled:false,control_point:'',unit:'month',from_offset:-1,to_offset:0},schedules:[]});$('#modal-title').textContent=job?'対象を編集':'対象を追加';$('#m-id').value=editing.id;$('#m-name').value=editing.name;$('#m-enabled').checked=editing.enabled;$('#m-rne-path').value=editing.rne_path||'';$('#m-output').value=editing.output_folder||cfg.default_output_folder;refreshPathControls($('#editor'));editing.output_format=normalizeFormat(editing.output_format);editing.extra_formats=(editing.extra_formats||[]).map(normalizeFormat);editing.index_columns=(editing.index_columns||[]).map(String);if($('#m-skip-unchanged'))$('#m-skip-unchanged').checked=!!editing.skip_if_unchanged;if($('#m-index-columns'))$('#m-index-columns').value=(editing.index_columns||[]).join(', ');$('#m-format').value=editing.output_format;$('#m-output-file').value=editing.output_file;$('#m-table').value=editing.table;$('#m-sheet').value=editing.sheet;releaseTypeHint(false);$('#m-type').value=editing.type;if($('#m-comment'))$('#m-comment').value=editing.comment||'';if($('#m-group'))$('#m-group').value=editing.group||'';if($('#m-split-mode'))$('#m-split-mode').value=editing.split_mode||'auto';if($('#m-split-shape'))$('#m-split-shape').value=editing.split_shape||'auto';if($('#m-axis-mode'))$('#m-axis-mode').value=editing.row_axis_mode||'first';if($('#m-axis-index'))$('#m-axis-index').value=editing.row_axis_index||1;AXIS_PICK.forEach(g=>{if($(g.n))$(g.n).innerHTML=`<option value="${E(editing.row_axis_name||'')}">${E(editing.row_axis_name||'（先に「RNEを調査」）')}</option>`;if($(g.m))$(g.m).value=editing.row_axis_mode||'first';if($(g.i))$(g.i).value=editing.row_axis_index||1});syncAxisPick();setSource(editing.source||'rne');fillFolder(editing.folder);if($('#m-text-path'))$('#m-text-path').value=editing.text_path||'';fillLayoutPicker(editing.layout_id||'');fillRecipePicker(editing.recipe_id||'');fillQueryPicker(editing.query_id||'',editing.query_out||'');syncOutputExtension();initNaming(editing);setPeriodUI(editing.period);renderRuntimeSplit(null);inspReset();refreshTypeHint();loadMaster(false);splitTrialPoll();rulesRender();updatePeriodBadge();loadJobTrend(editing.id);fillVariants(editing);fillPost(editing);setEditorTab('basic');refreshPathControls($('.src-pane[data-src="folder"]'));askFolder(true);$('#editor').showModal()}
 $('#m-format').onchange=()=>{syncOutputExtension();if(currentNamingMode()==='template')refreshNamePreview();if($('#m-layout'))fillLayoutPicker($('#m-layout').value)};$('#m-rne-check').onclick=async()=>{showWaiting('RNEファイル確認中','設定場所と周辺フォルダーを検索しています...');try{let temp={item:'rne',job_id:editing.id,label:editing.rne,configured:$('#m-rne-path').value,resolved:$('#m-rne-path').value,candidates:[],ok:false};let r=await fetch('/api/path-check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({item:'rne',job_id:editing.id,value:$('#m-rne-path').value,expected_name:$('#m-rne-path').value.split(/[\\/]/).pop()})}),d=await r.json();if(r.ok)showPathResult(d);else toast(d.error)}finally{hideWaiting()}};$('#m-rne-pick').onclick=async()=>{let p=await browse('file',$('#m-rne-path').value,[['RNEファイル','*.RNE'],['すべて','*.*']]);if(p){let i=$('#m-rne-path'),wasRel=wasRelativePath(i);i.value=p;if(wasRel)await convertPath(i,'relative');i._refreshPathControl?.();refreshTypeHint()}};$('#m-output-pick').onclick=async()=>{let p=await browse('folder',$('#m-output').value);if(p){let i=$('#m-output'),wasRel=wasRelativePath(i);i.value=p;if(wasRel)await convertPath(i,'relative');i._refreshPathControl?.()}};enhancePathInput($('#m-rne-path'),'file',()=>cfg.rne_folder||'.\\rne');enhancePathInput($('#m-output'),'folder');$('#m-rne-path').addEventListener('input',()=>{renderInspTarget();refreshTypeHint()});$('#m-name').addEventListener('input',()=>renderInspTarget());
 /* 有効・無効は押した瞬間に効かせる。「設定を反映」を押し忘れて閉じると
    黙って元へ戻る、という切れ目を作らない。まだ保存していない新規の対象だけは
@@ -1535,11 +1537,11 @@ async function applyJob(close=true,quiet=false){
  let i=cfg.jobs.findIndex(j=>j.id===updated.id);
  if(i<0)cfg.jobs.unshift(updated);else cfg.jobs[i]=updated;
  editing=structuredClone(updated);
- let payload=structuredClone(cfg);
  if(!quiet)showWaiting('設定を保存中',`${formatName(updated.output_format)} / ${updated.output_file}`);
  try{
-  let r=await putConfig(payload),d=await r.json();
-  if(!r.ok)throw Error(d.error||'設定保存失敗');
+  let r=await putConfig(editingFrom);
+  if(!r.ok)throw Error(r.error);
+  editingFrom=structuredClone(cfg.jobs.find(j=>j.id===updated.id)||null);
   if(close){$('#editor').close();await init();toast(`保存完了: ${formatName(updated.output_format)} / ${updated.output_file}`)}
   else{render();saveState('対象の設定を保存しました','is-ok');
    // 保存して初めて「保存済みの対象」になる。測れるものを聞き直さないと、
@@ -1836,19 +1838,122 @@ async function loadMachinePaths(){
    保存した直後に、まとめて1回だけ調べ直す。 */
 function refreshMachinePaths(delay){clearTimeout(mpTimer);mpTimer=setTimeout(loadMachinePaths,delay||400)}
 if($('#mp-reload'))$('#mp-reload').onclick=()=>{clearTimeout(mpTimer);loadMachinePaths()};
-/* 設定の全量保存は、送った内容で対象も実績も置き換える。画面を2つ開いていると、
-   古い写しを持ったタブが相手の追加した対象を消していた。版を持ち回り、サーバーに
-   食い違いを断ってもらう（409）。断られたら黙って読み直す。 */
-async function putConfig(body){
- let r=await fetch('/api/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
- try{
-  let d=await r.clone().json();
-  if(d&&d.settings_revision!=null&&cfg)cfg.settings_revision=d.settings_revision;
-  if(r.status===409){await init();toast('ほかの画面で設定が変わっていたため、最新の内容を読み直しました');}
- }catch{}
- return r;
+/* 設定の保存。送った内容で全体を置き換えるので、版を持ち回り、食い違いはサーバーに断ってもらう（409）。
+   断られたら、読み込んだとき（cfgBase）・自分の分（cfg）・いまの設定の 3 つを比べ、直した所だけを合わせて送り直す
+   （config-merge.js）。同じ所を両方で直していたときだけ、どちらを残すかを聞く（askClashes）。
+   保存は 1 つずつ順に行い、送る中身は順番が来たときの cfg から作る（並んで送ると、自分の保存どうしが食い違うため）。
+   from … 編集画面で開いたときの対象。開いているあいだに、ほかの画面の変更が一覧へ入っていても気づけるようにする。 */
+let cfgBase=null,cfgTurn=Promise.resolve();
+async function readConfig(){
+ let c=await fetch('/api/config').then(r=>r.json());
+ c.jobs.forEach(j=>{j.id=j.id||uid();j.name=j.name||j.rne.replace(/\.RNE$/i,'');j.schedules=j.schedules||[]});
+ return c;
 }
-async function init(){cfg=await fetch('/api/config').then(r=>r.json());cfg.jobs.forEach(j=>{j.id=j.id||uid();j.name=j.name||j.rne.replace(/\.RNE$/i,'');j.schedules=j.schedules||[]});$('#pathform').innerHTML=pathRowsHtml(k=>!PATH_HOME[k])+'<p class="pf-divider" id="pf-divider" hidden>いまは使っていない場所</p>';if($('#pathform-conn'))$('#pathform-conn').innerHTML=pathRowsHtml(k=>PATH_HOME[k]==='#pathform-conn');
+/* 読み直し。保存と入れ違いにならないよう、同じ順番の列に並べる */
+function loadConfig(){
+ let done=cfgTurn.then(readConfig).then(c=>{cfg=c;cfgBase=structuredClone(c)});
+ cfgTurn=done.catch(()=>{});return done;
+}
+function putConfig(from){
+ let answer=cfgTurn.then(()=>sendConfig(from));
+ // 保存すると、サーバーが形をそろえる（拡張子など）。そろえた後の中身を、次に比べる元にしてから次の保存へ進む
+ cfgTurn=answer.then(async d=>{if(!d.ok)return;let c=await readConfig();if(c.settings_revision===cfgBase.settings_revision){takeIn(cfgBase,c);cfgBase=c}if(d.joined){render();fillSuggestions()}}).catch(()=>{});
+ return answer;
+}
+async function sendConfig(from){
+ let sent=structuredClone(cfg),body=sent,base=cfgBase,joined=false,r=null;
+ let send=()=>fetch('/api/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ let known=from&&base.jobs.find(j=>j.id===from.id);
+ if(from&&!DRMerge.same(known,from))base={...base,jobs:base.jobs.filter(j=>j!==known).concat(from)};
+ else r=await send();
+ for(let n=0;(!r||r.status===409)&&n<5;n++){
+  let now=await readConfig(),m=DRMerge.merge(base,body,now);
+  if(m.clashes.length){
+   let picks=await askClashes(m.clashes);
+   if(!picks)return {ok:false,later:m.clashes.length,error:'まだ保存していません。保存するときに、残すほうを選べます'};
+   m=DRMerge.merge(base,body,now,picks);
+  }
+  joined=joined||m.joined;body=m.value;base=now;r=await send();
+ }
+ let d=await r.json().catch(()=>({}));
+ if(!r.ok)return {ok:false,error:d.error||'HTTP '+r.status};
+ body.settings_revision=d.settings_revision;
+ takeIn(sent,body);cfgBase=structuredClone(body);
+ if(joined)toast('ほかの画面の変更と合わせて保存しました');
+ return {ok:true,joined};
+}
+/* 食い違いを、利用者の言葉で見せるための呼び名。ここに無い項目は「そのほかの設定」にまとめる */
+const JOB_WORD={source:'入力の種類',rne_path:'RNEファイル',text_path:'テキストファイル',sheet:'読込シート',type:'読込形式',output_folder:'出力先',output_format:'出力形式',output_file:'ファイル名',
+ output_pattern:'命名パターン',extra_formats:'同時に出す形式',table:'テーブル名',skip_if_unchanged:'前回と同じなら更新しない',index_columns:'索引の列',period:'期間',variants:'値ごとの出力',folder:'調べるフォルダー',post:'出力のあとの処理',
+ layout_id:'読取マスタ',recipe_id:'結合マスタ',query_id:'クエリ',query_out:'出すクエリ',name:'名前',enabled:'有効・無効',group:'グループ',comment:'コメント',viewer:'データビュワーの見せ方',schedules:'自動実行'};
+/* 利用者に見せて意味が通る値。番号や入れ子の設定は、値ではなく「変えた」とだけ言う */
+const JOB_PLAIN=['rne_path','text_path','sheet','type','output_folder','output_format','output_file','output_pattern','extra_formats','table','skip_if_unchanged','index_columns','name','enabled','group','comment'];
+function clashValue(k,v){
+ if(k==='enabled')return v===false?'無効':'有効';
+ if(k==='output_format')return formatName(normalizeFormat(v));
+ if(k==='extra_formats')v=(v||[]).map(formatName);
+ if(Array.isArray(v))v=v.join('・');
+ return v===true?'する':v===false?'しない':v===''||v==null?'（なし）':String(v);
+}
+const CLASH_SKIP=['output_plan','output_is_variable','rne'];       // 直した所に数えない項目（サーバーが付ける物・RNEファイルから決まる物）
+const clashRule=r=>r?`${scheduleSummary(r)}${r.enabled===false?'（止めている）':''}`:'（なし）';
+/* 1 件の食い違い → 直した所の呼び名と、項目ごとの「元・あなた・ほかの画面」 */
+function clashRows(c){
+ let {was,mine,theirs}=c,pick=(k,name,f)=>({k:name,was:f(was),me:f(mine),you:f(theirs),meNew:!DRMerge.same(was?.[k],mine?.[k]),youNew:!DRMerge.same(was?.[k],theirs?.[k])});
+ if(c.unit==='gone'){
+  let thing=c.rule!=null?'この予定':'この対象',left=mine||theirs,ks=c.rule!=null?['']:Object.keys({...was,...left}).filter(k=>!CLASH_SKIP.includes(k)&&!DRMerge.same(was[k],left[k]));
+  // 値で言える物から 3 つまで。残りは数だけ言う
+  ks.sort((a,b)=>JOB_PLAIN.includes(b)-JOB_PLAIN.includes(a));
+  let lines=ks.slice(0,3).map(k=>k===''?['',clashRule(was),`「${clashRule(left)}」に変えた`]:JOB_PLAIN.includes(k)?[JOB_WORD[k],clashValue(k,was[k]),`「${clashValue(k,left[k])}」に変えた`]:[JOB_WORD[k]||'そのほかの設定','','変えた']);
+  if(ks.length>3)lines.push(['',"",`ほか ${ks.length-3} か所を変えた`]);
+  // 左右で行数が違うので、消した側は 1 行だけにする
+  return lines.map(([k,old,now],n)=>({k,was:old,me:mine?now:n?null:thing+'を消した',you:theirs?now:n?null:thing+'を消した',meNew:true,youNew:true,meGone:!mine,youGone:!theirs}));
+ }
+ if(c.unit==='schedule')return [{k:'',was:clashRule(was),me:clashRule(mine),you:clashRule(theirs),meNew:true,youNew:true}];
+ if(c.unit==='setting'){let plain=x=>x===null||typeof x!=='object',f=x=>plain(x)?clashValue('',x):null;
+  return [plain(mine)&&plain(theirs)?{k:'',was:f(was),me:f(mine),you:f(theirs),meNew:true,youNew:true}:{k:'',was:'',me:'変えた',you:'変えた',meNew:true,youNew:true}]}
+ if(c.unit!=='content')return JOB_PLAIN.includes(c.unit)?[{...pick('',"",x=>clashValue(c.unit,x)),meNew:true,youNew:true}]:[{k:'',was:'',me:'変えた',you:'変えた',meNew:true,youNew:true}];
+ let out=[],rest=[false,false];
+ for(let k of Object.keys({...was,...mine,...theirs})){
+  let a=!DRMerge.same(was?.[k],mine[k]),b=!DRMerge.same(was?.[k],theirs[k]);
+  if(!a&&!b||CLASH_SKIP.includes(k))continue;
+  if(!JOB_WORD[k]){rest=[rest[0]||a,rest[1]||b];continue}
+  let show=JOB_PLAIN.includes(k),f=(x,on)=>show?clashValue(k,x?.[k]):on?'変えた':'元のまま';
+  out.push({k:JOB_WORD[k],was:show?f(was):'',me:f(mine,a),you:f(theirs,b),meNew:a,youNew:b});
+ }
+ if(rest[0]||rest[1])out.push({k:'そのほかの設定',was:'',me:rest[0]?'変えた':'元のまま',you:rest[1]?'変えた':'元のまま',meNew:rest[0],youNew:rest[1]});
+ return out;
+}
+function clashName(c){
+ if(c.unit!=='setting')return [c.name||'（名前なし）',c.rule!=null?`自動実行「${c.rule}」`:c.unit==='gone'?'対象そのもの':c.unit==='content'?'':JOB_WORD[c.unit]];
+ let f=SETTING_FIELDS.find(f=>f.parts.some(p=>p.key===c.name));
+ return ['共通設定',f?.label||paths[c.name]?.[0]||'そのほかの設定'];
+}
+/* 同じ所を両方で直していたときに、どちらを残すかを聞く。答えは {食い違いの鍵: 'mine'|'theirs'}。「あとで決める」は null */
+function askClashes(list){
+ let dlg=$('#clash-dialog'),picks=Object.fromEntries(list.map(c=>[c.key,'mine'])),many=list.length>1;
+ let side=(c,i,who)=>{let me=who==='mine';
+  return `<td><label class="cl-pick"><input type="radio" name="clash-${i}" value="${who}" data-i="${i}" ${me?'checked':''}><span>${clashRows(c).filter(x=>(me?x.me:x.you)!=null).map(x=>{let on=me?x.meNew:x.youNew,gone=me?x.meGone:x.youGone;
+   return `<span class="cl-v${on?' is-new':''}${gone?' is-gone':''}">${x.k&&!gone?`<small>${E(x.k)}</small>`:''}<b>${E(me?x.me:x.you)}</b></span>`}).join('')}</span></label></td>`};
+ let all=who=>many?`<button type="button" class="cl-all" data-all="${who}">すべてこちら</button>`:'';
+ $('#clash-body').innerHTML=`<table class="cl-table"><thead><tr><th>直した所</th><th>あなたの変更${all('mine')}</th><th>ほかの画面の変更${all('theirs')}</th></tr></thead><tbody>${list.map((c,i)=>{
+  let [who,what]=clashName(c),was=clashRows(c).filter(x=>x.was);
+  return `<tr><th scope="row"><b>${E(who)}</b>${what?`<span>${E(what)}</span>`:''}${was.length?`<small class="cl-was">${was.map(x=>`<span>元の${x.k?E(x.k):'内容'} ${E(x.was)}</span>`).join('')}</small>`:''}</th>${side(c,i,'mine')}${side(c,i,'theirs')}</tr>`}).join('')}</tbody></table>`;
+ $('#clash-note').textContent=`${list.length} 件あります。残すほうを選んで「この内容で保存する」を押してください。ぶつかっていない変更は、両方ともそのまま残ります`;
+ let paint=()=>dlg.querySelectorAll('.cl-all').forEach(b=>b.setAttribute('aria-pressed',String(Object.values(picks).every(v=>v===b.dataset.all))));
+ $('#clash-body').onchange=e=>{picks[list[e.target.dataset.i].key]=e.target.value;paint()};
+ dlg.querySelectorAll('.cl-all').forEach(b=>b.onclick=()=>{dlg.querySelectorAll(`input[value="${b.dataset.all}"]`).forEach(x=>{x.checked=true;picks[list[x.dataset.i].key]=x.value});paint()});
+ paint();
+ return new Promise(done=>{
+  let end=v=>{dlg.close();done(v)};
+  $('#clash-save').onclick=()=>end(picks);$('#clash-later').onclick=()=>end(null);
+  dlg.oncancel=e=>{e.preventDefault();end(null)};
+  dlg.showModal();$('#clash-save').focus();
+ });
+}
+/* 保存しているあいだに直した分を残したまま、cfg を next の中身にする */
+function takeIn(sent,next){DRMerge.settle(cfg,DRMerge.merge(sent,cfg,next,DRMerge.MINE).value)}
+async function init(){await loadConfig();$('#pathform').innerHTML=pathRowsHtml(k=>!PATH_HOME[k])+'<p class="pf-divider" id="pf-divider" hidden>いまは使っていない場所</p>';if($('#pathform-conn'))$('#pathform-conn').innerHTML=pathRowsHtml(k=>PATH_HOME[k]==='#pathform-conn');
 // 参照ボタンは .pathpick で名指しする。data-k だけで拾うと、確認ボタンが先に居る4件で
 // 参照の代わりに確認へ結びついてしまい、参照が何も起きなくなる。
 Object.entries(paths).forEach(([k,a])=>{$('#'+k).onchange=e=>{cfg[k]=e.target.value;dirty();refreshMachinePaths()};document.querySelector(`.pathpick[data-k="${k}"]`).onclick=async()=>{let p=await browse(a[1],cfg[k],a[2]);if(p){cfg[k]=p;$('#'+k).value=p;$('#'+k)._refreshPathControl?.();dirty();refreshMachinePaths()}}});
@@ -2137,8 +2242,7 @@ if($('#dll-root-reset'))$('#dll-root-reset').onclick=async()=>{setDllRoots(DLL_D
 if($('#dll-depth'))$('#dll-depth').onchange=()=>saveDllRoots();
 async function testNavigatorApi(){
  let b=$('#api-test'),box=$('#api-attempts'),inp=$('#navigator-api-dll');
- if(inp&&cfg){cfg.navigator_api_dll=inp.value.trim();let payload=structuredClone(cfg);
-  await putConfig(payload);}
+ if(inp&&cfg){cfg.navigator_api_dll=inp.value.trim();await putConfig();}
  if(b)b.disabled=true;
  renderApiReadiness(null);
  showWaiting('Navigator APIを確認中','探す範囲の候補・bit数・依存ランタイムを順に確かめています...','api');
@@ -2226,7 +2330,7 @@ document.addEventListener('click',e=>{if(!e.target.closest('.exit-split'))openEx
 document.addEventListener('keydown',e=>{if(e.key==='Escape')openExitMenu(false)});
 paintExitMode();
 
-function resetEditorState(){editing=null;editingRule=null;$('#editor form')?.reset();$('#rule-editor form')?.reset();if($('#m-rules'))$('#m-rules').innerHTML='';if($('#r-detail'))$('#r-detail').innerHTML=''}$('#editor').addEventListener('close',resetEditorState);$('#rule-editor').addEventListener('close',()=>{editingRule=null;$('#rule-editor form')?.reset();if($('#r-detail'))$('#r-detail').innerHTML=''});$('#path-suggestion').addEventListener('close',()=>{$('#suggest-content').innerHTML=''});window.addEventListener('pageshow',()=>{$$('dialog').forEach(d=>{if(d.open)d.close()});resetEditorState()});
+function resetEditorState(){editing=null;editingFrom=null;editingRule=null;$('#editor form')?.reset();$('#rule-editor form')?.reset();if($('#m-rules'))$('#m-rules').innerHTML='';if($('#r-detail'))$('#r-detail').innerHTML=''}$('#editor').addEventListener('close',resetEditorState);$('#rule-editor').addEventListener('close',()=>{editingRule=null;$('#rule-editor form')?.reset();if($('#r-detail'))$('#r-detail').innerHTML=''});$('#path-suggestion').addEventListener('close',()=>{$('#suggest-content').innerHTML=''});window.addEventListener('pageshow',()=>{$$('dialog').forEach(d=>{if(d.open)d.close()});resetEditorState()});
 
 
 
@@ -6815,7 +6919,7 @@ async function relSaveDir(value){
  let r=await relPost('/api/release/dir',{value}),d=await r.json().catch(()=>({}));
  if(!r.ok){$('#rel-dir-note').textContent=d.error||'変えられませんでした';return}
  // 共有の設定（マスター）が変わったので、画面の写しの版も合わせる（あとの自動保存が「ほかの画面で変わった」と断られない）
- if(cfg){cfg.update_dir=d.value;if(d.settings_revision!=null)cfg.settings_revision=d.settings_revision}
+ if(cfg){cfg.update_dir=d.value}
  $('#rel-dir-note').textContent=(d.changed?(d.value?`置き場を ${d.value} にしました。このPCは次の起動から見ます。同じ設定を使うほかのPCでは、「配布と更新」で確かめてから移ります。`:'既定の置き場に戻しました。'):'変わっていません。')+(d.note?` ${d.note}`:'');
  if(d.value&&$('#rel-dir-input'))$('#rel-dir-input').value=d.value;
  loadRelease();relDirPreview();

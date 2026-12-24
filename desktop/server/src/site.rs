@@ -10,12 +10,13 @@ use crate::accounts::{new_password, Account, Accounts, Change};
 use crate::audit::Audit;
 use crate::guard::{same, Guard};
 use crate::pages;
-use crate::roles::{self, Role, ROLES};
+use crate::roles::{self, Role, Stop, ROLES};
 use crate::session::{Sessions, Who};
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, Response};
 use datarelay_core::web::{self, error_reply};
+use datarelay_core::writer::moved_on;
 use datarelay_core::{Ask, Core, Reply};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -167,27 +168,30 @@ impl Site {
             return web::dress(r, "server");
         }
         let rule = roles::rule(method, path);
-        let need = match &rule {
+        let role_stop = |why: String| Some(web::dress(error_reply(403, "role", &why), "server"));
+        let stop = match &rule {
             None => return web::dress(error_reply(404, "not_found", "ありません。"), "server"),
-            Some(r) if me.role < r.role => Some(format!("この操作は「{}」から使えます。", r.role.label())),
+            Some(r) if me.role < r.role => role_stop(format!("この操作は「{}」から使えます。", r.role.label())),
             Some(_) if me.role == Role::Edit => {
                 let now = || {
                     let ask = Ask { method: "GET", path: "/api/config", query: "", headers: vec![], body: &[] };
                     serde_json::from_slice(&self.core.answer(&ask).body).unwrap_or(Value::Null)
                 };
-                roles::beyond_edit(method, path, &c.body, now)
-                    .map(|what| format!("共通設定（{what}）を変えられるのは「{}」だけです。", Role::Manage.label()))
+                match roles::beyond_edit(method, path, &c.body, now) {
+                    Some(Stop::Common(what)) => {
+                        role_stop(format!("共通設定（{what}）を変えられるのは「{}」だけです。", Role::Manage.label()))
+                    }
+                    Some(Stop::Moved(now)) => Some(web::dress(moved_on(now), "server")),
+                    None => None,
+                }
             }
             Some(_) => None,
         };
         let act = rule.map_or("", |r| r.act);
-        let reply = match need {
-            Some(why) => web::dress(error_reply(403, "role", &why), "server"),
-            None => {
-                let ask = Ask { method, path, query: &c.query, headers: c.headers.clone(), body: &c.body };
-                web::dress(self.core.answer(&ask), "core")
-            }
-        };
+        let reply = stop.unwrap_or_else(|| {
+            let ask = Ask { method, path, query: &c.query, headers: c.headers.clone(), body: &c.body };
+            web::dress(self.core.answer(&ask), "core")
+        });
         if !act.is_empty() {
             self.note(&me.name, act, &target(path, &c.body), reply.status);
         }
