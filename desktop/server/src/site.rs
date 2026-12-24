@@ -8,6 +8,7 @@
 
 use crate::accounts::{new_password, Account, Accounts, Change};
 use crate::audit::Audit;
+use crate::files;
 use crate::guard::{same, Guard};
 use crate::pages;
 use crate::roles::{self, Role, Stop, ROLES};
@@ -25,14 +26,14 @@ use std::time::Instant;
 
 /// 1 回に受け取る本文の大きさの上限。画面が送る物のうち一番大きいのは、見本のファイルと設定のひとまとめ。
 const BODY_LIMIT: usize = 64 * 1024 * 1024;
-/// サーバー版だけの画面の部品（利用者・操作の記録・自分の札）。exe に組み込み、画面を返すときに足す。
-const UI_JS: &str = include_str!("../ui/server.js");
+/// サーバー版だけの画面の部品（利用者・操作の記録・自分の札・サーバーの中のファイルを選ぶ小窓）。exe に組み込み、画面を返すときに足す。
+const UI_JS: &str = concat!(include_str!("../ui/server.js"), "\n", include_str!("../ui/files.js"));
 const UI_CSS: &str = include_str!("../ui/server.css");
 /// ログインの前の人から受け取る大きさの上限
 const LOGIN_LIMIT: usize = 8 * 1024;
 
 /// 窓だけができる操作。サーバーでそのまま行うと、サーバーの画面にダイアログが出る・全員の画面が止まる。
-/// ブラウザーで使える形にするのは段 3（docs/SERVER_PLAN.md）。
+/// 選ぶ・開くの 3 つは、画面の部品（ui/files.js）が送る前に受け取るので、ふつうはここまで来ない。
 const WINDOW_ONLY: [&str; 6] =
     ["/api/pick-file", "/api/pick-folder", "/api/open-path", "/api/shutdown-app", "/api/restart-app", "/api/stay-resident"];
 
@@ -218,6 +219,8 @@ impl Site {
                 );
             }
             ("POST", "password") => return done(self.own_password(me, &sent)),
+            ("POST", "files") if me.role >= Role::Edit => return done(self.files(&sent)),
+            ("POST", "files") => return error_reply(403, "role", &format!("この操作は「{}」から使えます。", Role::Edit.label())),
             _ => {}
         }
         if me.role < Role::Manage {
@@ -235,6 +238,21 @@ impl Site {
             ("DELETE", Some(("accounts", id))) => done(self.remove_account(me, id)),
             _ => error_reply(404, "not_found", "ありません。"),
         }
+    }
+
+    /// サーバーの中のフォルダーの中身（files.rs）。場所は、設定に書く形（相対・<PC>・%…%）のままで受け取る。
+    fn files(&self, sent: &Value) -> Result<Value, String> {
+        let bases = self.core.bases().ok_or("アプリの場所が分かりません")?;
+        let at = sent["at"].as_str().unwrap_or("").trim().trim_matches('"');
+        let at = bases.resolve_path((!at.is_empty()).then_some(at), None);
+        let exts: Vec<String> = sent["exts"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_lowercase).collect();
+        let find = sent["find"].as_str().unwrap_or("").to_lowercase();
+        let mut found = files::list(std::path::Path::new(&at), &files::Want { folders: sent["folder"] == true, exts, find })?;
+        // 画面の左に並べる「よく使う場所」。設定に書いた形を、サーバーの道に直して返す
+        if let Some(raw) = sent["places"].as_array() {
+            found["places"] = raw.iter().map(|p| p.as_str().map(|p| bases.resolve_path(Some(p), None))).collect();
+        }
+        Ok(found)
     }
 
     fn own_password(&self, me: &Person, sent: &Value) -> Result<Value, String> {

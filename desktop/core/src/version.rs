@@ -98,7 +98,7 @@ fn docs_dir(core: &Core) -> Option<String> {
 }
 
 /// ファイルの時刻を PC の時刻帯で（Python の datetime.fromtimestamp(...).strftime(fmt)）。
-pub(crate) fn local_time(t: SystemTime, fmt: &str) -> String {
+pub fn local_time(t: SystemTime, fmt: &str) -> String {
     chrono::DateTime::<chrono::Local>::from(t).format(fmt).to_string()
 }
 

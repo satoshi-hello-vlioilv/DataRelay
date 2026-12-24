@@ -11,6 +11,7 @@
 
 mod accounts;
 mod audit;
+mod files;
 mod guard;
 mod pages;
 mod roles;
