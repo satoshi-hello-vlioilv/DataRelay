@@ -13,13 +13,14 @@ let saveTimer=null,saveSeq=0,saveRetry=0;
 function saveState(text,kind){let e=$('#dirty');if(e){e.textContent=text;e.className='autosave-state '+(kind||'')}}
 /* 共通設定の値は、欄を触った時点で cfg.settings へ入る（renderSettingFields）。送る中身は cfg から作る（putConfig） */
 /* 「あとで決める」のあと。直した内容は画面に残っているので、選び直す入口を下の帯に置く */
+const clockText=()=>new Date().toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
 function saveLater(n){
  saveState(`まだ保存していません（ほかの画面と重なった変更 ${n} 件）`,'is-ng');
  let b=document.createElement('button');b.type='button';b.className='save-choose';b.textContent='残すほうを選んで保存する';b.onclick=()=>saveSettingsNow();$('#dirty')?.append(b);
 }
 function scheduleSave(delay=450){clearTimeout(saveTimer);saveTimer=setTimeout(()=>saveSettingsNow(),delay)}
 function saveFailed(why){if(saveRetry<3){saveRetry++;saveState(`保存できません（${why}）／${saveRetry}回目の再試行をします`,'is-ng');scheduleSave(3000)}else saveState(`保存できません（${why}）／画面を再読込してやり直してください`,'is-ng');return false}
-async function saveSettingsNow(){clearTimeout(saveTimer);saveTimer=null;if(!cfg)return false;let seq=++saveSeq;saveState('保存しています','is-saving');try{let r=await putConfig();if(seq!==saveSeq)return true;if(r.later){saveLater(r.later);return false}if(!r.ok)return saveFailed(r.error);saveRetry=0;saveState('自動保存しました '+new Date().toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit',second:'2-digit'}),'is-ok');return true}catch(e){if(seq!==saveSeq)return true;return saveFailed('サーバーへ届きませんでした')}}
+async function saveSettingsNow(){clearTimeout(saveTimer);saveTimer=null;if(!cfg)return false;let seq=++saveSeq;saveState('保存しています','is-saving');try{let r=await putConfig();if(seq!==saveSeq)return true;if(r.later){saveLater(r.later);return false}if(!r.ok)return saveFailed(r.error);saveRetry=0;saveState('自動保存しました '+clockText(),'is-ok');return true}catch(e){if(seq!==saveSeq)return true;return saveFailed('サーバーへ届きませんでした')}}
 /* 対象の編集画面は下書き（editing）を触っているので、閉じるまで保存しない。 */
 function dirty(){if($('#editor')?.open||$('#rule-editor')?.open)return;saveRetry=0;saveState('変更を保存しています','is-saving');scheduleSave()}
 /* 有効・無効は「設定」ではなく「状態」。一覧のバッジ・右クリック・編集画面の
@@ -1534,8 +1535,10 @@ if($('#m-var-add')){
 }
 async function applyJob(close=true,quiet=false){
  const updated=collectJob();
- let i=cfg.jobs.findIndex(j=>j.id===updated.id);
+ let i=cfg.jobs.findIndex(j=>j.id===updated.id),before=cfg.jobs[i];
  if(i<0)cfg.jobs.unshift(updated);else cfg.jobs[i]=updated;
+ // 保存できなかったら一覧は元のまま。直した内容は編集画面に残っている（キャンセルで捨てられる）
+ const putBack=()=>{let k=cfg.jobs.findIndex(j=>j.id===updated.id);if(k>=0)cfg.jobs.splice(k,1,...(before?[before]:[]))};
  editing=structuredClone(updated);
  if(!quiet)showWaiting('設定を保存中',`${formatName(updated.output_format)} / ${updated.output_file}`);
  try{
@@ -1548,7 +1551,7 @@ async function applyJob(close=true,quiet=false){
    // 「先に『設定を反映』で対象を保存してください」のままになる。
    if(typeof tmLoadOptions==='function')tmLoadOptions(true)}
   return true;
- }catch(x){toast(x.message);return false}
+ }catch(x){putBack();toast(x.message);return false}
  finally{if(!quiet)hideWaiting()}
 }
 $('#apply').onclick=async e=>{e.preventDefault();await applyJob(true)};
@@ -1950,6 +1953,26 @@ function askClashes(list){
   dlg.oncancel=e=>{e.preventDefault();end(null)};
   dlg.showModal();$('#clash-save').focus();
  });
+}
+/* ほかの画面が保存した分を、開いたままの画面へ取り込む。まだ保存していない自分の変更は残す。
+   自分の変更と重なっているときは何もしない（保存するときに、どちらを残すかを聞く） */
+function catchUp(rev){
+ let done=cfgTurn.then(async()=>{
+  if(cfgBase.settings_revision===rev)return;
+  let now=await readConfig(),m=DRMerge.merge(cfgBase,cfg,now);
+  if(m.clashes.length)return;
+  DRMerge.settle(cfg,m.value);cfgBase=now;
+  if(!m.joined)return;
+  render();fillSuggestions();showSettings();
+  if(!saveTimer)saveState('ほかの画面の変更を取り込みました '+clockText(),'is-ok');
+ });
+ cfgTurn=done.catch(()=>{});return done;
+}
+/* 共通設定の欄を、いまの cfg の値にする。入力の途中の欄には触らない */
+function showSettings(){
+ if(document.activeElement?.closest('.settings-pane'))return;
+ Object.keys(paths).forEach(k=>{let i=$('#'+k);if(i){i.value=cfg[k]||'';i._refreshPathControl?.()}});
+ renderSettingFields();
 }
 /* 保存しているあいだに直した分を残したまま、cfg を next の中身にする */
 function takeIn(sent,next){DRMerge.settle(cfg,DRMerge.merge(sent,cfg,next,DRMerge.MINE).value)}

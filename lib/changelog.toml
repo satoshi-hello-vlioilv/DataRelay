@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.245.0"
+date = "2026-12-24"
+title = "ほかの人が直した内容を、開いたままの一覧へ自動で出す（サーバー版）"
+notes = [
+  "【サーバー版】ほかの人が保存した変更が、開いたままの一覧と共通設定へ、数秒で出るようにした。自分がまだ保存していない変更や、入力の途中の内容は残る。",
+  "編集画面からの保存が終わらなかったとき、一覧は元のままにする。直した内容は編集画面に残る。",
+]
+
+[[release]]
 version = "2.244.0"
 date = "2026-12-24"
 title = "同時に直しても変更が消えない形にした（直した所だけを合わせて保存する）"

@@ -1118,6 +1118,11 @@ fn revision(path: &Path) -> i64 {
     .unwrap_or(0)
 }
 
+/// いまの設定の版。変わったかどうかだけを軽く知りたいとき（サーバー版が、開いたままの画面へ知らせる）に使う。
+pub fn current_revision() -> i64 {
+    revision(&crate::writer::local_db())
+}
+
 /// 写しがどのマスターの写しかの記録と比べる字（os.path.normcase(os.path.abspath(マスター))）。
 pub(crate) fn owner_text(master: &str) -> String {
     let abs = if paths::is_absolute(master) {

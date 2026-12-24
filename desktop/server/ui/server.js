@@ -16,7 +16,11 @@ async function ask(method,path,body){
 
 /* ---- ログインが切れたら知らせる。編集の途中かもしれないので、勝手には読み直さない */
 const plainFetch=window.fetch;
-window.fetch=async(...a)=>{let r=await plainFetch(...a);if(r.status===401&&r.headers.get('X-DR-By')==='server')lost();return r};
+window.fetch=async(...a)=>{let r=await plainFetch(...a);if(r.status===401&&r.headers.get('X-DR-By')==='server')lost();seen(Number(r.headers.get('X-DR-Config')));return r};
+/* 状態の答えに付いてくる設定の版が、読み込んだときと違えば、ほかの人の変更を取り込む。
+   自分の変更と重なっていて取り込めなかったときは、10 秒おいて試し直す（毎秒は読みに行かない） */
+let tried={rev:0,at:0};
+function seen(rev){if(!rev||!cfgBase||rev===cfgBase.settings_revision||rev===tried.rev&&Date.now()-tried.at<10000)return;tried={rev,at:Date.now()};catchUp(rev).catch(()=>{})}
 function lost(){
  if($('.sv-lost'))return;
  let d=document.createElement('div');d.className='sv-lost';d.setAttribute('role','alert');

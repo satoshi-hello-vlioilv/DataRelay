@@ -198,7 +198,7 @@ fn revision_in(c: &Connection) -> i64 {
         .unwrap_or(0)
 }
 
-fn local_db() -> PathBuf {
+pub(crate) fn local_db() -> PathBuf {
     settings::local_db(Path::new(&paths::py_path(&paths::local_root().to_string_lossy())))
 }
 

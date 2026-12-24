@@ -221,6 +221,13 @@ class PeopleTest(unittest.TestCase):
    self.assertEqual(self.s.json('PUT','/api/config',{**mine,'settings_revision':rev},cookie=me)[0],409,rev)
   self.assertEqual(self.s.json('GET','/api/config')[1],now)
 
+ def test_the_status_tells_that_the_settings_moved_on(self):
+  """画面が 1 秒おきに聞く状態に、設定の版が付く（開いたままの画面が、ほかの人の変更に気づく）"""
+  rev=lambda:int(self.s.ask('GET','/api/status',cookie=self.who['view'][1])[1]['x-dr-config'])
+  _,c=self.s.json('GET','/api/config');self.assertEqual(rev(),c['settings_revision'])
+  _,b=self.s.json('PUT','/api/config',c);self.assertEqual(rev(),b['settings_revision'])
+  self.assertNotIn('x-dr-config',self.s.ask('GET','/api/config')[1],'版を付けるのは状態の答えだけ')
+
  def test_changes_to_a_person_work_at_once(self):
   i,t=self.s.person('変わる人','view');put=lambda b:self.s.json('PUT','/api/server/accounts/'+i,b)
   self.assertEqual(put({'role':'run'})[0],200)
