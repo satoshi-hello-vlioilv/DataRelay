@@ -228,6 +228,21 @@ class PeopleTest(unittest.TestCase):
   _,b=self.s.json('PUT','/api/config',c);self.assertEqual(rev(),b['settings_revision'])
   self.assertNotIn('x-dr-config',self.s.ask('GET','/api/config')[1],'版を付けるのは状態の答えだけ')
 
+ def test_editors_look_into_folders_of_the_server(self):
+  _,edit=self.s.person('場所を選ぶ人','edit');_,run=self.s.person('場所は選べない人','run')
+  with tempfile.TemporaryDirectory() as d:
+   d=pathlib.Path(d);(d/'日次').mkdir()
+   for i,n in enumerate(['古い.txt','新しい.txt','表.xlsx']):
+    (d/n).write_text('x');os.utime(d/n,(1.7e9+i,1.7e9+i))
+   look=lambda who,**b:self.s.json('POST','/api/server/files',b,cookie=who)
+   st,b=look(edit,at=str(d),exts=['.TXT'])
+   self.assertEqual((st,[x['name'] for x in b['dirs']],[x['name'] for x in b['files']],b['other']),(200,['日次'],['新しい.txt','古い.txt'],1))
+   self.assertEqual((look(edit,at=str(d/'表.xlsx'))[1]['file'],look(edit,at=str(d),folder=True)[1]['files']),('表.xlsx',[]))
+   st,b=look(edit,at=f'"{d/"無い"/"所"}"')
+   self.assertEqual((st,b['there'],pathlib.Path(b['at'])),(200,False,d),'無い場所なら、近い所を開いて、無いことも伝える')
+   self.assertEqual(look(run,at=str(d))[0],403)
+   self.assertTrue(b['drives'] and look(edit)[0]==200,'場所を渡さなくても開ける')
+
  def test_changes_to_a_person_work_at_once(self):
   i,t=self.s.person('変わる人','view');put=lambda b:self.s.json('PUT','/api/server/accounts/'+i,b)
   self.assertEqual(put({'role':'run'})[0],200)

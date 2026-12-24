@@ -1,0 +1,268 @@
+{
+ "topic": "サーバー版の「参照」（サーバーの中のファイル・フォルダーを選ぶ）の見せ方",
+ "proposals": "2026-12-picker.js",
+ "sizes": [
+  "1728x1152",
+  "1536x864"
+ ],
+ "rounds": [
+  {
+   "n": 1,
+   "scores": {
+    "今": {
+     "order": 1,
+     "chunk": 1,
+     "hierarchy": 2,
+     "visual": 2,
+     "steps": 0,
+     "no_thinking": 0,
+     "intuitive": 2,
+     "beauty": 10,
+     "consistency": 12,
+     "deduct": -20,
+     "total": 10,
+     "why": "「サーバー版では、この操作はまだ使えません。」と出るだけで、代わりの方法が無い。知らせが上のメニューに重なる"
+    },
+    "A": {
+     "order": 7,
+     "chunk": 7,
+     "hierarchy": 6,
+     "visual": 7,
+     "steps": 9,
+     "no_thinking": 7,
+     "intuitive": 8,
+     "beauty": 18,
+     "consistency": 18,
+     "deduct": -10,
+     "total": 77,
+     "why": "よく使う場所・道筋・一覧・決定の区切りが最もはっきりする。いま開いている場所そのものを選ぶ方法が見えない"
+    },
+    "B": {
+     "order": 6,
+     "chunk": 5,
+     "hierarchy": 6,
+     "visual": 6,
+     "steps": 5,
+     "no_thinking": 5,
+     "intuitive": 7,
+     "beauty": 14,
+     "consistency": 14,
+     "deduct": -5,
+     "total": 63,
+     "why": "親フォルダーを押して選べそう。よく使う場所も絞り込みも無く、同じフォルダーの行が列で違う形になる"
+    },
+    "C": {
+     "order": 5,
+     "chunk": 5,
+     "hierarchy": 6,
+     "visual": 6,
+     "steps": 6,
+     "no_thinking": 6,
+     "intuitive": 7,
+     "beauty": 16,
+     "consistency": 17,
+     "deduct": -10,
+     "total": 64,
+     "why": "新しい物と名前を覚えている物は速い。別のドライブへ行く入口が無い"
+    },
+    "D": {
+     "order": 7,
+     "chunk": 6,
+     "hierarchy": 6,
+     "visual": 7,
+     "steps": 8,
+     "no_thinking": 7,
+     "intuitive": 8,
+     "beauty": 16,
+     "consistency": 17,
+     "deduct": -10,
+     "total": 72,
+     "why": "「上へ」・道筋・絞り込みが揃う。帯が 3 段重なり、選択中の札が決定ボタンと目立ち方を取り合う"
+    },
+    "E": {
+     "order": 6,
+     "chunk": 4,
+     "hierarchy": 6,
+     "visual": 6,
+     "steps": 4,
+     "no_thinking": 5,
+     "intuitive": 7,
+     "beauty": 14,
+     "consistency": 15,
+     "deduct": 0,
+     "total": 67,
+     "why": "位置関係が 1 本の木で見える。数百件あると長く送ることになる"
+    },
+    "F": {
+     "order": 7,
+     "chunk": 5,
+     "hierarchy": 6,
+     "visual": 7,
+     "steps": 6,
+     "no_thinking": 7,
+     "intuitive": 8,
+     "beauty": 17,
+     "consistency": 18,
+     "deduct": -10,
+     "total": 71,
+     "why": "新しい 4 件と、使っている場所が件数つきで出る。残りがあることが示されない"
+    },
+    "G": {
+     "order": 5,
+     "chunk": 4,
+     "hierarchy": 5,
+     "visual": 6,
+     "steps": 6,
+     "no_thinking": 4,
+     "intuitive": 5,
+     "beauty": 11,
+     "consistency": 13,
+     "deduct": -20,
+     "total": 39,
+     "why": "一覧が編集画面の欄名や説明を覆う。決定ボタンが無く、何に決まるか分からない"
+    }
+   }
+  },
+  {
+   "n": 2,
+   "scores": {
+    "H": {
+     "order": 7,
+     "chunk": 7,
+     "hierarchy": 6,
+     "visual": 7,
+     "steps": 9,
+     "no_thinking": 9,
+     "intuitive": 9,
+     "beauty": 17,
+     "consistency": 17,
+     "deduct": -5,
+     "total": 83,
+     "why": "「押すと中を開きます」「5 件・新しい順」で、押すと何が起きるかが読める。同じ場所が左に 2 つの名前で出る"
+    },
+    "K": {
+     "order": 6,
+     "chunk": 6,
+     "hierarchy": 5,
+     "visual": 7,
+     "steps": 7,
+     "no_thinking": 8,
+     "intuitive": 9,
+     "beauty": 16,
+     "consistency": 17,
+     "deduct": 0,
+     "total": 81,
+     "why": "「選ぶ」と「開く」の違いが最もはっきりする。今の場所と、その中のフォルダーが親子に見えない"
+    },
+    "F": {
+     "order": 7,
+     "chunk": 6,
+     "hierarchy": 6,
+     "visual": 7,
+     "steps": 6,
+     "no_thinking": 7,
+     "intuitive": 8,
+     "beauty": 17,
+     "consistency": 16,
+     "deduct": 0,
+     "total": 80,
+     "why": "いつもの物は最短。絞り込みが無く、ほかの場所へは 1 段増える"
+    },
+    "I": {
+     "order": 7,
+     "chunk": 5,
+     "hierarchy": 6,
+     "visual": 7,
+     "steps": 9,
+     "no_thinking": 7,
+     "intuitive": 7,
+     "beauty": 17,
+     "consistency": 17,
+     "deduct": -5,
+     "total": 77,
+     "why": "ファイルが先頭で、並び順が分かる。フォルダーがファイルの下に埋もれる"
+    },
+    "A": {
+     "order": 6,
+     "chunk": 6,
+     "hierarchy": 6,
+     "visual": 6,
+     "steps": 7,
+     "no_thinking": 5,
+     "intuitive": 6,
+     "beauty": 16,
+     "consistency": 15,
+     "deduct": -10,
+     "total": 63,
+     "why": "いま開いている場所そのものを選ぶ方法が見えない"
+    },
+    "J": {
+     "order": 7,
+     "chunk": 5,
+     "hierarchy": 5,
+     "visual": 7,
+     "steps": 7,
+     "no_thinking": 6,
+     "intuitive": 7,
+     "beauty": 16,
+     "consistency": 16,
+     "deduct": -15,
+     "total": 61,
+     "why": "届いたばかりのファイルが分かりやすい。別のドライブへの行き方が無く、同じファイルが 2 か所で選ばれている"
+    },
+    "D": {
+     "order": 6,
+     "chunk": 5,
+     "hierarchy": 5,
+     "visual": 6,
+     "steps": 6,
+     "no_thinking": 5,
+     "intuitive": 7,
+     "beauty": 15,
+     "consistency": 14,
+     "deduct": -10,
+     "total": 59,
+     "why": "A と同じく、いま開いている場所の選び方が見えない。ドライブへは 1 手多い"
+    }
+   },
+   "made_from": "H〜K は 1 回目の良い所の組み合わせ（A の左の場所、D の「上へ」、F の件数つきの場所、C の範囲を書いた絞り込み）。A・D・F は 1 回目の上位 3 案"
+  }
+ ],
+ "chosen": {
+  "id": "H",
+  "round": 2,
+  "why": "1 回目は 80 点以上の案が無かった（1 位 A 77）。2 回目の 1 位 H は 83 点で、2 位 K（81）と 2 点差なので、視覚化＋考えさせないの合計が高い H（16 対 15）にした。",
+  "merged": "採点の指摘から足した: 同じ場所を 1 つにまとめる、場所の道を出す、フォルダーが多いときはたたむ、並べ替え、背後の画面と同じ「×」"
+ },
+ "built": {
+  "scores": {
+   "order": 7,
+   "chunk": 7,
+   "hierarchy": 6,
+   "visual": 7,
+   "steps": 9,
+   "no_thinking": 9,
+   "intuitive": 9,
+   "beauty": 17,
+   "consistency": 18,
+   "deduct": 0,
+   "total": 89,
+   "why": "分かれ方と並び順が読める。見つからないとき・中が空のときも、次にすることが出る"
+  },
+  "compared": {
+   "order": 7,
+   "chunk": 7,
+   "hierarchy": 6,
+   "visual": 7,
+   "steps": 8,
+   "no_thinking": 8,
+   "intuitive": 9,
+   "beauty": 17,
+   "consistency": 16,
+   "deduct": -5,
+   "total": 80,
+   "why": "作った画面と並べて付け直した点"
+  },
+  "after": "採点のあと、残った指摘を直した（道を最後まで出す・たたむ段を 2 段に・件数を右端に揃える・フォルダーの並び順を書く・場面の場所を先頭に・開いた直後の枠を選んだ行に・いまのドライブに色を付ける）。直した後は採点し直していない"
+ }
+}

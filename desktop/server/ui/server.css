@@ -96,3 +96,64 @@ body:has(#paths.on .settings-pane.sv.on) :is(#dirty,:has(+#dirty)){visibility:hi
 .sv-actions td:last-child{overflow-wrap:anywhere}
 .sv-ng{color:#a4362c;font-weight:700}
 .sv-dialog .modal{width:min(420px,92vw)}
+
+/* ---- サーバーの中のファイル・フォルダーを選ぶ小窓（files.js） */
+.fpk{padding:0;border:0;border-radius:16px;box-shadow:0 28px 90px #0b253780}
+.fpk::backdrop{background:#0c25348c;backdrop-filter:blur(2px)}
+.fpk *{box-sizing:border-box}
+.fpk .modal{display:flex;flex-direction:column;gap:0;width:min(960px,94vw);height:min(660px,88vh);font-size:13px}
+.fpk .modalhead{gap:12px;align-items:center}
+.fpk .modalhead small{flex:1;color:var(--sub);font-size:12.5px}
+.fpk h3{display:flex;align-items:baseline;gap:9px;margin:0;font-size:12.5px;font-weight:700;color:#3c5561}
+.fpk h3 small{font-size:12px;font-weight:400;color:var(--sub)}
+.fpk svg{flex:none;color:#5a7783}
+.fpk button:focus-visible{outline:3px solid #0b657755;outline-offset:1px}
+.fpk-two{flex:1;min-height:0;display:grid;grid-template-columns:240px minmax(0,1fr)}
+.fpk-side{overflow:auto;padding:8px 12px 14px;border-right:1px solid #e2eaed;background:#f8fafb}
+.fpk-side h3{padding:10px 10px 5px}
+.fpk-side button{min-height:0;border:0;background:none;color:#17232d;font-size:13px;font-weight:600;text-align:left}
+.fpk-side>button{display:flex;align-items:center;gap:9px;width:100%;height:auto;padding:7px 10px;border-radius:8px}
+.fpk-side>button:hover{background:#eef4f6}
+.fpk-side button[aria-current]{background:#e1f0f3;color:#0b5160}
+.fpk-side span{flex:1;min-width:0}
+.fpk-side em{float:right;font-style:normal;font-weight:400;font-size:12px;color:var(--sub)}
+.fpk-side span small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:400;color:var(--sub)}
+.fpk-side p{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:2px 10px}
+.fpk-side p button:not([aria-current]){background:#fff}
+.fpk-side p button{height:30px;padding:0 13px;border:1px solid #cfdce1;border-radius:7px;color:var(--quiet)}
+.fpk-main{min-width:0;display:flex;flex-direction:column}
+.fpk-bar{display:flex;align-items:center;gap:10px;padding:9px 18px;border-bottom:1px solid #e2eaed}
+.fpk-up{display:flex;align-items:center;gap:5px;height:34px;min-height:0;padding:0 12px;white-space:nowrap;font-size:13px}
+.fpk-trail{flex:1;min-width:0;display:flex;align-items:center;overflow-x:auto;white-space:nowrap;scrollbar-width:none}
+.fpk-trail button{height:30px;min-height:0;padding:0 7px;border:0;border-radius:6px;background:none;color:var(--act);font-size:13px;font-weight:700}
+.fpk-trail button:hover{background:#eef4f6}
+.fpk-trail b{padding:0 7px}.fpk-trail i{color:#8aa0a9;font-style:normal}
+.fpk-find{position:relative;flex:none;width:216px;margin:0}
+.fpk-find svg{position:absolute;left:10px;top:10px}
+.fpk-find input{width:100%;height:36px;margin:0;padding:0 8px 0 33px;font-size:13px;border-radius:8px}
+.fpk-note{margin:0;padding:9px 18px;background:#fff7e6;color:#6d4c07;border-bottom:1px solid #f0dfb8}
+.fpk-note.is-bad{background:#fdeeeb;color:#8c2a1c;border-color:#f3cfc8}
+.fpk-list{flex:1;min-height:0;overflow:auto;padding-bottom:10px}
+.fpk-list.is-slow{opacity:.45}
+.fpk-list h3{padding:13px 18px 8px}
+.fpk-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:0 18px 4px}
+.fpk-tiles button{display:flex;align-items:center;gap:10px;height:48px;min-height:0;padding:0 13px;border:1px solid var(--line);border-radius:9px;background:#fff;color:#17232d;font-size:13px;font-weight:600;text-align:left}
+.fpk-tiles button:hover{border-color:#8fb9c3;background:#f4f9fa}
+.fpk-tiles svg{color:var(--act)}
+.fpk-tiles span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fpk-tiles small{display:block;font-size:12px;font-weight:400;color:var(--sub)}
+.fpk-tiles .fpk-more{justify-content:center;border-style:dashed;color:var(--act)}
+.fpk-file{display:grid;grid-template-columns:22px minmax(0,1fr) 80px 110px;align-items:center;gap:10px;width:100%;height:40px;min-height:0;padding:0 18px;border:0;border-bottom:1px solid #eef3f5;border-radius:0;background:#fff;color:#17232d;font-size:13px;text-align:left}
+.fpk-file:hover{background:#f4f9fa}
+.fpk-file[aria-pressed=true]{background:#e6f3f5;box-shadow:inset 3px 0 var(--act)}
+.fpk-file b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.fpk-file[aria-pressed=true] b{font-weight:700}
+.fpk-file span{font-size:12px;font-weight:400;color:var(--sub);text-align:right}
+.fpk-file:focus-visible{outline-offset:-3px!important}
+.fpk-text{height:auto;min-height:0;padding:0;border:0;background:none;color:var(--act);font-size:12px;font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.fpk-none{margin:0;padding:10px 18px;color:var(--sub)}
+.fpk-now{flex:1;min-width:0}
+.fpk-now small{display:block;font-size:12px;color:var(--sub)}
+.fpk-now b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fpk-now .is-none{font-weight:400;color:var(--sub)}
+.fpk-text:first-of-type{margin-left:auto}
