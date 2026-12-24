@@ -2922,7 +2922,7 @@ setInterval(loadSchedulePreview,60000);loadSchedulePreview();
 /* アプリ監視: 窓（DataRelay.exe）が答えているか。中身は窓と同じプロセスで動くので、窓の答え（/api/desktop-status）と、
    中身まで届く問い合わせ（/api/residency）の往復時間で分かる。3回続けて答えないときだけ知らせを出す（1回の取りこぼしでは出さない）。 */
 let mon={fails:0,busy:false,last:null};
-const MON_PLACE={local:'手元（共有の中身を読む）',beside:'アプリのフォルダー',env:'指定の場所',installed:'このPCの写し（配布）'};
+const MON_PLACE={local:'手元（共有の中身を読む）',beside:'アプリのフォルダー',env:'指定の場所',installed:'このPCの写し（配布）',server:'サーバー'};
 function monTime(s){if(!s)return '—';let d=new Date(String(s).replace(' ','T'));return isNaN(d)?String(s):d.toLocaleString('ja-JP',{hour12:false,month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'})}
 function paintMonitor(st,latency){
  let state=$('#mon-state');if(!state)return;

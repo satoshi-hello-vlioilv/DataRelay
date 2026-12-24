@@ -8,18 +8,11 @@
 //!
 //! 画面の JS は fetch("/api/...") のまま（同じ置き場への問い合わせ）で、ポートも CORS も要らない。
 
+pub use datarelay_core::web::error_reply;
+use datarelay_core::web::{self, attachment_name, percent_encode};
 use datarelay_core::{Ask, Reply};
-use serde_json::json;
-use std::path::{Component, Path, PathBuf};
+use std::path::PathBuf;
 use tauri::http::{Request, Response};
-
-pub fn error_reply(status: u16, kind: &str, message: &str) -> Reply {
-    Reply {
-        status,
-        headers: vec![("Content-Type".into(), "application/json".into())],
-        body: serde_json::to_vec(&json!({"ok": false, "error": message, "kind": kind})).unwrap_or_default(),
-    }
-}
 
 /// 窓そのものが答える問い合わせ（method, path, 本文）→ 答え。None なら中身が答える。
 pub type Native = Box<dyn Fn(&str, &str, &[u8]) -> Option<Reply> + Send + Sync>;
@@ -28,9 +21,8 @@ pub type Native = Box<dyn Fn(&str, &str, &[u8]) -> Option<Reply> + Send + Sync>;
 pub type Saver = Box<dyn Fn(&str, &[u8]) -> Result<Option<PathBuf>, String> + Send + Sync>;
 
 pub struct Router {
-    pub static_dir: PathBuf,
-    /// 画面のひな形（templates/index.html）。差し込みが1つも無い静的な HTML なので Rust が返す
-    pub index_file: PathBuf,
+    /// アプリのフォルダー。画面（templates/index.html と static/）を、ここからじかに返す（差し込みが1つも無い静的な HTML）
+    pub program: PathBuf,
     /// 中身（業務の処理）
     pub core: std::sync::Arc<datarelay_core::Core>,
     pub native: Native,
@@ -45,10 +37,8 @@ impl Router {
         let method = req.method().as_str();
         let (reply, by) = if let Some(r) = (self.native)(method, path, req.body()) {
             (r, "shell")
-        } else if (method == "GET" || method == "HEAD") && path == "/" {
-            (index_page(&self.index_file), "shell")
-        } else if let (true, Some(rest)) = (method == "GET" || method == "HEAD", path.strip_prefix("/static/")) {
-            (static_file(&self.static_dir, rest, query), "shell")
+        } else if let Some(r) = web::screen(&self.program, method, path, query) {
+            (r, "shell")
         } else {
             let headers = req.headers().iter().filter_map(|(k, v)| Some((k.as_str().to_string(), v.to_str().ok()?.to_string()))).collect();
             let ask = Ask { method, path, query, headers, body: req.body() };
@@ -72,139 +62,22 @@ impl Router {
     }
 }
 
-/// 画面（HTML）に付ける Content-Security-Policy。画面の JS が何かの拍子に乗っ取られても（XSS）、外へ送る・外のスクリプトを
-/// 読む・埋め込む・よそへフォームを送ることができないようにする。画面はインラインのスクリプトもイベント属性（onclick= など）も
-/// 使っていない。インラインの style="…" は使っているので、style だけ 'unsafe-inline' を許す。
-pub const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
-                       font-src 'self' data:; connect-src 'self'; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; \
-                       base-uri 'none'; form-action 'self'";
-
+/// 答えを、WebView が受け取る形に直す。
 fn to_response(r: Reply, by: &str) -> Response<Vec<u8>> {
-    let mut b = Response::builder().status(r.status);
-    for (k, v) in &r.headers {
-        b = b.header(k.as_str(), v.as_str());
-    }
-    // 画面（HTML）なら、答えたのが窓でも中身でも CSP を付ける（中身が付けていればそれを使う）
-    let html = r.headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("content-type") && v.to_ascii_lowercase().starts_with("text/html"));
-    if html && !r.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-security-policy")) {
-        b = b.header("Content-Security-Policy", CSP);
-    }
-    b = b.header("X-Content-Type-Options", "nosniff");
-    // どちらが答えたか（自己診断・不具合の切り分けに使う）
-    b = b.header("X-DR-By", by);
+    let r = web::dress(r, by);
+    let b = r.headers.iter().fold(Response::builder().status(r.status), |b, (k, v)| b.header(k.as_str(), v.as_str()));
     b.body(r.body).unwrap_or_else(|_| Response::builder().status(500).body(Vec::new()).unwrap())
-}
-
-/// 画面のひな形。毎回読み直させる（版を入れ替えた直後に古い画面を見せない）。
-pub fn index_page(file: &Path) -> Reply {
-    match std::fs::read(file) {
-        Ok(body) => Reply {
-            status: 200,
-            headers: vec![
-                ("Content-Type".into(), "text/html; charset=utf-8".into()),
-                ("Cache-Control".into(), "no-store, no-cache, must-revalidate, max-age=0".into()),
-            ],
-            body,
-        },
-        Err(e) => error_reply(500, "index_missing", &format!("画面のひな形が読めません（{}）: {e}", file.display())),
-    }
-}
-
-/// 保存名（filename*=UTF-8''… を優先。Flask の send_file は日本語の名前をこの形で付ける）。attachment でなければ None。
-pub fn attachment_name(disp: &str) -> Option<String> {
-    let lower = disp.to_ascii_lowercase();
-    if !lower.trim_start().starts_with("attachment") {
-        return None;
-    }
-    let mut plain = None;
-    for part in disp.split(';').map(str::trim) {
-        if let Some(v) = part.strip_prefix("filename*=") {
-            let v = v.trim_matches('"');
-            let v = v.splitn(3, '\'').nth(2).unwrap_or(v);
-            return Some(percent_decode(v));
-        }
-        if let Some(v) = part.strip_prefix("filename=") {
-            plain = Some(v.trim_matches('"').to_string());
-        }
-    }
-    Some(plain.unwrap_or_else(|| "download".into()))
-}
-
-fn percent_encode(s: &str) -> String {
-    s.bytes()
-        .map(|b| if b.is_ascii_alphanumeric() || b"-_.~/:\\".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
-        .collect()
-}
-
-/// /static/ の下のファイル。アプリの static の外へは出ない（.. や絶対パスは断る）。
-pub fn static_file(root: &Path, rest: &str, query: &str) -> Reply {
-    let decoded = percent_decode(rest);
-    let rel = Path::new(&decoded);
-    if rel.components().any(|c| !matches!(c, Component::Normal(_))) {
-        return error_reply(404, "not_found", "ありません。");
-    }
-    match std::fs::read(root.join(rel)) {
-        Ok(body) => {
-            // 版の付いた URL（?v=指紋。Flask の url_for が付ける）は中身が変わらないので長く使い回す
-            let cache = if query.split('&').any(|kv| kv.starts_with("v=")) { "public, max-age=31536000, immutable" } else { "no-cache" };
-            Reply {
-                status: 200,
-                headers: vec![("Content-Type".into(), mime(&decoded).into()), ("Cache-Control".into(), cache.into())],
-                body,
-            }
-        }
-        Err(_) => error_reply(404, "not_found", "ありません。"),
-    }
-}
-
-pub fn mime(path: &str) -> &'static str {
-    let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-    match ext.as_str() {
-        "js" | "mjs" => "text/javascript; charset=utf-8",
-        "css" => "text/css; charset=utf-8",
-        "html" | "htm" => "text/html; charset=utf-8",
-        "json" | "map" => "application/json",
-        "svg" => "image/svg+xml",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "ico" => "image/x-icon",
-        "woff" => "font/woff",
-        "woff2" => "font/woff2",
-        "ttf" => "font/ttf",
-        "wasm" => "application/wasm",
-        "txt" | "md" => "text/plain; charset=utf-8",
-        _ => "application/octet-stream",
-    }
-}
-
-fn percent_decode(s: &str) -> String {
-    let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
-                out.push(h << 4 | l);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use datarelay_core::web::percent_decode;
+    use std::path::Path;
+
     fn router(dir: &Path) -> Router {
         Router {
-            static_dir: dir.to_path_buf(),
-            index_file: dir.join("index.html"),
+            program: dir.to_path_buf(),
             core: std::sync::Arc::new(datarelay_core::Core::new()),
             native: Box::new(|m, p, _| (m == "POST" && p == "/api/shutdown").then(|| error_reply(200, "stopping", "終了します"))),
             saver: Box::new(|name, body| Ok(Some(PathBuf::from(format!("/saved/{name}/{}", body.len()))))),
@@ -218,9 +91,11 @@ mod tests {
     #[test]
     fn each_kind_goes_to_its_place() {
         let dir = std::env::temp_dir().join(format!("dr-router-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("js")).unwrap();
-        std::fs::write(dir.join("js").join("app.js"), "x=1").unwrap();
-        std::fs::write(dir.join("js").join("日本.css"), "a{}").unwrap();
+        let js = dir.join("static").join("js");
+        std::fs::create_dir_all(&js).unwrap();
+        std::fs::create_dir_all(dir.join("templates")).unwrap();
+        std::fs::write(js.join("app.js"), "x=1").unwrap();
+        std::fs::write(js.join("日本.css"), "a{}").unwrap();
         let r = router(&dir);
 
         let s = r.handle(&req("GET", "datarelay://localhost/static/js/app.js?v=abc", b""));
@@ -242,39 +117,13 @@ mod tests {
 
         let n = r.handle(&req("POST", "datarelay://localhost/api/shutdown", b""));
         assert_eq!((n.status().as_u16(), n.headers()["x-dr-by"].to_str().unwrap()), (200, "shell"), "窓の操作は Rust");
-        std::fs::write(dir.join("index.html"), "<!doctype html>画面").unwrap();
+        std::fs::write(dir.join("templates").join("index.html"), "<!doctype html>画面").unwrap();
         let top = r.handle(&req("GET", "datarelay://localhost/", b""));
         assert_eq!((top.status().as_u16(), top.headers()["x-dr-by"].to_str().unwrap()), (200, "shell"), "画面のひな形は Rust");
         assert!(top.headers()["cache-control"].to_str().unwrap().contains("no-store"), "毎回読み直させる");
         let v = r.handle(&req("GET", "datarelay://localhost/api/version", b""));
         assert_eq!((v.status().as_u16(), v.headers()["x-dr-by"].to_str().unwrap()), (200, "core"), "画面の API は中身");
         std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn html_gets_csp() {
-        let dir = std::env::temp_dir().join(format!("dr-router-csp-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("index.html"), "<html></html>").unwrap();
-        let page = to_response(index_page(&dir.join("index.html")), "shell");
-        assert_eq!(page.headers()["content-security-policy"], CSP, "窓が返す画面に CSP");
-        assert!(CSP.contains("script-src 'self';") && CSP.contains("connect-src 'self'") && CSP.contains("object-src 'none'"));
-        let core = to_response(
-            Reply { status: 200, headers: vec![("Content-Type".into(), "text/html; charset=utf-8".into())], body: vec![] },
-            "core",
-        );
-        assert_eq!(core.headers()["content-security-policy"], CSP, "中身が返す HTML にも CSP");
-        let own = Reply {
-            status: 200,
-            headers: vec![("Content-Type".into(), "text/html".into()), ("Content-Security-Policy".into(), "default-src 'none'".into())],
-            body: vec![],
-        };
-        assert_eq!(to_response(own, "core").headers()["content-security-policy"], "default-src 'none'", "中身が付けた物はそのまま");
-        let js =
-            to_response(Reply { status: 200, headers: vec![("Content-Type".into(), "text/javascript".into())], body: vec![] }, "shell");
-        assert!(js.headers().get("content-security-policy").is_none(), "画面以外には付けない");
-        assert_eq!(js.headers()["x-content-type-options"], "nosniff");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -293,22 +142,5 @@ mod tests {
         let s = to_response(router(Path::new(".")).save_if_attachment(zip), "core");
         assert_eq!(s.status(), 204, "画面は移動しない");
         assert_eq!(percent_decode(s.headers()["x-dr-saved"].to_str().unwrap()), "/saved/DataRelay_一式.zip/3", "日本語の保存名と中身");
-    }
-
-    #[test]
-    fn attachment_names() {
-        assert_eq!(attachment_name("attachment; filename=a.zip").as_deref(), Some("a.zip"));
-        assert_eq!(attachment_name("attachment; filename*=UTF-8''%E9%9B%86%E8%A8%88.xlsx").as_deref(), Some("集計.xlsx"));
-        assert_eq!(attachment_name("inline; filename=a.zip"), None, "表示用は保存しない");
-        assert_eq!(attachment_name("attachment").as_deref(), Some("download"));
-    }
-
-    #[test]
-    fn decode() {
-        assert_eq!(percent_decode("a%20b%E6%97%A5"), "a b日");
-        assert_eq!(percent_decode("100%"), "100%");
-        assert_eq!(percent_decode("%zz"), "%zz");
-        assert_eq!(percent_decode("%日本"), "%日本", "% の後ろが文字でも落ちない");
-        assert_eq!(percent_decode("a%4"), "a%4");
     }
 }

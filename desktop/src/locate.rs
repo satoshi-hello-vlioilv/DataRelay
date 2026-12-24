@@ -94,17 +94,8 @@ pub fn read_pointer(file: &Path) -> Result<Option<PathBuf>, String> {
         .ok_or_else(|| format!("{} にアプリのフォルダーが書かれていません。install_local.cmd をもう一度実行してください。", file.display()))
 }
 
-/// アプリのフォルダーの目印（版の記録・画面）。配る zip にも入る物だけ。
-pub const PROGRAM_MARKERS: [&str; 2] = ["lib/navi_version.py", "templates/index.html"];
-const PROGRAM_MARKERS_TEXT: &str = "lib\\navi_version.py と templates\\index.html";
-
-pub fn is_program(d: &Path) -> bool {
-    PROGRAM_MARKERS.iter().all(|m| d.join(m).is_file())
-}
-
-pub fn find_program_from(start: &Path) -> Option<PathBuf> {
-    start.ancestors().skip(1).take(6).find(|d| is_program(d)).map(Path::to_path_buf)
-}
+/// アプリのフォルダーの目印と探し方。サーバーと同じ物（2.241.0）。
+pub use datarelay_core::program::{find_program_from, is_program, PROGRAM_MARKERS_TEXT};
 
 /// この PC の作業場所（NAVI_LOCAL_ROOT、無ければ %LOCALAPPDATA%\DataRelay）。決まりは中身の Rust の側と同じ物（2.16.0）。
 pub use datarelay_core::paths::local_root;

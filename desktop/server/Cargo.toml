@@ -1,0 +1,20 @@
+[package]
+name = "datarelay-server"
+version = "0.1.0"
+description = "DataRelay のサーバー版。中身（datarelay-core）を HTTP で答え、画面をブラウザーで開けるようにする"
+edition = "2021"
+rust-version = "1.90"
+publish = false
+
+[[bin]]
+name = "DataRelayServer"
+path = "src/main.rs"
+
+[dependencies]
+datarelay-core = { path = "../core" }
+serde_json = "1"
+# HTTP の受け口。使うのは HTTP/1.1 と本文の受け取りだけ
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "signal"] }
+# 起動ごとの鍵（OS の乱数）
+uuid = { version = "1", features = ["v4"] }

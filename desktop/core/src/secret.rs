@@ -9,6 +9,8 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
 pub const TARGET: &str = "DataRelay/Navigator";
+/// 汎用資格情報の名前を替える環境変数。サーバー版が、同じ PC のデスクトップ版の接続情報を読まない・上書きしないために使う
+pub const TARGET_ENV: &str = "DATARELAY_VAULT";
 /// 汎用資格情報の中身の上限（CRED_MAX_CREDENTIAL_BLOB_SIZE）
 pub const BLOB_LIMIT: usize = 5 * 512;
 pub const DECLINED_FILE: &str = "login_declined.json";
@@ -410,6 +412,12 @@ pub enum Vault {
     Windows(String),
 }
 
+/// 汎用資格情報の名前（`TARGET_ENV` の値。無ければ・空なら `TARGET`）。
+#[cfg(any(windows, test))]
+fn target_name(given: Option<String>) -> String {
+    given.filter(|v| !v.trim().is_empty()).unwrap_or_else(|| TARGET.into())
+}
+
 impl Vault {
     /// このPCでの置き場。試験は NAVI_SECRET_FILE でファイルへ向ける（navi_secret.default_vault）。
     pub fn default_for(local_root: &Path) -> Vault {
@@ -419,7 +427,7 @@ impl Vault {
         #[cfg(windows)]
         {
             let _ = local_root;
-            Vault::Windows(TARGET.into())
+            Vault::Windows(target_name(std::env::var(TARGET_ENV).ok()))
         }
         #[cfg(not(windows))]
         Vault::File(local_root.join("secrets").join("navigator.json"))
@@ -617,6 +625,13 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_server_can_keep_its_own_login() {
+        assert_eq!(target_name(None), TARGET);
+        assert_eq!(target_name(Some(" ".into())), TARGET);
+        assert_eq!(target_name(Some("DataRelayServer/Navigator".into())), "DataRelayServer/Navigator");
+    }
 
     #[test]
     fn conf_like_python() {
