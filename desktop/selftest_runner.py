@@ -133,24 +133,35 @@ class Place:
  """置き場を扱う係。exe の隣の datarelay-core（`answer`）へ、画面と同じ問い合わせを送る。"""
 
  def __init__(self,exe,share,work):
-  self.core=exe.with_name('datarelay-core'+exe.suffix);self.base=work/'admin'
+  self.base=work/'admin';self.cmd=[str(exe.with_name('datarelay-core'+exe.suffix)),'answer','--base',str(self.base)]
   # 置き場を指すだけの、写しではないアプリのフォルダー（版の記録と置き場の指し先だけを持つ）
   (self.base/'lib').mkdir(parents=True);shutil.copy2(ROOT/'lib'/'navi_version.py',self.base/'lib')
   (self.base/'config').mkdir();(self.base/'config'/'local.json').write_text(json.dumps({'update_dir':str(share)},ensure_ascii=False),encoding='utf-8')
   self.env=dict(os.environ,DATARELAY_RUNNER='rust',NAVI_LOCAL_ROOT=str(work/'admin-local'),NAVI_CONFIG_DIR=str(work/'admin-config'))
 
+ @staticmethod
+ def line(method,path,body):
+  return json.dumps({'method':method,'path':path,'headers':{'Content-Type':'application/json'} if body else {},'body':json.dumps(body,ensure_ascii=False) if body else ''},ensure_ascii=False)+'\n'
+
  def ask(self,*asks):
   """(メソッド, 道筋, 本文) を順に送る。→ 答えの本文（JSON）の並び。"""
-  lines=[json.dumps(a) if isinstance(a,dict) else json.dumps({'method':a[0],'path':a[1],'headers':{'Content-Type':'application/json'} if a[2] else {},'body':json.dumps(a[2],ensure_ascii=False) if a[2] else ''},ensure_ascii=False) for a in asks]
-  r=subprocess.run([str(self.core),'answer','--base',str(self.base)],input='\n'.join(lines)+'\n',env=self.env,capture_output=True,text=True,encoding='utf-8',timeout=300)
+  r=subprocess.run(self.cmd,input=''.join(self.line(*a) for a in asks),env=self.env,capture_output=True,text=True,encoding='utf-8',timeout=300)
   if r.returncode:raise SystemExit(f'datarelay-core が失敗しました: {r.stderr[-2000:]}')
-  return [json.loads(x['body']) for x in map(json.loads,r.stdout.splitlines()) if not x.get('slept')]
+  return [json.loads(json.loads(x)['body']) for x in r.stdout.splitlines()]
 
- def publish(self,path):
-  """ZIP から版を置く（裏で進むので、終わるまで進み具合を聞く。同じプロセスの中で待つ）。"""
-  first,*rest=self.ask(('POST','/api/release/publish',{'path':str(path)}),*[x for _ in range(120) for x in ({'sleep':0.5},('GET','/api/release/progress',None))])
-  if not first.get('ok'):return first
-  return next((p.get('result') or {} for p in rest if p.get('state') in ('done','failed')),{'ok':False,'error':'60 秒で置き終わりませんでした'})
+ def publish(self,path,limit=300):
+  """ZIP から版を置く。裏で進むので、同じプロセスへ進み具合を聞き、終わりしだい返す（組み立ての種類や混み具合で、かかる時間が大きく違う）。"""
+  with subprocess.Popen(self.cmd,env=self.env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,encoding='utf-8') as p:
+   def ask(*a):
+    p.stdin.write(self.line(*a));p.stdin.flush();got=p.stdout.readline()
+    return json.loads(json.loads(got)['body']) if got else {'state':'failed','result':{'ok':False,'error':'datarelay-core が途中で終わりました'}}
+   first=ask('POST','/api/release/publish',{'path':str(path)});end=time.time()+limit
+   if not first.get('ok'):return first
+   while time.time()<end:
+    now=ask('GET','/api/release/progress',None)
+    if now.get('state') in ('done','failed'):return now.get('result') or {'ok':False,'error':now.get('error') or '置けませんでした'}
+    time.sleep(0.5)
+   p.kill();return {'ok':False,'error':f'{limit} 秒で置き終わりませんでした'}
 
  def set(self,version):return self.ask(('POST','/api/release/set',{'version':version}))[0]
  def status(self):return self.ask(('GET','/api/release/status',None))[0]
@@ -171,8 +182,9 @@ def run_release(exe,wrap,work):
  v1=version_in((ROOT/'lib'/'navi_version.py').read_text(encoding='utf-8'));v2=v1+'-st2'
  for v,tail in ((v1,b''),(v2,b'\0'*64)):
   out=place.publish(build_zip(exe,work/f'{v}.zip',None if v==v1 else v,tail))
-  if os.name!='nt':(share/'versions'/v/'DataRelay.exe').chmod(0o755)   # 本番は Windows だけなので、版を置く側は実行の印を扱わない
   checks.append((f'版 {v} を置き場に置けた',out.get('ok'),out.get('error') or f"{out.get('files')}ファイル"))
+  if not out.get('ok'):return checks                                   # 置けなければ、先は確かめようがない（理由は上に残る）
+  if os.name!='nt':(share/'versions'/v/'DataRelay.exe').chmod(0o755)   # 本番は Windows だけなので、版を置く側は実行の印を扱わない
  dlog_path=local/'logs'/'desktop.log'
 
  def phase(name,launch,want,expect,note=None,mode='release'):

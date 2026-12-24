@@ -13,6 +13,7 @@ use crate::guard::{same, Guard};
 use crate::pages;
 use crate::roles::{self, Role, Stop, ROLES};
 use crate::session::{Sessions, Who};
+use crate::take::{self, Want};
 use crate::words;
 use axum::body::Body;
 use axum::extract::{Request, State};
@@ -27,8 +28,8 @@ use std::time::Instant;
 
 /// 1 回に受け取る本文の大きさの上限。画面が送る物のうち一番大きいのは、見本のファイルと設定のひとまとめ。
 const BODY_LIMIT: usize = 64 * 1024 * 1024;
-/// サーバー版だけの画面の部品（利用者・操作の記録・自分の札・サーバーの中のファイルを選ぶ小窓）。exe に組み込み、画面を返すときに足す。
-const UI_JS: &str = concat!(include_str!("../ui/server.js"), "\n", include_str!("../ui/files.js"));
+/// サーバー版だけの画面の部品（利用者・操作の記録・自分の札・サーバーの中のファイルを選ぶ小窓・できたファイルを受け取るボタン）。exe に組み込み、画面を返すときに足す。
+const UI_JS: &str = concat!(include_str!("../ui/server.js"), "\n", include_str!("../ui/files.js"), "\n", include_str!("../ui/take.js"));
 const UI_CSS: &str = include_str!("../ui/server.css");
 /// ログインの前の人から受け取る大きさの上限
 const LOGIN_LIMIT: usize = 8 * 1024;
@@ -234,6 +235,13 @@ impl Site {
                 );
             }
             ("POST", "password") => return done(self.own_password(me, &sent)),
+            ("GET", "outputs") => return done(take::list(&self.core)),
+            // 受け取る前の用意（手元へ写す）。受け取れないときの理由を、画面で伝えられるように、受け取り（GET）と分ける
+            ("POST", "take") => {
+                let word = |k: &str| sent[k].as_str().map(str::to_string);
+                let ready = Want::read(word).ok_or("対象を選んでください".to_string()).and_then(|w| take::ready(&self.core, &w));
+                return done(ready.map(|r| json!({"ok": true, "name": r.name})));
+            }
             ("POST", "files") if me.role >= Role::Edit => return done(self.files(&sent)),
             ("POST", "files") => return error_reply(403, "role", &format!("この操作は「{}」から使えます。", Role::Edit.label())),
             _ => {}
@@ -253,6 +261,18 @@ impl Site {
             ("DELETE", Some(("accounts", id))) => done(self.remove_account(me, id)),
             _ => error_reply(404, "not_found", "ありません。"),
         }
+    }
+
+    /// できたファイルを渡す（GET /api/server/take?job=…&value=…&format=…）。だれが何を受け取ったかも残す。
+    fn take(&self, me: &Person, query: &str) -> Response<Body> {
+        let query = query.replace('+', " ");
+        let word =
+            |k: &str| query.split('&').filter_map(|kv| kv.split_once('=')).find(|(n, _)| *n == k).map(|(_, v)| web::percent_decode(v));
+        let made = |r: take::Ready| r.pack().map_err(|_| "ファイルをまとめられませんでした。サーバーの空きを確かめてください".to_string());
+        let ready = Want::read(word).ok_or("対象を選んでください".to_string()).and_then(|w| take::ready(&self.core, &w)).and_then(made);
+        let name = ready.as_ref().map_or("", |r| r.name.as_str());
+        self.note(&me.name, "ファイルを受け取る", name, if ready.is_ok() { 200 } else { 404 });
+        ready.map_or_else(|why| respond(refuse(404, &why, true)), |r| r.send())
     }
 
     /// サーバーの中のフォルダーの中身（files.rs）。場所は、設定に書く形（相対・<PC>・%…%）のままで受け取る。
@@ -435,6 +455,10 @@ pub async fn handle(State(site): State<Arc<Site>>, req: Request) -> Response<Bod
         site.sessions.end(&me.token);
         site.note(&me.name, "ログアウト", "", 200);
         return respond(site.to_top(""));
+    }
+    if (method.as_str(), path.as_str()) == ("GET", "/api/server/take") {
+        let given = tokio::task::spawn_blocking(move || site.take(&me, &query)).await;
+        return given.unwrap_or_else(|_| respond(refuse(500, "処理が途中で止まりました。", true)));
     }
     let Ok(body) = axum::body::to_bytes(body, BODY_LIMIT).await else { return respond(refuse(413, TOO_LARGE, api)) };
     // ログインの印の入ったクッキーは、中身には渡さない

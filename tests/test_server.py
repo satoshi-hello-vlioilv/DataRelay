@@ -5,10 +5,11 @@
 - 127.0.0.1 だけで待つ（ほかの PC からは届かない）
 - 画面・設定・抽出（本物のワーカー）・ダウンロードが動く
 - 窓だけができる操作は、使えないと答える
+- できたファイルは「見る人」から受け取れる。渡すのは対象の出力だけ（サーバーの置き場の物・ほかの場所は渡さない）
 - 止めると、同じ置き場でまた起こせる。同じ置き場では 2 つ動かない
 実行: python -m unittest tests.test_server -v
 """
-import http.client,json,os,pathlib,re,signal,socket,subprocess,tempfile,threading,time,unittest,urllib.parse
+import http.client,io,json,os,pathlib,re,signal,socket,subprocess,tempfile,threading,time,unittest,urllib.parse,zipfile
 
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 NAME='DataRelayServer'+('.exe' if os.name=='nt' else '')
@@ -319,6 +320,66 @@ class ServerLifeTest(unittest.TestCase):
     self.assertEqual(b.ask('GET','/api/status',cookie=old)[0],401,'前のログインも、起こし直すと切れる')
     self.assertEqual(b.login('残る人','password-1')[0],303,'利用者は残る')
    finally:b.stop()
+
+
+class TakeTest(unittest.TestCase):
+ """できたファイルを受け取る。"""
+ @classmethod
+ def setUpClass(cls):
+  cls.tmp=tempfile.TemporaryDirectory(ignore_cleanup_errors=True);top=pathlib.Path(cls.tmp.name);cls.home=top/'home';cls.out=top/'出力';cls.out.mkdir()
+  cls.s=Server(cls.home);_,cls.view=cls.s.person('受け取る人','view')
+  cls.big=os.urandom(1<<20)*9;put=lambda n,b:(cls.out/n).write_bytes(b)
+  put('仕掛 A+B.csv',b'a,b');put('仕掛 A+B.xlsx',b'PK-x');put('大きい.csv',cls.big);put('秘密.csv',b'no');put('値_東 1.csv',b'e');put('値_西.csv',b'w')
+  job=lambda i,f,**k:{'id':i,'name':i,'enabled':True,'source':'text','text_path':str(top/'x.csv'),'layout_id':'','rne':'','rne_path':'','output_folder':str(cls.out),
+   'output_format':'csv','output_file':f,'naming_mode':'fixed','schedules':[],**k}
+  _,c=cls.s.json('GET','/api/config')
+  c['jobs']=[job('仕掛/日次','仕掛 A+B.csv',extra_formats=['xlsx','parquet']),job('big','大きい.csv'),job('まだ','無い.csv'),
+   job('値','値.csv',variants={'enabled':True,'item':'所','pattern':'値_{値}','values':['東 1','西','南']}),
+   job('accounts','accounts.json',output_folder=str(cls.home)),
+   job('db','app_settings.sqlite3',output_folder=str(cls.home/'data'/'Config'),output_format='sqlite3')]
+  st,b=cls.s.json('PUT','/api/config',c)
+  if st!=200:raise AssertionError(b)
+
+ @classmethod
+ def tearDownClass(cls):
+  cls.s.stop();cls.tmp.cleanup()
+
+ def get(self,cookie=None,**q):return self.s.ask('GET','/api/server/take?'+urllib.parse.urlencode(q),cookie=cookie or self.view)
+
+ def test_the_list_tells_what_is_ready(self):
+  st,b=self.s.json('GET','/api/server/outputs',cookie=self.view);self.assertEqual(st,200,b);j=b['jobs']
+  self.assertEqual([(f['format'],f['name'],f['size']) for f in j['仕掛/日次']],[('csv','仕掛 A+B.csv',3),('xlsx','仕掛 A+B.xlsx',4)],'まだ無い形式は数えない')
+  self.assertEqual([(f['value'],f['name']) for f in j['値']],[('東 1','値_東 1.csv'),('西','値_西.csv')])
+  self.assertEqual((j['まだ'],j['accounts'],j['db']),([],[],[]),'サーバーの置き場の物は、出力先にしても出さない')
+  self.assertNotIn(pathlib.Path(self.tmp.name).name,json.dumps(b,ensure_ascii=False),'サーバーの中の場所は伝えない')
+
+ def test_one_file_arrives_whole(self):
+  st,h,b=self.get(job='big');self.assertEqual((st,int(h['content-length']),b==self.big),(200,len(self.big),True))
+  st,h,b=self.get(job='仕掛/日次',value='',format='csv')
+  self.assertEqual((st,b,h['content-disposition']),(200,b'a,b',"attachment; filename*=UTF-8''"+urllib.parse.quote('仕掛 A+B.csv',safe='')))
+  self.assertEqual(self.get(job='値',value='東 1',format='csv')[2],b'e')
+
+ def test_several_files_arrive_as_a_zip(self):
+  st,h,b=self.get(job='仕掛/日次');self.assertEqual(st,200)
+  self.assertIn(urllib.parse.quote('仕掛_日次.zip'),h['content-disposition'])
+  z=zipfile.ZipFile(io.BytesIO(b));self.assertIsNone(z.testzip())
+  self.assertEqual({n:z.read(n) for n in z.namelist()},{'仕掛 A+B.csv':b'a,b','仕掛 A+B.xlsx':b'PK-x'})
+  self.assertGreater(z.infolist()[0].date_time[0],2020,'中の日付は、できた時刻')
+  end=time.time()+10;left=lambda:list((self.home/'work').rglob('take-*'))
+  while left() and time.time()<end:time.sleep(.1)
+  self.assertEqual(left(),[],'固めた ZIP は、送り終えたら残さない')
+
+ def test_nothing_else_is_handed_out(self):
+  for q in ({'job':'まだ'},{'job':'accounts'},{'job':'db'},{'job':'無い対象'},{'job':'値','value':'南','format':'csv'},{'job':'big','value':'../秘密','format':'csv'},{}):
+   st,h,b=self.get(**q);self.assertEqual((st,'content-disposition' in h),(404,False),q);self.assertTrue(json.loads(b)['error'],q)
+  st,b=self.s.json('POST','/api/server/take',{'job':'まだ'},cookie=self.view);self.assertEqual(st,400);self.assertIn('いまはありません',b['error'])
+  self.assertEqual(self.get(cookie='x=1',job='big')[0],401)
+
+ def test_who_took_what_is_kept(self):
+  self.assertEqual(self.s.json('POST','/api/server/take',{'job':'値','value':'西','format':'csv'},cookie=self.view),(200,{'ok':True,'name':'値_西.csv'}))
+  self.get(job='値',value='西',format='csv')
+  a=self.s.json('GET','/api/server/actions')[1]['actions']
+  self.assertEqual(sum(x['act']=='ファイルを受け取る' and x['target']=='値_西.csv' and x['who']=='受け取る人' for x in a),1,'用意だけでは残さない')
 
 
 if __name__=='__main__':unittest.main()
