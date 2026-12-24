@@ -51,7 +51,7 @@ class RunTest(unittest.TestCase):
  gold_py=True   # 段 9l: 材料の設定の写し・Python の答えを、写し取った答えで比べる（tests/materials.py）
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
- env,paths,py=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py'))
+ env,paths,py,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py','twin'))
 
  def prepare(self,name,jobs,ops,login=True,settings=None,timeout=30,sql=None):
   d=self.t/name;d.mkdir(parents=True,exist_ok=True)
@@ -71,7 +71,9 @@ class RunTest(unittest.TestCase):
   return out['result']
 
  def run_ops(self,name,jobs,ops,login=True,settings=None,timeout=30,sql=None):
-  env,line=self.prepare(name,jobs,ops,login,settings,timeout,sql)
+  return self.call(name,*self.prepare(name,jobs,ops,login,settings,timeout,sql),timeout)
+
+ def call(self,name,env,line,timeout):
   r=subprocess.run([str(self.exe),'call'],input=line,env=env,cwd=str(ROOT),capture_output=True,text=True,encoding='utf-8',timeout=timeout+60)
   if r.returncode:raise AssertionError(r.stderr[-3000:])
   return self.finish(name,r.stdout)
@@ -131,6 +133,18 @@ let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.stringif
   self.assertIn('接続情報が登録されていません',o['status']['last_result'])
   self.assertEqual(o['alerts']['alerts'][0]['title'],'1件の実行が失敗しました')
   got=self.history('rnologin');self.assertEqual([g['state'] for g in got],[['ng','失敗']]);self.assertIn('接続情報が登録されていません',got[0]['reason'])
+
+ def test_no_login_is_recorded_for_every_job(self):
+  """始まる前に止まった自動実行も、流すはずだった対象すべてに失敗と理由を残す（残さないと、一覧には「未実行」や前の成功が出たままになる）。"""
+  _,line=self.prepare('rok',[job('A'),job('B'),job('T','text')],[{'at':0,'op':'enqueue','ids':[],'trigger':'schedule:朝','lines':2}])
+  self.twin('rok','rnologin2');(self.t/'rok'/'symnavim.conf').unlink()   # 設定は test_complete と同じ。接続情報だけを外す
+  o=self.call('rnologin2',self.env('rnologin2'),line,30)
+  self.assertEqual(o['runs'],{k:('failed','schedule:朝') for k in 'ABT'})
+  with closing(sqlite3.connect(str(self.paths('rnologin2')[0]))) as c:
+   self.assertEqual({r[0] for r in c.execute('SELECT detail FROM job_runs')},{o['status']['error_detail']},'一覧が出す理由')
+  st=o['status'];self.assertEqual((st['failed_jobs'],[x['job'] for x in st['job_errors']]),(3,['名A','名B','名T']))
+  a=o['alerts']['alerts'][0];self.assertEqual((a['title'],a['detail'].count('接続情報が登録されていません')),('3件の実行が失敗しました',1),a)
+  self.assertEqual(o['alerts']['retries'][0]['jobs'],['名A','名B','名T'])
 
  def test_cancel(self):
   """中止は待機キューも空にし、走っている対象を止める。失敗として知らせない。"""
