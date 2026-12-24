@@ -173,6 +173,13 @@ class LogParseTest(unittest.TestCase):
     f('2026-12-23 09:00:00,001 [INFO] [pid 1] 処理開始 trigger=manual jobs=1\\n2026-12-23 09:00:02,000 [INFO] [pid 1] RUN_CANCELLED 中断されました: 0/1件完了後に中断されました')]})()'''.replace('\n   ',' ').replace('\n    ',' '))
   self.assertEqual(got,[[['ng','1件失敗しました',['ng']]],[['cancelled','0/1件完了後に中断されました',[]]]])
 
+ def test_a_run_that_stopped_before_starting_names_its_jobs_and_reason(self):
+  """始まる前に止まった実行（接続情報が無いなど）は、流すはずだった対象と理由を出す。対象ごとの失敗は、理由が全部同じときだけ 1 つにまとめる。"""
+  got=self.run_js("""(()=>{const h='2026-12-24 08:30:06,379 [INFO] [pid 1] ',e=h.replace('INFO','ERROR'),one=t=>{const r=buildLogRuns(parseLogEntries(t))[0];return [logRunTitle(r),logRunWhy(r)]},
+   job=(n,x)=>h+'PARALLEL_JOB_ERROR job='+n+' elapsed=1 error='+x+'\\n',run=b=>one(h+"処理開始 trigger=manual jobs=2 対象=['A', \\"B's（第一）\\"]\\n"+b);
+   return [run(e+'異常終了: 接続情報が登録されていません。登録してください'),run(job('A','無い')+job('B','無い')+e+'異常終了: 2件失敗しました'),run(job('A','無い')+job('B','遅い')+e+'異常終了: 2件失敗しました'),run(h+'正常終了 | A')]})()""".replace('\n   ',' '))
+  self.assertEqual(got,[["2件（A・B's（第一））",'接続情報が登録されていません。登録してください'],['2件（A・B）','無い'],['2件（A・B）',''],["2件（A・B's（第一））",None]])
+
  def test_continuation_lines_join_the_error(self):
   got=self.run_js("runs[3].entries.filter(e=>e.level==='ERROR').map(e=>[e.raw.length,e.msg.split('\\n').length])")
   self.assertEqual(got,[[3,3]],'例外の続き（時刻で始まらない行）は、直前のエラーの1件にまとめる')

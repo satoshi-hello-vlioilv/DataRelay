@@ -48,7 +48,7 @@ function setJobEnabled(id,on){return setJobsEnabled([id],on)}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&saveTimer)saveSettingsNow()});
 window.addEventListener('beforeunload',()=>{if(!saveTimer||!cfg)return;clearTimeout(saveTimer);saveTimer=null;try{fetch('/api/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(settingsPayload()),keepalive:true})}catch{}});const MASTER_TABS=['paths','layouts','joins','mqueries'];
 function showPane(p){
- $$('nav button,#subnav button,section').forEach(x=>x.classList.remove('on'));
+ $$('nav [data-p],#subnav button,section').forEach(x=>x.classList.remove('on'));   // data-p が画面を選ぶボタン（設定の左の一覧も nav の中にある）
  $('#'+p)?.classList.add('on');
  document.body.dataset.pane=p;closeJobPops();
  let inMasters=MASTER_TABS.includes(p);
@@ -63,7 +63,7 @@ function showPane(p){
  if(p==='joins')openJoins();
  if(p==='mqueries')openMQueries();
 }
-$$('nav button,#subnav button').forEach(b=>b.onclick=()=>showPane(b.dataset.p));
+$$('nav [data-p],#subnav button').forEach(b=>b.onclick=()=>showPane(b.dataset.p));
 // 一覧の「入力」欄が読取マスタの名前を出すので、最初に一度だけ読んでおく。
 Promise.all([loadLayouts(),loadJoins(),mqLoad()]).then(()=>{if(typeof cfg!=='undefined'&&cfg)render()});
 const paths={default_output_folder:['既定の出力先','folder'],rne_folder:['RNE の置き場','folder'],backup_folder:['控えの置き場','folder'],text_folder:['テキストの置き場','folder'],accdb_template:['ACCDB の雛形','file',[['Access Database','*.accdb'],['すべて','*.*']]],symnavim_conf:['symnavim.conf（接続情報の取り込み元）','file',[['CONFファイル','*.conf'],['すべて','*.*']]]};
@@ -224,7 +224,7 @@ const JOB_STATE={
  failed:{word:'失敗',tone:'ng'},
  held:{word:'未反映',tone:'ng',hint:'実行はできたが、共有先のファイルへ差し替えられていない'},
  stale:{word:'古い',tone:'warn',hint:'予定より遅れている、またはしばらく実行していない'},
- never:{word:'未実行',tone:'warn',hint:'まだ1度も実行していない'},
+ never:{word:'未実行',tone:'new',hint:'まだ1度も実行していない'},
  ok:{word:'正常',tone:'ok',hint:'前回の実行が成功し、データも新しい'},
  off:{word:'無効',tone:'off',hint:'自動でも「全件実行」でも動かさない'}};
 const PINNED=['failed','held'];      // グループがあっても、いちばん上へ集める状態（人が直さないと進まない）
@@ -285,14 +285,24 @@ const sectioned=()=>freshReady&&$('#sort').value==='state';
 const baseName=p=>String(p||'').split(/[\\/]/).filter(Boolean).pop()||'';
 const inputPath=j=>{let k=j.source||'rne';return k==='text'?j.text_path:k==='folder'?j.folder?.path:k==='rne'?(j.rne_path||j.rne):''};
 // 記録の1行目を「何が起きたか」と「どのファイルか」に分ける（場所の全体は、かざすと出る）
-function failCause(j){
- let text=String(scheduleInfo[j.id]?.last_detail||'').split('\n')[0].trim(),m=text.match(/^(.{2,80}?)[:：]\s*(\S.*[\\/].+)$/);
+const failCause=j=>splitCause(scheduleInfo[j.id]?.last_detail);
+function splitCause(detail){
+ let text=String(detail||'').split('\n')[0].trim(),m=text.match(/^(.{2,80}?)[:：]\s*(\S.*[\\/].+)$/);
  return {text,lead:m?m[1]:text,file:m?baseName(m[2]):''};
 }
+// 直し方の案内（2文目から）を除いた、何が起きたか。直すボタンや見出しと並べるときに使う
+const causeBrief=c=>c.lead.split('。')[0];
 // 1つの文にする: 「テキストファイルが見つかりません: …\a.csv」→「テキストファイル a.csv が見つかりません」
-function causeHtml(c){
+function causeHtml(c,brief){
+ if(brief)c={...c,lead:causeBrief(c)};
  let f=c.file&&`<b class="sec-file">${E(c.file)}</b>`,m=f&&c.lead.match(/^(.*?(?:ファイル|フォルダー))([がをに].+)$/);
  return m?`${E(m[1])} ${f} ${E(m[2])}`:[E(c.lead)||'理由は記録されていません',f].filter(Boolean).join(' ');
+}
+// 原因から、直す画面（secActs の名前）を決める。一覧の帯とログが同じ決まりを使う。分からなければ空
+function causeFix(c,jobs){
+ let paths=[...new Set(jobs.map(inputPath).filter(Boolean))];
+ if(/見つかりません/.test(c.lead)&&paths.length===1&&(!c.file||baseName(paths[0])===c.file))return 'input';
+ return /接続情報/.test(c.text)?'login':'';
 }
 function failGroups(jobs){
  let by=new Map();jobs.forEach(j=>{let c=failCause(j);by.has(c.text)?by.get(c.text).jobs.push(j):by.set(c.text,{key:'failed',cause:c,jobs:[j]})});
@@ -315,7 +325,7 @@ function listRows(a,grouped){
  return out;
 }
 const SEC_ICON={failed:'<path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.4v.1"/>',held:'<path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.4v.1"/>',
- stale:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5.2l3.4 2"/>',never:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5.2l3.4 2"/>',
+ stale:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5.2l3.4 2"/>',never:'<circle cx="12" cy="12" r="8.5" stroke-dasharray="3.2 3.2"/>',
  ok:'<circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.2l2.6 2.6 4.8-5.2"/>',off:'<circle cx="12" cy="12" r="8.5"/><path d="M6.2 6.2l11.6 11.6"/>'};
 const secActs={
  run:{text:n=>`${n}件を実行`,go:s=>runJobs(s.jobs.map(j=>j.id))},
@@ -328,12 +338,11 @@ const secActs={
 function secSay(s){
  let n=s.jobs.length,uniq=f=>[...new Set(s.jobs.map(f).filter(Boolean))];
  if(s.key==='failed'){
-  let c=s.cause,main='';
+  let c=s.cause;
   if(!c)return {note:'原因は対象ごとに違います（行に書いてあります）',acts:[['rerun',n]]};
-  let paths=uniq(inputPath);
-  if(/見つかりません/.test(c.lead)&&paths.length===1&&(!c.file||baseName(paths[0])===c.file)){main='input';c={...c,file:baseName(paths[0])}}
-  else if(/接続情報/.test(c.text))main='login';
-  return {note:causeHtml(c),title:c.text,main,acts:[...(main?[[main,n]]:[]),...(n>1?[['rerun',n]]:[])]};      // 1件なら、行の「実行」で足りる
+  let main=causeFix(c,s.jobs);
+  if(main==='input')c={...c,file:baseName(uniq(inputPath)[0])};
+  return {note:causeHtml(c,!!main),title:c.text,main,acts:[...(main?[[main,n]]:[]),...(n>1?[['rerun',n]]:[])]};      // 1件なら、行の「実行」で足りる
  }
  if(s.key==='held'){let w=uniq(j=>freshInfo[j.id]?.hold_reason);return {note:w.length===1?E(w[0]):'共有先のファイルへ差し替えられていません。空くと自動で差し替えます',title:uniq(j=>(freshInfo[j.id]?.hold_advice||[]).join('\n')).join('\n'),acts:[]}}
  if(s.key==='stale'){
@@ -569,7 +578,7 @@ function fitPaths(){
 const COLUMNS=[
  {key:'check',name:'選択',w:46,cls:'c-check',head:'',
   why:'まとめて実行・変更するための選択と、ドラッグで並べ替える取っ手'},
- {key:'state',name:'状態',w:58,cls:'c-state',why:'有効か無効か。押すと切り替わります'},
+ {key:'state',name:'有効',w:58,cls:'c-state',why:'有効か無効か。押すと切り替わります'},
  {key:'name',name:'管理名称',w:168,sort:'name',lock:true,why:'この対象の呼び名。消せません',
   opts:{meta:true,comment:true},
   optUI:[{name:'meta',label:'表・シート名も出す',toggle:true},
@@ -648,7 +657,7 @@ function rowActionsHtml(){
  }).join('')+`</div>`;
 }
 function cellHtml(k,j,ctx){
- if(k==='check')return `<span class="drag-handle" title="${ctx.canReorder?'ドラッグで並べ替え（実行する順も変わります）':'並べ替えは検索・絞り込み解除時に有効です'}">⋮⋮</span><input class="rowcheck" type="checkbox">`;
+ if(k==='check')return `<span class="drag-handle" title="${ctx.canReorder?'ドラッグで並べ替え（実行する順も変わります）':'並べ替えは検索・絞り込み解除時に有効です'}">⋮⋮</span><input class="rowcheck" type="checkbox" aria-label="${E(j.name)} を選ぶ">`;
  if(k==='state')return `<button type="button" class="state ${j.enabled?'on':'off'}" title="クリックで${j.enabled?'無効':'有効'}にします">${j.enabled?'有効':'無効'}</button>`;
  if(k==='name')return `<div class="primarytext" title="${E(j.name)}">${E(j.name)}</div>`
   +(colOpt('name','meta')?`<div class="subtext" title="${E(jobMetaCell(j,true))}">${E(jobMetaCell(j))}</div>`:'')
@@ -1490,7 +1499,7 @@ function paintVariants(){
  let warn=src!=='rne'?'値ごとに分けて出せるのは RNE の対象だけです。'
   :(on&&!all&&d.conditions&&d.side_has_item===false?`RNE の表側に「${v.item}」が無いため、サーバー側では指定の値に絞れません。全部の値を受け取ってから分けるので、ファイルは正しくできますが遅くなります（表側に「${v.item}」を置くと速くなります）。`:'');
  $('#m-var-warn').hidden=!warn;$('#m-var-warn').textContent=warn;
- let cnt=$('#etab-variant-count');cnt.hidden=!on;cnt.textContent=all?(kn!=null?kn:'全'):v.values.length;
+ let cnt=$('#etab-variant-count');cnt.hidden=!on;cnt.textContent=(all?(kn!=null?kn:'全'):v.values.length)+'値';
  // 1ページ目の札: 入なら何ファイルできるか、切ってあっても RNE が条件で絞っていれば先回りして知らせる
  let card=$('#m-var-card'),hint=keyed[0];
  card.hidden=src!=='rne'||!(on||hint);
@@ -1591,7 +1600,7 @@ function setEditorTab(tab){$$('.editor-tab').forEach(b=>b.classList.toggle('on',
 function currentEditorTab(){return document.querySelector('.editor-tab.on')?.dataset.etab||'basic'}
 $$('.editor-tab').forEach(b=>b.onclick=()=>{setEditorTab(b.dataset.etab);if(b.dataset.etab==='inspect')inspTaskResume()});   // 調べものが走っていれば途中から追いかける
 function updatePeriodBadge(){let b=$('#etab-period-on');if(b)b.hidden=!$('#m-period-enabled')?.checked}
-function updateRuleCount(){let n=(editing?.schedules||[]).length,active=(editing?.schedules||[]).filter(r=>r.enabled).length,badge=$('#etab-rule-count');if(!badge)return;badge.hidden=n===0;badge.textContent=active?`${active}/${n}`:String(n);badge.title=`登録ルール ${n}件 / 有効 ${active}件`}
+function updateRuleCount(){let n=(editing?.schedules||[]).length,active=(editing?.schedules||[]).filter(r=>r.enabled).length,badge=$('#etab-rule-count');if(!badge)return;badge.hidden=n===0;badge.textContent=active?'ON':'OFF';badge.classList.toggle('is-off',!active);badge.title=`登録ルール ${n}件 / 有効 ${active}件`}
 let ruleCalYM=null;
 function detailRender(){let t=$('#r-type').value,d=$('#r-detail');
  $('#r-time-wrap').style.display=t==='interval'?'none':'grid';
@@ -1738,16 +1747,20 @@ function settingsStatus(){
  let lx=loginState,ar=apiReadinessLast;
  let loginOk=!!(lx&&lx.ok&&(lx.saved||lx.source==='conf'||!lx.needed));
  st.conn={tone:!lx||!ar?'n':loginOk&&ar.ok?'ok':'ng',chip:!lx||!ar?'確認中':loginOk&&ar.ok?'使えます':'要対応',
-  text:`接続情報 ${lx?(lx.saved?'登録済み':lx.source==='conf'?'共有のファイルから読んでいます':lx.needed?'未登録':'未登録（いまは不要）'):'確認中'} · API ${ar?(ar.ok?'使えます':'使えません'):'確認中'}`};
+  items:[['接続情報',lx?(lx.saved?'登録済み':lx.source==='conf'?'共有のファイルから':lx.needed?'未登録':'未登録（いまは不要）'):'確認中',!!lx&&!loginOk],['API',ar?(ar.ok?'使えます':'使えません'):'確認中',!!ar&&!ar.ok]]};
+ st.conn.text=st.conn.items.map(([n,v])=>`${n} ${v}`).join(' · ');
  let rows=(machinePathsLast?.rows||[]).filter(x=>x.key in paths&&!PATH_HOME[x.key]);
  let ng=rows.filter(x=>x.state==='ng'),off=rows.filter(x=>x.role==='unused'||(x.role==='fallback'&&x.state!=='ok')),used=rows.filter(x=>!off.includes(x)&&x.state!=='ng');
- st.place={tone:!machinePathsLast?'n':ng.length?'ng':'ok',chip:!machinePathsLast?'確認中':ng.length?`要対応 ${ng.length}`:`${used.length}か所OK`,
-  text:!machinePathsLast?'確認中':[ng.length?`要対応: ${ng.map(x=>paths[x.key][0]).join('・')}`:'',used.length?`${used.map(x=>paths[x.key][0]).join('・')} OK`:'',off.length?`${off.length}か所は使っていません`:''].filter(Boolean).join(' · ')};
+ st.place={tone:!machinePathsLast?'n':ng.length?'ng':'ok',chip:!machinePathsLast?'確認中':ng.length?'要対応':`${used.length}か所OK`,
+  text:!machinePathsLast?'確認中':[ng.length?`${ng.map(x=>paths[x.key][0]).join('・')} が使えません`:'',used.length?ng.length?`ほか ${used.length}か所は使えます`:`${used.map(x=>paths[x.key][0]).join('・')} OK`:'',off.length?`${off.length}か所は使っていません`:''].filter(Boolean).join(' · '),
+  items:!machinePathsLast?[['置き場','確認中']]:[...ng.map(x=>[paths[x.key][0],'使えません',true]),...used.map(x=>[paths[x.key][0],'使えます']),...off.map(x=>[paths[x.key][0],'使っていません'])]};
  ['run','safe'].forEach(cat=>{let dev=devOf(cat),main=SETTING_FIELDS.filter(f=>f.cat===cat&&!f.adv);
   st[cat]={tone:dev.length?'warn':'ok',chip:dev.length?`推奨と違う ${dev.length}`:'推奨どおり',dev,
-   text:main.map(f=>`${f.label.replace(/^値ごとに分けて出すときの既定の/,'値ごとの')} ${fieldNow(f)}`).join(' · ')}});
+   items:main.map(f=>[f.label.replace(/^値ごとに分けて出すときの既定の/,'値ごとの'),fieldNow(f)])}});
  return st;
 }
+// 直すところがあるときの、まとめのボタンの言い方
+const SS_FIX={conn:'接続を設定する',place:'場所を直す'};
 const SS_ORDER=[['conn','接続'],['place','場所'],['run','動かし方'],['safe','守り']];
 /* 区分の見出しの下の帯。直すところ・推奨と違う所があるかを、区分を開いた最初に言う */
 function settingsBanner(k,x){
@@ -1758,14 +1771,14 @@ function settingsBanner(k,x){
 function paintSettingsStatus(){
  if(!cfg?.settings||!$('#ss-cards'))return;
  let st=settingsStatus(),ng=SS_ORDER.filter(([k])=>st[k].tone==='ng'),dev=SS_ORDER.reduce((a,[k])=>a+(st[k].dev||[]).length,0);
- $$('[data-st]').forEach(el=>{let k=el.dataset.st,x=k==='summary'?(ng.length?{tone:'ng',chip:`要対応 ${ng.length}`}:dev?{tone:'warn',chip:`推奨と違う ${dev}`}:null):st[k];
+ $$('[data-st]').forEach(el=>{let k=el.dataset.st,x=k==='summary'?(ng.length?{tone:'ng',chip:'要対応'}:dev?{tone:'warn',chip:`推奨と違う ${dev}`}:null):st[k];
   el.className='sn-st'+(x?' is-'+x.tone:'');el.textContent=x?x.chip:''});
  $$('[data-st-pill]').forEach(el=>{let x=st[el.dataset.stPill];if(!x)return;el.className='pill sn-pill is-'+x.tone;el.textContent=x.chip});
  $$('[data-st-banner]').forEach(el=>{let x=st[el.dataset.stBanner];if(!x)return;let [tone,b,t]=settingsBanner(el.dataset.stBanner,x);el.className='sf-banner is-'+tone;el.innerHTML=`<b>${E(b)}</b>${t?`<span>${E(t)}</span>`:''}`});
  $('#ss-lead').textContent=ng.length?`直すところがあります: ${ng.map(x=>x[1]).join('・')}`:dev?`直すところはありません · 推奨と違う項目が ${dev} つあります`:'直すところはありません · すべて推奨どおりです';
  $('#ss-cards').innerHTML=SS_ORDER.map(([k,t])=>{let x=st[k];
-  return `<button type="button" class="ss-card is-${x.tone}" data-go="${k}"><span class="sn-st is-${x.tone}">${E(x.chip)}</span><b>${t}</b><small>${E(x.text)}</small>`
-   +((x.dev||[]).length?`<em>推奨と違う: ${x.dev.map(f=>E(f.label)).join('・')}</em>`:'')+`<i class="ss-go">開く ›</i></button>`}).join('');
+  return `<button type="button" class="ss-card is-${x.tone}" data-go="${k}"><span class="sn-st is-${x.tone}">${E(x.chip)}</span><b>${t}</b><span class="ss-items">${x.items.map(([n,v,ng])=>`<span${ng?' class="is-ng"':''}><small>${E(n)}</small>${E(v)}</span>`).join('')}</span>`
+   +((x.dev||[]).length?`<em>推奨と違う: ${x.dev.map(f=>E(f.label)).join('・')}</em>`:'')+`<i class="ss-go">${x.tone==='ng'&&SS_FIX[k]||'開く ›'}</i></button>`}).join('');
  $$('#ss-cards .ss-card').forEach(b=>b.onclick=()=>document.querySelector(`#settings-nav .settings-navbtn[data-cat="${b.dataset.go}"]`)?.click());
  let adv=SETTING_FIELDS.filter(f=>f.adv),advDev=adv.filter(fieldDev);
  let as=$('#sf-adv-sum');if(as)as.textContent=advDev.length?`推奨と違う: ${advDev.map(f=>f.label).join('・')}`:'すべて推奨どおり';
@@ -1840,7 +1853,7 @@ async function init(){cfg=await fetch('/api/config').then(r=>r.json());cfg.jobs.
 // 参照の代わりに確認へ結びついてしまい、参照が何も起きなくなる。
 Object.entries(paths).forEach(([k,a])=>{$('#'+k).onchange=e=>{cfg[k]=e.target.value;dirty();refreshMachinePaths()};document.querySelector(`.pathpick[data-k="${k}"]`).onclick=async()=>{let p=await browse(a[1],cfg[k],a[2]);if(p){cfg[k]=p;$('#'+k).value=p;$('#'+k)._refreshPathControl?.();dirty();refreshMachinePaths()}}});
 renderSettingFields();Object.keys(paths).forEach(k=>enhancePathInput($('#'+k),paths[k][1]));let dllInput=$('#navigator-api-dll');if(dllInput){dllInput.value=cfg.navigator_api_dll===OLD_BUNDLED_DLL?'':cfg.navigator_api_dll||'';dllInput.oninput=()=>{cfg.navigator_api_dll=dllInput.value;dirty();
-   let v=$('#api-readiness');if(v)v.className='api-readiness is-stale';};}let dllPick=$('#api-dll-pick');if(dllPick)dllPick.onclick=async()=>{let q=await browse('file',dllInput.value,paths.navigator_api_dll[2]);if(q){dllInput.value=q;cfg.navigator_api_dll=q;dirty();await testNavigatorApi()}};let dllCheck=$('#api-dll-check');if(dllCheck)dllCheck.onclick=()=>testNavigatorApi();if(!Array.isArray(cfg.navigator_api_search_roots))cfg.navigator_api_search_roots=DLL_DEFAULT_ROOTS.slice();renderDllRoots();loadDllRequirement();fillSuggestions();loadColumns();render();loadMachinePaths();loadFreshness();saveState('設定を読み込みました／変更はすべて自動で保存されます','');$$('.pathcheck').forEach(b=>b.onclick=()=>checkConfiguredPath(b.dataset.k))}
+   let v=$('#api-readiness');if(v)v.className='api-readiness is-stale';};}let dllPick=$('#api-dll-pick');if(dllPick)dllPick.onclick=async()=>{let q=await browse('file',dllInput.value,paths.navigator_api_dll[2]);if(q){dllInput.value=q;cfg.navigator_api_dll=q;dirty();await testNavigatorApi()}};let dllCheck=$('#api-dll-check');if(dllCheck)dllCheck.onclick=()=>testNavigatorApi();if(!Array.isArray(cfg.navigator_api_search_roots))cfg.navigator_api_search_roots=DLL_DEFAULT_ROOTS.slice();renderDllRoots();loadDllRequirement();fillSuggestions();loadColumns();render();loadMachinePaths();loadFreshness();saveState('設定を読み込みました／変更は自動で保存されます（対象の編集だけは「設定を反映」で保存）','');$$('.pathcheck').forEach(b=>b.onclick=()=>checkConfiguredPath(b.dataset.k))}
 ['search','filter-schedule'].forEach(k=>$('#'+k).addEventListener(k==='search'?'input':'change',render));
 $('#sort').onchange=()=>{sortDir=1;try{localStorage.setItem('datarelay-jobs-sort',$('#sort').value)}catch{}render()};
 $('#job-tabs').onclick=e=>{let b=e.target.closest('[data-view]');if(b){jobView=b.dataset.view;render()}};
@@ -2246,7 +2259,7 @@ function buildLogRuns(entries){
  for(const e of entries){
   if(/^処理開始 trigger=/.test(e.msg)){
    other=null;n++;
-   cur={kind:'run',no:n,ts:e.ts,end:e.ts,trigger:logKV(e.msg,'trigger')||'',jobCount:Number(logKV(e.msg,'jobs')||0),entries:[],jobs:[],state:'running',variants:0};
+   cur={kind:'run',no:n,ts:e.ts,end:e.ts,trigger:logKV(e.msg,'trigger')||'',jobCount:Number(logKV(e.msg,'jobs')||0),targets:[...(e.msg.split(' 対象=')[1]||'').matchAll(/'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"/g)].map(m=>(m[1]??m[2]).replace(/\\(.)/g,'$1')),entries:[],jobs:[],state:'running',variants:0};
    runs.push(cur);
   }
   if(!cur){if(!other){other={kind:'other',no:0,ts:e.ts,end:e.ts,entries:[],jobs:[],state:'other',settings:0};runs.push(other)}
@@ -2282,10 +2295,16 @@ function logSeconds(a,b){let t=s=>s?Date.parse(s.replace(' ','T')):NaN,d=(t(b)-t
 /* 実行の名前（左の一覧と見出し）。1件なら対象の名前、値ごとなら値の数、何件もなら件数と頭の2件 */
 function logRunTitle(r){
  if(r.kind==='other')return r.settings?`起動・設定の保存など（設定の保存 ${r.settings}回）`:'起動・設定の保存など';
- let names=r.jobs.map(j=>j.name);
+ let names=r.jobs.length?r.jobs.map(j=>j.name):r.targets||[];   // 始まる前に止まった実行は、流すはずだった対象
  if(names.length===1)return names[0]+(r.variants?`（値ごと ${r.variants}）`:'');
  if(!names.length)return `${r.jobCount||'?'}件`;
  return `${names.length}件（${names.slice(0,2).join('・')}${names.length>2?' ほか':''}）`;
+}
+/* 失敗の理由（対象ごとの理由が全部同じなら1つ。違えば ''。分からなければ null） */
+function logRunWhy(r){
+ if(r.kind!=='run'||!(r.state==='ng'||r.failed))return null;
+ let whys=[...new Set(r.failed?r.jobs.filter(j=>j.state==='ng').map(j=>j.error).filter(Boolean):[r.reason].filter(Boolean))];
+ return whys.length>1?'':whys[0]??null;
 }
 function logRunState(r){
  if(r.kind==='other')return ['n','その他'];
@@ -2336,27 +2355,42 @@ function paintLogRuns(){
   let [tone,label]=logRunState(r);
   return sep+`<button type="button" role="option" class="lg-run is-${tone}${r.key===logSelKey?' on':''}" data-key="${E(r.key)}" aria-selected="${r.key===logSelKey}">`
    +`<span class="lg-rt"><time>${E((r.ts||'').slice(11,16))}</time><em>${r.kind==='run'?E(logTriggerName(r.trigger)):'記録'}</em><span class="pill is-${tone}">${E(label)}</span></span>`
-   +`<b>${E(logRunTitle(r))}</b>${r.kind==='run'?`<small>${r.seconds!=null?`${r.seconds}秒`:''}${r.rows?` · ${r.rows.toLocaleString()}行`:''}${r.issues?` · エラー・注意 ${r.issues}`:''}</small>`:`<small>${r.entries.length}行</small>`}</button>`}).join('')
+   +`<b>${E(logRunTitle(r))}</b>${logRunWhy(r)?`<small title="${E(logRunWhy(r))}">${E(causeBrief(splitCause(logRunWhy(r))))}</small>`:r.kind==='run'?`<small>${r.seconds!=null?`${r.seconds}秒`:''}${r.rows?` · ${r.rows.toLocaleString()}行`:''}${r.issues?` · エラー・注意 ${r.issues}`:''}</small>`:`<small>${r.entries.length}行</small>`}</button>`}).join('')
   :`<div class="lg-empty">${bad?'失敗した実行はありません':'ログはまだありません'}</div>`;
  box.querySelectorAll('.lg-run').forEach(b=>b.onclick=()=>{logSelKey=b.dataset.key;logIssueAt=-1;paintLogRuns();paintLogRun()});
+}
+/* 失敗した実行の上に、何が起きたかと、直す画面へのボタンを出す（一覧の「失敗」の帯と同じ形・同じ決まり）。理由が1つにまとまったら true */
+function paintLogWhy(r){
+ let box=$('#log-run-why'),why=logRunWhy(r);box.hidden=why===null;
+ if(why===null)return false;
+ let names=r.jobs.length?r.jobs.filter(j=>j.state==='ng').map(j=>j.name):r.targets,jobs=(cfg?.jobs||[]).filter(j=>names.includes(j.name));
+ let c=why&&splitCause(why),fix=c?causeFix(c,jobs):'';
+ if(fix==='login'&&loginState?.saved)fix='';      // もう登録してある（この実行のあとで直した）
+ box.innerHTML=`${gsvg(SEC_ICON.failed,16)}<b>失敗${names.length?` ${names.length}件`:''}</b><span class="sec-note" title="${E(why)}">${c?causeHtml(c,!!fix):'原因は対象ごとに違います（下に書いてあります）'}</span>`
+  +(fix?`<button type="button" class="tbtn add">${secActs[fix].text(jobs.length)}</button>`:'');
+ if(fix)box.querySelector('button').onclick=()=>secActs[fix].go({jobs});
+ return !!c;
 }
 function paintLogRun(){
  let r=logRunSel(),box=$('#log');if(!box)return;
  ['log-report-open','log-copy-run','log-delete-run'].forEach(id=>{let b=$('#'+id);if(b)b.disabled=!r});
- if(!r){$('#log-run-title').textContent='ログはまだありません';$('#log-run-sub').textContent='';$('#log-run-state').className='pill';$('#log-run-state').textContent='';$('#log-run-jobs').innerHTML='';box.innerHTML='';$('#log-filter-summary').textContent='';$('#log-next-issue').hidden=true;return}
+ if(!r){$('#log-run-why').hidden=true;$('#log-run-title').textContent='ログはまだありません';$('#log-run-sub').textContent='';$('#log-run-state').className='pill';$('#log-run-state').textContent='';$('#log-run-jobs').innerHTML='';box.innerHTML='';$('#log-filter-summary').textContent='';$('#log-next-issue').hidden=true;return}
  let [tone,label]=logRunState(r);
  $('#log-run-title').textContent=r.kind==='run'?`実行指令 ${r.no}`:'その他の記録';
  $('#log-run-sub').textContent=[r.ts,r.kind==='run'?logTriggerName(r.trigger):'',logRunTitle(r),r.seconds!=null&&r.kind==='run'?`${r.seconds}秒`:''].filter(Boolean).join(' · ');
  $('#log-run-state').className='pill is-'+tone;$('#log-run-state').textContent=label;
- $('#log-run-jobs').innerHTML=r.jobs.map(j=>`<span class="lg-job is-${j.state}" title="${E(j.error||'')}"><i class="pill is-${j.state==='ok'?'ok':j.state==='ng'?'ng':'run'}">${j.state==='ok'?'成功':j.state==='ng'?'失敗':'途中'}</i><b>${E(j.name)}</b>${j.state==='ng'?`<small>${E(j.error)}</small>`:Number.isFinite(j.rows)?`<small>${j.rows.toLocaleString()}行</small>`:''}</span>`).join('');
+ let why=paintLogWhy(r);
+ $('#log-run-jobs').innerHTML=r.jobs.map(j=>`<span class="lg-job is-${j.state}" title="${E(j.error||'')}"><i class="pill is-${j.state==='ok'?'ok':j.state==='ng'?'ng':'run'}">${j.state==='ok'?'成功':j.state==='ng'?'失敗':'途中'}</i><b>${E(j.name)}</b>${j.state==='ng'?why?'':`<small>${E(j.error)}</small>`:Number.isFinite(j.rows)?`<small>${j.rows.toLocaleString()}行</small>`:''}</span>`).join('');
  $('#log-run-jobs').hidden=!r.jobs.length;
  let shown=0;
  box.innerHTML=r.entries.map((e,i)=>{let hit=logMatches(e);if(hit)shown++;let lv=e.level==='ERROR'?'error':e.level==='WARNING'?'warning':'info';
-  return `<div class="lg-ln is-${lv}${logIsIssue(e)?' is-issue':''}${e.msg.includes('LOG_DEDUP')?' dedup':''}" data-i="${i}"${hit?'':' hidden'}><time>${E((e.ts||'').slice(11))}${e.ms?','+e.ms:''}</time><b>${e.level==='INFO'?'':E(e.level)}</b><span>${E(e.msg)}</span></div>`}).join('');
+  return `<div class="lg-ln is-${lv}${logIsIssue(e)?' is-issue':''}${e.msg.includes('LOG_DEDUP')?' dedup':''}" data-i="${i}"${hit?'':' hidden'}><time>${E((e.ts||'').slice(11))}${e.ms?','+e.ms:''}</time><b>${e.level==='INFO'?'':E(e.level)}</b><span>${logSay(r,e)}</span></div>`}).join('');
  $('#log-filter-summary').textContent=`${shown.toLocaleString()} / ${r.entries.length.toLocaleString()}行`;
  let nb=$('#log-next-issue');nb.hidden=!r.issues;nb.textContent=`↓ エラー・注意へ（${r.issues}）`;
  box.scrollTop=0;
 }
+/* 始まりの行だけ、読む言葉で出す（名前の途中では折り返さない）。写す文と検索は元の行のまま */
+function logSay(r,e){return r.kind==='run'&&e===r.entries[0]&&r.targets.length?`処理開始 ${E(logTriggerName(r.trigger))} · ${r.jobCount||r.targets.length}件: `+r.targets.map(n=>`<span class="nb">${E(n)}</span>`).join('、'):E(e.msg)}
 /* 「エラー・注意へ」: 押すたびに次のエラー・注意の行へ移り、その行を光らせる */
 function gotoNextIssue(){let rows=[...$$('#log .lg-ln.is-issue:not([hidden])')];if(!rows.length)return;logIssueAt=(logIssueAt+1)%rows.length;let el=rows[logIssueAt];
  $$('#log .lg-ln.is-focus').forEach(x=>x.classList.remove('is-focus'));el.classList.add('is-focus');el.scrollIntoView({block:'center'})}
@@ -3440,12 +3474,14 @@ bgTimer=setInterval(loadBgTasks,2000);loadBgTasks();
    押せば何が起きたか・いつ取り直すかが分かるようにする。 */
 const ALERT_KIND={error:['失敗','ab-error'],warn:['注意','ab-warn'],info:['お知らせ','ab-info'],update:['新しい版','ab-info']};
 let alertState={alerts:[],retries:[]};
+// 取り直しを待つ対象の数（1つの予約に、いくつもの対象が入る）
+const retryJobs=()=>new Set((alertState.retries||[]).flatMap(r=>r.jobs||[])).size;
 async function loadAlerts(){if(appExiting||!$('#alert-badge'))return;
  try{alertState=await fetch('/api/alerts',{cache:'no-store'}).then(r=>r.json());paintAlertBadge();if($('#alert-dialog')?.open)renderAlerts()}catch{}
 }
 // 失敗している対象があれば、その数（一覧の「失敗」と同じ数）。もう直っていれば、読んでいない知らせの数
 function paintAlertBadge(){
- let box=$('#alert-badge'),d=alertState,n=d.count||0,waiting=(d.retries||[]).length;if(!box)return;
+ let box=$('#alert-badge'),d=alertState,n=d.count||0,waiting=retryJobs();if(!box)return;
  box.hidden=!n&&!waiting;if(box.hidden)return;
  let [word,tone]=ALERT_KIND[d.worst]||ALERT_KIND.info,bad=d.worst==='error'?failedCount():0;
  box.className='ctl alert-badge '+tone;
@@ -3456,7 +3492,7 @@ function renderAlerts(){
  let r=alertState.retries||[],rb=$('#alert-retry');
  if(rb){
   rb.hidden=!r.length;
-  rb.innerHTML=r.length?`<b>取り直しを待っています（${r.length}件）</b>`
+  rb.innerHTML=r.length?`<b>取り直しを待っています（${retryJobs()}件）</b>`
    +r.map(x=>`<div class="ar-line"><span>${E(x.jobs.join('・'))}</span><time>${E(String(x.due_at).replace('T',' '))} に実行</time><em>${x.attempt}回目</em></div>`).join('')
    +`<button type="button" id="alert-cancel-retry" class="secondary">取り直しをやめる</button>`:'';
   let btn=$('#alert-cancel-retry');
@@ -3521,11 +3557,13 @@ async function loadJobTrend(id){
   let d=await fetch('/api/job-trend/'+encodeURIComponent(id),{cache:'no-store'}).then(r=>r.json());
   let items=d.items||[];
   if(items.length<2){box.innerHTML='<p class="ri-note">実績がまだ2回ぶんありません。何回か実行すると、件数と所要の推移が出ます。</p>';return}
+  let lines=trendLine('件数','件',items.map(x=>x.rows),d.rows_spread)+trendLine('所要','秒',items.map(x=>x.seconds),d.seconds_spread);
+  let why=scheduleInfo[id]?.last_status==='failed'?failCause({id}):null;      // 最後が失敗なら、理由も言う
   box.innerHTML=`<div class="tr-head"><b>直近${items.length}回の推移</b>`
-   +(d.failed?`<span class="tr-ng">失敗 ${d.failed}回</span>`:'<span class="tr-ok">すべて成功</span>')+`</div>`
-   +trendLine('件数','件',items.map(x=>x.rows),d.rows_spread)
-   +trendLine('所要','秒',items.map(x=>x.seconds),d.seconds_spread)
-   +`<small class="tr-note">いちばん右が最新です。件数が急に減った・だんだん遅くなっている、はここで気づけます。</small>`;
+   +(d.failed?`<span class="rp-flag ng">失敗 ${d.failed}回</span>`:'<span class="tr-ok">すべて成功</span>')+`</div>`
+   +(why?`<p class="tr-why">${causeHtml(why,true)}</p>`:'')
+   +(lines?lines+`<small class="tr-note">いちばん右が最新です。件数が急に減った・だんだん遅くなっている、はここで気づけます。</small>`
+    :'<small class="tr-note">成功した実行が2回たまると、件数と所要の推移の図が出ます。</small>');
  }catch{box.innerHTML='<p class="ri-ng">実績を読めませんでした。</p>'}
 }
 function inspEmpty(name,hide){let e=document.querySelector(`.ip-empty[data-empty="${name}"]`);if(e)e.hidden=!!hide}
