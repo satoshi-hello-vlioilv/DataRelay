@@ -209,6 +209,18 @@ class PeopleTest(unittest.TestCase):
   self.assertEqual(self.s.json('GET','/api/config')[1],before,'断った保存は、何も変えない')
   self.assertEqual(self.s.json('PUT','/api/config',{**c,'navigator_api_dll':'D:\\x.dll'},cookie=self.who['manage'][1])[0],200)
 
+ def test_editors_hear_that_the_settings_moved_on(self):
+  """直しているあいだに管理する人が共通設定を変えたら、「権限が無い」ではなく「版が違う」と断る（画面が合わせて送り直せる）"""
+  me,boss=self.who['edit'][1],self.who['manage'][1];_,mine=self.s.json('GET','/api/config',cookie=me)
+  s,_=self.s.json('PUT','/api/config',{**mine,'rne_folder':'D:\\rne'},cookie=boss);self.assertEqual(s,200)
+  s,b=self.s.json('PUT','/api/config',mine,cookie=me);_,now=self.s.json('GET','/api/config')
+  self.assertEqual((s,b.get('conflict'),b.get('settings_revision')),(409,True,now['settings_revision']),b)
+  self.assertEqual(now['rne_folder'],'D:\\rne')
+  # 版を偽っても・送らなくても、共通設定は変えられない
+  for rev in (now['settings_revision']+1,None):
+   self.assertEqual(self.s.json('PUT','/api/config',{**mine,'settings_revision':rev},cookie=me)[0],409,rev)
+  self.assertEqual(self.s.json('GET','/api/config')[1],now)
+
  def test_changes_to_a_person_work_at_once(self):
   i,t=self.s.person('変わる人','view');put=lambda b:self.s.json('PUT','/api/server/accounts/'+i,b)
   self.assertEqual(put({'role':'run'})[0],200)
