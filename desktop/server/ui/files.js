@@ -49,7 +49,8 @@ function choose({initial='',types=null,what=''}={},folder){
    if(first){places=merge(asked,got.places||[]);let k=lower(now.at),at=places.pins.findIndex(p=>p.key===k);if(at>0)places.pins.unshift(...places.pins.splice(at,1))}   // いまの場面の場所を先頭に
    if(!keep){find=input.value='';wide=false;picked=got.file||'';say(got.there||!at?'':`「${at}」が見つからないので、近い場所を開いています`)}
    draw();if(!keep)list.scrollTop=0;let row=list.querySelector('[aria-pressed=true]');row?.scrollIntoView({block:'nearest'});if(first)(row||(folder?ok:input)).focus();
-  }catch(x){if(mine===turn){say(x.message,true);if(!now){now={at:'',sep:'/',trail:[],drives:[],dirs:[],files:[],other:0,cut:0};draw()}}}
+  }catch(x){if(mine===turn){if(!now&&at){await open('');return say(x.message,true)}   // 最初の場所が読めなければ、アプリの置き場から探してもらう
+   say(x.message,true);if(!now){now={at:'',sep:'/',trail:[],drives:[],dirs:[],files:[],other:0,cut:0};draw()}}}
   finally{clearTimeout(slow);if(mine===turn)list.classList.remove('is-slow')}
  }
  function draw(){
