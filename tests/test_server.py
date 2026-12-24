@@ -1,13 +1,14 @@
 """サーバー版（desktop/server。DataRelayServer）を本物のまま起こし、HTTP で確かめる。
 
-- 開けるのは、起動ごとの鍵を持つブラウザーだけ（宛先の名前・送り元も確かめる）
+- 開けるのは、ログインした利用者と、サーバー本体で鍵つきの URL から開いた人だけ（宛先の名前・送り元も確かめる）
+- できることは役割で決まる。変える・止めると、次の問い合わせから効く。だれが何をしたかが残る
 - 127.0.0.1 だけで待つ（ほかの PC からは届かない）
 - 画面・設定・抽出（本物のワーカー）・ダウンロードが動く
 - 窓だけができる操作は、使えないと答える
 - 止めると、同じ置き場でまた起こせる。同じ置き場では 2 つ動かない
 実行: python -m unittest tests.test_server -v
 """
-import http.client,json,os,pathlib,re,signal,socket,subprocess,sys,tempfile,threading,time,unittest
+import http.client,json,os,pathlib,re,signal,socket,subprocess,tempfile,threading,time,unittest,urllib.parse
 
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 NAME='DataRelayServer'+('.exe' if os.name=='nt' else '')
@@ -26,7 +27,7 @@ def free_port():
 
 class Server:
  def __init__(self,home,port=None):
-  self.port=port or free_port()
+  self.port=port or free_port();self.cookie=None
   flags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name=='nt' else 0
   self.p=subprocess.Popen([str(server_exe()),'--port',str(self.port),'--home',str(home),'--program',str(ROOT)],
    stdout=subprocess.PIPE,stderr=subprocess.STDOUT,creationflags=flags)
@@ -41,7 +42,8 @@ class Server:
   ready.wait(30)
   if not self.key:
    self.stop();raise AssertionError('起動できません: '+''.join(self.lines))
-  self.cookie=f'datarelay_key_{self.port}={self.key}'
+  # 鍵つきの URL で開いた人（サーバー本体）の印
+  self.cookie=self.token(self.ask('GET',f'/?key={self.key}',cookie=None,origin=None))
 
  def ask(self,method,path,body=None,**over):
   """over: host・origin・cookie（None なら付けない）。"""
@@ -50,16 +52,31 @@ class Server:
   c=http.client.HTTPConnection('127.0.0.1',self.port,timeout=30)
   try:
    c.putrequest(method,path,skip_host=True)
-   data=b'' if body is None else json.dumps(body).encode()
+   data=b'' if body is None else body if isinstance(body,bytes) else json.dumps(body).encode()
    for k,v in h.items():
     if v is not None:c.putheader(k,v)
-   if data:c.putheader('Content-Type','application/json')
+   if data:c.putheader('Content-Type','application/x-www-form-urlencoded' if isinstance(body,bytes) else 'application/json')
    c.putheader('Content-Length',str(len(data)));c.endheaders(data)
    r=c.getresponse();return r.status,dict((k.lower(),v) for k,v in r.getheaders()),r.read()
   finally:c.close()
 
- def json(self,method,path,body=None):
-  s,_,b=self.ask(method,path,body);return s,json.loads(b)
+ def json(self,method,path,body=None,**over):
+  s,_,b=self.ask(method,path,body,**over);return s,json.loads(b)
+
+ @staticmethod
+ def token(answer):
+  """答えのクッキー（印）。渡されなければ None。"""
+  m=re.match(r'(datarelay_login_\d+=\w+);',answer[1].get('set-cookie',''));return m and m[1]
+
+ def login(self,name,password):
+  """ログインの頁から送る。(番号, 印)。"""
+  r=self.ask('POST','/login',urllib.parse.urlencode({'name':name,'password':password}).encode(),cookie=None);return r[0],self.token(r)
+
+ def person(self,name,role,password='password-1'):
+  """利用者を足してログインする。(番号, 印)。"""
+  s,b=self.json('POST','/api/server/accounts',{'name':name,'role':role,'password':password})
+  if s!=200:raise AssertionError(b)
+  return b['account']['id'],self.login(name,password)[1]
 
  def stop(self):
   if self.p.poll() is None:
@@ -84,7 +101,8 @@ class ServerTest(unittest.TestCase):
  def test_the_key_becomes_a_cookie_and_leaves_the_address(self):
   s,h,_=self.s.ask('GET',f'/?key={self.s.key}',cookie=None,origin=None)
   self.assertEqual((s,h['location']),(303,'/'))
-  for word in (self.s.cookie,'HttpOnly','SameSite=Strict'):self.assertIn(word,h['set-cookie'])
+  for word in ('HttpOnly','SameSite=Strict'):self.assertIn(word,h['set-cookie'])
+  self.assertNotIn(self.s.key,h['set-cookie'])
   s,h,b=self.s.ask('GET','/',origin=None)
   self.assertEqual(s,200);self.assertIn('DataRelay',b.decode());self.assertIn("script-src 'self'",h['content-security-policy'])
   self.assertEqual(self.s.ask('GET','/static/app.js',origin=None)[0],200)
@@ -92,6 +110,8 @@ class ServerTest(unittest.TestCase):
  def test_strangers_are_refused(self):
   for path in ('/','/api/config','/static/app.js','/?key=x'):
    self.assertEqual(self.s.ask('GET',path,cookie=None)[0],401,path)
+  s,_,b=self.s.ask('GET','/',cookie=f'datarelay_login_{self.s.port}='+'0'*64)
+  self.assertEqual((s,'app.js' in b.decode()),(401,False),'でたらめな印では、画面も出さない')
   self.assertEqual(self.s.ask('GET','/api/config',host=f'evil.example:{self.s.port}')[0],421)
   for origin in (None,'http://evil.example','null'):
    self.assertEqual(self.s.ask('POST','/api/run',{'job_ids':[]},origin=origin)[0],403,origin)
@@ -135,6 +155,92 @@ class ServerTest(unittest.TestCase):
   self.assertEqual(s,200);self.assertTrue(h['content-disposition'].startswith('attachment'));self.assertTrue(b)
 
 
+class PeopleTest(unittest.TestCase):
+ """ログインと役割。"""
+ @classmethod
+ def setUpClass(cls):
+  cls.tmp=tempfile.TemporaryDirectory(ignore_cleanup_errors=True);cls.home=pathlib.Path(cls.tmp.name)/'home'
+  cls.s=Server(cls.home);cls.empty=cls.s.ask('GET','/',cookie=None)
+  cls.who={r:cls.s.person(n,r) for r,n in (('view','見る 太郎'),('run','実行+次郎'),('edit','編集&三郎'),('manage','管理=四郎'))}
+
+ @classmethod
+ def tearDownClass(cls):
+  cls.s.stop();cls.tmp.cleanup()
+
+ def status(self,role,method,path,body=None):return self.s.ask(method,path,body,cookie=self.who[role][1])[0]
+
+ def test_nobody_yet_says_how_to_begin(self):
+  self.assertEqual(self.empty[0],401);t=self.empty[2].decode()
+  self.assertIn('まだ登録されていません',t);self.assertNotIn('<form',t)
+
+ def test_signing_in_and_out(self):
+  s,_,b=self.s.ask('GET','/',cookie=None);self.assertEqual(s,401);self.assertIn('action="/login"',b.decode())
+  for name,pw in (('見る 太郎','password-2'),('居ない人','password-1'),('','')):self.assertEqual(self.s.login(name,pw),(401,None),name)
+  s,t=self.s.login('見る 太郎','password-1');self.assertEqual(s,303)
+  s,b=self.s.json('GET','/api/server/me',cookie=t)
+  self.assertEqual((s,b['name'],b['role'],b['local'],b['can']),(200,'見る 太郎','view',False,{'run':False,'edit':False,'manage':False}))
+  self.assertEqual(self.s.ask('GET','/',cookie=t)[0],200)
+  self.assertEqual(self.s.ask('POST','/login',b'name=x&password=y',cookie=None,origin='http://evil.example')[0],403,'よその頁からログインさせない')
+  self.assertEqual(self.s.ask('POST','/logout',cookie=t)[0],303)
+  self.assertEqual(self.s.ask('GET','/api/config',cookie=t)[0],401,'ログアウトのあとは、前の印を使えない')
+
+ def test_guessing_is_made_to_wait(self):
+  self.s.person('当てられる人','view')
+  self.assertEqual([self.s.login('当てられる人','password-x')[0] for _ in range(6)],[401]*5+[429])
+  self.assertEqual(self.s.login('当てられる人','password-1')[0],429,'正しくても、待つあいだは試さない')
+
+ def test_each_role_reaches_only_its_own_work(self):
+  asks=[('view','GET','/api/config',None),('view','GET','/api/status',None),('run','POST','/api/run',{'job_ids':['none']}),
+   ('edit','GET','/api/bundle/info',None),('edit','GET','/api/m-queries/export',None),('manage','GET','/api/login',None),('manage','GET','/api/server/accounts',None),('manage','GET','/api/server/actions',None)]
+  order=['view','run','edit','manage']
+  for need,m,p,b in asks:
+   for role in order:
+    s=self.status(role,m,p,b);may=order.index(role)>=order.index(need)
+    self.assertEqual(s!=403,may,(role,m,p,s))
+  s,b=self.s.json('POST','/api/run',{},cookie=self.who['view'][1]);self.assertEqual((s,b['kind']),(403,'role'));self.assertIn('実行する人',b['error'])
+  self.assertEqual(self.status('manage','GET','/api/no-such-thing'),404)
+
+ def test_editors_change_jobs_but_not_the_common_settings(self):
+  me=self.who['edit'][1];_,c=self.s.json('GET','/api/config',cookie=me)
+  c['jobs']=[{'id':'e1','name':'編集の試し','enabled':False}]
+  s,b=self.s.json('PUT','/api/config',c,cookie=me);self.assertEqual(s,200,b);c['settings_revision']=b['settings_revision']
+  before=self.s.json('GET','/api/config')[1]
+  s,b=self.s.json('PUT','/api/config',{**c,'navigator_api_dll':'D:\\x.dll'},cookie=me);self.assertEqual((s,b['kind']),(403,'role'))
+  self.assertEqual(self.s.json('GET','/api/config')[1],before,'断った保存は、何も変えない')
+  self.assertEqual(self.s.json('PUT','/api/config',{**c,'navigator_api_dll':'D:\\x.dll'},cookie=self.who['manage'][1])[0],200)
+
+ def test_changes_to_a_person_work_at_once(self):
+  i,t=self.s.person('変わる人','view');put=lambda b:self.s.json('PUT','/api/server/accounts/'+i,b)
+  self.assertEqual(put({'role':'run'})[0],200)
+  self.assertEqual(self.s.json('GET','/api/server/me',cookie=t)[1]['role'],'run','ログインし直さなくても効く')
+  self.assertEqual(put({'password':'password-9'})[0],200)
+  self.assertEqual(self.s.ask('GET','/api/status',cookie=t)[0],401,'付け直すと、前のログインは切れる')
+  _,t=self.s.login('変わる人','password-9');self.assertTrue(t)
+  self.assertEqual(self.s.json('POST','/api/server/password',{'current':'ちがう','new':'password-10'},cookie=t)[0],400)
+  self.assertEqual(self.s.json('POST','/api/server/password',{'current':'password-9','new':'password-10'},cookie=t)[0],200)
+  self.assertEqual(self.s.ask('GET','/api/status',cookie=t)[0],200,'自分で変えた画面は、そのまま使える')
+  self.assertEqual(put({'active':False})[0],200)
+  self.assertEqual((self.s.ask('GET','/api/status',cookie=t)[0],self.s.login('変わる人','password-10')[0]),(401,401))
+  self.assertEqual(self.s.json('DELETE','/api/server/accounts/'+i)[0],200)
+  self.assertEqual(put({'active':True})[0],400,'消した人は直せない')
+
+ def test_managers_cannot_shut_themselves_out(self):
+  i,t=self.who['manage']
+  for m,b in (('PUT',{'role':'view'}),('PUT',{'active':False}),('DELETE',None)):
+   self.assertEqual(self.s.json(m,'/api/server/accounts/'+i,b,cookie=t)[0],400,(m,b))
+  for b in ({'role':'root'},{'role':1},{'active':'no'},{'password':'short'},{'name':'見る 太郎'}):
+   self.assertEqual(self.s.json('PUT','/api/server/accounts/'+i,b,cookie=t)[0],400,b)
+
+ def test_who_did_what_is_kept_without_secrets(self):
+  self.assertEqual(self.status('run','POST','/api/run',{'job_ids':['記録の試し']}),self.status('run','POST','/api/run',{'job_ids':['記録の試し']}))
+  self.s.login('password-typed-here','x')
+  _,b=self.s.json('GET','/api/server/actions');got=[(a['who'],a['act']) for a in b['actions']]
+  self.assertIn(('実行+次郎','実行'),got);self.assertIn(('サーバー本体','利用者を追加'),got)
+  self.assertTrue(any('記録の試し' in a['target'] for a in b['actions']))
+  kept=''.join(p.read_text('utf-8','replace') for p in self.home.rglob('*') if p.is_file() and p.suffix in ('.json','.jsonl','.log'))
+  for word in ('password-1','password-typed-here',self.s.key,self.s.cookie.split('=')[1]):self.assertNotIn(word,kept,word)
+
+
 class ServerLifeTest(unittest.TestCase):
  def test_one_home_one_server_and_it_starts_again(self):
   with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
@@ -142,11 +248,15 @@ class ServerLifeTest(unittest.TestCase):
    try:
     with self.assertRaisesRegex(AssertionError,'すでに動いています'):Server(home)
     with self.assertRaisesRegex(AssertionError,'ポート .* を開けません'):Server(pathlib.Path(t)/'other',a.port)
-    first=a.key
+    first=a.key;_,old=a.person('残る人','view')
    finally:code=a.stop()
    self.assertEqual(code,0,''.join(a.lines))
    b=Server(home)
-   try:self.assertNotEqual(b.key,first,'鍵は起動のたびに変わる')
+   try:
+    self.assertNotEqual(b.key,first,'鍵は起動のたびに変わる')
+    self.assertEqual(b.ask('GET',f'/?key={first}',cookie=None)[0],401)
+    self.assertEqual(b.ask('GET','/api/status',cookie=old)[0],401,'前のログインも、起こし直すと切れる')
+    self.assertEqual(b.login('残る人','password-1')[0],303,'利用者は残る')
    finally:b.stop()
 
 

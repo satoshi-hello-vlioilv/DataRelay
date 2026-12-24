@@ -433,6 +433,20 @@ impl Vault {
         Vault::File(local_root.join("secrets").join("navigator.json"))
     }
 
+    /// 名前を決めた置き場（Windows は資格情報マネージャーの name、ほかは file）。
+    pub fn named(name: &str, file: PathBuf) -> Vault {
+        #[cfg(windows)]
+        {
+            let _ = file;
+            Vault::Windows(name.into())
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = name;
+            Vault::File(file)
+        }
+    }
+
     pub fn kind(&self) -> &'static str {
         match self {
             Vault::File(_) => "file",
@@ -588,7 +602,7 @@ mod win {
 
     pub fn save(target: &str, blob: &[u8], user: &str) -> Result<(), Fail> {
         let (mut t, mut comment, mut name) =
-            (wide(target), wide("DataRelay: Navigator への接続情報（アプリの画面から登録・変更します）"), wide(user));
+            (wide(target), wide("DataRelay が使う情報（消すと、アプリで登録し直しが要ります）"), wide(user));
         let mut blob = blob.to_vec();
         let cred = CREDENTIALW {
             Flags: 0,

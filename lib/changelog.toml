@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.242.0"
+date = "2026-12-24"
+title = "サーバー版にログインと役割を付けた（デスクトップ版の動きは変わらない）"
+notes = [
+  "【サーバー版】利用者ごとのログインと、4 つの役割（見る人・実行する人・編集する人・管理する人）を付けた。だれが何をしたかも残る。まだ配る物には入っていない。",
+  "【デスクトップ版】使い方も動きも、これまでと同じ。",
+]
+
+[[release]]
 version = "2.241.0"
 date = "2026-12-24"
 title = "サーバー版の土台を作った（デスクトップ版の動きは変わらない）"

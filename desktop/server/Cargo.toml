@@ -16,5 +16,7 @@ serde_json = "1"
 # HTTP の受け口。使うのは HTTP/1.1 と本文の受け取りだけ
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "signal"] }
-# 起動ごとの鍵（OS の乱数）
+# パスワードを、元に戻せない形にする（Argon2id）
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "password-hash"] }
+# 起動ごとの鍵・ログインの印・塩（OS の乱数）
 uuid = { version = "1", features = ["v4"] }

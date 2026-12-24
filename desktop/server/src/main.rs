@@ -2,16 +2,22 @@
 //!
 //!   DataRelayServer [--port 5031] [--home <置き場>] [--program <アプリのフォルダー>]
 //!
-//! いまは段 1: このサーバーの中からだけ開ける（127.0.0.1）。ログインができる（段 2）まで、ほかの PC からは開けない。
-//! 起動すると、開くための URL（起動ごとの鍵つき）を画面に出す。止めるときは Ctrl+C。
+//! いまは段 2a: ログインと役割がある。通信の暗号化（段 2b）ができるまで、このサーバーの中からだけ開ける（127.0.0.1）。
+//! 起動すると、サーバー本体で開くための URL（起動ごとの鍵つき）を画面に出す。この URL で開いた人は、ログインなしで管理できる
+//! （最初の利用者を作る・忘れたパスワードを付け直す）。止めるときは Ctrl+C。
 //!
 //! 置き場（設定・実行の記録・ログ・作業用のファイル）は、デスクトップ版とは別（既定は %LOCALAPPDATA%\DataRelayServer）。
 //! Navigator の接続情報も、別の名前で持つ。同じ PC でデスクトップ版と並べて動かしても、設定・自動実行・接続情報は混ざらない。
 
+mod accounts;
+mod audit;
 mod guard;
+mod pages;
+mod roles;
+mod session;
 mod site;
 
-use datarelay_core::{paths, program, runner, Core};
+use datarelay_core::{paths, program, runner, secret, Core};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -68,7 +74,7 @@ fn settle_home(given: Option<PathBuf>) -> Result<PathBuf, String> {
     let home = std::path::absolute(&home).map_err(|e| format!("置き場の道が読めません（{}）: {e}", home.display()))?;
     std::env::set_var("NAVI_LOCAL_ROOT", &home);
     std::env::set_var("NAVI_DATA_ROOT", home.join("data"));
-    std::env::set_var(datarelay_core::secret::TARGET_ENV, "DataRelayServer/Navigator");
+    std::env::set_var(secret::TARGET_ENV, "DataRelayServer/Navigator");
     Ok(home)
 }
 
@@ -105,6 +111,9 @@ fn run(args: &[String]) -> Result<(), String> {
     let home = settle_home(o.home)?;
     let _held = hold(&home)?;
 
+    let vault = secret::Vault::named("DataRelayServer/Password", home.join("secrets").join("password.json"));
+    let accounts = accounts::Accounts::open(&home, &vault)?;
+
     let io = tokio::runtime::Runtime::new().map_err(|e| format!("通信の係を起こせません: {e}"))?;
     // 実行役を起こす前に口を取る（取れなければ、何も始めずに終わる）
     let listener = io.block_on(tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, o.port))).map_err(|e| {
@@ -121,17 +130,25 @@ fn run(args: &[String]) -> Result<(), String> {
     core.set_runner(run.clone());
     let _ = run.spawn_background(core.clone());
 
-    let key = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
-    let guard = guard::Guard::new(o.port, key);
+    let site = Arc::new(site::Site {
+        info: site::info(&version, &core.stamp(), &program, &exe),
+        program,
+        core: core.clone(),
+        port: o.port,
+        guard: guard::Guard::new(o.port),
+        key: guard::secret(),
+        accounts,
+        sessions: session::Sessions::default(),
+        audit: audit::Audit::new(&home),
+    });
     println!("DataRelay サーバー版 {version}（試作。このサーバーの中からだけ開けます）");
     println!("置き場: {}", home.display());
-    println!("次の URL をブラウザーで開いてください（起動のたびに変わります。人に渡さないでください）:");
-    println!("  {}", guard.url());
+    println!("使う人の URL: http://127.0.0.1:{}/ （登録済みの利用者 {} 人）", o.port, site.accounts.all().len());
+    println!("サーバー本体で管理する URL（ログインなしで利用者を直せます。起動のたびに変わります。人に渡さないでください）:");
+    println!("  {}", site.url());
     println!("止めるときは Ctrl+C を押してください。");
     core.log(&format!("SERVER_START port={} version={version}", o.port));
 
-    let info = site::info(&version, &core.stamp(), &program, &exe);
-    let site = Arc::new(site::Site { program, core: core.clone(), guard, info });
     let app = axum::Router::new().fallback(site::handle).with_state(site);
     let served = io.block_on(async { axum::serve(listener, app).with_graceful_shutdown(stop_signal()).await });
     println!("終わる準備をしています…");
