@@ -113,9 +113,9 @@ class SaveParityTest(unittest.TestCase):
   if r.returncode:raise AssertionError(r.stderr[-3000:])
   return [json.loads(x) for x in r.stdout.split('\n') if x.strip()]
 
- def twin(self,base,a,b):
-  """見本 base を a・b へ写す。写しがどのマスターの写しかの記録は、それぞれのマスターへ書き直す（写した先で別のマスターの写しにならないように）。"""
-  for n in (a,b):
+ def twin(self,base,*names):
+  """見本 base を names のそれぞれへ写す。写しがどのマスターの写しかの記録は、それぞれのマスターへ書き直す（写した先で別のマスターの写しにならないように）。"""
+  for n in names:
    shutil.copytree(self.t/base,self.t/n)
    local,master=self.paths(n)
    local.with_name('app_settings.master.txt').write_text(os.path.normcase(os.path.abspath(str(master))),encoding='utf-8')

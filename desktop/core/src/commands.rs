@@ -298,11 +298,18 @@ impl Commands {
         let errs: Vec<Map<String, Value>> = strs(status.get("job_errors")).into_iter().filter_map(|x| x.as_object().cloned()).collect();
         let mut names: Vec<Value> =
             errs.iter().filter(|x| x.get("job").is_some_and(pyish::truthy)).map(|x| json!(pyish::py_str(&x["job"]))).collect();
+        // 全部が同じ理由で止まったときは、理由を 1 回だけ書く（名前は手前に並ぶ）
+        let first_error = errs.first().and_then(|x| x.get("error")).filter(|e| pyish::truthy(e));
+        let same = errs.len() > 1 && first_error.is_some() && errs.iter().all(|x| x.get("error") == first_error);
         let why = errs
             .iter()
+            .take(if same { 1 } else { errs.len() })
             .filter(|x| x.get("error").is_some_and(pyish::truthy))
             .map(|x| {
                 let e: String = pyish::text_or_empty(x.get("error")).chars().take(120).collect();
+                if same {
+                    return e;
+                }
                 format!("{}: {e}", x.get("job").map(pyish::py_str).unwrap_or_else(|| "None".into()))
             })
             .collect::<Vec<_>>()

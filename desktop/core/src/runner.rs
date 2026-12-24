@@ -12,7 +12,7 @@ use crate::commands::{self, Commands};
 use crate::config::{self, Pass};
 use crate::paths::Bases;
 use crate::worker::{Spawn, Worker};
-use crate::{joinplan, lane, naming, pyish, routes::Core, schedule, secret};
+use crate::{joinplan, lane, naming, pyish, routes::Core, runs, schedule, secret};
 use chrono::NaiveDateTime;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -560,19 +560,19 @@ impl Runner {
         let ids: Vec<String> = item.get("job_ids").and_then(Value::as_array).into_iter().flatten().map(pyish::py_str).collect();
         let trigger = pyish::text_or_empty(item.get("trigger"));
         let Ok((cfg, runs)) = config::read_with(core, |_, c| schedule::job_runs(c)) else {
-            return self.finish_error(core, started, "設定を読めませんでした".into());
+            return self.finish_error(core, started, &trigger, &[], "設定を読めませんでした".into());
         };
-        let Some(b) = core.bases() else { return self.finish_error(core, started, "置き場が分かりません".into()) };
+        let Some(b) = core.bases() else { return self.finish_error(core, started, &trigger, &[], "置き場が分かりません".into()) };
         let jobs: Vec<Map<String, Value>> = jobs_of(&cfg)
             .into_iter()
             .filter(|j| j.get("enabled").is_some_and(pyish::truthy) && (ids.is_empty() || ids.contains(&id_of(j))))
             .collect();
         if jobs.is_empty() {
-            return self.finish_error(core, started, "実行対象がありません".into());
+            return self.finish_error(core, started, &trigger, &[], "実行対象がありません".into());
         }
         let deps = run_deps(core, env, &b, &cfg, &runs, &jobs);
         let Ok(deps) = deps else {
-            return self.finish_error(core, started, "材料の関係を決められません".into());
+            return self.finish_error(core, started, &trigger, &jobs, "材料の関係を決められません".into());
         };
         let s = cfg.get("settings").and_then(Value::as_object).cloned().unwrap_or_default();
         let lines = commands::clamp_lines(item.get("parallel_lines"), &cfg, 1);
@@ -639,9 +639,9 @@ impl Runner {
         let has_rne = kinds.values().any(|k| k == "rne");
         let login = match login_of(core, &cfg) {
             Ok(Some(l)) => Some(l),
-            Ok(None) if has_rne => return self.finish_error(core, started, NO_LOGIN_MESSAGE.into()),
+            Ok(None) if has_rne => return self.finish_error(core, started, &trigger, &jobs, NO_LOGIN_MESSAGE.into()),
             Ok(None) => None,
-            Err(e) if has_rne => return self.finish_error(core, started, e),
+            Err(e) if has_rne => return self.finish_error(core, started, &trigger, &jobs, e),
             Err(_) => None,
         };
         let cells: HashMap<String, i64> = runs
@@ -790,13 +790,20 @@ impl Runner {
         r
     }
 
-    /// 黒板に入る前の失敗（接続情報が無いなど）の締め。
-    fn finish_error(&self, core: &Core, started: Instant, msg: String) -> Result<(), String> {
+    /// 黒板に入る前の失敗（接続情報が無いなど）の締め。流すはずだった対象には、黒板の失敗と同じ記録を残す
+    /// （残さないと、一覧には「未実行」や前の回の成功が出たままになり、自動実行が止まっていることに気づけない）。
+    fn finish_error(&self, core: &Core, started: Instant, trigger: &str, jobs: &[Map<String, Value>], msg: String) -> Result<(), String> {
+        for j in jobs {
+            if runs::record_job_run(core, &runs::JobRecord::note(j, "failed", trigger, &msg)).is_err() {
+                core.log(&format!("JOB_RUN_RECORD_FAILED job={}", pyish::text_or_empty(j.get("name"))));
+            }
+        }
         let mut v = Map::new();
         for (k, x) in [
             ("step", json!("error")),
             ("step_label", json!("処理を完了できませんでした")),
-            ("failed_jobs", json!(1)),
+            ("failed_jobs", json!(jobs.len().max(1))),
+            ("queue_failed_ids", json!(jobs.iter().map(id_of).collect::<Vec<_>>())),
             ("step_percent", json!(100)),
             ("last_result", json!(format!("異常終了: {msg}"))),
             ("error_detail", json!(msg)),
@@ -809,7 +816,11 @@ impl Runner {
             v.insert(k.into(), x);
         }
         let name = self.status().get("current_job_name").cloned().unwrap_or(json!("実行対象"));
-        v.insert("job_errors".into(), json!([{"job": name, "error": msg}]));
+        let names: Vec<Value> = match jobs {
+            [] => vec![name],
+            _ => jobs.iter().map(|j| json!(pyish::text_or_empty(j.get("name")))).collect(),
+        };
+        v.insert("job_errors".into(), json!(names.iter().map(|n| json!({"job": n, "error": msg})).collect::<Vec<_>>()));
         self.set_status(v);
         core.log_error(&format!("異常終了: {msg}"));
         Err(msg)
