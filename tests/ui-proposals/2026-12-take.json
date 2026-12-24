@@ -1,0 +1,206 @@
+{
+ "topic": "サーバー版で、できたファイルをブラウザーで受け取る（ダウンロードする）見せ方",
+ "proposals": "2026-12-take.js",
+ "sizes": [
+  "1728x1152",
+  "1536x864"
+ ],
+ "rounds": [
+  {
+   "n": 1,
+   "scores": {
+    "今": {
+     "order": 3,
+     "chunk": 5,
+     "hierarchy": 4,
+     "visual": 3,
+     "steps": 1,
+     "no_thinking": 1,
+     "intuitive": 2,
+     "beauty": 14,
+     "consistency": 14,
+     "deduct": -10,
+     "total": 37,
+     "why": "場所をコピーするだけで、ファイルを自分の PC へ取り込めない"
+    },
+    "A": {
+     "order": 7,
+     "chunk": 6,
+     "hierarchy": 6,
+     "visual": 7,
+     "steps": 9,
+     "no_thinking": 9,
+     "intuitive": 9,
+     "beauty": 17,
+     "consistency": 18,
+     "deduct": 0,
+     "total": 88,
+     "why": "操作列に「受け取る」が揃い、複数は小窓で 1 つ／まとめてを選べ、未実行は「まだありません」と出る"
+    },
+    "B": {
+     "order": 6,
+     "chunk": 6,
+     "hierarchy": 5,
+     "visual": 6,
+     "steps": 9,
+     "no_thinking": 7,
+     "intuitive": 7,
+     "beauty": 15,
+     "consistency": 15,
+     "deduct": -10,
+     "total": 66,
+     "why": "ファイル名を直接押せるが、的が小さく目立たず、2 つ目の形式の取り方が見えない"
+    },
+    "C": {
+     "order": 6,
+     "chunk": 6,
+     "hierarchy": 6,
+     "visual": 7,
+     "steps": 10,
+     "no_thinking": 7,
+     "intuitive": 8,
+     "beauty": 13,
+     "consistency": 14,
+     "deduct": -5,
+     "total": 72,
+     "why": "形式ごとに 1 回で取れるが、札とボタンが混ざり行が詰まって見える"
+    },
+    "D": {
+     "order": 6,
+     "chunk": 6,
+     "hierarchy": 6,
+     "visual": 6,
+     "steps": 6,
+     "no_thinking": 6,
+     "intuitive": 7,
+     "beauty": 16,
+     "consistency": 15,
+     "deduct": -20,
+     "total": 54,
+     "why": "対象をまたぐまとめ取りには強いが、1 つだけ取る用が果たせない。1536 で下の帯が行を覆う"
+    },
+    "E": {
+     "order": 6,
+     "chunk": 7,
+     "hierarchy": 7,
+     "visual": 6,
+     "steps": 6,
+     "no_thinking": 7,
+     "intuitive": 9,
+     "beauty": 15,
+     "consistency": 17,
+     "deduct": -15,
+     "total": 65,
+     "why": "ファイルごとのボタンは最も明快だが、1 つでも 2 手かかり、引き出しが一覧の状態を隠す"
+    },
+    "F": {
+     "order": 6,
+     "chunk": 7,
+     "hierarchy": 6,
+     "visual": 6,
+     "steps": 8,
+     "no_thinking": 7,
+     "intuitive": 9,
+     "beauty": 15,
+     "consistency": 15,
+     "deduct": -15,
+     "total": 64,
+     "why": "日付の区切りと 1 ファイル 1 行は分かりやすいが、別タブになり未実行が分からない"
+    },
+    "G": {
+     "order": 6,
+     "chunk": 6,
+     "hierarchy": 6,
+     "visual": 6,
+     "steps": 7,
+     "no_thinking": 7,
+     "intuitive": 8,
+     "beauty": 15,
+     "consistency": 15,
+     "deduct": -20,
+     "total": 56,
+     "why": "できたことに気づけるが、選んで取る・あとから取る用に応えにくい。1536 で知らせが行を覆う"
+    }
+   }
+  }
+ ],
+ "chosen": "A",
+ "reason": "1 回目の 1 位（88 点。2 位の C は 72 点で 16 点差）で、合格の基準 80 点に届いた。減点なし",
+ "borrowed": [
+  "E: 小窓の行ごとの「受け取る」ボタン",
+  "C: 形式の札（受注残の EXCEL だけ、を名前より先に見分ける）",
+  "件数を「8 ファイル」と書く（「8」だけでは、件数かファイル数か分からない）",
+  "F: 今日・昨日の言い方と、古い日付を目立たせる"
+ ],
+ "built": {
+  "total": 92,
+  "scores": {
+   "作った画面（見る人）": {
+    "order": 7,
+    "chunk": 7,
+    "hierarchy": 6,
+    "visual": 8,
+    "steps": 9,
+    "no_thinking": 10,
+    "intuitive": 10,
+    "beauty": 17,
+    "consistency": 18,
+    "deduct": 0,
+    "total": 92
+   },
+   "作った画面（編集する人も含む）": {
+    "order": 7,
+    "chunk": 7,
+    "hierarchy": 6,
+    "visual": 8,
+    "steps": 9,
+    "no_thinking": 10,
+    "intuitive": 10,
+    "beauty": 17,
+    "consistency": 18,
+    "deduct": 0,
+    "total": 92
+   },
+   "直す前（見る人）": {
+    "order": 7,
+    "chunk": 7,
+    "hierarchy": 6,
+    "visual": 8,
+    "steps": 9,
+    "no_thinking": 9,
+    "intuitive": 10,
+    "beauty": 17,
+    "consistency": 18,
+    "deduct": 0,
+    "total": 91
+   },
+   "直す前（編集する人も含む）": {
+    "order": 7,
+    "chunk": 7,
+    "hierarchy": 6,
+    "visual": 8,
+    "steps": 9,
+    "no_thinking": 9,
+    "intuitive": 10,
+    "beauty": 16,
+    "consistency": 17,
+    "deduct": -10,
+    "total": 79
+   },
+   "案 A（見る人）": {
+    "order": 7,
+    "chunk": 6,
+    "hierarchy": 6,
+    "visual": 7,
+    "steps": 9,
+    "no_thinking": 9,
+    "intuitive": 9,
+    "beauty": 17,
+    "consistency": 18,
+    "deduct": 0,
+    "total": 88
+   }
+  },
+  "note": "はじめに作った画面は、編集する人の画面まで含めると 79 点だった（濃い「実行」が「受け取る」のすぐ隣に来て、押し間違えやすい）。直して採点し直し、92 点になった。採点のあと、残った指摘のうち 3 つ（古い分の言い方を揃える・「受け取り済み」と文字で示す・小窓を低くして下に開く）も直した。この 3 つのあとは、採点し直していない。"
+ }
+}

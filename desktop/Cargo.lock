@@ -800,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "datarelay-desktop"
-version = "2.247.0"
+version = "2.248.0"
 dependencies = [
  "datarelay-core",
  "serde_json",
@@ -825,10 +825,13 @@ version = "0.1.0"
 dependencies = [
  "argon2",
  "axum",
+ "chrono",
  "datarelay-core",
+ "futures-core",
  "serde_json",
  "tokio",
  "uuid",
+ "zip",
 ]
 
 [[package]]

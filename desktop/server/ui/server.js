@@ -1,6 +1,7 @@
 /* サーバー版だけの画面: 右上の「いま使っている人」、共通設定の「利用者」と「操作の記録」。
    デスクトップ版の画面（static/app.js）のあとに読み、そこの部品（$・E・postJson・bindSettingsNav）を使う。
    できることの判断はサーバー（roles.rs）がする。ここで隠すのは、使えない操作を見せないため（server.css）。 */
+const SV={};   // サーバー版の部品どうしで使い回す物（files.js・take.js）
 (() => {
 'use strict';
 const API='/api/server/';
@@ -13,6 +14,8 @@ async function ask(method,path,body){
  if(!r.ok)throw new Error(d.error||`うまくいきませんでした（${r.status}）`);
  return d;
 }
+
+SV.ask=ask;
 
 /* ---- ログインが切れたら知らせる。編集の途中かもしれないので、勝手には読み直さない */
 const plainFetch=window.fetch;

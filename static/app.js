@@ -625,8 +625,9 @@ function setColOpt(key,name,value){
 /* 列の幅（2.12.0）: 決めた幅を下限にし、表の幅の余りを、文字が長くなりやすい列（名前・入力・出力ファイル）へ割合で配る。
    隠した列のぶんは下限にも入れない（固定のまま残すと、列を減らしたのに横スクロールが残る） */
 const COL_GROW={name:3,source:4,file:4};
-// 操作の列は、出すボタンの数だけの幅（ボタン1つ 54px）
-const colBase=k=>k==='action'?24+54*Math.max(2,(colOpt('action','buttons')||[]).length):colDef(k).w;
+// 操作の列は、出すボタンの数だけの幅（ボタン1つ 54px）。rowMore は、サーバー版が足すボタンと、並べ替えられる人か（desktop/server/ui/take.js）
+let rowMore={width:0,html:()=>'',reorder:true};
+const colBase=k=>k==='action'?24+rowMore.width+54*Math.max(2,(colOpt('action','buttons')||[]).length):colDef(k).w;
 function colMinWidth(cols){return cols.reduce((a,k)=>a+colBase(k),0)}
 function textWidth(t,font){let c=textWidth.c||(textWidth.c=document.createElement('canvas').getContext('2d'));c.font=font;return Math.ceil(c.measureText(t).width)}
 function colWidths(cols){
@@ -652,11 +653,11 @@ function renderJobsHead(cols){
  let t=head.closest('table');if(t)t.style.minWidth=colMinWidth(cols)+'px';
  $$('#jobs-head .sortable').forEach(h=>h.onclick=()=>{$('#sort').value=h.dataset.sort;sortDir*=-1;render()});
 }
-function rowActionsHtml(){
- let on=colOpt('action','buttons')||[];
+function rowActionsHtml(j){
+ let on=colOpt('action','buttons')||[],more=rowMore.html(j);
  let want=['run','edit','copy','delete'].filter(x=>on.includes(x));
- if(!want.length)return '<span class="rowactions-none" title="この列に出すボタンは「列の表示」で選べます">—</span>';
- return `<div class="rowactions">`+want.map(x=>{
+ if(!want.length&&!more)return '<span class="rowactions-none" title="この列に出すボタンは「列の表示」で選べます">—</span>';
+ return `<div class="rowactions">${more}`+want.map(x=>{
   let [cls,extra,label]=ROW_BUTTONS[x];
   return `<button class="${cls} ${extra}" title="${E(label)}">${E(label)}</button>`;
  }).join('')+`</div>`;
@@ -670,7 +671,7 @@ function cellHtml(k,j,ctx){
  if(k==='source')return sourceCell(j);
  if(k==='file')return outputFileCell(j,ctx.commonOut);
  if(k==='progress')return rowProgressCell(j);
- if(k==='action')return rowActionsHtml();
+ if(k==='action')return rowActionsHtml(j);
  return '';
 }
 /* 決めた内容の保存。設定の一部なので、ほかの未保存の編集には触らない軽い受け口へ送る。
@@ -774,7 +775,7 @@ if($('#col-reset'))$('#col-reset').onclick=()=>{
 function render(){
  let all=matched(),body=$('#jobs-body');
  if(jobView&&!cfg.jobs.some(j=>jobState(j)===jobView))jobView='';      // 見ていた状態が1件も無くなったら（全部直ったら）、すべてへ戻す
- let a=sorted(jobView?all.filter(j=>jobState(j)===jobView):all),canReorder=!$('#search').value.trim()&&!jobView&&$('#filter-schedule').value==='all';
+ let a=sorted(jobView?all.filter(j=>jobState(j)===jobView):all),canReorder=rowMore.reorder&&!$('#search').value.trim()&&!jobView&&$('#filter-schedule').value==='all';
  secSig=stateSig();paintJobTabs(all);
  let cols=colVisible(),ctx={canReorder,commonOut:commonOutputFolder(a)};
  renderJobsHead(cols);

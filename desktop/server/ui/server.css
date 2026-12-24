@@ -157,3 +157,38 @@ body:has(#paths.on .settings-pane.sv.on) :is(#dirty,:has(+#dirty)){visibility:hi
 .fpk-now b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fpk-now .is-none{font-weight:400;color:var(--sub)}
 .fpk-text:first-of-type{margin-left:auto}
+
+/* ---- できたファイルを受け取る（take.js） */
+body>#toast{right:auto;left:18px}   /* 右下だと、行の「受け取る」を覆う */
+.tk{display:inline-flex;align-items:center;gap:8px;flex-direction:row-reverse}
+.tk>small{color:var(--sub);font-size:12px}
+.rowactions .is-old{color:var(--amber);font-size:11.5px;font-weight:600}
+body:not([data-sv-role="view"]) .tk{margin-right:10px}   /* 「実行」と押し間違えないように、間を空ける */
+.rowactions button{flex:none}
+/* 行に乗せただけでは「実行」を濃くしない（隣の「受け取る」と競って、押し間違えやすい）。濃くするのは、直接乗せたときだけ */
+.jobs-table tr[data-id]:is(:hover,.selected) .run-one:not(:hover,:focus-visible){background:#fff;color:#0b7a86;border-color:#a9cdd3}
+.rowactions .tk-btn{display:inline-flex;align-items:center;gap:6px;background:#fff;color:var(--act);border:1px solid #a9cdd3}
+.rowactions .tk-btn:hover{background:#e6f3f5;filter:none}
+.rowactions .tk-btn.is-open{background:var(--act);border-color:var(--act);color:#fff}
+.rowactions .tk-btn.is-done:not(.is-open){border-color:var(--quiet-line);color:var(--ok)}
+.tk-btn em{padding-left:7px;border-left:1px solid currentColor;font-style:normal;font-weight:600;font-size:11.5px;opacity:.85}
+:is(.tk-btn,.tk-row,.tk-all).is-busy{opacity:.6;cursor:progress}
+.tk-pop{position:fixed;inset:auto;margin:0;padding:0;width:500px;max-width:calc(100vw - 24px);overflow:hidden;border:1px solid #cfdde3;border-radius:12px;background:#fff;color:#17232d;box-shadow:0 18px 50px #0d253045}
+.tk-pop:popover-open{display:flex;flex-direction:column}
+.tk-top{padding:13px 16px 11px;border-bottom:1px solid var(--line)}
+.tk-top b{display:block;font-size:14.5px}
+.tk-pop small{color:var(--sub);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tk-top p{margin:6px 0 0;color:var(--amber);font-size:12px;line-height:1.5}
+.tk-top input{width:100%;height:32px;margin-top:9px}
+.tk-list{flex:1;min-height:0;max-height:332px;padding:6px;overflow:auto}
+.tk-list p{margin:14px 10px;color:var(--sub);font-size:13px}
+.tk-row{display:flex;align-items:center;gap:10px;width:100%;height:auto;min-height:40px;padding:4px 6px 4px 10px;border:0;border-radius:8px;background:none;color:inherit;font-size:13px;font-weight:400;text-align:left}
+.tk-row:is(:hover,:focus-visible){background:#e6f3f5;filter:none}
+.tk-row b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.tk-row .src-tag{flex:none;min-width:52px;text-align:center}
+.tk-row .is-old{color:var(--amber);font-weight:600}
+.tk-row span{display:inline-flex;align-items:center;gap:5px;flex:none;height:30px;padding:0 10px;border:1px solid #a9cdd3;border-radius:7px;background:#fff;color:var(--act);font-size:12px;font-weight:700}
+.tk-row span.is-done{border-color:var(--quiet-line);color:var(--ok)}
+.tk-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 12px 11px 16px;border-top:1px solid var(--line);background:var(--soft)}
+.tk-all{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 15px;font-size:13px}
+:is(.tk-pop,.rowactions) :is(.tk-row,.tk-all,.tk-btn):focus-visible{outline:3px solid #0b657755;outline-offset:1px}

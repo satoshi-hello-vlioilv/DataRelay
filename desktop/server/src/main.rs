@@ -17,6 +17,7 @@ mod pages;
 mod roles;
 mod session;
 mod site;
+mod take;
 mod words;
 
 use datarelay_core::{paths, program, runner, secret, Core};
