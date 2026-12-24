@@ -164,7 +164,7 @@ impl Drop for Made {
 
 impl Parcel {
     /// 読みながら送る。
-    pub fn send(mut self) -> Response<Body> {
+    pub fn send(self) -> Response<Body> {
         let quoted = masters::url_quote(&self.name).replace('/', "%2F");
         let head = Response::builder()
             .header("Content-Type", "application/octet-stream")
@@ -174,17 +174,20 @@ impl Parcel {
             .header("X-Content-Type-Options", "nosniff")
             .header("X-DR-By", "server");
         let (to, from) = mpsc::channel(AHEAD);
-        tokio::task::spawn_blocking(move || loop {
-            let mut b = vec![0; PIECE];
-            let got = self.file.read(&mut b);
-            let end = !matches!(got, Ok(n) if n > 0);
-            let piece = got.map(|n| {
-                b.truncate(n);
-                Bytes::from(b)
-            });
-            // 受け取る側がやめたら、読むのもやめる。読めなくなったら打ち切る（欠けた物を、できあがりとして受け取らせない）
-            if (end && piece.is_ok()) || to.blocking_send(piece).is_err() || end {
-                return;
+        tokio::task::spawn_blocking(move || {
+            let mut all = self; // 丸ごと受け取る（file だけだと、固めた ZIP を送り始めたところで消してしまう）
+            loop {
+                let mut b = vec![0; PIECE];
+                let got = all.file.read(&mut b);
+                let end = !matches!(got, Ok(n) if n > 0);
+                let piece = got.map(|n| {
+                    b.truncate(n);
+                    Bytes::from(b)
+                });
+                // 受け取る側がやめたら、読むのもやめる。読めなくなったら打ち切る（欠けた物を、できあがりとして受け取らせない）
+                if (end && piece.is_ok()) || to.blocking_send(piece).is_err() || end {
+                    return;
+                }
             }
         });
         head.body(Body::from_stream(Pieces(from))).unwrap_or_default()

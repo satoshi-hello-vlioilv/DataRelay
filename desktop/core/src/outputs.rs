@@ -89,10 +89,9 @@ mod tests {
         let job = json!({"output_format": "csv"});
         let got = beside(job.as_object().unwrap(), &["xlsx", "parquet"], "東".into(), "/out/日次_東.csv".into());
         let got: Vec<_> = got.iter().map(|o| (o.value.as_str(), o.format, o.path.as_str())).collect();
-        assert_eq!(
-            got,
-            [("東", "csv", "/out/日次_東.csv"), ("東", "xlsx", "/out/日次_東.xlsx"), ("東", "parquet", "/out/日次_東.parquet")]
-        );
+        let at = |n: &str| paths::join("/out", n); // Windows では区切りが「\\」になる
+        let (xlsx, parquet) = (at("日次_東.xlsx"), at("日次_東.parquet"));
+        assert_eq!(got, [("東", "csv", "/out/日次_東.csv"), ("東", "xlsx", xlsx.as_str()), ("東", "parquet", parquet.as_str())]);
         assert!(beside(job.as_object().unwrap(), &["xlsx"], "東".into(), String::new()).is_empty());
     }
 

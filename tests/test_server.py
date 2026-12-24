@@ -351,7 +351,7 @@ class TakeTest(unittest.TestCase):
   self.assertEqual([(f['format'],f['name'],f['size']) for f in j['仕掛/日次']],[('csv','仕掛 A+B.csv',3),('xlsx','仕掛 A+B.xlsx',4)],'まだ無い形式は数えない')
   self.assertEqual([(f['value'],f['name']) for f in j['値']],[('東 1','値_東 1.csv'),('西','値_西.csv')])
   self.assertEqual((j['まだ'],j['accounts'],j['db']),([],[],[]),'サーバーの置き場の物は、出力先にしても出さない')
-  self.assertNotIn(str(self.out),json.dumps(b,ensure_ascii=False),'サーバーの中の場所は伝えない')
+  self.assertNotIn(pathlib.Path(self.tmp.name).name,json.dumps(b,ensure_ascii=False),'サーバーの中の場所は伝えない')
 
  def test_one_file_arrives_whole(self):
   st,h,b=self.get(job='big');self.assertEqual((st,int(h['content-length']),b==self.big),(200,len(self.big),True))
