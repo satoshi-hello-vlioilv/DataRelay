@@ -126,9 +126,10 @@ class ServerTest(unittest.TestCase):
     self.assertNotEqual(c.connect_ex((ip,self.s.port)),0,ip)
 
  def test_window_only_work_is_refused_in_words(self):
-  for p in ('pick-file','pick-folder','open-path','shutdown-app','restart-app','stay-resident'):
+  for p in ('pick-file','pick-folder','open-path','shutdown-app','restart-app','stay-resident','app-cleanup','release/publish','release/set','defaults/apply','shortcut/make','users-root'):
    s,b=self.s.json('POST','/api/'+p,{})
    self.assertEqual((s,b['kind']),(501,'window_only'),p);self.assertIn('サーバー版',b['error'])
+  for p in ('release/brief','release/update','defaults/offer','shortcut'):self.assertEqual(self.s.json('GET','/api/'+p)[0],501,p)
   s,b=self.s.json('GET','/api/desktop-status')
   self.assertEqual((s,b['shell'],b['place']),(200,'server','server'))
 
@@ -278,6 +279,11 @@ class PeopleTest(unittest.TestCase):
   for p,k in (('/server/ui.js','text/javascript'),('/server/ui.css','text/css')):
    s,h,_=self.s.ask('GET',p,cookie=self.who['view'][1]);self.assertEqual(s,200);self.assertIn(k,str(h))
    self.assertEqual(self.s.ask('GET',p,cookie=None)[0],401)
+
+ def test_the_words_speak_of_the_server(self):
+  t=self.who['manage'][1]
+  for p in ('/','/static/app.js','/api/machine-paths'):
+   s,_,b=self.s.ask('GET',p,cookie=t);h=b.decode();self.assertEqual(s,200);self.assertNotIn('このPC',h,p);self.assertIn('サーバー',h,p)
 
  def test_managers_cannot_shut_themselves_out(self):
   i,t=self.who['manage']

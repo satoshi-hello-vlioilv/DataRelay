@@ -13,6 +13,7 @@ use crate::guard::{same, Guard};
 use crate::pages;
 use crate::roles::{self, Role, Stop, ROLES};
 use crate::session::{Sessions, Who};
+use crate::words;
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, Response};
@@ -34,8 +35,18 @@ const LOGIN_LIMIT: usize = 8 * 1024;
 
 /// 窓だけができる操作。サーバーでそのまま行うと、サーバーの画面にダイアログが出る・全員の画面が止まる。
 /// 選ぶ・開くの 3 つは、画面の部品（ui/files.js）が送る前に受け取るので、ふつうはここまで来ない。
-const WINDOW_ONLY: [&str; 6] =
-    ["/api/pick-file", "/api/pick-folder", "/api/open-path", "/api/shutdown-app", "/api/restart-app", "/api/stay-resident"];
+const WINDOW_ONLY: [&str; 7] = [
+    "/api/pick-file",
+    "/api/pick-folder",
+    "/api/open-path",
+    "/api/shutdown-app",
+    "/api/restart-app",
+    "/api/stay-resident",
+    "/api/app-cleanup",
+];
+/// デスクトップ版を各 PC へ配り、そこで使い始めるための仕組み（共通設定の「配布と更新」）。サーバーは写しを配って動く物ではないので、
+/// 画面に出さず（ui/server.css）、受け口も閉じる。「既定の設定」は、当てると全員の一覧が入れ替わるので、とくに通さない。
+const FOR_DESKTOPS: [&str; 4] = ["/api/release/", "/api/shortcut", "/api/defaults", "/api/users-root"];
 
 pub struct Site {
     pub program: PathBuf,
@@ -149,14 +160,18 @@ impl Site {
         Reply { status: 303, headers, body: vec![] }
     }
 
-    /// だれか分かったあとの答え。中身は待つ処理をするので、裏の糸で呼ぶ。
+    /// だれか分かったあとの答え（サーバー版の言い方で）。中身は待つ処理をするので、裏の糸で呼ぶ。
     fn answer(&self, me: &Person, c: &Call) -> Reply {
+        words::ours(&c.path, self.plain_answer(me, c))
+    }
+
+    fn plain_answer(&self, me: &Person, c: &Call) -> Reply {
         let (method, path) = (c.method.as_str(), c.path.as_str());
         if let Some(rest) = path.strip_prefix("/api/server/") {
             return web::dress(self.own(me, method, rest, &c.body), "server");
         }
-        if method == "POST" && WINDOW_ONLY.contains(&path) {
-            return web::dress(error_reply(501, "window_only", "サーバー版では、この操作はまだ使えません。"), "server");
+        if (method == "POST" && WINDOW_ONLY.contains(&path)) || FOR_DESKTOPS.iter().any(|p| path.starts_with(p)) {
+            return web::dress(error_reply(501, "window_only", "サーバー版では、この操作は使いません。"), "server");
         }
         if (method, path) == ("GET", "/api/desktop-status") {
             return web::dress(Reply::json(200, &self.info), "server");
