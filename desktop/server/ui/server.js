@@ -1,0 +1,174 @@
+/* サーバー版だけの画面: 右上の「いま使っている人」、共通設定の「利用者」と「操作の記録」。
+   デスクトップ版の画面（static/app.js）のあとに読み、そこの部品（$・E・postJson・bindSettingsNav）を使う。
+   できることの判断はサーバー（roles.rs）がする。ここで隠すのは、使えない操作を見せないため（server.css）。 */
+(() => {
+'use strict';
+const API='/api/server/';
+const role=document.body.dataset.svRole,manage=role==='manage';
+const mark=n=>[...String(n||'？').trim()][0];
+const avatar=n=>`<span class="sv-av" aria-hidden="true">${E(mark(n))}</span>`;
+async function ask(method,path,body){
+ let r=await fetch(API+path,{method,cache:'no-store',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
+ let d=await r.json().catch(()=>({}));
+ if(!r.ok)throw new Error(d.error||`うまくいきませんでした（${r.status}）`);
+ return d;
+}
+
+/* ---- ログインが切れたら知らせる。編集の途中かもしれないので、勝手には読み直さない */
+const plainFetch=window.fetch;
+window.fetch=async(...a)=>{let r=await plainFetch(...a);if(r.status===401&&r.headers.get('X-DR-By')==='server')lost();return r};
+function lost(){
+ if($('.sv-lost'))return;
+ let d=document.createElement('div');d.className='sv-lost';d.setAttribute('role','alert');
+ d.innerHTML='<b>ログインが切れました</b><span>続けるには、ログインし直してください</span><button type="button">ログインする</button>';
+ d.querySelector('button').onclick=()=>location.reload();
+ // 開いている小窓（dialog）より手前に出す
+ (document.querySelector('dialog[open]')||document.body).append(d);
+}
+
+/* ---- 右上: いま使っている人 */
+function meMenu(me){
+ let box=document.createElement('div');box.className='sv-me';
+ box.innerHTML=`<button type="button" class="ctl" aria-haspopup="menu" aria-expanded="false">${avatar(me.name)}<span>${E(me.name)}</span>▾</button>
+  <div class="sv-menu" role="menu" hidden><p>${E(me.name)}<small>${E(me.role_label)}</small></p>${me.local?'':'<button type="button" role="menuitem" data-do="password">パスワードを変える</button>'}<button type="button" role="menuitem" data-do="logout">ログアウト</button></div>`;
+ let [btn,menu]=box.children,open=on=>{menu.hidden=!on;btn.setAttribute('aria-expanded',String(on));if(on)menu.querySelector('button').focus()};
+ btn.onclick=()=>open(menu.hidden);
+ document.addEventListener('click',e=>{if(!box.contains(e.target))open(false)});
+ box.onkeydown=e=>{if(e.key==='Escape'&&!menu.hidden){open(false);btn.focus()}};
+ menu.onclick=async e=>{
+  let to=e.target.closest('[data-do]')?.dataset.do;if(!to)return;open(false);
+  if(to==='password')return passwordDialog();
+  await plainFetch('/logout',{method:'POST'});location.href='/';
+ };
+ $('.appbar-tools').append(box);
+}
+function passwordDialog(){
+ let d=document.createElement('dialog');d.className='sv-dialog';
+ d.innerHTML=`<form class="modal sv"><div class="modalhead"><div><h2>パスワードを変える</h2></div><button type="button" class="iconbtn" aria-label="閉じる">×</button></div>
+  <div class="modalbody"><label class="sv-field">いまのパスワード<input name="current" type="password" autocomplete="current-password" required></label>
+  <label class="sv-field">新しいパスワード（8 文字以上）<input name="new" type="password" autocomplete="new-password" minlength="8" required></label><p class="sv-bad" role="alert"></p></div>
+  <div class="modalfoot"><button type="button" class="secondary">キャンセル</button><button>変える</button></div></form>`;
+ let f=d.querySelector('form'),bad=d.querySelector('.sv-bad');
+ d.querySelectorAll('button[type=button]').forEach(b=>b.onclick=()=>d.close());
+ d.onclose=()=>d.remove();
+ f.onsubmit=async e=>{e.preventDefault();try{await ask('POST','password',{current:f.elements.current.value,new:f.elements.new.value});d.close();saveState('パスワードを変えました')}catch(x){bad.textContent=x.message}};
+ document.body.append(d);d.showModal();
+}
+
+/* ---- 共通設定の欄を足す */
+const ICON={people:'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c.6-3.6 3-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 6.5M18 15c2 .7 3.2 2.3 3.5 5',actions:'M12 7v5l3.5 2M4 5v4h4M4.6 9A8.5 8.5 0 1 1 3.5 13'};
+function addPane(cat,title,note,load){
+ let b=document.createElement('button');b.type='button';b.className='settings-navbtn';b.dataset.cat=cat;
+ b.innerHTML=`<i class="settings-badge" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[cat]}"/></svg></i><span class="settings-navtext"><b>${title}</b><small>${note}</small></span>`;
+ $('#settings-nav .settings-navbtn[data-cat="bundle"]').before(b);
+ let p=document.createElement('article');p.className='settings-pane sv';p.dataset.cat=cat;$('.settings-pane[data-cat="bundle"]').before(p);
+ bindSettingsNav();b.addEventListener('click',()=>load(p));
+}
+
+/* ---- 利用者: 左の表と、右の 1 か所（足す・直す・パスワードを渡す） */
+let data={accounts:[],roles:[],me:null},side={at:'add'},pane=null;
+const level=r=>data.roles.findIndex(x=>x.id===r),roleOf=r=>data.roles[level(r)]||{label:'',note:''};
+const person=id=>data.accounts.find(a=>a.id===id);
+const when=t=>t.replace(/-/g,'/'),lastLogin=a=>a.last_login?when(a.last_login.slice(0,16)):'まだ';
+async function loadPeople(p){pane=p;try{data=await ask('GET','accounts');drawPeople()}catch(x){p.innerHTML=`<p class="sv-bad" role="alert">${E(x.message)}</p>`}}
+function drawPeople(){
+ let live=data.accounts.filter(a=>a.active).length,off=data.accounts.length-live;
+ pane.innerHTML=`<div class="sv-top"><h2>利用者</h2><p>利用中 ${live} 人${off?`・停止中 ${off} 人`:''}${data.accounts.length?'。行を押すと、変更・停止・パスワードの付け直しができます':''}</p><button type="button" class="secondary" data-do="add" aria-pressed="${side.at==='add'}">＋ 利用者を追加</button></div>
+ <div class="sv-two">${data.accounts.length?`<table class="sv-table sv-people"><thead><tr><th>名前</th><th>できること</th><th>最後のログイン</th><th></th></tr></thead><tbody>${data.accounts.map(row).join('')}</tbody></table>`:'<p class="empty">まだ利用者がいません。右の欄から、最初の 1 人を追加してください。</p>'}<div class="sv-side" aria-live="polite"></div></div>`;
+ pane.querySelector('[data-do=add]').onclick=()=>go({at:'add'});
+ pane.querySelectorAll('tr[data-id]').forEach(t=>{t.onclick=()=>go({at:'edit',id:t.dataset.id});t.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();t.onclick()}}});
+ drawSide();
+}
+const meter=l=>`<span class="sv-meter" aria-hidden="true">${data.roles.map((_,i)=>`<i class="${i<=l?'y':''}"></i>`).join('')}</span>`;
+function row(a){
+ let l=level(a.role),off=a.active?'':'is-off',on=side.id===a.id?'on':'';
+ return `<tr data-id="${E(a.id)}" class="${on}" tabindex="0" aria-label="${E(a.name)} を直す"><td class="${off}"><div class="sv-name">${avatar(a.name)}<span>${E(a.name)}</span>${a.id===data.me?'<b class="sv-tag">自分</b>':''}${a.active?'':'<b class="sv-tag is-stop">停止中</b>'}</div></td>
+ <td class="${off}"><span class="sv-role">${meter(l)}${E(roleOf(a.role).label)}</span></td><td><small>${E(lastLogin(a))}</small></td><td>›</td></tr>`;
+}
+function go(to){side=to;drawPeople();pane.querySelector('.sv-side [autofocus]')?.focus()}
+// kept … いまの役割（直すときだけ。どれから変えるのかが分かるように印を付ける）
+const roleCards=(now,lock,kept)=>`<fieldset class="sv-roles" ${lock?'disabled':''}><legend>できること</legend>${data.roles.map((r,i)=>`<label><input type="radio" name="role" value="${r.id}" ${r.id===now?'checked':''}><span><b>${E(r.label)}${r.id===kept?' <em class="sv-tag">いま</em>':''}</b>${E(r.note)}</span>${meter(i)}</label>`).join('')}</fieldset>`;
+const drawSide=()=>({add:sideAdd,edit:sideEdit,given:sideGiven})[side.at](pane.querySelector('.sv-side'));
+/* 送って、読み直して、次の欄へ。だめなら、その欄に理由を出す */
+async function send(box,method,path,body,next){
+ box.querySelectorAll('button').forEach(b=>b.disabled=true);
+ try{let d=await ask(method,path,body);data=await ask('GET','accounts');go(next(d))}
+ catch(x){box.querySelectorAll('button').forEach(b=>b.disabled=false);let bad=box.querySelector('.sv-bad');if(bad)bad.textContent=x.message}
+}
+function sideAdd(box){
+ box.innerHTML=`<form><h3>利用者を追加</h3><label class="sv-field">名前<input name="name" maxlength="40" autocomplete="off" required autofocus></label>${roleCards('view')}
+ <div class="sv-row"><p>最初のパスワードは、自動で作ります</p><span class="sp"></span><button type="button" class="sv-text" data-own>自分で決める</button></div>
+ <label class="sv-field" data-pw hidden style="margin-top:12px">最初のパスワード（8 文字以上）<input name="password" type="text" autocomplete="off" minlength="8" spellcheck="false"></label>
+ <p class="sv-bad" role="alert"></p><div class="sv-row"><button class="sv-wide">追加する</button></div></form>`;
+ let f=box.firstElementChild,own=box.querySelector('[data-own]'),pw=box.querySelector('[data-pw]');
+ own.onclick=()=>{pw.hidden=!pw.hidden;f.password.required=!pw.hidden;f.password.value='';own.textContent=pw.hidden?'自分で決める':'自動で作る';own.previousElementSibling.previousElementSibling.textContent=pw.hidden?'最初のパスワードは、自動で作ります':'最初のパスワードを、下に入れてください';if(!pw.hidden)f.password.focus()};
+ f.onsubmit=e=>{e.preventDefault();send(box,'POST','accounts',{name:f.elements.name.value,role:f.elements.role.value,...(pw.hidden?{}:{password:f.password.value})},d=>({at:'given',id:d.account.id,password:d.password||f.password.value,more:true,what:`${roleOf(d.account.role).label}として追加しました`}))};
+}
+function sideGiven(box){
+ let a=person(side.id);if(!a)return sideAdd(box);
+ box.innerHTML=`<div class="sv-hd">${avatar(a.name)}<div><b>${E(a.name)}</b><small>${E(side.what)}</small></div></div><p><b>この名前とパスワードを、本人に渡してください</b></p>
+ <dl class="sv-pw"><dt>名前</dt><dd>${E(a.name)}</dd><dt>パスワード</dt><dd><code>${E(side.password)}</code></dd></dl><button type="button" class="sv-wide" data-copy autofocus>名前とパスワードをコピー</button><p class="sv-once"><b>閉じると、もう表示できません。</b>忘れたときは「パスワードを付け直す」で作り直せます。</p>
+ <div class="sv-row"><button type="button" class="secondary" data-close>閉じる</button>${side.more?'<span class="sp"></span><button type="button" class="secondary" data-more>続けて追加する</button>':''}</div>`;
+ let copy=box.querySelector('[data-copy]');
+ copy.onclick=async()=>{let text=`名前: ${a.name}\nパスワード: ${side.password}`;
+  // 暗号化していない所（http）では clipboard が使えないので、選んで写す方法へ落とす
+  try{await navigator.clipboard.writeText(text)}catch{let t=document.createElement('textarea');t.value=text;box.append(t);t.select();document.execCommand('copy');t.remove()}
+  copy.textContent='コピーしました'};
+ box.querySelector('[data-close]').onclick=()=>go({at:'edit',id:a.id});
+ if(side.more)box.querySelector('[data-more]').onclick=()=>go({at:'add'});
+}
+function sideEdit(box){
+ let a=person(side.id);if(!a){side={at:'add'};return sideAdd(box)}
+ let me=a.id===data.me,path='accounts/'+a.id,same=()=>({at:'edit',id:a.id});
+ box.innerHTML=`<div class="sv-hd">${avatar(a.name)}<div><b>${E(a.name)}</b><small>最後のログイン ${E(lastLogin(a))}</small></div><button type="button" class="sv-text" data-name>名前を直す</button></div>
+ <form data-nameform hidden><label class="sv-field">名前<input name="name" maxlength="40" autocomplete="off" required value="${E(a.name)}"></label><div class="sv-row" style="margin:0 0 16px"><span class="sp"></span><button type="button" class="secondary" data-cancel>キャンセル</button><button>この名前にする</button></div></form>
+ ${roleCards(a.role,me||!a.active,a.role)}${me?'<p style="margin-top:9px">自分の役割は変えられません（自分を締め出さないため）。ほかの管理する人か、サーバー本体で変えてください。</p>':''}
+ <div data-ask></div><p class="sv-bad" role="alert"></p>
+ <div class="sv-row sv-acts" data-acts>${a.active?`<button type="button" class="secondary" data-reset>パスワードを付け直す</button><span class="sp"></span>${me?'':'<button type="button" class="sv-stop" data-stop>利用を停止する</button>'}`:'<button type="button" data-back>利用を再開する</button><span class="sp"></span><button type="button" class="sv-stop" data-remove>一覧から消す</button>'}</div>`;
+ let q=s=>box.querySelector(s),on=(s,f)=>{let b=q(s);if(b)b.onclick=f},acts=q('[data-acts]');
+ // 起きることを書いて、1 段確かめる
+ let confirm=(head,text,ok,stop,run,cancel)=>{
+  let z=q('[data-ask]');z.className='sv-ask'+(stop?' is-stop':'');z.innerHTML=`<b>${E(head)}</b>${text.map(t=>`<p>${E(t)}</p>`).join('')}<div class="sv-row"><span class="sp"></span><button type="button" class="secondary">キャンセル</button><button type="button" class="${stop?'sv-go-stop':''}">${E(ok)}</button></div>`;
+  let [no,yes]=z.querySelectorAll('button');acts.hidden=true;
+  no.onclick=()=>{z.className='';z.innerHTML='';acts.hidden=false;cancel?.()};yes.onclick=run;no.focus();
+ };
+ on('[data-name]',()=>{q('[data-nameform]').hidden=false;q('[data-nameform] input').select()});
+ on('[data-cancel]',()=>{q('[data-nameform]').hidden=true});
+ q('[data-nameform]').onsubmit=e=>{e.preventDefault();send(box,'PUT',path,{name:e.target.elements.name.value},same)};
+ box.querySelectorAll('[name=role]').forEach(r=>r.onchange=()=>{
+  let to=roleOf(r.value),back=()=>{box.querySelector(`[name=role][value="${a.role}"]`).checked=true};
+  if(r.value===a.role){q('[data-ask]').querySelector('button')?.click();return}
+  let up=level(r.value)>level(a.role);
+  confirm(`${a.name} さん: ${roleOf(a.role).label} → ${to.label}`,[up?`「${to.note}」まで、できるようになります。`:`できることが「${to.note}」までに減ります。`,'すぐに効きます。'],`${to.label}に変える`,false,()=>send(box,'PUT',path,{role:r.value},same),back);
+  r.focus();
+ });
+ on('[data-reset]',()=>confirm(`${a.name} さんのパスワードを付け直す`,['いまのパスワードは使えなくなり、ログインも切れます。','新しいパスワードは、自動で作ります。'],'付け直す',false,()=>send(box,'PUT',path,{new_password:true},d=>({at:'given',id:a.id,password:d.password,what:'パスワードを付け直しました'}))));
+ on('[data-stop]',()=>confirm(`${a.name} さんの利用を停止する`,['すぐにログインが切れ、入れなくなります。','記録は残り、いつでも戻せます。'],'停止する',true,()=>send(box,'PUT',path,{active:false},same)));
+ on('[data-back]',()=>send(box,'PUT',path,{active:true},same));
+ on('[data-remove]',()=>confirm(`${a.name} さんを一覧から消す`,['一覧から消すと、元に戻せません。','これまでの操作の記録は残ります。'],'一覧から消す',true,()=>send(box,'DELETE',path,null,()=>({at:'add'}))));
+}
+
+/* ---- 操作の記録 */
+// 対象は番号で残っているので、名前に直して見せる。今は無い対象は番号のまま。内部の道（/api/…）は出さない
+function whom(t){
+ let ids=t.startsWith('/')?(t.split(' ').slice(1).join(' ')+' '+t.split(' ')[0].split('/').pop()).split(/[ ,]+/):null;
+ if(!ids)return t;
+ return ids.map(i=>cfg?.jobs?.find(j=>j.id===i)?.name).filter(Boolean).join('、');
+}
+async function loadActions(p){
+ let d;try{d=await ask('GET','actions')}catch(x){p.innerHTML=`<p class="sv-bad" role="alert">${E(x.message)}</p>`;return}
+ p.innerHTML=`<div class="sv-top"><h2>操作の記録</h2><p>だれが・いつ・何をしたか。新しい順に 200 件まで</p></div>${d.actions.length?`<table class="sv-table sv-actions"><thead><tr><th style="width:150px">日時</th><th style="width:180px">だれが</th><th style="width:240px">何を</th><th style="width:90px">結果</th><th>相手</th></tr></thead><tbody>${d.actions.map(a=>`<tr><td><small>${E(when(a.at))}</small></td><td><b>${E(a.who)}</b></td><td>${E(a.act)}</td><td>${a.status<400?'できた':`<span class="sv-ng">${a.status===403?'断った':'できず'}</span>`}</td><td><small>${E(whom(a.target))}</small></td></tr>`).join('')}</tbody></table>`:'<p class="empty">まだ記録がありません。</p>'}`;
+}
+
+// ボタンのほかの入り口（行のダブルクリックなど）からも、使えない操作は始めない。訳を言葉で返す
+const reach=['view','run','edit','manage'].indexOf(role),shut=(need,who,names)=>{if(reach<need)names.forEach(n=>{window[n]=()=>toast(`${who}だけです`)})};
+shut(1,'実行できるのは、実行する人・編集する人・管理する人',['runJobs']);
+shut(2,'対象を直せるのは、編集する人・管理する人',['openEditor','duplicateJob','deleteJob','setJobEnabled','setJobsEnabled']);
+if(reach<1)window.pickRow=()=>{};   // 選んでも、できることが無い
+// Navigator の接続情報を登録できるのは管理する人だけなので、ほかの人には最初の案内を出さない
+if(!manage)loginAsked=true;
+if(manage){addPane('people','利用者','使う人と、できること',loadPeople);addPane('actions','操作の記録','だれが何をしたか',loadActions)}
+// 編集する人には「まとめ」などの欄を出さないので、出ている最初の欄を開いておく
+else $('#settings-nav .settings-navbtn[data-cat="bundle"]')?.click();
+ask('GET','me').then(meMenu).catch(()=>{});
+})();

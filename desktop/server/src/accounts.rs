@@ -27,18 +27,20 @@ pub struct Account {
     hash: String,
     created_at: String,
     updated_at: String,
+    /// 最後にログインした日時（まだなら空）
+    last_login: String,
 }
 
 impl Account {
     /// 画面へ返す形（パスワードに関わる物は返さない）。
     pub fn public(&self) -> Value {
         json!({"id": self.id, "name": self.name, "role": self.role.id(), "role_label": self.role.label(), "active": self.active,
-               "created_at": self.created_at, "updated_at": self.updated_at})
+               "created_at": self.created_at, "updated_at": self.updated_at, "last_login": self.last_login})
     }
 
     fn stored(&self) -> Value {
         json!({"id": self.id, "name": self.name, "role": self.role.id(), "active": self.active, "password": self.hash,
-               "created_at": self.created_at, "updated_at": self.updated_at})
+               "created_at": self.created_at, "updated_at": self.updated_at, "last_login": self.last_login})
     }
 
     fn read(v: &Value) -> Option<Account> {
@@ -51,6 +53,7 @@ impl Account {
             hash: s("password")?,
             created_at: s("created_at").unwrap_or_default(),
             updated_at: s("updated_at").unwrap_or_default(),
+            last_login: s("last_login").unwrap_or_default(),
         })
     }
 }
@@ -107,6 +110,7 @@ impl Accounts {
             hash,
             created_at: now.into(),
             updated_at: now.into(),
+            last_login: String::new(),
         };
         self.edit(|list| {
             unused(list, &a.name, "")?;
@@ -134,6 +138,14 @@ impl Accounts {
             a.updated_at = now.into();
             Ok(a.clone())
         })
+    }
+
+    /// ログインした日時を残す。残せなくても、ログインは通す（記録のためだけの物なので）。
+    pub fn logged_in(&self, id: &str, now: &str) {
+        let _ = self.edit(|list| {
+            list.iter_mut().find(|a| a.id == id).ok_or(GONE)?.last_login = now.into();
+            Ok(())
+        });
     }
 
     pub fn remove(&self, id: &str) -> Done<Account> {
@@ -203,6 +215,25 @@ const GONE: &str = "この利用者は、もう登録されていません";
 /// 居ない利用者のときに比べる相手（どのパスワードとも合わない）。手間を本物と同じにするためだけに使う。
 const NOBODY: &str = "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
+/// 最初に渡すパスワード。口で伝えても書き写しても間違えにくいよう、紛らわしい字（0 と o・1 と l と i・u と v）を使わず、4 字ずつ区切る。
+/// 28 字から 12 字で、およそ 58 ビット。
+pub fn new_password() -> String {
+    const LETTERS: &[u8; 28] = b"abcdefghjkmnpqrstwxyz3456789";
+    let mut out = String::new();
+    while out.len() < 14 {
+        for (i, b) in uuid::Uuid::new_v4().into_bytes().into_iter().enumerate() {
+            // UUID の 6・8 番目は決まったビットを含むので使わない。28 で割り切れる所までだけを使う（字の出やすさを偏らせない）
+            if out.len() < 14 && i != 6 && i != 8 && b < 252 {
+                if out.len() % 5 == 4 {
+                    out.push('-');
+                }
+                out.push(LETTERS[usize::from(b) % 28] as char);
+            }
+        }
+    }
+    out
+}
+
 /// 名前の比べ方（大文字と小文字・前後の空白を区別しない。似た名前の 2 人を作らせない）。
 fn fold(name: &str) -> String {
     name.trim().to_lowercase()
@@ -270,7 +301,9 @@ mod tests {
         assert!(p.public().get("password").is_none() && !p.public().to_string().contains("argon2"));
         let again = h.open();
         assert_eq!(again.all(), a.all(), "起こし直しても残る");
-        assert_eq!(again.verify("山田", "ひみつの言葉です1").map(|x| x.id), Some(p.id));
+        assert_eq!(again.verify("山田", "ひみつの言葉です1").map(|x| x.id), Some(p.id.clone()));
+        again.logged_in(&p.id, "t9");
+        assert_eq!(h.open().get(&p.id).map(|x| x.last_login), Some("t9".into()));
         assert!(again.verify("山田", "ひみつの言葉です2").is_none() && again.verify("居ない人", "ひみつの言葉です1").is_none());
     }
 
@@ -305,6 +338,15 @@ mod tests {
         assert!(a.verify("tanaka", "password-9").is_none(), "止めた利用者は入れない");
         a.remove(&x.id).unwrap();
         assert!(a.remove(&x.id).is_err() && a.get(&x.id).is_none());
+    }
+
+    #[test]
+    fn given_passwords_are_easy_to_hand_over() {
+        let p = new_password();
+        assert_eq!(p.split('-').map(str::len).collect::<Vec<_>>(), [4, 4, 4], "{p}");
+        assert!(p.chars().all(|c| c == '-' || (c.is_ascii_alphanumeric() && !"0o1liuv".contains(c))), "{p}");
+        assert_ne!(p, new_password());
+        assert!(p.chars().count() >= PASSWORD_MIN);
     }
 
     #[test]

@@ -1,0 +1,98 @@
+/* サーバー版だけの見た目。デスクトップ版の画面には入らない（site.rs が、画面を返すときに足す）。 */
+
+/* ---- 役割で使えない操作は出さない（断るのはサーバー。roles.rs）。body の data-sv-role は site.rs が書く */
+body[data-sv-role] :is(#app-exit,#app-exit-more){display:none!important}
+body[data-sv-role="view"] :is(#run-all,.run-one,[data-sec-act],.rowcheck,.jb-sel,.grp-run,.grp-stop,.grp-ck,.cq-actions,#validate,#alert-clear,#alert-cancel-retry){display:none!important}
+body:is([data-sv-role="view"],[data-sv-role="run"]) :is(.appbar nav [data-p="paths"],#add,#view-open,#pause-quick,#pause-extend,#pause-resume,#jobs-body .edit,.job-context-menu,.grp-more,.foot-hint,[data-sec-act="input"],#group-selected,#export-selected){display:none!important}
+body:is([data-sv-role="view"],[data-sv-role="run"]) #jobs-body .state{pointer-events:none}
+body:not([data-sv-role="manage"]) :is([data-sec-act="login"],#log-delete-run,#rotate-log,#log-more-open~* hr,.lg-ret,#delete-old-log,#delete-filtered-log,#clear-log,.settings-navbtn:is([data-cat="summary"],[data-cat="conn"],[data-cat="place"],[data-cat="run"],[data-cat="safe"],[data-cat="release"],[data-cat="people"],[data-cat="actions"])){display:none!important}
+
+/* ---- 右上の、いま使っている人 */
+.sv-me{position:relative}
+.sv-me>button{display:flex;align-items:center;gap:8px;padding:0 12px;white-space:nowrap}
+.sv-av{display:inline-grid;place-items:center;width:30px;height:30px;flex:none;border-radius:50%;background:#e4eef1;color:#0b5a66;font-size:12.5px;font-weight:800}
+.sv-me>button .sv-av{width:22px;height:22px;font-size:11px}
+.sv-menu{position:absolute;right:0;top:calc(100% + 8px);z-index:80;width:230px;padding:6px;background:#fff;color:#17232d;border:1px solid #d7e0e5;border-radius:11px;box-shadow:0 14px 40px #0d253040}
+.sv-menu[hidden]{display:none}
+.sv-menu p{margin:0;padding:9px 11px 10px;border-bottom:1px solid #e8eef1;font-size:13px;font-weight:700}
+.sv-menu p small{display:block;font-size:12px;font-weight:400;color:#566973}
+.sv-menu button{display:block;width:100%;height:36px;min-height:0;margin-top:4px;padding:0 11px;border:0;border-radius:7px;background:none;color:#17232d;font-size:13px;font-weight:600;text-align:left}
+.sv-menu button:hover,.sv-menu button:focus-visible{background:#eef5f7}
+.sv-lost{position:fixed;left:50%;top:58px;z-index:999;display:flex;align-items:center;gap:14px;padding:12px 16px;transform:translateX(-50%);background:#fff;color:#17232d;border:1px solid #e0a43a;border-radius:11px;box-shadow:0 14px 40px #0d253040;font-size:13.5px}
+
+/* ---- 利用者と、操作の記録 */
+/* 足元の「変更は自動で保存されます」は、ボタンで決めるこの 2 つの欄には当たらない */
+body:has(#paths.on .settings-pane.sv.on) :is(#dirty,:has(+#dirty)){visibility:hidden}
+.sv *{box-sizing:border-box}
+.sv [hidden]{display:none!important}
+.sv-top{display:flex;align-items:center;gap:12px;margin:0 0 14px}
+.sv-top h2{margin:0}
+.sv-top p{flex:1;margin:0;font-size:12.5px;color:#566973}
+.sv button{min-height:0;height:32px;padding:0 13px;font-size:12.5px;font-weight:700;border-radius:8px;white-space:nowrap}
+.sv button.sv-stop{background:#fff;color:#a4362c;border:1px solid #e7b5ad}
+.sv button.sv-go-stop{background:#b23f33;color:#fff;border:1px solid #b23f33}
+.sv button.sv-text{padding:0 6px;background:none;color:#0b6577;border:0;text-decoration:underline;text-underline-offset:3px}
+.sv button:disabled{opacity:.5}
+.sv button[aria-pressed=true]{background:#e7f1f4;border-color:#0b6577}
+.sv .sv-wide{display:block;width:100%;height:36px}
+.sv-two{display:grid;grid-template-columns:minmax(0,1fr) 430px;gap:18px;align-items:start}
+.sv-table{width:100%;border-collapse:collapse;font-size:13px}
+.sv-table th{padding:0 12px 8px;text-align:left;font-size:11.5px;font-weight:700;color:#566973;border-bottom:1px solid #d7e0e5}
+.sv-table td{height:50px;padding:0 12px;border-bottom:1px solid #e8eef1}
+.sv-people tbody tr{cursor:pointer}
+.sv-people tbody tr:hover{background:#f3f8f9}
+.sv-people tbody tr:focus-visible{outline:3px solid #7cc7d8;outline-offset:-3px}
+.sv-people tbody tr.on{background:#e7f1f4;box-shadow:inset 3px 0 #0b6577}
+.sv-people tr.on .sv-av{background:#fff}
+.sv-people td:first-child{width:34%}
+.sv-people td:last-child{width:40px;text-align:right;color:#7e939c;white-space:nowrap}
+.sv-name{display:flex;align-items:center;gap:10px;min-width:0;font-size:13.5px;font-weight:700}
+.sv-name span:not([class]){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sv-table .is-off :is(.sv-av,.sv-name>span,.sv-role){opacity:.55}
+.sv-tag{padding:2px 8px;border-radius:5px;background:#eceff1;color:#56646c;font-size:11.5px;font-style:normal;font-weight:700;white-space:nowrap}
+.sv-tag.is-stop{background:#f7e9e7;color:#8c2a1c}
+.sv-role{display:inline-flex;align-items:center;gap:10px;font-size:12.5px;font-weight:700;white-space:nowrap}
+.sv-meter{display:inline-flex;gap:3px}
+.sv-meter i{width:15px;height:8px;border-radius:2px;background:#dde6ea}
+.sv-meter .y{background:#0b6577}
+.sv-table small,.sv-side small{font-size:12px;color:#566973}
+.sv-side{padding:18px;border:1px solid #d7e0e5;border-radius:11px}
+.sv-side h3{margin:0 0 14px;font-size:15px}
+.sv-side p{margin:0;font-size:12.5px;line-height:1.65;color:#566973}
+.sv-side .sv-acts{margin-top:16px;padding-top:16px;border-top:1px solid #e3eaee}
+.sv-field{display:block;margin:0 0 14px;font-size:12px;font-weight:700;color:#3c5561}
+.sv-field input{display:block;width:100%;height:36px;margin:5px 0 0;padding:0 11px;font-size:13.5px;font-weight:400;border-radius:7px}
+.sv-hd{display:flex;align-items:center;gap:11px;margin-bottom:16px;font-size:15px}
+.sv-hd div{flex:1;min-width:0;overflow-wrap:anywhere}
+.sv-hd small{display:block;margin-top:2px;font-weight:400}
+.sv-roles{display:grid;gap:8px;margin:0;padding:0;border:0}
+.sv-roles legend{padding:0 0 6px;font-size:12px;font-weight:700;color:#3c5561}
+.sv-roles label{display:flex;align-items:center;gap:11px;margin:0;padding:9px 12px;border:1px solid #d7e0e5;border-radius:9px;font-size:12.5px;font-weight:400;color:#566973;cursor:pointer}
+.sv-roles label:hover{border-color:#8fb4bf}
+.sv-roles label:has(:checked){border-color:#0b6577;background:#eff7f8;box-shadow:inset 0 0 0 1px #0b6577}
+.sv-roles label:has(:focus-visible){outline:3px solid #7cc7d8;outline-offset:1px}
+.sv-roles[disabled] label{cursor:default;opacity:.7}
+.sv-roles b{display:block;font-size:13px;color:#17232d}
+.sv-roles .sv-meter{margin-left:auto}
+.sv-roles input{width:16px;height:16px;margin:0;flex:none;accent-color:#0b6577}
+.sv-ask b{display:block;margin-bottom:3px;font-size:13px}
+.sv-ask p{color:#24404c}
+.sv-ask{margin-top:12px;padding:11px 13px;background:#eff7f8;border-radius:9px}
+.sv-ask.is-stop{background:#fdf1ef}
+.sv-row{display:flex;align-items:center;gap:9px;margin-top:10px}
+.sv-row .sp{flex:1}
+.sv-side>.sv-row:first-child,.sv-side form>.sv-row{margin-top:14px}
+.sv-pw{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;margin:8px 0 10px;padding:12px 14px;align-items:baseline;background:#f3f6f8;border:1px solid #d7e0e5;border-radius:8px}
+.sv-pw dt{font-size:12px;color:#566973}
+.sv-pw dd{margin:0;font-size:14px;font-weight:700;overflow-wrap:anywhere;user-select:all}
+.sv-pw code{font:700 16px Consolas,monospace;letter-spacing:.03em;color:#17232d}
+.sv-pw+button{margin-bottom:12px}
+.sv-side .sv-once{padding:9px 12px;background:#fdf6e6;border-radius:7px;color:#5c4a1c}
+.sv-once b{display:block;color:#7a4b00}
+.sv-roles .sv-tag{display:inline;background:#0b6577;color:#fff;font-size:11px}
+.sv-bad{margin:10px 0 0!important;padding:9px 12px;background:#fdf1ef;border-radius:7px;color:#8c2a1c!important}
+.sv-bad:empty{display:none}
+.sv-actions td{height:38px}
+.sv-actions td:last-child{overflow-wrap:anywhere}
+.sv-ng{color:#a4362c;font-weight:700}
+.sv-dialog .modal{width:min(420px,92vw)}

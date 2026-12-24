@@ -6,7 +6,7 @@
 //! 通ったあとの振り分けは、窓（desktop/src/router.rs）と同じ部品を使う。窓だけができる操作は、使えないと答える。
 //! 何かを変える操作は、だれがしたかを残す（audit.rs）。
 
-use crate::accounts::{Account, Accounts, Change};
+use crate::accounts::{new_password, Account, Accounts, Change};
 use crate::audit::Audit;
 use crate::guard::{same, Guard};
 use crate::pages;
@@ -24,6 +24,9 @@ use std::time::Instant;
 
 /// 1 回に受け取る本文の大きさの上限。画面が送る物のうち一番大きいのは、見本のファイルと設定のひとまとめ。
 const BODY_LIMIT: usize = 64 * 1024 * 1024;
+/// サーバー版だけの画面の部品（利用者・操作の記録・自分の札）。exe に組み込み、画面を返すときに足す。
+const UI_JS: &str = include_str!("../ui/server.js");
+const UI_CSS: &str = include_str!("../ui/server.css");
 /// ログインの前の人から受け取る大きさの上限
 const LOGIN_LIMIT: usize = 8 * 1024;
 
@@ -122,6 +125,7 @@ impl Site {
             Some(a) => {
                 self.sessions.passed(&name);
                 self.note(&known, "ログイン", "", 200);
+                self.accounts.logged_in(&a.id, &self.core.stamp());
                 self.enter(Who::Account(a.id))
             }
             None => {
@@ -155,7 +159,11 @@ impl Site {
         if (method, path) == ("GET", "/api/desktop-status") {
             return web::dress(Reply::json(200, &self.info), "server");
         }
+        if let (true, Some(text)) = (method == "GET", ui_part(path)) {
+            return web::dress(text, "server");
+        }
         if let Some(r) = web::screen(&self.program, method, path, &c.query) {
+            let r = if path == "/" { with_ui(r, me.role) } else { r };
             return web::dress(r, "server");
         }
         let rule = roles::rule(method, path);
@@ -209,7 +217,7 @@ impl Site {
         }
         match (method, rest.split_once('/')) {
             ("GET", None) if rest == "accounts" => {
-                let roles: Vec<Value> = ROLES.iter().map(|(_, id, label)| json!({"id": id, "label": label})).collect();
+                let roles: Vec<Value> = ROLES.iter().map(|(_, id, label, note)| json!({"id": id, "label": label, "note": note})).collect();
                 let list: Vec<Value> = self.accounts.all().iter().map(Account::public).collect();
                 Reply::json(200, &json!({"ok": true, "accounts": list, "roles": roles, "me": me.id}))
             }
@@ -238,20 +246,23 @@ impl Site {
 
     fn add_account(&self, me: &Person, sent: &Value) -> Result<Value, String> {
         let role = sent["role"].as_str().and_then(Role::parse).ok_or("役割を選んでください")?;
-        let (name, password) = (sent["name"].as_str().unwrap_or(""), sent["password"].as_str().unwrap_or(""));
-        let a = self.accounts.add(name, role, password, &self.core.stamp())?;
+        // パスワードを送ってこなければ、ここで作って、この 1 回だけ返す
+        let made = sent["password"].is_null().then(new_password);
+        let password = made.as_deref().or(sent["password"].as_str()).unwrap_or("");
+        let a = self.accounts.add(sent["name"].as_str().unwrap_or(""), role, password, &self.core.stamp())?;
         self.note(&me.name, "利用者を追加", &format!("{}（{}）", a.name, a.role.label()), 200);
-        Ok(json!({"ok": true, "account": a.public()}))
+        Ok(json!({"ok": true, "account": a.public(), "password": made}))
     }
 
     fn change_account(&self, me: &Person, id: &str, sent: &Value) -> Result<Value, String> {
         let before = self.accounts.get(id).ok_or("この利用者は、もう登録されていません")?;
         let word = |k: &str| sent.get(k).filter(|v| !v.is_null()).map(|v| v.as_str().ok_or("送られた形が正しくありません"));
+        let made = (sent["new_password"] == true).then(new_password);
         let c = Change {
             name: word("name").transpose()?.map(str::to_string),
             role: word("role").transpose()?.map(|r| Role::parse(r).ok_or("役割を選んでください")).transpose()?,
             active: sent.get("active").filter(|v| !v.is_null()).map(|v| v.as_bool().ok_or("送られた形が正しくありません")).transpose()?,
-            password: word("password").transpose()?.map(str::to_string),
+            password: made.clone().or(word("password").transpose()?.map(str::to_string)),
         };
         // 自分を締め出さない（最後の 1 人が自分の役割を下げると、だれも管理できなくなる）
         if me.id.as_deref() == Some(id) && (c.role.is_some_and(|r| r != before.role) || c.active == Some(false)) {
@@ -278,7 +289,7 @@ impl Site {
         if !what.is_empty() {
             self.note(&me.name, "利用者を直す", &format!("{}: {}", a.name, what.join("・")), 200);
         }
-        Ok(json!({"ok": true, "account": a.public()}))
+        Ok(json!({"ok": true, "account": a.public(), "password": made}))
     }
 
     fn remove_account(&self, me: &Person, id: &str) -> Result<Value, String> {
@@ -290,6 +301,33 @@ impl Site {
         self.note(&me.name, "利用者を消す", &a.name, 200);
         Ok(json!({"ok": true}))
     }
+}
+
+/// サーバー版だけの画面の部品（/server/ui.js・/server/ui.css）。
+fn ui_part(path: &str) -> Option<Reply> {
+    let (kind, text) = match path {
+        "/server/ui.js" => ("text/javascript; charset=utf-8", UI_JS),
+        "/server/ui.css" => ("text/css; charset=utf-8", UI_CSS),
+        _ => return None,
+    };
+    let headers = vec![("Content-Type".into(), kind.into()), ("Cache-Control".into(), "no-cache".into())];
+    Some(Reply { status: 200, headers, body: text.as_bytes().to_vec() })
+}
+
+/// 画面に、サーバー版の部品と、この人の役割を足す。役割を先に書いておくので、使えない操作が一瞬見えることもない。
+fn with_ui(mut r: Reply, role: Role) -> Reply {
+    if r.status == 200 {
+        let html = String::from_utf8_lossy(&r.body)
+            .replacen("</head>", "<link rel=\"stylesheet\" href=\"/server/ui.css\"></head>", 1)
+            .replacen("<body", &format!("<body data-sv-role=\"{}\"", role.id()), 1);
+        let html = match html.rfind("</body>") {
+            Some(i) => format!("{}<script src=\"/server/ui.js\"></script>{}", &html[..i], &html[i..]),
+            None => html,
+        };
+        r.body = html.into_bytes();
+        r.headers.retain(|(k, _)| !k.eq_ignore_ascii_case("content-length") && !k.eq_ignore_ascii_case("etag"));
+    }
+    r
 }
 
 /// 記録に残す相手。まとめて行う操作は本文で相手を選ぶので、その番号を足す（ほかの中身は残さない）。
