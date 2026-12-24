@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.241.0"
+date = "2026-12-24"
+title = "サーバー版の土台を作った（デスクトップ版の動きは変わらない）"
+notes = [
+  "【サーバー版】ほかの PC のブラウザーから使うサーバー版を作り始めた。まだ配る物には入っていない。今はサーバーの中からだけ開ける形で、ログインと役割ができてから、ほかの PC に開く。",
+  "【デスクトップ版】使い方も動きも、これまでと同じ。画面を返す部品を、サーバー版と共通の置き場へ移した。",
+]
+
+[[release]]
 version = "2.240.0"
 date = "2026-12-24"
 title = "読取マスタとファイル結合の設定を、結果を横に見ながら直せるようにした"

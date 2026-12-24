@@ -73,6 +73,7 @@ pub mod postrun;
 mod poststeps;
 mod privatedir;
 pub mod probe;
+pub mod program;
 pub mod publish;
 pub mod pychar;
 mod pychar_tables;
@@ -129,6 +130,7 @@ pub mod variantsroutes;
 pub mod variantsrun;
 pub mod version;
 pub mod viewer;
+pub mod web;
 pub mod worker;
 pub mod writer;
 

@@ -314,7 +314,7 @@ impl Core {
     }
 
     /// 記録へ1行（このPCの app.log。Python が残していた行と同じ字・同じ形。画面の「ログ」に出る）。
-    pub(crate) fn log(&self, line: &str) {
+    pub fn log(&self, line: &str) {
         applog::write(&paths::local_root(), "INFO", line);
     }
 

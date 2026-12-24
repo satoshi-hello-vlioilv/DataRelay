@@ -10,12 +10,12 @@
 - Python へ回す: クエリの対象・RNE が見つからない（近くを探す）
 実行: python -m unittest tests.test_rust_validate -v
 """
-import json,os,sys,unittest
+import json,os,shutil,sys,unittest
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import test_rust_save  # noqa: E402
 from test_rust_writes import ASK,post  # noqa: E402
-from test_rust_config import MAKE  # noqa: E402
+from test_rust_config import MAKE,ROOT  # noqa: E402
 
 NOW='2026-11-02T09:05:07.123456'
 SQL_LAYOUT='INSERT INTO text_layouts (id,display_order,name,description,encoding,unit,trim,skip_head,skip_tail,skip_blank,header_row,columns_json,sample_path,updated_at,parse_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
@@ -33,7 +33,7 @@ class ValidateParityTest(unittest.TestCase):
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  env,paths,py,rust,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('env','paths','py','rust','twin'))
 
- def case(self,name,jobs,sql=(),cfg=None,saved=False,conf=None,files=()):
+ def case(self,name,jobs,sql=(),cfg=None,saved=False,conf=None,files=(),base_dir=None):
   """見本 name を作って 2 つに写し、同じ問い合わせの答えを返す。→ (Python の答え, Rust の答え)"""
   sh=self.t/name/'share';sh.mkdir(parents=True,exist_ok=True);(sh/'out').mkdir(exist_ok=True)
   for f in ('在庫.RNE','a.csv','b.csv','t.txt','x.accdb'):
@@ -50,7 +50,7 @@ class ValidateParityTest(unittest.TestCase):
    for n in (name+'py',name+'rs'):(self.t/n/'s.json').write_text(json.dumps({'server':'s','user':'u','password':'p'}),encoding='utf-8')
   q=[post('/api/validate',{})]
   py=self.py(ASK,name+'py',json.dumps(q),NOW)[0]
-  rs=self.rust(name+'rs',q)[0]
+  rs=(self.rust(name+'rs',q,base_dir) if base_dir else self.rust(name+'rs',q))[0]
   return py,rs,name
 
  def same(self,case):
@@ -165,7 +165,11 @@ class ValidateParityTest(unittest.TestCase):
   from pathlib import Path
   p=self.t/'msbase'/'data'/'奥'/'もう1段';p.mkdir(parents=True);(p/'近くの見本9.RNE').write_bytes(b'x')
   jobs=[{'id':'r1','name':'どこにも無い','rne':'どこにも無い見本9.RNE'},{'id':'r2','name':'近くにある','rne':'近くの見本9.RNE'},{'id':'r3','name':'在る','rne':'在庫.RNE'}]
-  _py,rs,name=self.case('msbase',jobs);self.assertEqual(rs['status'],200)
+  # アプリの場所は、試験の中の小さな写しにする。近くを探すのは 3 秒までで、アプリの 2 つ上まで歩くので、
+  # この作業フォルダーのままだと、隣に物が多い PC では、試験の物に着く前に時間が切れる（2.241.0 の確かめで起きた）
+  app=self.t/'near'/'1段'/'app'
+  for d in ('lib','templates'):shutil.copytree(ROOT/d,app/d,ignore=shutil.ignore_patterns('__pycache__'))
+  _py,rs,name=self.case('msbase',jobs,base_dir=app);self.assertEqual(rs['status'],200)
   x={v['label']:v for v in json.loads(rs['body'])['checks']}
   self.assertEqual([(x[k+' RNE']['ok'],x[k+' RNE']['needs_reselect']) for k in ('どこにも無い','近くにある','在る')],[(False,True),(False,False),(True,False)])
   self.assertTrue([c for c in x['近くにある RNE']['candidates'] if Path(c).name=='近くの見本9.RNE' and 'もう1段' in c],x['近くにある RNE'])

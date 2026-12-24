@@ -597,8 +597,7 @@ fn start(app: AppHandle, shell: Arc<Shell>) {
         }
     }
     let r = Router {
-        static_dir: program.join("static"),
-        index_file: program.join("templates").join("index.html"),
+        program: program.clone(),
         core,
         native: native(app.clone(), shell.clone(), info),
         saver: saver(app.clone(), shell.clone()),
