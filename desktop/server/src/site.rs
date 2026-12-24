@@ -188,10 +188,14 @@ impl Site {
             Some(_) => None,
         };
         let act = rule.map_or("", |r| r.act);
-        let reply = stop.unwrap_or_else(|| {
+        let mut reply = stop.unwrap_or_else(|| {
             let ask = Ask { method, path, query: &c.query, headers: c.headers.clone(), body: &c.body };
             web::dress(self.core.answer(&ask), "core")
         });
+        // 画面が 1 秒おきに聞く状態に、設定の版を添える。変わっていたら、画面がほかの人の変更を取り込む（ui/server.js）
+        if (method, path) == ("GET", "/api/status") {
+            reply.headers.push(("X-DR-Config".into(), datarelay_core::config::current_revision().to_string()));
+        }
         if !act.is_empty() {
             self.note(&me.name, act, &target(path, &c.body), reply.status);
         }
