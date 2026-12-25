@@ -56,8 +56,8 @@ def notes(version,title,released,entry,sha,files=()):
  lines=[f'## {version} {title}','',f'リリース日: {released or "（記録なし）"}　／　作ったコミット: {sha[:12]}','',
         f'**配り方**: `{zip_name(version)}` を展開したフォルダーごと置き、`DataRelay.exe` をダブルクリックします。Python は要りません。'
         'exe だけを差し替えるときは、窓を閉じて（通知領域の「終了」まで）から `DataRelay.exe` を置き換えます。','',
-        f'**サーバー版（試作）**: `{zip_name(version,server=True)}` を展開し、`DataRelayServer.exe` をダブルクリックすると、ブラウザーで画面が開きます。'
-        '開けるのは、動かしたその PC からだけです。試し方は、中の「はじめにお読みください.txt」にあります。','']
+        f'**サーバー版（試作）**: `{zip_name(version,server=True)}` を展開し、`DataRelayServer.exe` をダブルクリックすると、窓が開きます。閉じても通知領域に残って動き続け、終えるのはアイコンの右クリックからです。'
+        '使えるのは、動かしたその PC の中でだけです。試し方は、中の「はじめにお読みください.txt」にあります。','']
  for n in (entry or {}).get('notes',[]):lines+=[f'- {to_markdown(n)}']
  if files:
   lines+=['','### ファイルの指紋（SHA-256）','','PowerShell の `Get-FileHash ファイル名` の答えが下と同じなら、ここで作った物そのままです。','']

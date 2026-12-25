@@ -37,7 +37,7 @@ function lost(){
 function meMenu(me){
  let box=document.createElement('div');box.className='sv-me';
  box.innerHTML=`<button type="button" class="ctl" aria-haspopup="menu" aria-expanded="false">${avatar(me.name)}<span>${E(me.name)}</span>▾</button>
-  <div class="sv-menu" role="menu" hidden><p>${E(me.name)}<small>${E(me.role_label)}</small></p>${me.local?'':'<button type="button" role="menuitem" data-do="password">パスワードを変える</button>'}<button type="button" role="menuitem" data-do="logout">ログアウト</button></div>`;
+  <div class="sv-menu" role="menu" hidden><p>${E(me.name)}<small>${E(me.role_label)}</small></p>${me.local?'':'<button type="button" role="menuitem" data-do="password">パスワードを変える</button>'}${me.local&&me.window?'<button type="button" role="menuitem" data-do="quit">サーバーを終える</button>':'<button type="button" role="menuitem" data-do="logout">ログアウト</button>'}</div>`;
  let [btn,menu]=box.children,open=on=>{menu.hidden=!on;btn.setAttribute('aria-expanded',String(on));if(on)menu.querySelector('button').focus()};
  btn.onclick=()=>open(menu.hidden);
  document.addEventListener('click',e=>{if(!box.contains(e.target))open(false)});
@@ -45,6 +45,7 @@ function meMenu(me){
  menu.onclick=async e=>{
   let to=e.target.closest('[data-do]')?.dataset.do;if(!to)return;open(false);
   if(to==='password')return passwordDialog();
+  if(to==='quit')return plainFetch('/api/shutdown-app',{method:'POST'});   // 確かめるのは窓（window.rs の quit）
   await plainFetch('/logout',{method:'POST'});location.href='/';
  };
  $('.appbar-tools').append(box);

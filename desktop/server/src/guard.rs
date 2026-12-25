@@ -19,7 +19,7 @@ impl Guard {
         let own = [format!("127.0.0.1:{}", self.port), format!("localhost:{}", self.port)];
         let host = host.filter(|h| own.iter().any(|o| o.eq_ignore_ascii_case(h)));
         let Some(host) = host else {
-            return Err((421, "この宛先では開けません。サーバーの画面に出ている URL で開いてください。"));
+            return Err((421, "この宛先では開けません。http://127.0.0.1 から始まる URL で開いてください。"));
         };
         // 読むだけの問い合わせでなければ、送り元がこの画面であることを確かめる（ブラウザーは書き込みに必ず Origin を付ける）
         let reads = matches!(method, "GET" | "HEAD");

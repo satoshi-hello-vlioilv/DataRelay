@@ -6,6 +6,7 @@
 - 画面・設定・抽出（本物のワーカー）・ダウンロードが動く
 - 窓だけができる操作は、使えないと答える
 - できたファイルは「見る人」から受け取れる。渡すのは対象の出力だけ（サーバーの置き場の物・ほかの場所は渡さない）
+- 窓で起こすと、閉じても動き続け、「サーバーを終える」で終わる
 - 止めると、同じ置き場でまた起こせる。同じ置き場では 2 つ動かない
 - 初めての置き場では、自動実行を止めた状態で始まる（デスクトップ版と二重に走らない）
 - 配る zip を展開したフォルダーだけで動く
@@ -33,7 +34,7 @@ class Server:
   """exe を渡すと、それを使い、アプリのフォルダーも教えない（exe の場所から探させる）。"""
   self.port=port or free_port();self.cookie=None
   flags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name=='nt' else 0
-  self.p=subprocess.Popen([str(exe or server_exe()),'--port',str(self.port),'--home',str(home),*([] if exe else ['--program',str(ROOT)])],
+  self.p=subprocess.Popen([str(exe or server_exe()),'--headless','--port',str(self.port),'--home',str(home),*([] if exe else ['--program',str(ROOT)])],
    stdout=subprocess.PIPE,stderr=subprocess.STDOUT,creationflags=flags)
   self.lines=[];self.key=None;ready=threading.Event()
   def read():
@@ -84,7 +85,9 @@ class Server:
 
  def stop(self):
   if self.p.poll() is None:
-   self.p.send_signal(signal.CTRL_BREAK_EVENT if os.name=='nt' else signal.SIGINT)
+   # Windows の exe は黒い画面を持たないので、Ctrl+C が届かない。窓の「サーバーを終える」と同じ道で終える
+   if os.name=='nt' and self.cookie:self.ask('POST','/api/shutdown-app')
+   else:self.p.send_signal(signal.SIGTERM if os.name=='nt' else signal.SIGINT)
    try:self.p.wait(40)
    except subprocess.TimeoutExpired:self.p.kill();self.p.wait()
   self.reader.join(5);self.p.stdout.close()
@@ -130,12 +133,23 @@ class ServerTest(unittest.TestCase):
     self.assertNotEqual(c.connect_ex((ip,self.s.port)),0,ip)
 
  def test_window_only_work_is_refused_in_words(self):
-  for p in ('pick-file','pick-folder','open-path','shutdown-app','restart-app','stay-resident','app-cleanup','release/publish','release/set','defaults/apply','shortcut/make','users-root'):
+  for p in ('pick-file','pick-folder','open-path','restart-app','stay-resident','app-cleanup','release/publish','release/set','defaults/apply','shortcut/make','users-root'):
    s,b=self.s.json('POST','/api/'+p,{})
    self.assertEqual((s,b['kind']),(501,'window_only'),p);self.assertIn('サーバー版',b['error'])
   for p in ('release/brief','release/update','defaults/offer','shortcut'):self.assertEqual(self.s.json('GET','/api/'+p)[0],501,p)
   s,b=self.s.json('GET','/api/desktop-status')
   self.assertEqual((s,b['shell'],b['place']),(200,'server','server'))
+
+ def test_only_the_server_itself_can_stop_it(self):
+  """管理する人でも、ブラウザーからは終えられない。サーバー本体で開いた人（窓の前の人）は終えられる。"""
+  with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+   s=Server(pathlib.Path(t)/'home')
+   try:
+    _,boss=s.person('管理さん','manage')
+    self.assertEqual(s.ask('POST','/api/shutdown-app',cookie=boss)[0],501)
+    self.assertFalse(s.json('GET','/api/server/me')[1]['window'],'--headless は、窓を出していない')
+    self.assertEqual(s.ask('POST','/api/shutdown-app')[0],200);self.assertEqual(s.p.wait(40),0)
+   finally:s.stop()
 
  def test_a_job_runs_and_its_home_is_its_own(self):
   src=self.home.parent/'受注.csv';src.write_bytes('番号,品名\r\nA1,ボルト\r\nA2,ナット\r\n'.encode('cp932'))
@@ -351,6 +365,30 @@ class ServerLifeTest(unittest.TestCase):
     for p in ('/','/static/app.js','/server/ui.js','/api/config','/api/status','/api/docs'):self.assertEqual(s.ask('GET',p)[0],200,p)
     self.assertEqual(s.json('GET','/api/version')[1]['version'],v)
    finally:self.assertEqual(s.stop(),0,''.join(s.lines))
+
+
+class WindowTest(unittest.TestCase):
+ """窓（本物の WebView）で起こす。閉じても隠れるだけで動き続け、「サーバーを終える」で終わる。"""
+ WRAP=[] if os.name=='nt' else ['dbus-run-session','--','xvfb-run','-a']
+
+ def test_closing_hides_and_quitting_ends(self):
+  with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+   t=pathlib.Path(t);home=t/'home';got=t/'got.json'
+   p=subprocess.run([*self.WRAP,str(server_exe()),'--port',str(free_port()),'--home',str(home),'--program',str(ROOT)],
+    env={**os.environ,'DATARELAY_SERVER_SELFTEST':str(got)},stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=170)
+   self.assertTrue(got.is_file(),p.stdout.decode('utf-8','replace'))
+   self.assertEqual(json.loads(got.read_text(encoding='utf-8')),{'opened':True,'first':True,'hidden':True,'back':True})
+   self.assertEqual(p.returncode,0)
+   log=(home/'logs'/'app.log').read_text(encoding='utf-8');self.assertIn('window=true',log);self.assertIn('SERVER_STOP',log)
+   self.assertTrue((home/'webview').is_dir(),'窓の作業用のファイルも、置き場の中に置く（片づけるのが 1 か所で済む）')
+
+ def test_a_failure_is_told_and_ends(self):
+  """始められないときは、理由を伝えて、失敗として終わる。"""
+  with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t,socket.socket() as busy:
+   t=pathlib.Path(t);got=t/'got.json';busy.bind(('127.0.0.1',0));busy.listen()
+   p=subprocess.run([*self.WRAP,str(server_exe()),'--port',str(busy.getsockname()[1]),'--home',str(t/'home'),'--program',str(ROOT)],
+    env={**os.environ,'DATARELAY_SERVER_SELFTEST':str(got)},stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=60)
+   self.assertIn('ポート',json.loads(got.read_text(encoding='utf-8'))['error']);self.assertEqual(p.returncode,1)
 
 
 class TakeTest(unittest.TestCase):

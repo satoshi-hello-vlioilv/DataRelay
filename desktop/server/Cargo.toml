@@ -10,12 +10,21 @@ publish = false
 name = "DataRelayServer"
 path = "src/main.rs"
 
+[build-dependencies]
+tauri-build = { version = "2.7", features = [] }
+
 [dependencies]
+# サーバーの PC で開く窓・通知領域のアイコン・確かめのダイアログ・通知（デスクトップ版と同じ部品）
+tauri = { version = "2.12", features = ["tray-icon", "custom-protocol"] }
+tauri-plugin-single-instance = "2.5"
+tauri-plugin-opener = "2.7"
+tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
 datarelay-core = { path = "../core" }
 serde_json = "1"
 # HTTP の受け口。使うのは HTTP/1.1 と本文の受け取りだけ
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
-tokio = { version = "1", features = ["rt-multi-thread", "net", "signal", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "signal", "sync", "time"] }
 # できたファイルを、読みながら送る（本文の流れの形・まとめて渡すときの ZIP・その中の日付）
 futures-core = "0.3"
 zip = { version = "2", default-features = false, features = ["deflate"] }

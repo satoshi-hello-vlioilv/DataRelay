@@ -17,7 +17,7 @@ fn ends_all(thread: Option<&str>) -> bool {
     thread != Some(WEB)
 }
 
-/// 落ちた場所を logs\crash.log に残す。中身の値が混ざることのある文は、ファイルには書かず、黒い画面にだけ出す。
+/// 落ちた場所を logs\crash.log に残す。中身の値が混ざることのある文は、ファイルには書かず、標準エラーにだけ出す。
 /// ふだんのログ（app.log）は使わない。その書き込みの途中で落ちると、錠を待って固まるため。
 pub fn watch(home: &Path) {
     let file = home.join("logs").join("crash.log");

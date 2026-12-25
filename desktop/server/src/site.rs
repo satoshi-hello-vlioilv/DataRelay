@@ -23,6 +23,7 @@ use datarelay_core::writer::moved_on;
 use datarelay_core::{Ask, Core, Reply};
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -59,6 +60,12 @@ pub struct Site {
     pub accounts: Accounts,
     pub sessions: Sessions,
     pub audit: Audit,
+    /// 窓を出しているか。出しているなら、サーバー本体で開いている人は、窓の前の人だけ（鍵つきの URL を、ほかに出さない）
+    pub window: bool,
+    /// サーバーを終える（窓なら、確かめてから）。頼めるのは、サーバー本体で開いている人だけ
+    pub quit: Box<dyn Fn() + Send + Sync>,
+    /// サーバー本体として、画面が開いた（自己診断が待つ）
+    pub opened: AtomicBool,
     /// 名乗り（GET /api/desktop-status。画面の「アプリ監視」が読む）
     pub info: Value,
 }
@@ -171,6 +178,10 @@ impl Site {
         if let Some(rest) = path.strip_prefix("/api/server/") {
             return web::dress(self.own(me, method, rest, &c.body), "server");
         }
+        if (method, path) == ("POST", "/api/shutdown-app") && me.id.is_none() {
+            (self.quit)();
+            return web::dress(Reply::json(200, &json!({"ok": true})), "server");
+        }
         if (method == "POST" && WINDOW_ONLY.contains(&path)) || FOR_DESKTOPS.iter().any(|p| path.starts_with(p)) {
             return web::dress(error_reply(501, "window_only", "サーバー版では、この操作は使いません。"), "server");
         }
@@ -228,10 +239,13 @@ impl Site {
         };
         match (method, rest) {
             ("GET", "me") => {
+                if me.id.is_none() {
+                    self.opened.store(true, Ordering::SeqCst);
+                }
                 let can = json!({"run": me.role >= Role::Run, "edit": me.role >= Role::Edit, "manage": me.role >= Role::Manage});
                 return Reply::json(
                     200,
-                    &json!({"ok": true, "name": me.name, "role": me.role.id(), "role_label": me.role.label(), "local": me.id.is_none(), "can": can}),
+                    &json!({"ok": true, "name": me.name, "role": me.role.id(), "role_label": me.role.label(), "local": me.id.is_none(), "window": self.window, "can": can}),
                 );
             }
             ("POST", "password") => return done(self.own_password(me, &sent)),
@@ -434,7 +448,7 @@ pub async fn handle(State(site): State<Arc<Site>>, req: Request) -> Response<Bod
         if !same(k, &site.key) {
             return respond(refuse(
                 401,
-                "鍵が違います。サーバーの画面に出ている URL で開き直してください（URL は起動のたびに変わります）。",
+                "鍵が違います。サーバーを起こしたときに出た URL で開き直してください（URL は起動のたびに変わります）。",
                 false,
             ));
         }

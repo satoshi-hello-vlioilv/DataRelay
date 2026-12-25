@@ -1,18 +1,20 @@
 //! DataRelay のサーバー版（docs/SERVER_PLAN.md）。
 //!
-//!   DataRelayServer [--port 5031] [--home <置き場>] [--program <アプリのフォルダー>]
+//!   DataRelayServer [--headless] [--port 5031] [--home <置き場>] [--program <アプリのフォルダー>]
 //!
+//! ダブルクリックすると、窓が開く（window.rs）。サーバーは同じプロセスの中で動き、窓を閉じても通知領域に残って動き続ける。
+//! `--headless` は、窓を出さずに動かす。サーバー本体で開くための URL（起動ごとの鍵つき）を標準出力に書く。試験と、窓を出せない所のため。
+//! 窓の前の人と、鍵つきの URL で開いた人は、ログインなしで管理できる（最初の利用者を作る・忘れたパスワードを付け直す）。
 //! ログインと役割がある。通信の暗号化（段 2b）をどうするか決めるまで、このサーバーの中からだけ開ける（127.0.0.1）。
-//! 起動すると、サーバー本体で開くための URL（起動ごとの鍵つき）を画面に出す。この URL で開いた人は、ログインなしで管理できる
-//! （最初の利用者を作る・忘れたパスワードを付け直す）。ダブルクリックで起こしたときは、その URL をブラウザーで開く。止めるときは Ctrl+C。
 //!
 //! 置き場（設定・実行の記録・ログ・作業用のファイル）は、デスクトップ版とは別（既定は %LOCALAPPDATA%\DataRelayServer）。
 //! Navigator の接続情報も、別の名前で持つ。同じ PC でデスクトップ版と並べて動かしても、設定・自動実行・接続情報は混ざらない。
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod accounts;
 mod audit;
 mod crash;
-mod desk;
 mod files;
 mod guard;
 mod pages;
@@ -20,6 +22,7 @@ mod roles;
 mod session;
 mod site;
 mod take;
+mod window;
 mod words;
 
 use datarelay_core::{paths, program, runner, secret, Ask, Core};
@@ -27,25 +30,30 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Notify;
 
 const PORT: u16 = 5031;
 /// 終わるとき、実行中の抽出の中断を待つ長さ（秒）
 const CLEANUP_WAIT: f64 = 20.0;
-const USAGE: &str = "使い方: DataRelayServer [--port 番号] [--home 置き場のフォルダー] [--program アプリのフォルダー]";
+/// 終わるとき、答えている途中の問い合わせを待つ長さ
+const LINGER: Duration = Duration::from_secs(5);
+const USAGE: &str = "使い方: DataRelayServer [--headless] [--port 番号] [--home 置き場のフォルダー] [--program アプリのフォルダー]";
 
 #[derive(Debug, PartialEq)]
 struct Options {
+    headless: bool,
     port: u16,
     home: Option<PathBuf>,
     program: Option<PathBuf>,
 }
 
 fn options(args: &[String]) -> Result<Options, String> {
-    let mut o = Options { port: PORT, home: None, program: None };
+    let mut o = Options { headless: false, port: PORT, home: None, program: None };
     let mut it = args.iter();
     while let Some(name) = it.next() {
         let mut value = || it.next().filter(|v| !v.is_empty()).ok_or_else(|| format!("{name} の値がありません。\n{USAGE}"));
         match name.as_str() {
+            "--headless" => o.headless = true,
             "--port" => {
                 let v = value()?;
                 o.port = v.parse().ok().filter(|p| *p > 0).ok_or_else(|| format!("ポートの番号ではありません: {v}\n{USAGE}"))?;
@@ -88,7 +96,7 @@ fn hold(home: &Path) -> Result<std::fs::File, String> {
     let file = home.join("server.lock");
     let f = std::fs::File::create(&file).map_err(|e| format!("錠を作れません（{}）: {e}", file.display()))?;
     f.try_lock().map_err(|_| {
-        format!("この置き場のサーバーは、すでに動いています: {}\n先に開いた画面に出ている URL で開いてください。", home.display())
+        format!("この置き場のサーバーは、すでに動いています: {}\n先に起こした方を使ってください（窓が見えないときは、通知領域のアイコンから開けます）。", home.display())
     })?;
     Ok(f)
 }
@@ -104,7 +112,7 @@ fn start_paused(core: &Core) -> Result<(), String> {
     }
 }
 
-/// 止める合図（Ctrl+C・サービスの停止・黒い画面を閉じた・Windows の終了）を待つ。
+/// 外から止める合図（Ctrl+C・停止の合図・Windows の終了）を待つ。窓を出さないときだけ使う。
 async fn stop_signal() {
     #[cfg(windows)]
     {
@@ -122,75 +130,129 @@ async fn stop_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
-fn run(args: &[String]) -> Result<(), String> {
-    let o = options(args)?;
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let program = program_dir(o.program, &exe)?;
-    let home = settle_home(o.home)?;
-    let _held = hold(&home)?;
-    crash::watch(&home);
-    let fresh = !home.join("data").join("Config").exists();
-
-    let vault = secret::Vault::named("DataRelayServer/Password", home.join("secrets").join("password.json"));
-    let accounts = accounts::Accounts::open(&home, &vault)?;
-
-    let io = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .thread_name(crash::WEB)
-        .build()
-        .map_err(|e| format!("通信の係を起こせません: {e}"))?;
-    // 実行役を起こす前に口を取る（取れなければ、何も始めずに終わる）
-    let listener = io.block_on(tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, o.port))).map_err(|e| {
-        format!("ポート {} を開けません: {e}\nほかのプログラムが使っているなら、--port で別の番号を指定してください。", o.port)
-    })?;
-
-    let core = Arc::new(Core::with_program(&program));
-    core.bind();
-    let version = datarelay_core::version::running(&core);
-    let work = runner::staging_folder().ok_or("作業用の一時フォルダーを作れません")?;
-    datarelay_core::sweep::start(&work);
-    let env = runner::Env { worker: exe.clone(), program_root: program.clone(), work, tick: Duration::from_millis(100) };
-    let run = runner::Runner::new(&format!("{version}-server"), env);
-    core.set_runner(run.clone());
-    if fresh {
-        start_paused(&core)?;
-    }
-    let _ = run.spawn_background(core.clone());
-
-    let site = Arc::new(site::Site {
-        info: site::info(&version, &core.stamp(), &program, &exe),
-        program,
-        core: core.clone(),
-        port: o.port,
-        guard: guard::Guard::new(o.port),
-        key: guard::secret(),
-        accounts,
-        sessions: session::Sessions::default(),
-        audit: audit::Audit::new(&home),
-    });
-    println!("DataRelay サーバー版 {version}（試作。このサーバーの中からだけ開けます）");
-    println!("置き場: {}", home.display());
-    println!("使う人の URL: http://127.0.0.1:{}/ （登録済みの利用者 {} 人）", o.port, site.accounts.all().len());
-    println!("サーバー本体で管理する URL（ログインなしで利用者を直せます。起動のたびに変わります。人に渡さないでください）:");
-    println!("  {}", site.url());
-    if fresh {
-        println!(
-            "自動実行は、止めた状態で始めます（デスクトップ版と二重に走らないように）。動かすときは、画面の「再開」を押してください。"
-        );
-    }
-    println!("止めるときは Ctrl+C を押すか、この画面を閉じてください。閉じるまで動き続けます。");
-    if desk::double_clicked() && !desk::open(&site.url()) {
-        println!("ブラウザーを開けませんでした。上の URL を、ブラウザーに貼り付けて開いてください。");
-    }
-    core.log(&format!("SERVER_START port={} version={version}", o.port));
-
-    let app = axum::Router::new().fallback(site::handle).with_state(site);
-    let served = io.block_on(async { axum::serve(listener, app).with_graceful_shutdown(stop_signal()).await });
-    println!("終わる準備をしています…");
-    let still = core.cleanup("server-exit", CLEANUP_WAIT);
-    core.log(&format!("SERVER_STOP still_running={still}"));
-    served.map_err(|e| format!("通信が止まりました: {e}"))
+/// 口を開けて、実行役を起こしたサーバー。`run` で答え始める。
+struct Server {
+    site: Arc<site::Site>,
+    version: String,
+    home: PathBuf,
+    /// 初めて使う置き場か（自動実行を止めた状態で始めた）
+    fresh: bool,
+    io: tokio::runtime::Runtime,
+    listener: tokio::net::TcpListener,
+    _held: std::fs::File,
 }
+
+impl Server {
+    /// home は settle_home で決めた置き場。quit は、サーバー本体で開いている人が「終える」を押したときにすること。
+    fn start(o: &Options, home: PathBuf, quit: Box<dyn Fn() + Send + Sync>) -> Result<Server, String> {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let program = program_dir(o.program.clone(), &exe)?;
+        let held = hold(&home)?;
+        crash::watch(&home);
+        let fresh = !home.join("data").join("Config").exists();
+
+        let vault = secret::Vault::named("DataRelayServer/Password", home.join("secrets").join("password.json"));
+        let accounts = accounts::Accounts::open(&home, &vault)?;
+
+        let io = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .thread_name(crash::WEB)
+            .build()
+            .map_err(|e| format!("通信の係を起こせません: {e}"))?;
+        // 実行役を起こす前に口を取る（取れなければ、何も始めずに終わる）
+        let listener = io.block_on(tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, o.port))).map_err(|e| {
+            format!("ポート {} を開けません: {e}\nほかのプログラムが使っているなら、--port で別の番号を指定してください。", o.port)
+        })?;
+
+        let core = Arc::new(Core::with_program(&program));
+        core.bind();
+        let version = datarelay_core::version::running(&core);
+        let work = runner::staging_folder().ok_or("作業用の一時フォルダーを作れません")?;
+        datarelay_core::sweep::start(&work);
+        let env = runner::Env { worker: exe.clone(), program_root: program.clone(), work, tick: Duration::from_millis(100) };
+        let run = runner::Runner::new(&format!("{version}-server"), env);
+        core.set_runner(run.clone());
+        if fresh {
+            start_paused(&core)?;
+        }
+        let _ = run.spawn_background(core.clone());
+
+        let site = Arc::new(site::Site {
+            info: site::info(&version, &core.stamp(), &program, &exe),
+            program,
+            core,
+            port: o.port,
+            guard: guard::Guard::new(o.port),
+            key: guard::secret(),
+            accounts,
+            sessions: session::Sessions::default(),
+            audit: audit::Audit::new(&home),
+            window: !o.headless,
+            quit,
+            opened: false.into(),
+        });
+        Ok(Server { site, version, home, fresh, io, listener, _held: held })
+    }
+
+    /// stop が知らせるまで答え続け、後始末（実行中の中断・設定の書き出し）をして返る。
+    fn run(self, stop: Arc<Notify>) -> Result<(), String> {
+        let core = self.site.core.clone();
+        core.log(&format!("SERVER_START port={} version={} window={}", self.site.port, self.version, self.site.window));
+        let app = axum::Router::new().fallback(site::handle).with_state(self.site);
+        let told = Arc::new(Notify::new());
+        let served = self.io.block_on(async {
+            let stopping = {
+                let told = told.clone();
+                async move {
+                    stop.notified().await;
+                    told.notify_one();
+                }
+            };
+            let late = async {
+                told.notified().await;
+                tokio::time::sleep(LINGER).await;
+            };
+            tokio::select! {
+                r = async { axum::serve(self.listener, app).with_graceful_shutdown(stopping).await } => r,
+                _ = late => Ok(()),
+            }
+        });
+        let still = core.cleanup("server-exit", CLEANUP_WAIT);
+        core.log(&format!("SERVER_STOP still_running={still}"));
+        self.io.shutdown_background(); // 答えの途中の糸が残っていても、待たずに終わる
+        served.map_err(|e| format!("通信が止まりました: {e}"))
+    }
+}
+
+/// 窓を出さずに動かす。
+fn headless(o: &Options) -> Result<(), String> {
+    let home = settle_home(o.home.clone())?;
+    let stop = Arc::new(Notify::new());
+    let server = Server::start(o, home, {
+        let stop = stop.clone();
+        Box::new(move || stop.notify_one())
+    })?;
+    println!("DataRelay サーバー版 {}（試作。このサーバーの中からだけ開けます）", server.version);
+    println!("置き場: {}", server.home.display());
+    println!("使う人の URL: http://127.0.0.1:{}/ （登録済みの利用者 {} 人）", o.port, server.site.accounts.all().len());
+    println!("サーバー本体で管理する URL（ログインなしで利用者を直せます。起動のたびに変わります。人に渡さないでください）:");
+    println!("  {}", server.site.url());
+    if server.fresh {
+        println!("{FRESH}");
+    }
+    println!("止めるときは Ctrl+C を押してください。");
+    server.io.spawn({
+        let stop = stop.clone();
+        async move {
+            stop_signal().await;
+            stop.notify_one();
+        }
+    });
+    server.run(stop)
+}
+
+const FRESH: &str =
+    "自動実行は、止めた状態で始めます（デスクトップ版と二重に走らないように）。動かすときは、画面の「再開」を押してください。";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -199,13 +261,14 @@ fn main() -> ExitCode {
         let payload = args.get(1).cloned().unwrap_or_default();
         return ExitCode::from(datarelay_core::inspectrun::worker_main(Path::new(&payload)) as u8);
     }
-    match run(&args) {
+    let o = options(&args);
+    if !args.iter().any(|a| a == "--headless") {
+        return window::run(o);
+    }
+    match o.and_then(|o| headless(&o)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
-            if desk::double_clicked() {
-                desk::wait_for_enter();
-            }
             ExitCode::FAILURE
         }
     }
@@ -221,9 +284,9 @@ mod tests {
 
     #[test]
     fn options_are_read_and_mistakes_are_named() {
-        assert_eq!(read(&[]), Ok(Options { port: PORT, home: None, program: None }));
-        let o = read(&["--port", "8080", "--home", "/srv/dr", "--program", "/app"]).unwrap();
-        assert_eq!((o.port, o.home, o.program), (8080, Some("/srv/dr".into()), Some("/app".into())));
+        assert_eq!(read(&[]), Ok(Options { headless: false, port: PORT, home: None, program: None }));
+        let o = read(&["--headless", "--port", "8080", "--home", "/srv/dr", "--program", "/app"]).unwrap();
+        assert_eq!((o.headless, o.port, o.home, o.program), (true, 8080, Some("/srv/dr".into()), Some("/app".into())));
         for (bad, word) in
             [(&["--port", "0"][..], "番号"), (&["--port", "x"], "番号"), (&["--port"], "値"), (&["--host", "0.0.0.0"], "分からない")]
         {
