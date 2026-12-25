@@ -187,7 +187,7 @@ impl Server {
         }
         let _ = run.spawn_background(core.clone());
 
-        // 自動で起こす登録が、前の版の exe を指していたら、この exe へ向け直す
+        // 自動で起動する登録が、前の版の exe を指していたら、この exe へ向け直す
         let startup = startup::Startup::new(exe.clone(), o.home.as_ref().map(|_| home.as_path()), (o.port != PORT).then_some(o.port));
         if let Some(old) = (!o.headless).then(|| startup.follow()).flatten() {
             core.log(&format!("SERVER_STARTUP_MOVED from={}", old.display()));

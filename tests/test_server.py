@@ -427,11 +427,11 @@ class RunTable:
 
 
 class StartupTest(unittest.TestCase):
- """サーバーの PC にサインインしたとき、自動で起こす。"""
+ """サーバーの PC にサインインしたとき、自動で起動する。"""
  def setUp(self):
   t=tempfile.TemporaryDirectory(ignore_cleanup_errors=True);self.addCleanup(t.cleanup);self.top=pathlib.Path(t.name);self.home=self.top/'置き 場'
   self.run_=RunTable(self.top);self.addCleanup(self.run_.clear)
-  if self.run_.read() is not None:self.skipTest('この PC では、もう自動で起こすようにしてある（登録を壊さない）')
+  if self.run_.read() is not None:self.skipTest('この PC では、もう自動で起動するようにしてある（登録を壊さない）')
 
  def points_here(self,end):
   exe,rest=re.fullmatch(r'"([^"]+)"(.*)',self.run_.read() or '').groups()
@@ -440,14 +440,14 @@ class StartupTest(unittest.TestCase):
  def test_it_is_registered_and_removed(self):
   s=Server(self.home,env=self.run_.env)
   try:
-   get=lambda **k:s.json('GET','/api/server/startup',**k);put=lambda on,**k:s.json('PUT','/api/server/startup',{'on':on},**k)
-   st,b=get();self.assertEqual((st,b['able'],b['on'],b['stopped'],b['here']),(200,True,False,False,True),b)
-   st,b=put(True);self.assertEqual((st,b['on']),(200,True),b)
+   get=lambda **k:s.json('GET','/api/server/network',**k);put=lambda on,**k:s.json('PUT','/api/server/startup',{'on':on},**k)
+   st,b=get();self.assertEqual((st,b['startup']),(200,{'able':True,'on':False,'stopped':False}),b)
+   st,b=put(True);self.assertEqual((st,b['startup']['on']),(200,True),b)
    self.points_here(f' --tray --home "{self.home}" --port {s.port}')
-   self.run_.stop();self.assertEqual((get()[1]['on'],get()[1]['stopped']),(True,True),'Windows の側で止めたことが分かる')
-   self.assertEqual(put(True)[1]['stopped'],False,'もう一度入れると、止めた印も消える')
+   self.run_.stop();self.assertEqual(get()[1]['startup'],{'able':True,'on':True,'stopped':True},'Windows の側で止めたことが分かる')
+   self.assertEqual(put(True)[1]['startup']['stopped'],False,'もう一度入れると、止めた印も消える')
    _,view=s.person('見る人','view');self.assertEqual((get(cookie=view)[0],put(False,cookie=view)[0]),(403,403))
-   self.assertEqual((put(False)[1]['on'],self.run_.read(),put(False)[0]),(False,None,200))
+   self.assertEqual((put(False)[1]['startup']['on'],self.run_.read(),put(False)[0]),(False,None,200))
    self.assertEqual(put('x')[0],400)
   finally:s.stop()
 
@@ -573,6 +573,7 @@ class NetworkTest(unittest.TestCase):
   self.assertEqual(self.s.ask('GET','/api/config',at=self.far)[0],401,'サーバー本体の印も、離れた所では効かない')
   st,b=self.s.json('POST','/api/login',{'server':'x','user':'y','password':'z'},**far);self.assertEqual((st,b['kind']),(403,'only_here'),b)
   st,b=self.turn(False,**far);self.assertEqual(st,400);self.assertIn('サーバーの PC',b['error'])
+  self.assertEqual(self.s.json('PUT','/api/server/startup',{'on':True},**far)[0],400,'自動の起動は、離れた所から変えられない')
   self.assertEqual(self.s.json('POST','/api/server/network-settings',{},**far)[0],404,'サーバーの PC の Windows の設定は、離れた所から開けない')
   self.assertEqual(self.s.json('GET','/api/server/network',**far)[1]['open'],True)
   self.assertEqual(self.s.ask('GET','/',cookie=boss,at=self.far,host=f'evil.example:{self.s.port}')[0],421)

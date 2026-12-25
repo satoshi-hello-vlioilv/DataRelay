@@ -1,6 +1,7 @@
 /* 共通設定の「ほかの PC から開く」: 社内のほかの PC のブラウザーから使えるようにする（network.rs）。
    上から、いまの状態と次にすること → どこまで届いているかの図 → 使う人に伝える URL の順に並べる。
-   開けるまでに要ること（読み書きできる場所を決める・Windows の許可を足す）は、1 つのボタンでまとめて済ませる。 */
+   開けるまでに要ること（読み書きできる場所を決める・Windows の許可を足す）は、1 つのボタンでまとめて済ませる。
+   PC を起動し直したあとも開けるか（startup.rs）は、図の先頭と、そのすぐ下の 1 行に出す。 */
 if(SV.manage)(() => {
 'use strict';
 const ic=SV.ic;
@@ -28,7 +29,7 @@ const held=()=>now.open&&!now.came&&['needed','public','managed'].includes(now.f
 const trouble=()=>now.failed||held();
 
 function band(){
- let need=!now.places,used=places.outside.length,go=(k,t)=>now.here?`<button type="button" data-${k}>${t}</button>`:'',far=now.here?'':'。切り替えは、サーバーの PC の画面で行ってください';
+ let need=!now.places,used=places.outside.length,go=(k,t)=>now.here?`<button type="button" data-${k}>${t}</button>`:'',far=now.here||asks()?'':'。切り替えは、サーバーの PC の画面で行ってください';
  if(now.failed)return ['is-bad','warn','開けるようにしてありますが、うまく始められませんでした',`いまは、サーバーの PC からだけ開けます。ほかのプログラムが、同じ番号（ポート ${now.port}）を使っているかもしれません<br>PC を起動し直してから、もう一度押してください`,go('open','もう一度、開けるようにする')];
  if(now.open&&now.came)return ['is-ok','many','社内のほかの PC から開けます',`最後に開かれた: ${time(now.came.at)}（${E(now.came.ip)}）${far}`,''];
  if(now.open&&!held())return ['','many','開けるようにしてあります。ほかの PC で確かめてください','サーバーを起動してから、まだ 1 台からも開かれていません。ほかの PC で下の URL を開くと、ここが「開けます」に変わります',''];
@@ -37,29 +38,43 @@ function band(){
   public:['is-open','warn','まだ、ほかの PC から開けません','サーバーの PC のネットワークが「パブリック」（外出先用）になっています<br>設定を開き、つながっているネットワークの「プロパティ」で「プライベート ネットワーク」を選ぶと、ここも変わります',go('settings','Windows の設定を開く')],
   managed:['is-open','warn','まだ、1 台からも開かれていません','まず、ほかの PC で下の URL を開いてみてください<br>開けなければ、Windows の許可が会社の決まりで止められています。情報システムの担当に、許可を頼んでください',go('request','頼む文をコピー')],
  }[now.firewall];
- let asks=now.firewall==='needed'?'<br>押すと、Windows が 1 度だけ確かめるので、「はい」を選んでください':'';
+ let once=now.firewall==='needed'?'<br>押すと、Windows が 1 度だけ確かめるので、「はい」を選んでください':'';
  if(need&&!used)return ['','lock','いまは、サーバーの PC からだけ開けます','先に、対象が読み書きできる場所を決めてください',go('places','読み書きできる場所を決める')];
- return ['','lock','いまは、サーバーの PC からだけ開けます',(need?`読み書きできる場所を、いまの対象が使っている ${used} か所に絞ってから開けます。いまの対象は、そのまま動きます`:'開けるようにすると、社内のほかの PC のブラウザーから使えます')+asks,go('open',need?`${used} か所に絞って、開けるようにする`:'開けるようにする')];
+ return ['','lock','いまは、サーバーの PC からだけ開けます',(need?`読み書きできる場所を、いまの対象が使っている ${used} か所に絞ってから開けます。いまの対象は、そのまま動きます`:'開けるようにすると、社内のほかの PC のブラウザーから使えます')+once,go('open',need?`${used} か所に絞って、開けるようにする`:'開けるようにする')];
 }
 function map(){
  let stop=held(),on=now.open,came=on&&now.came,node=(k,i,b,s)=>`<li class="${k}"><span>${ic(i,26)}</span><b>${b}</b><small>${s}</small></li>`,line=y=>`<li class="line ${y?'is-on':''}" aria-hidden="true"></li>`;
- return `<ol class="sv-map">${node(now.failed?'is-bad':'is-on','pc','サーバーの PC',now.failed?'始められませんでした':E(now.name||''))}${line(on)}${node(stop?'is-warn':came||now.firewall==='ready'?'is-on':'','wall','Windows の許可',{ready:'あります',needed:'まだありません',public:'いまは効きません',managed:'会社の決まりが優先'}[now.firewall]||'分かりません')}${line(came)}${node(came?'is-on':'','many','ほかの PC',came?'開けました':'まだ開かれていません')}</ol>`;
+ let boot=!wakes()?'':node(woken()?'is-on':asks()&&came?'is-warn':'','power','自動で起動',woken()?'します':now.startup.on?'止められています':held()?'このあと決めます':'しません')+line(woken());
+ return `<ol class="sv-map">${boot}${node(now.failed?'is-bad':'is-on','pc','サーバーの PC',now.failed?'始められませんでした':E(now.name||''))}${line(on)}${node(stop?'is-warn':came||now.firewall==='ready'?'is-on':'','wall','Windows の許可',{ready:'あります',needed:'まだありません',public:'いまは効きません',managed:'会社の決まりが優先'}[now.firewall]||'分かりません')}${line(came)}${node(came?'is-on':'','many','ほかの PC',came?'開けました':'まだ開かれていません')}</ol>`;
 }
-const alone=(b,s,act='')=>`<ul class="sv-places"><li class="is-out">${ic('warn')}<div><b>${b}</b><small>${s}</small></div>${act}</li></ul>`;
+/* サインインしたとき、自動で起動するか。図には、開けるようにしたときと、もう登録してあるときに出す。
+   すぐ下の 1 行は、いま開けないあいだは出さない（先にそちらを直してもらう）。まだ開かれていないあいだは、目立たせない */
+const woken=()=>now.startup.on&&!now.startup.stopped,wakes=()=>now.startup.able&&(now.open||now.startup.on),asks=()=>wakes()&&!woken()&&now.open&&!held();
+/* 濃いボタンは 1 つだけ: 止まっていれば帯のボタン → まだ開かれていなければ URL → 自動で起動しないなら、その 1 行 → URL */
+const first=()=>held()?'':now.came&&now.here&&asks()?'wake':'url',weight=k=>first()===k?'':' class="secondary"';
+function wake(){
+ let act=(on,t)=>now.here?`<button type="button"${weight('wake')} data-wake="${on}">${t}</button>`:'',then=now.here?t=>t:()=>'設定は、サーバーの PC の画面で変えられます',kind=now.came?'is-out':'is-soft';
+ if(wakes()&&woken())return alone('サーバーの PC にサインインすると、DataRelay が自動で起動します','PC を起動し直しても、サインインすれば、ほかの PC から開けます。サインインするまでと、スリープのあいだは開けません',act('','自動の起動をやめる'),'ok','is-ok');
+ if(!asks())return '';
+ return now.startup.on?alone('サーバーの PC を起動し直すと、開けなくなります','DataRelay の自動の起動が、Windows の設定（スタートアップ アプリ）で止められています。'+then('解除すると、次にサインインしたときから、自動で起動します'),act('1','止めているのを解除する'),'warn',kind)
+ :alone('サーバーの PC を起動し直すと、開けなくなります',then('DataRelay が自動で起動するようにすると、サインインしたあと、また開けるようになります。サインインするまでは開けません'),act('1','自動で起動するようにする'),'power',kind);
+}
+const alone=(b,s,act='',icon='warn',kind='is-out')=>`<ul class="sv-places"><li class="${kind}">${ic(icon,22)}<div><b>${b}</b><small>${s}</small></div>${act}</li></ul>`;
 function draw(){
  let [kind,icon,head,text,go]=band(),[url,other]=urls(),narrow=!now.open&&!now.places&&places.outside;
  let lone=now.people?'':alone('利用者が、まだ登録されていません','ほかの PC から入るには、名前とパスワードが要ります','<button type="button" class="secondary" data-people>利用者を追加する</button>');
  pane.innerHTML=`<div class="sv-top"><h2>ほかの PC から開く</h2><p>社内のほかの PC のブラウザーから、DataRelay を使えるようにします</p></div>
  <div class="sv-mode ${kind}">${ic(icon,22)}<div><b>${head}</b><span>${text}</span>${narrow?.length?`<details class="sv-more"><summary>絞る ${narrow.length} か所を見る</summary><ul>${narrow.map(o=>`<li>${ic('dir',16)}${E(o.path)}</li>`).join('')}</ul></details>`:''}</div>${go}</div><p class="sv-bad" role="alert"></p>
- ${lone}${map()}
+ ${lone}${map()}${wake()}
  ${now.turned_away?alone(`${E(now.turned_away.ip)} からの通信を断りました`,`社内の番号ではないため・${time(now.turned_away.at)}。社内の PC なら、この番号を開発の担当に伝えてください`):''}
  ${now.open?`<div class="sv-part"><h3>利用者に伝える URL</h3><small>「利用者」に登録した名前とパスワードで入ります</small></div>
- <div class="sv-url"><div><b>${E(url||'')}</b>${other?`<small>開けない PC では ${E(other)}<button type="button" class="sv-text" data-other>コピー</button></small>`:''}</div><button type="button" class="secondary" data-guide>案内の文をコピー</button><button type="button"${held()?' class="secondary"':''} data-url>URL をコピー</button></div>`:''}
+ <div class="sv-url"><div><b>${E(url||'')}</b>${other?`<small>開けない PC では ${E(other)}<button type="button" class="sv-text" data-other>コピー</button></small>`:''}</div><button type="button" class="secondary" data-guide>案内の文をコピー</button><button type="button"${weight('url')} data-url>URL をコピー</button></div>`:''}
  <div class="sv-foot"><p class="sv-care">${ic('open',16)}<span><b>通信は、まだ暗号化していません。</b>社内だけで使い、ほかで使っているパスワードは使わないでください。</span></p>${now.open&&now.here?'<button type="button" class="sv-stop" data-shut>開けないようにする</button>':''}</div>`;
  let on=(k,f)=>{let b=pane.querySelector(`[data-${k}]`);if(b)b.onclick=()=>f(b)},copy=text=>async b=>{let t=b.textContent;b.textContent=await toClipboard(text())?'コピーしました':'コピーできませんでした';setTimeout(()=>{b.textContent=t},2000)};
  let to=cat=>()=>$(`#settings-nav [data-cat="${cat}"]`).click();
  on('open',()=>open(now.firewall==='needed'));on('permit',()=>open(true));
  on('settings',()=>SV.ask('POST','network-settings').then(again,x=>{pane.querySelector('.sv-bad').textContent=x.message}));
+ on('wake',b=>show(()=>SV.ask('PUT','startup',{on:!!b.dataset.wake})));
  on('places',to('places'));on('people',to('people'));
  on('url',copy(()=>url));on('other',copy(()=>other));on('guide',copy(guide));on('request',copy(request));
  on('shut',b=>SV.confirm(b.closest('.sv-foot'),'ほかの PC から開けないようにしますか','ほかの PC で使っている人は、すぐに使えなくなります。実行中の対象と自動実行は、そのまま続きます。','開けないようにする',()=>show(()=>SV.ask('PUT','network',{open:false}))));

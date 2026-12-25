@@ -1,0 +1,222 @@
+{
+ "topic": "サーバー版で、サーバーの PC にサインインしたとき、自動で起動するようにする設定",
+ "proposals": "2026-12-startup.js",
+ "sizes": [
+  "1728x1152",
+  "1536x864"
+ ],
+ "scenes": {
+  "off": "自動で起動しない",
+  "on": "自動で起動する",
+  "stopped": "登録してあるが、Windows の設定で止められている"
+ },
+ "rounds": [
+  {
+   "n": 1,
+   "scores": {
+    "今": {
+     "order": 5,
+     "chunk": 6,
+     "hierarchy": 5,
+     "visual": 4,
+     "steps": 1,
+     "no_thinking": 1,
+     "intuitive": 4,
+     "beauty": 17,
+     "consistency": 17,
+     "deduct": -10,
+     "total": 50,
+     "why": "起動し直すと開けなくなることも、直す手だても出ていない"
+    },
+    "A": {
+     "order": 6,
+     "chunk": 6,
+     "hierarchy": 4,
+     "visual": 4,
+     "steps": 9,
+     "no_thinking": 5,
+     "intuitive": 6,
+     "beauty": 17,
+     "consistency": 17,
+     "deduct": -10,
+     "total": 64,
+     "why": "スイッチ 1 つ。止められていても「入」に見え、直し方が無い"
+    },
+    "B": {
+     "order": 7,
+     "chunk": 6,
+     "hierarchy": 6,
+     "visual": 7,
+     "steps": 10,
+     "no_thinking": 8,
+     "intuitive": 9,
+     "beauty": 17,
+     "consistency": 16,
+     "deduct": 0,
+     "total": 86,
+     "why": "困ることを先に言う帯。済むと帯の場所が URL の下へ移る"
+    },
+    "C": {
+     "order": 7,
+     "chunk": 6,
+     "hierarchy": 6,
+     "visual": 8,
+     "steps": 10,
+     "no_thinking": 9,
+     "intuitive": 8,
+     "beauty": 16,
+     "consistency": 18,
+     "deduct": 0,
+     "total": 88,
+     "why": "図の先頭に状態を足す。読まずに分かり、帯の場所も変わらない"
+    },
+    "D": {
+     "order": 7,
+     "chunk": 7,
+     "hierarchy": 7,
+     "visual": 7,
+     "steps": 7,
+     "no_thinking": 7,
+     "intuitive": 9,
+     "beauty": 17,
+     "consistency": 17,
+     "deduct": 0,
+     "total": 85,
+     "why": "左に「起動」の欄。明快だが、自分で見つけて開く必要がある"
+    },
+    "E": {
+     "order": 3,
+     "chunk": 4,
+     "hierarchy": 2,
+     "visual": 3,
+     "steps": 4,
+     "no_thinking": 2,
+     "intuitive": 4,
+     "beauty": 13,
+     "consistency": 11,
+     "deduct": -25,
+     "total": 21,
+     "why": "通知領域のメニューだけ。画面に状態が出ず、「サーバーを終える」が隣にある"
+    },
+    "F": {
+     "order": 7,
+     "chunk": 6,
+     "hierarchy": 5,
+     "visual": 7,
+     "steps": 7,
+     "no_thinking": 7,
+     "intuitive": 8,
+     "beauty": 15,
+     "consistency": 15,
+     "deduct": -5,
+     "total": 72,
+     "why": "「いつ開けるか」の表。直せない事まで要対応に見える"
+    },
+    "G": {
+     "order": 7,
+     "chunk": 5,
+     "hierarchy": 5,
+     "visual": 5,
+     "steps": 10,
+     "no_thinking": 7,
+     "intuitive": 7,
+     "beauty": 16,
+     "consistency": 16,
+     "deduct": -5,
+     "total": 73,
+     "why": "帯の 1 文に含める。問題が無いように見える"
+    }
+   },
+   "winner": "C"
+  }
+ ],
+ "picked": "C",
+ "why": "1 回目に 88 点で合格（下限 80）。2 位の B（86）・3 位の D（85）とは僅差で、「状態が一目で分かる」（視覚化）と「次にすることが分かる」（考えさせない）の合計が C は 17、B は 15、D は 14 なので C にした。B の困ることを先に言う見出し、D の止められたときの印を取り入れて作った",
+ "note": "採点する人が替わると点の付け方が変わるので、3 回目は、作る前・C の見本・作った物を、名前を伏せて同じ人に見比べてもらった",
+ "built": [
+  {
+   "n": 1,
+   "score": {
+    "order": 7,
+    "chunk": 6,
+    "hierarchy": 6,
+    "visual": 7,
+    "steps": 9,
+    "no_thinking": 8,
+    "intuitive": 8,
+    "beauty": 17,
+    "consistency": 18,
+    "deduct": -5,
+    "total": 81,
+    "why": "サーバーの PC を、ただ「PC」とも呼ぶ。ほかの PC から見たときの案内が無い"
+   },
+   "fixed": "「サーバーの PC」に揃える・変えられる場所の案内・先に直すことがあるあいだは出さない・済んだ印をチェックに"
+  },
+  {
+   "n": 2,
+   "score": {
+    "order": 7,
+    "chunk": 6,
+    "hierarchy": 6,
+    "visual": 7,
+    "steps": 10,
+    "no_thinking": 8,
+    "intuitive": 8,
+    "beauty": 17,
+    "consistency": 17,
+    "deduct": -5,
+    "total": 81,
+    "why": "「使える」と「開ける」が混ざる。何が起きるのか主語が無い。止められたときのボタンの結果が分からない"
+   },
+   "fixed": "「開ける」に揃える・「DataRelay が自動で起動します」・「止めているのを解除する」・図の先頭を「自動で起動」に・まだ開かれていないあいだは控えめに・端を揃える"
+  },
+  {
+   "n": 3,
+   "score": {
+    "order": 7,
+    "chunk": 6,
+    "hierarchy": 7,
+    "visual": 7,
+    "steps": 10,
+    "no_thinking": 9,
+    "intuitive": 9,
+    "beauty": 18,
+    "consistency": 18,
+    "deduct": 0,
+    "total": 91,
+    "why": "困ることを先に言い、濃いボタンが今すべき 1 つだけ。止められたときの説明が少し長い"
+   },
+   "same_judge": {
+    "今": {
+     "order": 4,
+     "chunk": 6,
+     "hierarchy": 4,
+     "visual": 3,
+     "steps": 1,
+     "no_thinking": 1,
+     "intuitive": 5,
+     "beauty": 16,
+     "consistency": 17,
+     "deduct": -10,
+     "total": 47,
+     "why": "入口が無い"
+    },
+    "C（見本）": {
+     "order": 7,
+     "chunk": 6,
+     "hierarchy": 5,
+     "visual": 6,
+     "steps": 9,
+     "no_thinking": 6,
+     "intuitive": 6,
+     "beauty": 16,
+     "consistency": 15,
+     "deduct": -5,
+     "total": 71,
+     "why": "「起動」と「起こす」が混ざり、濃いボタンが 2 つ並ぶ"
+    }
+   },
+   "fixed": "ボタンを「自動で起動するようにする」に（いますぐ起動する、とも読めたため。採点し直してはいない）"
+  }
+ ]
+}

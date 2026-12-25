@@ -1,7 +1,7 @@
-//! サーバーの PC にサインインしたとき、自動で起こす（GET・PUT /api/server/startup）。
+//! サーバーの PC にサインインしたとき、自動で起動する（PUT /api/server/startup。いまの様子は、/api/server/network の答えに入れる）。
 //!
 //!   - Windows の「スタートアップ アプリ」（いまの利用者の Run の表）に、この exe を 1 行だけ登録する。管理者の許可は要らない
-//!   - 起こすときは `--tray` を付け、窓を出さずに通知領域だけで始める
+//!   - 起動するときは `--tray` を付け、窓を出さずに通知領域だけで始める
 //!   - Windows の設定やタスク マネージャーで止められていたら、そう伝える。もう一度入れると、その印も消す
 //!   - 別のフォルダーの exe（新しい版）を起こしたら、登録もその exe へ向け直す
 
@@ -41,13 +41,13 @@ impl Startup {
 
     pub fn show(&self) -> Value {
         let now = store::read();
-        json!({"ok": true, "able": store::able(), "on": now.is_some(), "stopped": now.is_some() && store::stopped(), "path": self.exe.display().to_string()})
+        json!({"able": store::able(), "on": now.is_some(), "stopped": now.is_some() && store::stopped()})
     }
 
     pub fn set(&self, on: bool) -> Result<(), String> {
         match on {
-            true => store::write(&self.line).map_err(|e| format!("自動で起こすようにできませんでした: {e}")),
-            false => store::clear().map_err(|e| format!("自動で起こすのを、やめられませんでした: {e}")),
+            true => store::write(&self.line).map_err(|e| format!("自動で起動するようにできませんでした: {e}")),
+            false => store::clear().map_err(|e| format!("自動の起動を、やめられませんでした: {e}")),
         }
     }
 
