@@ -13,24 +13,26 @@ function Show($db){foreach($q in 'SELECT COUNT(*) FROM t','SELECT COUNT(text_num
  foreach($x in $db.TableDefs){if($x.Name -notlike 'MSys*' -and $x.Name -ne 't'){"  表: $($x.Name) rows=$($x.RecordCount)";$r=$db.OpenRecordset("SELECT TOP 4 * FROM [$($x.Name)]");while(-not $r.EOF){'   '+((0..($r.Fields.Count-1)|%{$r.Fields.Item($_).Value}) -join ' | ');$r.MoveNext()};$r.Close()}}}
 "== DAO.DBEngine.120"
 try{$e=New-Object -ComObject DAO.DBEngine.120;"  版 $($e.Version)"
- $b=Prep 'isam';$db=$e.OpenDatabase("$d\isam.accdb");$db.Execute($ddl,128)
- try{$db.Execute("INSERT INTO [t] SELECT * FROM [Text;DATABASE=$b;HDR=Yes].[bulk#csv]",128);'  INSERT … [Text;] 通った'}catch{"  INSERT NG $_"}
- Show $db;$db.Close()}catch{"  NG $_"}
+ }catch{"  NG $_"}
 "== Access.Application"
 $acc=Get-ChildItem 'C:\Program Files\Microsoft Office','C:\Program Files (x86)\Microsoft Office' -Recurse -Filter MSACCESS.EXE -EA SilentlyContinue|select -First 1
 "  $($acc.FullName)"
 if($acc){
  $b=Prep 'tt'
- $job=Start-Job -ArgumentList $d,$b,$ddl,$acc.FullName {param($d,$b,$ddl,$exe)
-  try{$a=New-Object -ComObject Access.Application;"  起こせた"}catch{"  New-Object NG $_"
-   Start-Process $exe -ArgumentList '/runtime',"`"$d\tt.accdb`"";Start-Sleep 25
-   try{$a=[Runtime.InteropServices.Marshal]::GetActiveObject('Access.Application')}catch{"  GetActiveObject NG $_"}}
-  "  版 $($a.Version)"
-  try{$a.OpenCurrentDatabase("$d\tt.accdb")}catch{"  open: $_"}
-  $db=$a.CurrentDb();$db.Execute($ddl);"  表を作った"
-  try{$a.DoCmd.TransferText(0,[DBNull]::Value,'t',"$b\bulk.csv",$true);"  TransferText 通った"}catch{"  TransferText NG $_"}
-  $db.Close();$a.CloseCurrentDatabase();"  閉じた"}
- Wait-Job $job -Timeout 240|Out-Null;Receive-Job $job;"  job $($job.State)"
+ # 自動操作で起こせないランタイムは、ファイルを開いた形で起こしてから、そのファイルの名前でつかむ
+ $db=$e.OpenDatabase("$d\tt.accdb");$db.Execute($ddl);$db.Close()
+ foreach($k in 'HKCU:\Software\Microsoft\Office\16.0\Common\General','HKCU:\Software\Microsoft\Office\16.0\Registration','HKCU:\Software\Policies\Microsoft\Office\16.0\Access\Security'){New-Item -Force $k|Out-Null}
+ Set-ItemProperty 'HKCU:\Software\Microsoft\Office\16.0\Common\General' ShownFirstRunOptin 1 -Type DWord
+ Set-ItemProperty 'HKCU:\Software\Microsoft\Office\16.0\Registration' AcceptAllEulas 1 -Type DWord
+ Set-ItemProperty 'HKCU:\Software\Policies\Microsoft\Office\16.0\Access\Security' VBAWarnings 1 -Type DWord
+ $p=Start-Process $acc.FullName -ArgumentList '/runtime',"`"$d\tt.accdb`"" -PassThru
+ $a=$null
+ foreach($n in 1..12){[Threading.Thread]::Sleep(5000);"  $($n*5) 秒 窓=$($p.MainWindowTitle) 終了=$($p.HasExited)";$p.Refresh()
+  if($n -lt 3){continue}
+  $j=Start-Job -ArgumentList "$d\tt.accdb","$b\bulk.csv" {param($f,$csv);$a=[Runtime.InteropServices.Marshal]::BindToMoniker($f);"  つかめた 版=$($a.Version)"
+   try{$a.DoCmd.TransferText(0,[Type]::Missing,'t',$csv,$true);'  TransferText 通った'}catch{"  TransferText NG $_"};'OK'}
+  Wait-Job $j -Timeout 40|Out-Null;$o=Receive-Job $j 2>&1;$o;if($o -contains 'OK'){break}}
+ try{Add-Type -AssemblyName System.Windows.Forms,System.Drawing;$s=[Windows.Forms.Screen]::PrimaryScreen.Bounds;$bm=New-Object Drawing.Bitmap $s.Width,$s.Height;[Drawing.Graphics]::FromImage($bm).CopyFromScreen(0,0,0,0,$bm.Size);$bm.Save("$env:RUNNER_TEMP\screen.png")}catch{"  画面 NG $_"}
  Get-Process MSACCESS -EA SilentlyContinue|Stop-Process -Force
  try{$db=$e.OpenDatabase("$d\tt.accdb");Show $db;$db.Close()}catch{"  読み NG $_"}
 }
