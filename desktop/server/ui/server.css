@@ -2,7 +2,7 @@
 
 /* ---- 役割で使えない操作は出さない（断るのはサーバー。roles.rs）。body の data-sv-role は site.rs が書く */
 body[data-sv-role] :is(#app-exit,#app-exit-more,.settings-navbtn[data-cat="release"]){display:none!important}   /* 終了と、デスクトップ版の配布は、サーバー版に無い */
-body[data-sv-role="view"] :is(#run-all,.run-one,[data-sec-act],.rowcheck,.jb-sel,.grp-run,.grp-stop,.grp-ck,.cq-actions,#validate,#alert-clear,#alert-cancel-retry){display:none!important}
+body[data-sv-role="view"] :is(#run-all,.run-one,[data-sec-act],.rowcheck,.jb-sel,.grp-run,.grp-stop,.stop-btn,.grp-ck,.cq-actions,#validate,#alert-clear,#alert-cancel-retry){display:none!important}
 body:is([data-sv-role="view"],[data-sv-role="run"]) :is(.appbar nav [data-p="paths"],#add,#view-open,#pause-quick,#pause-extend,#pause-resume,#jobs-body .edit,.job-context-menu,.grp-more,.foot-hint,[data-sec-act="input"],#group-selected,#export-selected){display:none!important}
 body:is([data-sv-role="view"],[data-sv-role="run"]) #jobs-body .state{pointer-events:none}
 body:not([data-sv-role="manage"]) :is([data-sec-act="login"],#log-delete-run,#rotate-log,#log-more-open~* hr,.lg-ret,#delete-old-log,#delete-filtered-log,#clear-log,.settings-navbtn:is([data-cat="summary"],[data-cat="conn"],[data-cat="place"],[data-cat="run"],[data-cat="safe"],[data-cat="people"],[data-cat="actions"])){display:none!important}

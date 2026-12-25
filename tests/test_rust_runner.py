@@ -271,6 +271,14 @@ print(json.dumps(navi_order.wait_reasons({'id':'j'},{},datetime(2026,11,1),deps=
   self.assertEqual(out['status']['job_errors'],[{'job':'H','error':'ユーザーにより中断されました'}])
   runs={x['job_id']:x['status'] for x in rows_of(self.paths('bcan')[0])[0]}
   self.assertEqual(runs,{'H':'cancelled','H2':'cancelled'})
+  # 1 つだけ止める: それを材料にする物も「止めた」に入れ（失敗ではない）、関係の無い物は続ける。もう終わった物・知らない物は何もしない
+  jobs=[{'id':i,'name':i,'_fake':{'result':self.local_ok(i),'sleep':z}} for i,z in (('H',30),('T',0),('O',0.8))]
+  out=self.board('bstop',jobs,{'H':'rne','T':'text','O':'rne'},{'T':['H']},api_lines=2,stops=[{'after_seconds':0.4,'ids':['H','知らない']},{'after_seconds':0.5,'ids':['H']}])
+  st=out['status'];self.assertEqual(out['stopped'],[1,0]);self.assertFalse(out['outcome']['cancelled']);self.assertLess(out['outcome']['elapsed'],15)
+  self.assertEqual((st['queue_completed_ids'],st['queue_failed_ids'],st['queue_stopped_ids'],st['job_errors']),(['O'],[],['H','T'],[]))
+  self.assertEqual((st['queue_completed'],st['step_percent'],st['step_label']),(1,100,'実行 0・待機 0・完了 1／3（止めた 2）'))
+  runs={x['job_id']:(x['status'],x['detail']) for x in rows_of(self.paths('bstop')[0])[0]}
+  self.assertEqual((runs['H'],runs['T'],runs['O'][0]),(('cancelled','ユーザーにより中断されました'),('cancelled','材料のHを止めたため実行しませんでした'),'ok'))
   tr=str(self.t/'trace_wait')
   jobs=[{'id':i,'name':i,'_fake':{'result':self.local_ok(i),'trace':tr}} for i in ('W','V')]
   out=self.board('bwait',jobs,{'W':'text','V':'text'},local_lines=2,cap=2,waits={'W':4,'V':1000},max_wait_seconds=0.6,poll_seconds=0.1)

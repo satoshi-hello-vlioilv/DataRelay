@@ -14,6 +14,7 @@ use crate::{applog, pyish, routes::Core};
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, TimeZone};
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
 
 type R<T> = Result<T, Pass>;
 
@@ -487,19 +488,42 @@ pub(crate) fn scheduler_state(c: &Connection) -> R<Map<String, Value>> {
 
 // ==== 受け口 ================================================================
 
+/// 対象ごとの、いつもの所要の秒（うまくいった直近 5 回の真ん中の値）。止めた・失敗した回は数えない。
+/// 読むのは記録の新しい 3000 件だけ（毎分読むので、記録が増えても遅くしない）。記録がまだ無ければ空。
+fn usual_seconds(c: &Connection) -> HashMap<String, f64> {
+    let sql = "SELECT job_id,elapsed FROM rne_runs WHERE id>(SELECT IFNULL(MAX(id),0)-3000 FROM rne_runs) AND status='ok' AND elapsed>0 \
+               ORDER BY id DESC";
+    let mut recent: HashMap<String, Vec<f64>> = HashMap::new();
+    for r in config::rows(c, sql, &[]).unwrap_or_default() {
+        let (Some(id), Some(s)) = (r.get("job_id").and_then(Value::as_str), r.get("elapsed").and_then(Value::as_f64)) else { continue };
+        let v = recent.entry(id.into()).or_default();
+        if v.len() < 5 {
+            v.push(s);
+        }
+    }
+    let mid = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    recent.into_iter().map(|(k, v)| (k, mid(v))).collect()
+}
+
 /// GET /api/schedule-preview … 対象ごとの次回の予定と前回の実行、一時停止の状態。
 pub(crate) fn get_schedule_preview(core: &Core, _: &Ask, _: &[String]) -> Reply {
     answer_preview(core).unwrap_or_else(|_| Reply::pass())
 }
 
 fn answer_preview(core: &Core) -> R<Reply> {
-    let (cfg, (runs, state)) = config::read_with(core, |_, c| Ok((job_runs(c)?, scheduler_state(c)?)))?;
+    let (cfg, (runs, state, usual)) = config::read_with(core, |_, c| Ok((job_runs(c)?, scheduler_state(c)?, usual_seconds(c))))?;
     let now = core.now();
     let mut items = Vec::new();
     for j in jobs(&cfg) {
         let mut item = job_schedule_preview(j, now);
         let run = runs.iter().find(|(k, _)| Some(k) == j.get("id")).map(|(_, r)| r);
         item.extend(last_run_info(run));
+        if let Some(s) = j.get("id").and_then(Value::as_str).and_then(|i| usual.get(i)) {
+            item.insert("usual_seconds".into(), json!(s));
+        }
         items.push(Value::Object(item));
     }
     Ok(Reply::json(200, &json!({"items": items, "pause": pause_view(&cfg, &state, now)})))
@@ -723,6 +747,26 @@ mod tests {
         assert_eq!(r(json!({"type": "daily", "time": "bad"})), Some("2026-11-03T06:00".into()), "読めない時刻は 6:00");
         assert!(next_occurrence(&json!({"type": "daily", "time": "25:00"}), now).is_err(), "日時にできない時刻は Python が落ちる");
         assert!(next_occurrence(&json!({"type": "weekdays", "weekdays": 3}), now).is_err());
+    }
+
+    /// いつもの所要: うまくいった直近 5 回の真ん中。止めた・失敗した回と、時間の無い回は数えない。
+    #[test]
+    fn usual_is_the_middle_of_recent_good_runs() {
+        let c = Connection::open_in_memory().unwrap();
+        assert!(usual_seconds(&c).is_empty(), "表がまだ無い");
+        c.execute_batch(include_str!("settings_schema.sql")).unwrap();
+        let add = |id: &str, status: &str, s: Option<f64>| {
+            let sql = "INSERT INTO rne_runs(rne_key,job_id,finished_at,status,elapsed) VALUES('k',?,'t',?,?)";
+            c.execute(sql, rusqlite::params![id, status, s]).unwrap();
+        };
+        for s in [9000.0, 100.0, 160.0, 165.0, 170.0, 900.0] {
+            add("a", "ok", Some(s));
+        }
+        add("a", "cancelled", Some(5.0));
+        add("a", "ok", None);
+        add("b", "failed", Some(3.0));
+        let got = usual_seconds(&c);
+        assert_eq!((got.get("a"), got.get("b")), (Some(&165.0), None));
     }
 
     #[test]

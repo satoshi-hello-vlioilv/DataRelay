@@ -63,8 +63,18 @@ pub(crate) fn post_run_one(core: &Core, _: &Ask, params: &[String]) -> Reply {
 }
 
 /// POST /api/run/cancel（待機キューを空にし、走っていれば中断する）。
-pub(crate) fn post_cancel(core: &Core, _: &Ask, _: &[String]) -> Reply {
+/// 本文に ids（対象の id の並び）があれば、その対象だけを止める。無ければ、いまの実行と待っている実行を全部止める。
+pub(crate) fn post_cancel(core: &Core, ask: &Ask, _: &[String]) -> Reply {
     let Some(r) = core.runner() else { return Reply::pass() };
+    let Ok(body) = crate::writer::body_object(ask, false) else {
+        return Reply::json(400, &json!({"error": "止める対象を読めません"}));
+    };
+    if let Some(ids) = body.get("ids") {
+        let ids: std::collections::BTreeSet<String> = ids.as_array().into_iter().flatten().map(pyish::py_str).collect();
+        let (stopping, dropped) = r.stop_jobs(&ids);
+        core.log(&format!("CANCEL_REQUESTED_JOBS stopping={stopping} queue_dropped={dropped}"));
+        return Reply::json(200, &json!({"ok": true, "stopping": stopping, "queue_dropped": dropped}));
+    }
     let (running, cleared, workers) = r.cancel();
     if running {
         core.log(&format!("CANCEL_REQUESTED workers_terminated={workers} queue_cleared={cleared}"));

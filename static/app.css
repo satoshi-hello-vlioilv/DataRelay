@@ -237,9 +237,10 @@ main>nav,main>section.on{align-self:stretch}
 .rp-track{height:6px;background:#dce7ea;border-radius:99px;overflow:hidden;margin-top:4px}
 .rp-bar{display:block;height:100%;width:0;background:#1ca3ae;transition:width .3s ease}
 .rp-detail{font-size:10px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;min-height:1.3em;font-variant-numeric:tabular-nums}
-.rowprogress.is-running .rp-schedule,.rowprogress.is-wait .rp-schedule,.rowprogress.is-done .rp-schedule,.rowprogress.is-error .rp-schedule{display:none}
-.rowprogress.is-running .rp-live,.rowprogress.is-wait .rp-live,.rowprogress.is-done .rp-live,.rowprogress.is-error .rp-live{display:block}
-.rowprogress.is-running,.rowprogress.is-wait,.rowprogress.is-done,.rowprogress.is-error{cursor:pointer}
+.rowprogress.is-running .rp-schedule,.rowprogress.is-wait .rp-schedule,.rowprogress.is-done .rp-schedule,.rowprogress.is-error .rp-schedule,.rowprogress.is-stopped .rp-schedule{display:none}
+.rowprogress.is-running .rp-live,.rowprogress.is-wait .rp-live,.rowprogress.is-done .rp-live,.rowprogress.is-error .rp-live,.rowprogress.is-stopped .rp-live{display:block}
+.rowprogress.is-running,.rowprogress.is-wait,.rowprogress.is-done,.rowprogress.is-error,.rowprogress.is-stopped{cursor:pointer}
+.rowprogress.is-stopped .rp-bar{background:#a9bac2}
 .rowprogress.is-running .rp-state{background:#dff3f5;color:#087584}.rowprogress.is-running .rp-bar{background:#1ca3ae}
 .rowprogress.is-wait .rp-state{background:#f6eddd;color:#81591b}.rowprogress.is-wait .rp-bar{background:#c99a44}.rowprogress.is-wait .rp-track{background:#f1e6cf}
 .rowprogress.is-done .rp-state{background:#dff1e9;color:#096746}.rowprogress.is-done .rp-bar{background:#1ca97a;width:100%!important}
@@ -3476,8 +3477,25 @@ main:has(#layouts.on,#joins.on,#mqueries.on)>.subnav{margin-bottom:0}
 /* 見出しのチェックは行のチェックと同じ横位置（列の左の余白 8px ＋ 並べ替えの印 12px と間 4px） */
 .grp-bar.has-ck{padding-left:8px}.grp-bar.has-dh{padding-left:24px}
 .grp-bar .grp-ck{flex:none;margin:0 2px 0 0}
-.grp-stop{height:30px;display:inline-flex;align-items:center;gap:6px;padding:0 12px;font-size:12px;white-space:nowrap;background:#fff;color:#a4463d;border:1px solid #e2b4ae}
-.grp-stop:hover{background:#fdf1ef;filter:none}
+.grp-stop,.stop-btn{height:30px;display:inline-flex;align-items:center;gap:6px;padding:0 12px;font-size:12px;white-space:nowrap;background:#fff;color:#a4463d;border:1px solid #e2b4ae}
+.grp-stop:hover,.stop-btn:hover{background:#fdf1ef;filter:none}
+/* 実行を止める（2.250.0）: 動いている間だけ、行の「実行」が「止める」に入れ替わる */
+.stop-btn{border-radius:8px;font-weight:700}
+.stop-btn:disabled{opacity:.5;cursor:default}
+.jobs-table tr[data-id]:not(.is-live) .stop-one,.jobs-table tr.is-live .run-one{display:none}
+.command-queue #cq-stop{flex:none;margin:0 6px}
+.progress-foot #p-stop{height:36px;padding:0 16px;font-size:13px;margin-left:auto;margin-right:12px}
+.fixed-lanes .pline header{justify-content:flex-start;min-height:26px}.fixed-lanes .pline header .stop-btn{height:26px;padding:0 10px;margin-left:auto}
+.fixed-lanes .pline .lane-vars{height:auto;background:none;overflow:visible}
+.rowprogress.is-slow .rp-state,.fixed-lanes .is-slow header span{background:#fbe9c9;color:#84500a}
+.rowprogress.is-slow .rp-bar,.fixed-lanes .is-slow .lane-progress i{background:#d99a2b}
+.rowprogress.is-slow :is(.rp-detail,.rp-elapsed),.fixed-lanes .is-slow footer :is(small,time){color:#84500a;font-weight:700}
+.fixed-lanes .pline.is-slow{border-left-color:#d99a2b;background:#fffaf0}
+.is-slow .stop-btn,tr:has(.rowprogress.is-slow) .stop-btn{background:#a4463d;border-color:#a4463d;color:#fff}
+.is-slow .stop-btn:hover,tr:has(.rowprogress.is-slow) .stop-btn:hover{background:#8c3a32}
+.lane-slow{margin:12px 20px 0;padding:9px 14px;border:1px solid #ecd9b3;border-radius:9px;background:#fffaf0;color:#6d4a14;font-size:12.5px;line-height:1.6}
+.parallel-mode .fixed-lanes{margin-top:12px}
+.fixed-lanes .is-stopped{border-left-color:#94a8b1}.fixed-lanes .is-stopped .lane-progress i{background:#a9bac2}
 .grp-names{flex:1 1 auto;min-width:0;margin-left:6px;font-size:11.5px;color:#4f6873;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* 階層（2.12.0）: 子のグループは段の深さぶん字下げし、見出しを一段控えめにする。上の段の名前は小さく前に添える */
 .grp-indent{flex:none;width:calc(var(--depth,0) * 22px)}

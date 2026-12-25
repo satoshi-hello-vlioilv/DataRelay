@@ -158,6 +158,29 @@ impl Commands {
         Some(())
     }
 
+    /// 選んだ対象を、待っている指令から外す。対象が無くなった指令は消す。→ 外した数。
+    pub fn drop_jobs(&mut self, ids: &std::collections::BTreeSet<String>) -> usize {
+        let mut n = 0;
+        for x in &mut self.queue {
+            let (all, names) = (strs(x.get("job_ids")), strs(x.get("job_names")));
+            let keep: Vec<bool> = all.iter().map(|i| !ids.contains(&pyish::py_str(i))).collect();
+            let left = |v: Vec<Value>| -> Vec<Value> { v.into_iter().zip(&keep).filter(|(_, k)| **k).map(|(x, _)| x).collect() };
+            let before = all.len();
+            let all = left(all);
+            if all.len() == before {
+                continue;
+            }
+            n += before - all.len();
+            x.insert("count".into(), json!(all.len()));
+            x.insert("job_ids".into(), json!(all));
+            x.insert("job_names".into(), json!(left(names)));
+        }
+        if n > 0 {
+            self.queue.retain(|x| !strs(x.get("job_ids")).is_empty());
+        }
+        n
+    }
+
     /// 中止のときに待機キューを空にする。消した数。
     pub fn clear_queue(&mut self) -> usize {
         std::mem::take(&mut self.queue).len()

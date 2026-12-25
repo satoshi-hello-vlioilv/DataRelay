@@ -57,6 +57,8 @@ pub struct State {
     pub status: Map<String, Value>,
     /// 中止が押された（次の輪で黒板を止める）
     pub cancel: bool,
+    /// 選んで止める対象（次の輪で黒板が止める。実行が終わったら空にする）
+    pub stops: BTreeSet<String>,
     pub live: Option<Arc<Mutex<Board>>>,
     /// 終わる準備に入った（もう実行も予定も受けない）
     pub stopping: bool,
@@ -411,6 +413,21 @@ impl Runner {
         (running, cleared, workers)
     }
 
+    /// POST /api/run/cancel に ids があるとき（その対象だけを止める）。待機キューからも外す。ほかの対象は続ける。→ (実行中に止める数, 待機キューから外した数)。
+    pub fn stop_jobs(&self, ids: &BTreeSet<String>) -> (usize, usize) {
+        let mut st = self.lock();
+        let dropped = st.cmds.drop_jobs(ids);
+        let Some(a) = &st.cmds.active else { return (0, dropped) };
+        let mine: BTreeSet<String> = ["job_ids", "joined_ids"]
+            .iter()
+            .flat_map(|k| a.get(*k).and_then(Value::as_array).into_iter().flatten().map(pyish::py_str))
+            .filter(|i| ids.contains(i))
+            .collect();
+        let n = mine.len();
+        st.stops.extend(mine);
+        (n, dropped)
+    }
+
     /// 待っている実行の数（待機キュー＋いま動かしている 1 本）。
     pub fn pending_count(&self) -> usize {
         let st = self.lock();
@@ -539,6 +556,7 @@ impl Runner {
         let cfg = config::read(core).unwrap_or_default();
         let mut st = self.lock();
         let done = st.cmds.active.take().unwrap_or(item);
+        st.stops.clear();
         let status = st.status.clone();
         let cancelled = status.get("step").and_then(Value::as_str) == Some("cancelled");
         st.cmds.after_command(&done, &status, &err, cancelled, &cfg, core.now());
@@ -694,6 +712,11 @@ impl Runner {
             if std::mem::take(&mut self.lock().cancel) {
                 board.lock().unwrap_or_else(|e| e.into_inner()).cancel();
             }
+            let stops = std::mem::take(&mut self.lock().stops);
+            if !stops.is_empty() {
+                let n = board.lock().unwrap_or_else(|e| e.into_inner()).stop(core, &stops);
+                core.log(&format!("JOBS_STOPPED count={n}"));
+            }
             *running_now.borrow_mut() =
                 self.status().get("queue_running_ids").and_then(Value::as_array).into_iter().flatten().map(pyish::py_str).collect();
             let more = board.lock().unwrap_or_else(|e| e.into_inner()).tick(core, &waiter);
@@ -778,6 +801,11 @@ impl Runner {
             ] {
                 v.insert(k.into(), x);
             }
+            let msg = match out["stopped"].as_u64().unwrap_or(0) {
+                0 => msg,
+                n => format!("{msg} | {n}件は利用者が止めました"),
+            };
+            v.insert("last_result".into(), json!(msg));
             core.log(&msg);
             Ok(())
         };
