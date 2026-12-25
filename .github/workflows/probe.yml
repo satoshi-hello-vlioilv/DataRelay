@@ -1,0 +1,48 @@
+# 一時的な調べ（終わったら消す）
+name: probe
+on:
+  push:
+    branches: [claude/optimistic-faraday-aid4ma]
+    paths: ['probe/**', '.github/workflows/probe.yml']
+permissions:
+  contents: read
+jobs:
+  engine:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: 初めから入っているか
+        shell: pwsh
+        run: ./probe/ace.ps1
+      - name: ACE を入れる
+        shell: pwsh
+        run: |
+          $f="$env:RUNNER_TEMP\ace.exe"
+          Invoke-WebRequest 'https://download.microsoft.com/download/3/5/C/35C84C36-661A-44E6-9324-8786B8DBE231/accessdatabaseengine_X64.exe' -OutFile $f
+          Get-AuthenticodeSignature $f | Format-List Status,SignerCertificate; Get-FileHash $f
+          $p=Start-Process $f '/quiet' -PassThru; $p.WaitForExit(300000); "終了コード $($p.ExitCode)"
+      - name: 入れた後
+        if: always()
+        shell: pwsh
+        run: ./probe/ace.ps1
+  runtime:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Access Runtime を入れる
+        shell: pwsh
+        run: |
+          $d="$env:RUNNER_TEMP\odt"; New-Item -ItemType Directory $d | Out-Null
+          Invoke-WebRequest 'https://officecdn.microsoft.com/pr/wsus/setup.exe' -OutFile "$d\setup.exe"
+          (Get-AuthenticodeSignature "$d\setup.exe").Status
+          '<Configuration><Add OfficeClientEdition="64" Channel="Current"><Product ID="AccessRuntimeRetail"><Language ID="ja-jp"/></Product></Add><Display Level="None" AcceptEULA="TRUE"/></Configuration>' | Set-Content "$d\c.xml"
+          $p=Start-Process "$d\setup.exe" "/configure `"$d\c.xml`"" -PassThru; $p.WaitForExit(1200000); "終了コード $($p.ExitCode)"
+      - name: 調べる
+        shell: pwsh
+        run: ./probe/ace.ps1
+      - name: 調べる（Windows PowerShell）
+        if: always()
+        shell: powershell
+        run: ./probe/ace.ps1
