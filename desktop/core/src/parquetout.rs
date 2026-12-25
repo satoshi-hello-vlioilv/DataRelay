@@ -26,7 +26,7 @@ use std::sync::Arc;
 const ROW_GROUP: usize = 100_000;
 
 /// 列の中身（None は未入力）。
-enum Col {
+pub(crate) enum Col {
     Text(Vec<Vec<u8>>),
     Int(Vec<Option<i64>>),
     Real(Vec<Option<f64>>),
@@ -59,7 +59,7 @@ fn parse_datetime(s: &str) -> Option<NaiveDateTime> {
 }
 
 /// 型を決めた列を、その型で読む。読めない値があれば None（呼ぶ側が文字の列にする）。
-fn typed_column(kind: &str, body: &[Vec<String>], c: usize) -> Option<Col> {
+pub(crate) fn typed_column(kind: &str, body: &[Vec<String>], c: usize) -> Option<Col> {
     let cells = || body.iter().map(|r| pyish::strip(r.get(c).map_or("", |s| s.as_str())));
     match kind {
         "integer" => cells()

@@ -2,5 +2,5 @@
 
 置き場の版を見分ける決まり（2.0.0 から）がこのファイルを読むので、名前と 1 行目の書き方は変えない。更新履歴は changelog.toml。
 """
-APP_VERSION='2.250.0'; APP_VERSION_TITLE='実行を対象ごとに止められるようにし、いつもより長くかかっている物を知らせるようにした'; APP_RELEASED_AT='2026-12-25'
+APP_VERSION='2.251.0'; APP_VERSION_TITLE='ACCESS の出力で、値や先頭の 0 が消える不具合を直した'; APP_RELEASED_AT='2026-12-25'
 BUILD_VERSION=f'{APP_VERSION}-web'

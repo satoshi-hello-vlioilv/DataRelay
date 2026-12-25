@@ -1108,28 +1108,6 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 Err(crate::export::ExportErr::Unsure) => json!({"unsure": true}),
             }
         }
-        "accdb_prepare" => {
-            let strings = |v: &Value| -> Vec<String> {
-                v.as_array().map(|x| x.iter().map(|y| y.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default()
-            };
-            let headers = strings(&a["headers"]);
-            let body: Vec<Vec<String>> = a["body"].as_array().map(|r| r.iter().map(strings).collect()).unwrap_or_default();
-            let kinds_owned = strings(&a["kinds"]);
-            let kinds: Vec<&str> = kinds_owned.iter().map(String::as_str).collect();
-            let hex = |b: Vec<u8>| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
-            let table = s(a, "table");
-            match (crate::accdb::bulk_csv(&headers, &body), crate::accdb::schema_ini(&headers, &kinds)) {
-                (Ok(c), Ok(i)) => json!({
-                    "csv": hex(c),
-                    "schema": hex(i),
-                    "ddl": crate::accdb::create_table_sql_by_kind(table, &headers, &kinds),
-                    "insert": crate::accdb::insert_select_sql(table, s(a, "dir")),
-                    "count": crate::accdb::count_sql(table),
-                    "bulk_dir": crate::accdb::bulk_dir_of(std::path::Path::new(s(a, "dst"))).to_string_lossy(),
-                }),
-                (Err(e), _) | (_, Err(e)) => json!({"error": e}),
-            }
-        }
         "cp932_encode" => json!(a["texts"]
             .as_array()
             .map(|v| v
