@@ -159,6 +159,7 @@ class ServeTest(unittest.TestCase):
   a,b=drop(py['status']),drop(rs[2]['body'])
   # 状態の鍵は両者で同じ（欠けも余りも無い）。値も、時刻・経過・id を除いて同じ
   self.assertEqual(sorted(set(a)-set(b)),[],'Python にあって Rust に無い鍵（画面が読むかもしれない）')
+  self.assertEqual(b.pop('queue_stopped_ids'),[],'2.250.0 で足した鍵（選んで止めた対象）')
   self.assertEqual(sorted(set(b)-set(a)),[],'Rust だけが持つ鍵')
   for k in sorted(a):
    self.assertEqual(b[k],a[k],f'status[{k}]')

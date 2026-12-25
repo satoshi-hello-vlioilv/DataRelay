@@ -159,6 +159,28 @@ let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.stringif
   self.assertEqual(o['runs'],{'A':('cancelled','schedule:朝')})
   self.assertEqual([(g['state'],g['reason']) for g in self.history('rcancel')],[(['warn','中断'],'0/1件完了後に中断されました')])
 
+ def stop_ops(self,name,ops):
+  """test_cancel と同じ対象（A は長くかかる・B はすぐ終わる）で、選んだ対象だけを止める。"""
+  env,line=self.prepare('rcancel',[job('A',sleep=20),job('B')],ops,timeout=20)
+  self.twin('rcancel',name);return self.call(name,dict(env,**self.env(name)),line,20)
+
+ def test_stop_one_job(self):
+  """選んだ対象だけを止める。ほかは最後まで流れ、止めた物は失敗として知らせず、自動実行でも取り直さない。"""
+  o=self.stop_ops('rstop1',[{'at':0,'op':'enqueue','ids':['A','B'],'trigger':'schedule:朝','lines':1},{'at':1.0,'op':'cancel','ids':['A'],'wait_active':True}])
+  st=o['status'];self.assertEqual(o['enq'][1],{'stopping':1,'dropped':0})
+  self.assertEqual((st['step'],st['queue_completed_ids'],st['queue_failed_ids'],st['queue_stopped_ids']),('complete',['B'],[],['A']))
+  self.assertTrue(st['last_result'].endswith(' | 1件は利用者が止めました'),st['last_result'])
+  self.assertEqual(o['runs'],{'A':('cancelled','schedule:朝'),'B':('ok','schedule:朝')},'空いたラインで、待っていた B が流れる')
+  self.assertEqual((o['alerts']['count'],o['alerts']['retries']),(0,[]))
+
+ def test_stop_every_job_one_by_one(self):
+  """全部を止めたら、実行を止めたのと同じ締め方（失敗ではない）。待っている指令からも外れ、対象の無くなった指令は消える。"""
+  o=self.stop_ops('rstop2',[{'at':0,'op':'enqueue','ids':['A'],'trigger':'schedule:朝','lines':1},{'at':0.05,'op':'enqueue','ids':['B'],'trigger':'schedule:昼','lines':1},
+                            {'at':1.0,'op':'cancel','ids':['A','B'],'wait_active':True}])
+  self.assertEqual(o['enq'][2],{'stopping':1,'dropped':1})
+  self.assertEqual((o['status']['step'],o['status']['queue_failed_ids'],o['status']['queue_stopped_ids']),('cancelled',[],['A']))
+  self.assertEqual((o['alerts']['count'],o['runs']),(0,{'A':('cancelled','schedule:朝')}))
+
  def test_unselected_power_query_does_not_matter(self):
   """流さない Power Query の対象は、材料の関係に入れない（Python は流す対象だけを見る）。"""
   o=self.run_ops('rmq',[job('A'),{'id':'Q','name':'クエリ','enabled':False,'source':'mquery','query_id':'q1','output_file':'q.csv'}],

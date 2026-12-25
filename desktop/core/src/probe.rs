@@ -1935,6 +1935,11 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                                     std::thread::sleep(Duration::from_millis(20));
                                 }
                             }
+                            if let Some(ids) = op["ids"].as_array() {
+                                let (stopping, dropped) = runner.stop_jobs(&ids.iter().map(s_of_val).collect());
+                                enq.push(json!({"stopping": stopping, "dropped": dropped}));
+                                continue;
+                            }
                             let (was, cleared, _workers) = runner.cancel();
                             enq.push(json!({"cancel": was, "cleared": cleared}));
                         }
@@ -2129,6 +2134,8 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
             let mut joins = objs(&a["joins"]);
             let cancel_at = a["cancel_after_seconds"].as_f64();
             let mut joined: Vec<Value> = vec![];
+            let mut stops = objs(&a["stops"]);
+            let mut stopped: Vec<Value> = vec![];
             let mut seen: Vec<Value> = vec![];
             let mut peak = 0usize;
             loop {
@@ -2146,6 +2153,10 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 if cancel_at.is_some_and(|c| c <= t) {
                     board.cancel();
                 }
+                while stops.first().is_some_and(|j| j["after_seconds"].as_f64().unwrap_or(0.0) <= t) {
+                    let ids = stops.remove(0)["ids"].as_array().into_iter().flatten().map(s_of_val).collect();
+                    stopped.push(json!(board.stop(&core, &ids)));
+                }
                 let more = board.tick(&core, &waiter);
                 let st = board.status();
                 peak = peak.max(st["queue_active"].as_u64().unwrap_or(0) as usize);
@@ -2160,7 +2171,7 @@ pub fn call(name: &str, a: &Value) -> Result<Value, String> {
                 std::thread::sleep(Duration::from_millis(20));
             }
             core.settle_writes("probe");
-            json!({"status": board.status(), "outcome": board.outcome(), "steps": seen, "peak": peak, "joined": joined})
+            json!({"status": board.status(), "outcome": board.outcome(), "steps": seen, "peak": peak, "joined": joined, "stopped": stopped})
         }
         // ラインの割り当ての決まり（lane.rs）をまとめて1回で
         "lane_all" => {

@@ -85,9 +85,14 @@ pub struct Board {
     local_all: BTreeSet<usize>,
     started_at: Instant,
     cancelled: bool,
+    /// 利用者が止めた対象（と、それを材料にするので走らせなかった対象）。failed にも入れる（材料としては「できなかった」）が、失敗とは知らせない
+    stopped: BTreeSet<String>,
     closed: bool,
     seq: usize,
 }
+
+/// 利用者が止めた対象の記録に書く理由。
+const STOPPED: &str = "ユーザーにより中断されました";
 
 fn id_of(j: &Map<String, Value>) -> String {
     j.get("id").map(pyish::py_str).unwrap_or_default()
@@ -148,6 +153,7 @@ impl Board {
             local_all: (api + 1..=api + local).collect(),
             started_at: now,
             cancelled: false,
+            stopped: BTreeSet::new(),
             closed: false,
             seq: 0,
             s,
@@ -228,7 +234,12 @@ impl Board {
             let who = if culprits.is_empty() { "材料".to_string() } else { culprits.join("・") };
             self.started.insert(id.clone());
             self.waiting.remove(&id);
-            self.fail(core, &id, &format!("材料の{who}が失敗したため実行しませんでした"), true);
+            // 止めた物だけが理由なら、これも「止めた」に入れる（人が選んだことなので、失敗として知らせず、取り直しもしない）
+            if needs.intersection(&failed).all(|n| self.stopped.contains(n)) {
+                self.note_stopped(core, &id, &format!("材料の{who}を止めたため実行しませんでした"));
+            } else {
+                self.fail(core, &id, &format!("材料の{who}が失敗したため実行しませんでした"), true);
+            }
         }
     }
 
@@ -600,32 +611,79 @@ impl Board {
     }
 
     fn stop_all(&mut self, core: &Core) {
-        const WHY: &str = "ユーザーにより中断されました";
-        for mut a in std::mem::take(&mut self.active) {
-            a.worker.kill_tree(Duration::from_secs(5));
-            let name = self.entry(&a.id).map(|e| e.name.clone()).unwrap_or_default();
-            self.failures.push(json!({"ok": false, "job": name, "error": WHY, "elapsed": a.worker.elapsed()}));
-            self.failed.push(a.id.clone());
-            self.running.retain(|(x, _)| *x != a.id);
-            if let Some(j) = self.jobs.get(&a.id) {
-                self.record(core, &JobRecord::note(j, "cancelled", &self.trigger_of(&a.id), WHY));
+        for a in std::mem::take(&mut self.active) {
+            let id = a.id.clone();
+            let (name, elapsed) = self.stop_worker(a);
+            self.failures.push(json!({"ok": false, "job": name, "error": STOPPED, "elapsed": elapsed}));
+            self.failed.push(id.clone());
+            self.running.retain(|(x, _)| *x != id);
+            if let Some(j) = self.jobs.get(&id) {
+                self.record(core, &JobRecord::note(j, "cancelled", &self.trigger_of(&id), STOPPED));
             }
-            let mut card = Map::new();
-            card.insert("job".into(), json!(name));
-            card.insert("job_id".into(), json!(a.id));
-            card.insert("state".into(), json!("中断"));
-            card.insert("percent".into(), json!(100));
-            card.insert("detail".into(), json!(WHY));
-            card.insert("elapsed".into(), json!(round1(a.worker.elapsed())));
-            self.set_line(&format!("ライン {}", a.slot), card);
         }
         // まだ起こしていない RNE も中断として残す（待っている手元の対象は、まだ何もしていないので記録しない）
         for id in std::mem::take(&mut self.rne_queue) {
             if let Some(j) = self.jobs.get(&id) {
-                self.record(core, &JobRecord::note(j, "cancelled", &self.trigger_of(&id), WHY));
+                self.record(core, &JobRecord::note(j, "cancelled", &self.trigger_of(&id), STOPPED));
             }
         }
         self.waiting.clear();
+    }
+
+    /// ワーカーを子ごと止め、ラインの札を「中断」にする。→ 対象の名前と、かかっていた秒。
+    fn stop_worker(&mut self, mut a: Active) -> (String, f64) {
+        a.worker.kill_tree(Duration::from_secs(5));
+        let (name, elapsed) = (self.entry(&a.id).map(|e| e.name.clone()).unwrap_or_default(), a.worker.elapsed());
+        self.stopped_card(a.slot, &a.id, &name, elapsed);
+        (name, elapsed)
+    }
+
+    fn stopped_card(&mut self, slot: usize, id: &str, name: &str, elapsed: f64) {
+        let mut card = Map::new();
+        card.insert("job".into(), json!(name));
+        card.insert("job_id".into(), json!(id));
+        card.insert("state".into(), json!("中断"));
+        card.insert("percent".into(), json!(100));
+        card.insert("detail".into(), json!(STOPPED));
+        card.insert("elapsed".into(), json!(round1(elapsed)));
+        self.set_line(&format!("ライン {slot}"), card);
+    }
+
+    /// 選んだ対象だけを止める。動いていればワーカーを子ごと止め、まだなら始めない。ほかの対象は続ける。→ 止めた対象の数。
+    pub fn stop(&mut self, core: &Core, ids: &BTreeSet<String>) -> usize {
+        if self.closed || self.cancelled {
+            return 0;
+        }
+        let settled = self.settled();
+        let targets: Vec<String> = self.plan.iter().map(|e| e.id.clone()).filter(|i| ids.contains(i) && !settled.contains(i)).collect();
+        for id in &targets {
+            if let Some(i) = self.active.iter().position(|a| a.id == *id) {
+                let a = self.active.remove(i);
+                let (slot, rne) = (a.slot, a.kind == "rne");
+                self.stop_worker(a);
+                if rne { &mut self.rne_slots } else { &mut self.local_slots }.insert(slot);
+            } else if let Some(w) = self.waiting.remove(id) {
+                let name = self.entry(id).map(|e| e.name.clone()).unwrap_or_default();
+                self.stopped_card(w.slot, id, &name, w.since.elapsed().as_secs_f64());
+                self.local_slots.insert(w.slot);
+            }
+            self.rne_queue.retain(|x| x != id);
+            self.started.insert(id.clone());
+            self.note_stopped(core, id, STOPPED);
+        }
+        targets.len()
+    }
+
+    /// 1 件を「止めた」として締める。
+    fn note_stopped(&mut self, core: &Core, id: &str, why: &str) {
+        let name = self.entry(id).map(|e| e.name.clone()).unwrap_or_default();
+        self.failed.push(id.into());
+        self.stopped.insert(id.into());
+        self.running.retain(|(x, _)| x != id);
+        self.job_results.push(json!({"job": name, "job_id": id, "status": "cancelled", "detail": why}));
+        if let Some(j) = self.jobs.get(id) {
+            self.record(core, &JobRecord::note(j, "cancelled", &self.trigger_of(id), why));
+        }
     }
 
     /// いま動いているワーカーの数（中止の答えに使う）。
@@ -728,12 +786,17 @@ impl Board {
             let mut seen = BTreeSet::new();
             v.iter().filter(|x| seen.insert((*x).clone())).cloned().collect()
         };
-        let (done, failed) = (uniq(&self.done), uniq(&self.failed));
-        let settled: BTreeSet<&String> = done.iter().chain(failed.iter()).collect();
+        let settled = self.settled();
+        let mut failed = uniq(&self.failed);
+        failed.retain(|i| !self.stopped.contains(i));
+        let done = uniq(&self.done);
         let running: Vec<String> = self.running.iter().map(|(i, _)| i.clone()).collect();
         let waiting: Vec<String> =
             self.plan.iter().filter(|e| !settled.contains(&e.id) && !running.contains(&e.id)).map(|e| e.id.clone()).collect();
+        // 止めた対象は「完了」に数えない（割合には、もう済んだ物として入れる）
+        let finished = settled.len() - self.stopped.len();
         let total = self.plan.len();
+        let stopped = if self.stopped.is_empty() { String::new() } else { format!("（止めた {}）", self.stopped.len()) };
         let names: Vec<&str> = self.running.iter().take(3).map(|(_, n)| n.as_str()).collect();
         let api_lines = self.lines.len();
         let mut v = Map::new();
@@ -741,12 +804,13 @@ impl Board {
             ("queue_total", json!(total)),
             ("queue_waiting", json!(waiting.len())),
             ("queue_active", json!(running.len())),
-            ("queue_completed", json!(settled.len())),
+            ("queue_completed", json!(finished)),
             ("queue_completed_ids", json!(done)),
             ("queue_failed_ids", json!(failed)),
+            ("queue_stopped_ids", json!(self.stopped)),
             ("queue_running_ids", json!(running)),
             ("queue_waiting_ids", json!(waiting)),
-            ("completed_jobs", json!(settled.len())),
+            ("completed_jobs", json!(finished)),
             ("failed_jobs", json!(failed.len())),
             ("current_index", json!((settled.len() + running.len()).min(total).max(1))),
             ("job_results", json!(self.job_results)),
@@ -756,10 +820,10 @@ impl Board {
             ),
             ("step", json!("save")),
             ("step_percent", json!(((100 * settled.len()) as f64 / total.max(1) as f64).round_ties_even() as i64)),
-            ("step_label", json!(format!("実行 {}・待機 {}・完了 {}／{total}", running.len(), waiting.len(), settled.len()))),
+            ("step_label", json!(format!("実行 {}・待機 {}・完了 {finished}／{total}{stopped}", running.len(), waiting.len()))),
             ("current_job_name", json!(if names.is_empty() { "順番待ち".to_string() } else { names.join("・") })),
             ("activity_detail", json!(format!("{api_lines}ラインで処理"))),
-            ("activity_value", json!(format!("実行 {} / 待機 {} / 完了 {}/{total}", running.len(), waiting.len(), settled.len()))),
+            ("activity_value", json!(format!("実行 {} / 待機 {} / 完了 {finished}/{total}", running.len(), waiting.len()))),
             ("parallel_lines", json!(self.lines)),
             ("parallel_max_lines", json!(api_lines)),
             ("parallel_mode", json!(true)),
@@ -772,7 +836,9 @@ impl Board {
     /// 実行の締め（run_lanes の答え）: 結果の文・失敗・走らせなかった物・件数・所要の秒。
     pub fn outcome(&self) -> Value {
         json!({"results": self.results, "failures": self.failures, "skipped": self.skipped, "total": self.plan.len(),
-               "elapsed": self.started_at.elapsed().as_secs_f64(), "cancelled": self.cancelled})
+               "elapsed": self.started_at.elapsed().as_secs_f64(), "stopped": self.stopped.len(),
+               // 選んで止めた物しか無く、1 件もできていなければ、実行そのものを止めたのと同じ
+               "cancelled": self.cancelled || (!self.stopped.is_empty() && self.failures.is_empty() && self.done.is_empty())})
     }
 }
 
