@@ -389,8 +389,8 @@ impl Site {
         let _turn = self.changing.try_lock().map_err(|_| "いま、版を替えています。そのままお待ちください")?;
         self.idle()?;
         let (act, made) = match (sent["file"].as_str(), sent["version"].as_str()) {
-            (Some(zip), None) => ("新しい版へ替える", self.versions.from_zip(std::path::Path::new(zip))),
-            (None, Some(v)) => ("前の版へ戻す", self.versions.from_kept(v)),
+            (Some(zip), None) => ("新しい版へ替える", self.versions.take_zip(std::path::Path::new(zip))),
+            (None, Some(v)) => ("前の版へ戻す", self.versions.take_kept(v)),
             _ => return Err("送られた形が正しくありません".into()),
         };
         // 試しているあいだに、実行が始まっていないか

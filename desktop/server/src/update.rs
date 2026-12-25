@@ -132,7 +132,7 @@ impl Versions {
     }
 
     /// ZIP の版へ替える用意をする。返した物を `leave` に渡すと、つなぎ役が起きる。
-    pub fn from_zip(&self, zip: &Path) -> Made<(String, PathBuf)> {
+    pub fn take_zip(&self, zip: &Path) -> Made<(String, PathBuf)> {
         let p = read_pack(zip)?;
         if p.version == self.version {
             return Err(format!("いま動いている版と同じです（{}）", p.version));
@@ -149,7 +149,7 @@ impl Versions {
     }
 
     /// 前に使った版へ戻す用意をする。
-    pub fn from_kept(&self, want: &str) -> Made<(String, PathBuf)> {
+    pub fn take_kept(&self, want: &str) -> Made<(String, PathBuf)> {
         let found = self.kept().into_iter().find(|v| v["version"] == want).ok_or("この版は、もう残っていません")?;
         self.tried(Path::new(found["exe"].as_str().unwrap_or("")), want).map(|exe| (want.into(), exe))
     }
