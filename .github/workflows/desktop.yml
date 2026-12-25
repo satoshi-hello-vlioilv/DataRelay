@@ -48,8 +48,24 @@ jobs:
         with:
           workspaces: desktop
 
+      # ACCESS の出力を、本物のデータベース エンジンで書いて読み直す（accdb.rs の ace_roundtrip）。
+      # Microsoft の配布元から取り、署名した会社と、中身が前と同じことを確かめてから入れる
+      - name: ACCESS のデータベース エンジン（試験用）
+        run: |
+          $f = Join-Path $env:RUNNER_TEMP 'ace.exe'
+          Invoke-WebRequest 'https://download.microsoft.com/download/3/5/C/35C84C36-661A-44E6-9324-8786B8DBE231/accessdatabaseengine_X64.exe' -OutFile $f -MaximumRetryCount 4 -RetryIntervalSec 10
+          $sign = Get-AuthenticodeSignature $f
+          if ($sign.Status -ne 'Valid' -or $sign.SignerCertificate.Subject -notlike 'CN=Microsoft Corporation,*') { throw "署名が違います: $($sign.Status)" }
+          $hash = (Get-FileHash $f -Algorithm SHA256).Hash
+          if ($hash -ne '04E96C9F1A1F7D251A88AECECF1DC10FF65950392787427C00814A43308003DE') { throw "中身が変わっています: $hash" }
+          $p = Start-Process $f '/quiet' -PassThru
+          if (-not $p.WaitForExit(300000)) { throw '入れ終わりません' }
+          if ($p.ExitCode -ne 0) { throw "終了コード $($p.ExitCode)" }
+
       - name: Rust の試験
         working-directory: desktop
+        env:
+          DATARELAY_ACE_REQUIRED: "1"
         run: cargo test --locked
 
       - name: exe を作る

@@ -571,7 +571,7 @@ pub fn export_data(
                 return Err(e);
             }
         }
-        // ACCESS は COM（ADODB）で書く
+        // ACCESS は COM（DAO）で書く
         "accdb" => {
             let template = match job.get("_accdb_template") {
                 Some(Value::String(t)) if !t.is_empty() => t.clone(),

@@ -1,18 +1,12 @@
-"""ACCESS（.accdb）出力の下準備（desktop/core/src/accdb.rs）が、Python（app.py・lib/navi_output.py・lib/navi_web.py）と同じ決まりか。
+"""ACCESS（.accdb）出力まわりの、手元（Windows の外）でも確かめられる部分。
 
-比べる物:
-  ・列の型の対応（DDL の型・schema.ini の型）… tests/parity/accdb_types.json の表を、Python の関数と比べる。Rust の側は同じ表を cargo test で比べる。
-  ・テーブルを作る DDL と schema.ini の行 … app.py の組み立てと同じ式を、この試験の中で書いて比べる（Rust の側の期待は cargo test の中の同じ文字列）。
-  ・GET /api/output-capabilities … 同じ問い合わせを Python と Rust に流す。
-    答えの文（detail）は、Rust の側が「内蔵」「COM」の言い方になるので比べない。比べるのは、形式の並びと、SQLite・CSV・TXT の ok、
-    空のテンプレートが置いていないときの accdb（COM の有無に関わらず使えない）。置いてあるときの accdb は、COM が使えるかで変わり、
-    Python は pywin32 の有無にも左右されるので、Rust が答えたこと（Python へ回さない）と ok が真偽であることだけを見る。
-  ・書き出す中身（bulk.csv・schema.ini・DDL）… app.py の accdb の枝と同じ式を、この試験の中で書いて、Rust の出した物（バイト列）と比べる（乱数）。
-    cp932 で書けない字があるときは、Python が例外を出す場合に、Rust も断ること。
-    COM で Access へ書く部分は、Linux では動かせない（Windows の CI の確かめ〈cargo test の accdb::tests::ace_roundtrip〉と、実機）。
+  ・GET /api/output-capabilities … 形式の並びと、SQLite・CSV・TXT の ok、空のひな形が置いていないときの accdb（使えない）。
+    ひな形があるときに使えるかは、その PC に ACCESS の部品が入っているかで変わるので、答えの形だけを見る。
+  ・cp932 の書き方（Navigator へ渡す文字）… 全部の文字で、写し取った Python の答えと比べる。
+書き出しそのもの（列の型・DAO を呼ぶ順・本物のエンジンで書いて読み直す確かめ）は、desktop/core/src/accdb.rs の試験（Windows の CI の ace_roundtrip まで）にある。
 実行: python -m unittest tests.test_rust_accdb -v
 """
-import csv,io,json,os,random,subprocess,sys,unittest
+import json,os,subprocess,sys,unittest
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import golden  # noqa: E402
@@ -22,71 +16,6 @@ from test_rust_config import full_cfg  # noqa: E402
 ROOT=D.U.ROOT
 sys.path[:0]=[str(ROOT/'lib')]
 get=D.get
-TYPES=ROOT/'tests'/'parity'/'accdb_types.json'
-
-
-def rust_prepare(cases):
- lines=''.join(json.dumps({'fn':'accdb_prepare','args':c},ensure_ascii=False)+'\n' for c in cases)
- from test_rust_parity import core_exe
- r=subprocess.run([str(core_exe()),'call'],input=lines,capture_output=True,text=True,encoding='utf-8',timeout=600)
- assert r.returncode==0,r.stderr[-1500:]
- out=[json.loads(x) for x in r.stdout.splitlines() if x.strip()]
- assert len(out)==len(cases)
- for o in out:assert o['ok'],o
- return [o['result'] for o in out]
-
-
-def py_prepare(hs,body,types,table_raw):
- """app.py の export_data の accdb の枝（bulk.csv・schema.ini・DDL を作る所）と同じ式。"""
- import navi_output as o
- buf=io.StringIO(newline='')
- w=csv.writer(buf,lineterminator='\r\n',quoting=csv.QUOTE_MINIMAL);w.writerow(hs);w.writerows(body)
- schema_lines=['[bulk.csv]','Format=CSVDelimited','ColNameHeader=True','CharacterSet=932','MaxScanRows=0']
- if [x for x in hs if types.get(x) in ('date','datetime')]:schema_lines.append('DateTimeFormat=yyyy-mm-dd hh:nn:ss')
- for i,h in enumerate(hs,1):schema_lines.append(f'Col{i}="{str(h).replace(chr(34),chr(34)*2)}" {o.accdb_schema_type(types.get(h))}')
- table=table_raw.replace(']',']]')
- cols=', '.join('['+str(h).replace(']',']]')+'] '+o.accdb_column_type(types.get(h)) for h in hs)
- try:
-  csv_bytes=buf.getvalue().encode('cp932',errors='strict')
-  schema_bytes=('\r\n'.join(schema_lines)+'\r\n').encode('cp932',errors='strict')
- except UnicodeEncodeError:return None
- return {'csv':csv_bytes.hex(),'schema':schema_bytes.hex(),'ddl':f'CREATE TABLE [{table}] ({cols})'}
-
-
-class PrepareParityTest(unittest.TestCase):
- KINDS=['text','integer','numeric','real','date','datetime']
- CELLS=['','a','東京','a,b','"q"','x\ny','x\r\ny','  pad  ','12','-3','1.5','2026-12-10','2026-12-10 09:05:07',"it's",'ｱｲｳ','①','～','髙','😀']
-
- def case(self,rnd):
-  n=rnd.randint(1,7)
-  hs=[]
-  while len(hs)<n:
-   h=rnd.choice(['件数','日時','x]y','a"b','名前','id','a,b','列 1','[q]','日付','値',f'c{len(hs)}'])
-   if h not in hs:hs.append(h)
-  kinds=[rnd.choice(self.KINDS) for _ in hs]
-  body=[[rnd.choice(self.CELLS) for _ in hs] for _ in range(rnd.randint(0,6))]
-  return hs,body,kinds,rnd.choice(['仕掛','表]1','t','my table'])
-
- def test_matches_python(self):
-  rnd=random.Random(20261212)
-  cases=[self.case(rnd) for _ in range(300)]
-  out=rust_prepare([{'headers':h,'body':b,'kinds':k,'table':t,'dir':'C:\\tmp\\x_bulk','dst':'C:\\out\\a.accdb'} for h,b,k,t in cases])
-  seen_err=seen_ok=0
-  # 段 9d: Python（app.py の accdb の枝と同じ式・lib/navi_output.py）の答えは、写し取った固定の値（tests/parity/expected）で比べる（取り直すときだけ生の Python）
-  wants=golden.answer(__name__,'prepare',{'cases':cases},None,lambda:[py_prepare(h,b,dict(zip(h,k)),t) for h,b,k,t in cases])
-  for (h,b,k,t),got,want in zip(cases,out,wants):
-   if want is None:
-    self.assertIn('error',got,f'cp932 で書けないのに Rust が書いた: {h} {b}')
-    seen_err+=1;continue
-   self.assertNotIn('error',got,f'Python は書けるのに Rust が断った: {got} {h} {b}')
-   seen_ok+=1
-   for key in ('csv','schema','ddl'):self.assertEqual(got[key],want[key],f'{key}: {h} {k} {b}')
-   self.assertEqual(got['count'],f'SELECT COUNT(*) AS C FROM [{t.replace("]","]]")}]')
-  self.assertGreater(seen_ok,30);self.assertGreater(seen_err,3)
-
- def test_insert_and_bulk_dir(self):
-  r=rust_prepare([{'headers':['a'],'body':[['1']],'kinds':['text'],'table':'表]1','dir':'C:\\tmp\\x_bulk','dst':'C:\\out\\a.accdb'}])[0]
-  self.assertEqual(r['insert'],'INSERT INTO [表]]1] SELECT * FROM [Text;DATABASE=C:\\tmp\\x_bulk;HDR=Yes].[bulk#csv]')
 
 
 class Cp932Test(unittest.TestCase):
@@ -117,13 +46,6 @@ class Cp932Test(unittest.TestCase):
    if want!=g:bad.append((t,want,g))
   self.assertGreater(len(enc),5000,'cp932 で書ける字の表が小さすぎる（写しが壊れている）')
   self.assertEqual(bad[:10],[],f'{len(bad)} 文字が食い違う')
-
-
-class AccdbTypesTest(unittest.TestCase):
- def test_the_table_covers_every_output_type(self):
-  rows=json.loads(TYPES.read_text(encoding='utf-8'))['types']
-  self.assertEqual({r[1] for r in rows},{'LONG','DOUBLE','DATETIME','LONGTEXT'})
-  self.assertEqual({r[2] for r in rows},{'Long','Double','DateTime','LongChar'})
 
 
 class CapabilitiesParityTest(D.DefaultsParityTest):
