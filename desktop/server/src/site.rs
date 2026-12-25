@@ -479,3 +479,16 @@ pub fn info(version: &str, started: &str, program: &std::path::Path, exe: &std::
     json!({"pid": std::process::id(), "shell": "server", "shell_version": env!("CARGO_PKG_VERSION"), "version": version, "started": started,
            "program": program, "exe": exe, "place": "server", "pointer": "", "updated_from": "", "release_note": "", "resident_reason": ""})
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_that_breaks_is_answered_and_the_next_one_works() {
+        let io = tokio::runtime::Builder::new_multi_thread().build().unwrap();
+        let broken = io.block_on(aside(true, || panic!("試し")));
+        let next = io.block_on(aside(true, || Reply::json(200, &json!({"ok": true}))));
+        assert_eq!((broken.status().as_u16(), next.status().as_u16()), (500, 200));
+    }
+}

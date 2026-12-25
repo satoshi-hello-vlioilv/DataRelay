@@ -7,17 +7,19 @@
 - 窓だけができる操作は、使えないと答える
 - できたファイルは「見る人」から受け取れる。渡すのは対象の出力だけ（サーバーの置き場の物・ほかの場所は渡さない）
 - 止めると、同じ置き場でまた起こせる。同じ置き場では 2 つ動かない
+- 初めての置き場では、自動実行を止めた状態で始まる（デスクトップ版と二重に走らない）
+- 配る zip を展開したフォルダーだけで動く
 実行: python -m unittest tests.test_server -v
 """
-import http.client,io,json,os,pathlib,re,signal,socket,subprocess,tempfile,threading,time,unittest,urllib.parse,zipfile
+import http.client,io,json,os,pathlib,re,shutil,signal,socket,subprocess,sys,tempfile,threading,time,unittest,urllib.parse,zipfile
 
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 NAME='DataRelayServer'+('.exe' if os.name=='nt' else '')
 
 
 def server_exe():
- """いちばん新しく作った物（debug／release）。"""
- found=[p for k in ('debug','release') for p in [ROOT/'desktop'/'target'/k/NAME] if p.is_file()]
+ """いちばん新しく作った物（debug／release／server＝配る設定）。"""
+ found=[p for k in ('debug','release','server') for p in [ROOT/'desktop'/'target'/k/NAME] if p.is_file()]
  return max(found,key=lambda p:p.stat().st_mtime) if found else None
 
 
@@ -27,10 +29,11 @@ def free_port():
 
 
 class Server:
- def __init__(self,home,port=None):
+ def __init__(self,home,port=None,exe=None):
+  """exe を渡すと、それを使い、アプリのフォルダーも教えない（exe の場所から探させる）。"""
   self.port=port or free_port();self.cookie=None
   flags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name=='nt' else 0
-  self.p=subprocess.Popen([str(server_exe()),'--port',str(self.port),'--home',str(home),'--program',str(ROOT)],
+  self.p=subprocess.Popen([str(exe or server_exe()),'--port',str(self.port),'--home',str(home),*([] if exe else ['--program',str(ROOT)])],
    stdout=subprocess.PIPE,stderr=subprocess.STDOUT,creationflags=flags)
   self.lines=[];self.key=None;ready=threading.Event()
   def read():
@@ -320,6 +323,34 @@ class ServerLifeTest(unittest.TestCase):
     self.assertEqual(b.ask('GET','/api/status',cookie=old)[0],401,'前のログインも、起こし直すと切れる')
     self.assertEqual(b.login('残る人','password-1')[0],303,'利用者は残る')
    finally:b.stop()
+
+
+ def test_a_new_home_starts_with_schedules_stopped(self):
+  """初めてのときだけ止める。再開した後は、起こし直しても止めない。"""
+  paused=lambda s:s.json('GET','/api/schedule-preview')[1]['pause']['paused']
+  with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+   s=Server(pathlib.Path(t)/'home')
+   try:
+    self.assertTrue(paused(s));self.assertIn('自動実行は、止めた状態',''.join(s.lines))
+    self.assertEqual(s.json('POST','/api/schedule-pause',{'paused':False})[0],200)
+   finally:s.stop()
+   s=Server(pathlib.Path(t)/'home')
+   try:self.assertFalse(paused(s))
+   finally:s.stop()
+
+ @unittest.skipUnless((ROOT/'.git').exists(),'git の作業場所でないので zip を作れない')
+ def test_the_zip_runs_by_itself(self):
+  sys.path.insert(0,str(ROOT/'.github'/'scripts'));import release
+  with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+   t=pathlib.Path(t);exe=t/'DataRelayServer.exe';shutil.copy(server_exe(),exe);(t/'DataRelay.exe').write_bytes(b'MZ')
+   v,_=release.package(t/'DataRelay.exe',exe,t/'out')
+   with zipfile.ZipFile(t/'out'/release.zip_name(v,server=True)) as z:z.extractall(t/'app')
+   exe=t/'app'/'DataRelayServer'/'DataRelayServer.exe';exe.chmod(0o755)
+   s=Server(t/'home',exe=exe)
+   try:
+    for p in ('/','/static/app.js','/server/ui.js','/api/config','/api/status','/api/docs'):self.assertEqual(s.ask('GET',p)[0],200,p)
+    self.assertEqual(s.json('GET','/api/version')[1]['version'],v)
+   finally:self.assertEqual(s.stop(),0,''.join(s.lines))
 
 
 class TakeTest(unittest.TestCase):

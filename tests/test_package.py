@@ -29,8 +29,8 @@ class PackageTest(unittest.TestCase):
  def setUpClass(cls):
   if not (ROOT/'.git').exists():raise unittest.SkipTest('git の作業場所でないので zip を作れない')
   cls.tmp=tempfile.TemporaryDirectory();d=Path(cls.tmp.name)
-  (d/'DataRelay.exe').write_bytes(b'MZ-test')
-  out=subprocess.run([sys.executable,str(ROOT/'.github'/'scripts'/'release.py'),'package','--exe',str(d/'DataRelay.exe'),'--out',str(d/'out')],
+  (d/'DataRelay.exe').write_bytes(b'MZ-test');(d/'DataRelayServer.exe').write_bytes(b'MZ-server')
+  out=subprocess.run([sys.executable,str(ROOT/'.github'/'scripts'/'release.py'),'package','--exe',str(d/'DataRelay.exe'),'--server',str(d/'DataRelayServer.exe'),'--out',str(d/'out')],
                      capture_output=True,text=True,encoding='utf-8',timeout=120)
   if out.returncode:raise AssertionError(out.stderr)
   cls.stdout=out.stdout
@@ -38,6 +38,8 @@ class PackageTest(unittest.TestCase):
   with zipfile.ZipFile(cls.zpath) as zf:
    cls.names=zf.namelist()
    cls.stubs={s:zf.read('DataRelay/'+s).decode('utf-8').strip() for s in STUBS}
+  cls.szpath=d/'out'/f'DataRelayServer_v{navi_version.APP_VERSION}.zip'
+  with zipfile.ZipFile(cls.szpath) as zf:cls.server={n:zf.read(n) for n in zf.namelist() if not n.endswith('/')}
   cls.notes=(d/'out'/'notes.md').read_text(encoding='utf-8')
   cls.exe=(d/'out'/'DataRelay.exe').read_bytes()
 
@@ -58,7 +60,7 @@ class PackageTest(unittest.TestCase):
  def test_no_dll_of_others_is_shipped(self):
   """製品の DLL（SymNaviA.dll）は、権利が製品の側にあるので、リポジトリにも配る zip にも入れない。各 PC の C:\\NAVIAP の物を使う。"""
   tracked=subprocess.run(['git','ls-files'],cwd=ROOT,capture_output=True,text=True,encoding='utf-8',check=True).stdout.splitlines()
-  self.assertTrue(tracked);self.assertEqual([n for n in [*self.names,*tracked] if n.lower().endswith('.dll')],[])
+  self.assertTrue(tracked);self.assertEqual([n for n in [*self.names,*self.server,*tracked] if n.lower().endswith('.dll')],[])
 
  def test_build_and_test_files_are_not_shipped(self):
   shipped=[x for x in NOT_SHIPPED if any(n.startswith('DataRelay/'+x) for n in self.names)]
@@ -67,10 +69,27 @@ class PackageTest(unittest.TestCase):
  def test_zip_name_has_the_version(self):
   """zip の名前には版が必ず入る。ワークフローは release.py が答えた名前を使い、Release の本文も同じ名前で案内する。"""
   name=f'DataRelay_v{navi_version.APP_VERSION}.zip'
-  self.assertEqual([p.name for p in self.zpath.parent.glob('*.zip')],[name])
+  self.assertEqual({p.name for p in self.zpath.parent.glob('*.zip')},{name,self.szpath.name})
   self.assertIn(f'zip={name}',self.stdout.splitlines());self.assertIn(f'`{name}`',self.notes)
   flow=(ROOT/'.github'/'workflows'/'desktop.yml').read_text(encoding='utf-8')
-  self.assertIn('"out/$ZIP"',flow);self.assertNotIn('DataRelay.zip',flow)
+  self.assertIn(f'server_zip={self.szpath.name}',self.stdout.splitlines());self.assertIn(f'`{self.szpath.name}`',self.notes)
+  self.assertIn('"out/$ZIP"',flow);self.assertIn('"out/$SERVER_ZIP"',flow);self.assertNotIn('DataRelay.zip',flow)
+
+ def test_the_server_zip_has_only_what_the_server_needs(self):
+  """展開した 1 つのフォルダーだけで動く。デスクトップ版の exe・目印・入れ方は入れない（動くかは tests/test_server.py が確かめる）。"""
+  got={n.removeprefix('DataRelayServer/') for n in self.server};self.assertTrue(all(n.startswith('DataRelayServer/') for n in self.server))
+  need={'DataRelayServer.exe','はじめにお読みください.txt',*(x for x in NEEDED if x.split('/')[0] in ('lib','static','templates','config','assets'))}
+  self.assertEqual(need-got,set());self.assertEqual(self.server['DataRelayServer/DataRelayServer.exe'],b'MZ-server')
+  self.assertEqual({n.split('/')[0] for n in got},{'DataRelayServer.exe','はじめにお読みください.txt','lib','static','templates','config','assets'})
+  text=self.server['DataRelayServer/はじめにお読みください.txt']
+  self.assertTrue(text.startswith(b'\xef\xbb\xbf'));self.assertEqual(text.count(b'\n'),text.count(b'\r\n'),'メモ帳で崩れない改行')
+
+ def test_the_server_survives_a_broken_request(self):
+  """サーバーの exe は、落ちた問い合わせだけを止められる設定で作り、作った物を試して配る。"""
+  self.assertRegex((ROOT/'desktop'/'Cargo.toml').read_text(encoding='utf-8'),r'\[profile\.server\]\ninherits = "release"\npanic = "unwind"')
+  flow=(ROOT/'.github'/'workflows'/'desktop.yml').read_text(encoding='utf-8')
+  self.assertIn('cargo build --profile server -p datarelay-server --locked',flow);self.assertIn('path: desktop/target/server/DataRelayServer.exe',flow)
+  self.assertLess(flow.index('--profile server'),flow.index('unittest discover'))
 
  def test_exe_and_notes(self):
   self.assertEqual(self.exe,b'MZ-test','exe だけの差し替え用にも同じものを置く')
@@ -82,7 +101,7 @@ class PackageTest(unittest.TestCase):
 
  def test_notes_carry_the_fingerprints(self):
   """落とした物が、CI で作った物と同じかを確かめられる（本文の SHA-256 が、配るファイルの物と同じ）。"""
-  for name,data in ((self.zpath.name,self.zpath.read_bytes()),('DataRelay.exe',self.exe)):
+  for name,data in ((self.zpath.name,self.zpath.read_bytes()),('DataRelay.exe',self.exe),(self.szpath.name,self.szpath.read_bytes())):
    self.assertIn(f'`{name}`: `{hashlib.sha256(data).hexdigest()}`',self.notes)
 
  def test_ci_actions_are_pinned(self):
