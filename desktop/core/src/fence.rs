@@ -74,7 +74,8 @@ impl Root {
     }
     /// この場所そのものか、その下か（ファイルには触らない）。
     pub fn holds(&self, p: &str) -> bool {
-        inside(p, &self.given) || inside(p, &self.real)
+        let p = folded(p);
+        inside(&p, &self.given) || inside(&p, &self.real)
     }
 }
 
@@ -254,6 +255,18 @@ mod tests {
         assert!(r.fence(&[]).check(&r.at("other/keys/a")).is_err(), "遠回りしても、置き場には届かない");
         let f = r.fence(&["alias"]);
         assert!(f.check(&r.at("alias/a.csv")).is_ok() && f.check(&r.at("share/a.csv")).is_ok(), "別の名前で決めても、同じ場所");
+    }
+
+    #[test]
+    fn the_way_a_place_is_written_does_not_matter() {
+        // 決めた場所も、比べる相手も、同じ形に直してから比べる（Windows では、ドライブの無い道にドライブが付く）
+        let top = Root::new("/s/./部門");
+        for good in ["/s/部門", "/s/部門/日次", "/s/x/../部門/日次", "/s/./部門"] {
+            assert!(top.holds(good), "{good}");
+        }
+        for bad in ["/s", "/s/部門別", "/s/部門/../ほか"] {
+            assert!(!top.holds(bad), "{bad}");
+        }
     }
 
     #[test]
