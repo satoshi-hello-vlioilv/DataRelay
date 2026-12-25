@@ -615,6 +615,16 @@ class PlacesTest(unittest.TestCase):
   for code in (q,'let s = Folder.Files("%s"){0}[Content] in Csv.Document(s)'%half):
    s,_,b=self.s.ask('POST','/api/m-query/preview',{'code':code,'name':''},cookie=self.edit);self.assertNotIn(self.MARK,b.decode())
 
+ @staticmethod
+ def same(text,folder):
+  """答えから、違ってよい所だけを消す: 送ったフォルダーの名前（道の残りは 2 つとも同じなので、区切りの書き方に左右されない）と、測った時間。"""
+  return re.sub(r'"timing":\s*\{[^}]*\}|"(?:elapsed|seconds|at|now|time|updated_at)":\s*[^,}]+','',text.replace(folder,'所'))
+
+ def test_only_the_name_and_the_clock_are_ignored(self):
+  a,b=(r"""{"m":"File.Contents(\\"D:\\\\\\\\t\\\\\\\\%s\\")","timing":{"parse":%s,"show":0.0},"elapsed":%s}"""%x for x in (('よそ','0.0','0.1'),('虚空','0.001','0.2')))
+  self.assertEqual(self.same(a,'よそ'),self.same(b,'虚空'))
+  self.assertNotEqual(self.same('{"error":"ありません: よそ"}','よそ'),self.same('{"error":"使えません: 虚空"}','虚空'),'答えの違いは残る')
+
  def test_nothing_outside_comes_back_from_any_question(self):
   """編集する人が送れる口のすべてに、外の道をあらゆる項目で送る。外に在る物と無い物で、答えが変わらない（道の長さはそろえる）。"""
   self.decide([self.open]);self.assertEqual(self.save([self.job('中')])[0],200)
@@ -630,12 +640,12 @@ class PlacesTest(unittest.TestCase):
   def answer(path,p,folder,flat):
    b=body(str(p),str(folder))
    if flat:b['folder']=str(folder)
-   s,_,r=self.s.ask('POST',path,b,cookie=self.edit);t=r.decode('utf-8','replace')
-   return s,re.sub(r'"(elapsed|seconds|at|now|time|updated_at)":\s*[^,}]+','',t.replace(json.dumps(str(p),ensure_ascii=False)[1:-1],'道').replace(json.dumps(str(folder),ensure_ascii=False)[1:-1],'所').replace(p.name,'名'))
+   s,_,r=self.s.ask('POST',path,b,cookie=self.edit)
+   return s,self.same(r.decode('utf-8','replace'),folder.name)
   for path in asks:
    for flat in (False,True):
     for name in ('a.csv','a.RNE'):
-     there=answer(path,self.shut/name,self.shut,flat);none=answer(path,self.top/'無し'/name,self.top/'無し',flat)
+     there=answer(path,self.shut/name,self.shut,flat);none=answer(path,self.top/'虚空'/name,self.top/'虚空',flat)
      with self.subTest(path=path,name=name,flat=flat):self.assertNotIn(self.MARK,there[1]);self.assertEqual(there,none)
 
  def test_choosing_shows_only_the_chosen_places(self):
