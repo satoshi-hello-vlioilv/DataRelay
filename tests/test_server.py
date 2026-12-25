@@ -38,12 +38,12 @@ def my_addresses():
 
 
 class Server:
- def __init__(self,home,port=None,exe=None):
+ def __init__(self,home,port=None,exe=None,env=None):
   """exe を渡すと、それを使い、アプリのフォルダーも教えない（exe の場所から探させる）。"""
   self.port=port or free_port();self.cookie=None
   flags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name=='nt' else 0
   self.p=subprocess.Popen([str(exe or server_exe()),'--headless','--port',str(self.port),'--home',str(home),*([] if exe else ['--program',str(ROOT)])],
-   stdout=subprocess.PIPE,stderr=subprocess.STDOUT,creationflags=flags)
+   stdout=subprocess.PIPE,stderr=subprocess.STDOUT,creationflags=flags,env=env)
   self.lines=[];self.key=None;ready=threading.Event()
   def read():
    for raw in self.p.stdout:
@@ -398,6 +398,71 @@ class WindowTest(unittest.TestCase):
    self.assertIn('ポート',json.loads(got.read_text(encoding='utf-8'))['error']);self.assertEqual(p.returncode,1)
 
 
+class RunTable:
+ """サインインしたとき起こす物の表。Windows は本物（いまの利用者の分）、ほかは環境変数で渡すフォルダー。"""
+ RUN='Software\\Microsoft\\Windows\\CurrentVersion\\Run';OFF='Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run';NAME='DataRelayServer'
+ def __init__(self,at):self.f=pathlib.Path(at)/self.NAME;self.env={**os.environ,'DATARELAY_FAKE_STARTUP':str(at)}
+ def read(self):
+  if os.name!='nt':return self.f.read_text('utf-8') if self.f.exists() else None
+  import winreg
+  try:
+   with winreg.OpenKey(winreg.HKEY_CURRENT_USER,self.RUN) as k:return winreg.QueryValueEx(k,self.NAME)[0]
+  except FileNotFoundError:return None
+ def write(self,line):
+  if os.name!='nt':self.f.write_text(line,'utf-8');return
+  import winreg
+  with winreg.CreateKey(winreg.HKEY_CURRENT_USER,self.RUN) as k:winreg.SetValueEx(k,self.NAME,0,winreg.REG_SZ,line)
+ def stop(self):
+  """設定やタスク マネージャーで止めたのと同じ印を付ける。"""
+  if os.name!='nt':self.f.with_suffix('.stopped').write_text('');return
+  import winreg
+  with winreg.CreateKey(winreg.HKEY_CURRENT_USER,self.OFF) as k:winreg.SetValueEx(k,self.NAME,0,winreg.REG_BINARY,b'\x03'+bytes(11))
+ def clear(self):
+  if os.name!='nt':return
+  import winreg
+  for key in (self.RUN,self.OFF):
+   try:
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,key,0,winreg.KEY_SET_VALUE) as k:winreg.DeleteValue(k,self.NAME)
+   except FileNotFoundError:pass
+
+
+class StartupTest(unittest.TestCase):
+ """サーバーの PC にサインインしたとき、自動で起動する。"""
+ def setUp(self):
+  t=tempfile.TemporaryDirectory(ignore_cleanup_errors=True);self.addCleanup(t.cleanup);self.top=pathlib.Path(t.name);self.home=self.top/'置き 場'
+  self.run_=RunTable(self.top);self.addCleanup(self.run_.clear)
+  if self.run_.read() is not None:self.skipTest('この PC では、もう自動で起動するようにしてある（登録を壊さない）')
+
+ def points_here(self,end):
+  exe,rest=re.fullmatch(r'"([^"]+)"(.*)',self.run_.read() or '').groups()
+  self.assertTrue(os.path.samefile(exe,server_exe()),exe);self.assertEqual(rest,end)
+
+ def test_it_is_registered_and_removed(self):
+  s=Server(self.home,env=self.run_.env)
+  try:
+   get=lambda **k:s.json('GET','/api/server/network',**k);put=lambda on,**k:s.json('PUT','/api/server/startup',{'on':on},**k)
+   st,b=get();self.assertEqual((st,b['startup']),(200,{'able':True,'on':False,'stopped':False}),b)
+   st,b=put(True);self.assertEqual((st,b['startup']['on']),(200,True),b)
+   self.points_here(f' --tray --home "{self.home}" --port {s.port}')
+   self.run_.stop();self.assertEqual(get()[1]['startup'],{'able':True,'on':True,'stopped':True},'Windows の側で止めたことが分かる')
+   self.assertEqual(put(True)[1]['startup']['stopped'],False,'もう一度入れると、止めた印も消える')
+   _,view=s.person('見る人','view');self.assertEqual((get(cookie=view)[0],put(False,cookie=view)[0]),(403,403))
+   self.assertEqual((put(False)[1]['startup']['on'],self.run_.read(),put(False)[0]),(False,None,200))
+   self.assertEqual(put('x')[0],400)
+  finally:s.stop()
+
+ def test_it_starts_in_the_tray_and_the_entry_follows_the_program(self):
+  """窓を出さずに始まる。前の版の場所を指す登録は、起こした exe へ向け直す。"""
+  got=self.top/'got.json';port=free_port();end=f' --tray --home "{self.home}" --port {port}';old=self.top/'前の版'/'DataRelayServer.exe'
+  self.run_.write(f'"{old}"{end}')
+  p=subprocess.run([*WindowTest.WRAP,str(server_exe()),'--tray','--port',str(port),'--home',str(self.home),'--program',str(ROOT)],
+   env={**self.run_.env,'DATARELAY_SERVER_SELFTEST':str(got)},stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=170)
+  self.assertTrue(got.is_file(),p.stdout.decode('utf-8','replace'))
+  self.assertEqual(json.loads(got.read_text(encoding='utf-8')),{'opened':True,'first':True,'hidden':True,'back':True})
+  self.points_here(end)
+  self.assertIn('SERVER_STARTUP_MOVED',(self.home/'logs'/'app.log').read_text(encoding='utf-8'))
+
+
 class TakeTest(unittest.TestCase):
  """できたファイルを受け取る。"""
  @classmethod
@@ -508,6 +573,7 @@ class NetworkTest(unittest.TestCase):
   self.assertEqual(self.s.ask('GET','/api/config',at=self.far)[0],401,'サーバー本体の印も、離れた所では効かない')
   st,b=self.s.json('POST','/api/login',{'server':'x','user':'y','password':'z'},**far);self.assertEqual((st,b['kind']),(403,'only_here'),b)
   st,b=self.turn(False,**far);self.assertEqual(st,400);self.assertIn('サーバーの PC',b['error'])
+  self.assertEqual(self.s.json('PUT','/api/server/startup',{'on':True},**far)[0],400,'自動の起動は、離れた所から変えられない')
   self.assertEqual(self.s.json('POST','/api/server/network-settings',{},**far)[0],404,'サーバーの PC の Windows の設定は、離れた所から開けない')
   self.assertEqual(self.s.json('GET','/api/server/network',**far)[1]['open'],True)
   self.assertEqual(self.s.ask('GET','/',cookie=boss,at=self.far,host=f'evil.example:{self.s.port}')[0],421)

@@ -79,7 +79,7 @@ function addPane(cat,title,note,load,next='bundle'){
 function flag(cat,on){let x=$(`#settings-nav [data-cat="${cat}"] .sn-st`);x.className='sn-st'+(on?' is-ng':'');x.textContent=on?'要対応':''}
 
 /* ---- 欄どうしで使い回す部品 */
-const LINE={dir:'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z',warn:'M12 4l9 16H3zM12 10v4M12 17v.5',lock:'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',open:'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 6.8-1.2',pc:'M3 5h18v11H3zM8 20h8M12 16v4',many:'M2.5 6h11v8h-11zM6 18h4M8 14v4M16 9h5.5v9H16zM17.5 21h2.5',wall:'M4 5h16v14H4zM4 9.7h16M4 14.3h16M9 5v4.7M15 9.7v4.6M9 14.3V19'};
+const LINE={ok:'M5 12.5l4.5 4.5L19 7.5',power:'M12 3v9M6.5 6.8a8 8 0 1 0 11 0',dir:'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z',warn:'M12 4l9 16H3zM12 10v4M12 17v.5',lock:'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',open:'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 6.8-1.2',pc:'M3 5h18v11H3zM8 20h8M12 16v4',many:'M2.5 6h11v8h-11zM6 18h4M8 14v4M16 9h5.5v9H16zM17.5 21h2.5',wall:'M4 5h16v14H4zM4 9.7h16M4 14.3h16M9 5v4.7M15 9.7v4.6M9 14.3V19'};
 SV.ic=(n,s=19)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${LINE[n]}"/></svg>`;
 /* 取り返しの付かないことではないが、起きることが思っているのと逆・大きいときだけ、その場で確かめる */
 SV.confirm=(after,head,text,go,then)=>{

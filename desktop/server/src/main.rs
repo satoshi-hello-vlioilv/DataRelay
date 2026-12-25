@@ -1,9 +1,10 @@
 //! DataRelay のサーバー版（docs/SERVER_PLAN.md）。
 //!
-//!   DataRelayServer [--headless] [--port 5031] [--home <置き場>] [--program <アプリのフォルダー>]
+//!   DataRelayServer [--headless] [--tray] [--port 5031] [--home <置き場>] [--program <アプリのフォルダー>]
 //!
 //! ダブルクリックすると、窓が開く（window.rs）。サーバーは同じプロセスの中で動き、窓を閉じても通知領域に残って動き続ける。
-//! `--headless` は、窓を出さずに動かす。サーバー本体で開くための URL（起動ごとの鍵つき）を標準出力に書く。試験と、窓を出せない所のため。
+//! `--tray` は、窓を出さず、通知領域だけで始める（サインインしたときの自動の起動。startup.rs）。
+//! `--headless` は、窓も通知領域も出さずに動かす。サーバー本体で開くための URL（起動ごとの鍵つき）を標準出力に書く。試験と、窓を出せない所のため。
 //! 窓の前の人と、鍵つきの URL で開いた人は、ログインなしで管理できる（最初の利用者を作る・忘れたパスワードを付け直す）。
 //! ログインと役割がある。はじめは、このサーバーの中からだけ開ける（127.0.0.1）。サーバーの PC の画面で決めると、社内のほかの PC からも開ける
 //! （network.rs）。通信の暗号化（段 2b）は、環境が整ってから。
@@ -25,6 +26,7 @@ mod places;
 mod roles;
 mod session;
 mod site;
+mod startup;
 mod take;
 mod window;
 mod words;
@@ -41,23 +43,26 @@ const PORT: u16 = 5031;
 const CLEANUP_WAIT: f64 = 20.0;
 /// 終わるとき、答えている途中の問い合わせを待つ長さ
 const LINGER: Duration = Duration::from_secs(5);
-const USAGE: &str = "使い方: DataRelayServer [--headless] [--port 番号] [--home 置き場のフォルダー] [--program アプリのフォルダー]";
+const USAGE: &str =
+    "使い方: DataRelayServer [--headless] [--tray] [--port 番号] [--home 置き場のフォルダー] [--program アプリのフォルダー]";
 
 #[derive(Debug, PartialEq)]
 struct Options {
     headless: bool,
+    tray: bool,
     port: u16,
     home: Option<PathBuf>,
     program: Option<PathBuf>,
 }
 
 fn options(args: &[String]) -> Result<Options, String> {
-    let mut o = Options { headless: false, port: PORT, home: None, program: None };
+    let mut o = Options { headless: false, tray: false, port: PORT, home: None, program: None };
     let mut it = args.iter();
     while let Some(name) = it.next() {
         let mut value = || it.next().filter(|v| !v.is_empty()).ok_or_else(|| format!("{name} の値がありません。\n{USAGE}"));
         match name.as_str() {
             "--headless" => o.headless = true,
+            "--tray" => o.tray = true,
             "--port" => {
                 let v = value()?;
                 o.port = v.parse().ok().filter(|p| *p > 0).ok_or_else(|| format!("ポートの番号ではありません: {v}\n{USAGE}"))?;
@@ -182,6 +187,12 @@ impl Server {
         }
         let _ = run.spawn_background(core.clone());
 
+        // 自動で起動する登録が、前の版の exe を指していたら、この exe へ向け直す
+        let startup = startup::Startup::new(exe.clone(), o.home.as_ref().map(|_| home.as_path()), (o.port != PORT).then_some(o.port));
+        if let Some(old) = (!o.headless).then(|| startup.follow()).flatten() {
+            core.log(&format!("SERVER_STARTUP_MOVED from={}", old.display()));
+        }
+
         let site = Arc::new(site::Site {
             info: site::info(&version, &core.stamp(), &program, &exe),
             program,
@@ -189,6 +200,7 @@ impl Server {
             port: o.port,
             guard: guard::Guard::new(o.port, network::names()),
             network,
+            startup,
             key: guard::secret(),
             accounts,
             sessions: session::Sessions::default(),
@@ -294,9 +306,9 @@ mod tests {
 
     #[test]
     fn options_are_read_and_mistakes_are_named() {
-        assert_eq!(read(&[]), Ok(Options { headless: false, port: PORT, home: None, program: None }));
-        let o = read(&["--headless", "--port", "8080", "--home", "/srv/dr", "--program", "/app"]).unwrap();
-        assert_eq!((o.headless, o.port, o.home, o.program), (true, 8080, Some("/srv/dr".into()), Some("/app".into())));
+        assert_eq!(read(&[]), Ok(Options { headless: false, tray: false, port: PORT, home: None, program: None }));
+        let o = read(&["--headless", "--tray", "--port", "8080", "--home", "/srv/dr", "--program", "/app"]).unwrap();
+        assert_eq!((o.headless, o.tray, o.port, o.home, o.program), (true, true, 8080, Some("/srv/dr".into()), Some("/app".into())));
         for (bad, word) in
             [(&["--port", "0"][..], "番号"), (&["--port", "x"], "番号"), (&["--port"], "値"), (&["--host", "0.0.0.0"], "分からない")]
         {

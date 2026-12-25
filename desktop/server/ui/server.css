@@ -98,7 +98,7 @@ body:has(#paths.on .settings-pane.sv.on) :is(#dirty,:has(+#dirty)){visibility:hi
 .sv-dialog .modal{width:min(420px,92vw)}
 
 /* ---- 読み書きできる場所（places.js） */
-.sv-mode{display:flex;align-items:center;gap:14px;padding:14px 18px;border-radius:11px;background:#eff7f8;color:#0b5a66}
+.sv-mode{display:flex;align-items:center;gap:14px;padding:14px 13px 14px 18px;border-radius:11px;background:#eff7f8;color:#0b5a66}
 .sv-mode.is-open{background:#fdf6e6;color:#7a4b00}
 .sv-mode.is-ok{background:#e9f6ef;color:#12694a}
 .sv-mode.is-bad{background:#fdf1ef;color:#8c2a1c}
@@ -110,10 +110,11 @@ body:has(#paths.on .settings-pane.sv.on) :is(#dirty,:has(+#dirty)){visibility:hi
 .sv-part h3{margin:0;font-size:13.5px}
 .sv-part small{flex:1;font-size:12px;color:#566973}
 .sv-places{display:grid;gap:8px;margin:0;padding:0;list-style:none}
-.sv-places li{display:flex;align-items:center;gap:13px;min-height:54px;padding:8px 12px 8px 16px;border:1px solid #d7e0e5;border-radius:10px;background:#fff}
+.sv-places li{display:flex;align-items:center;gap:14px;min-height:54px;padding:8px 12px 8px 17px;border:1px solid #d7e0e5;border-radius:10px;background:#fff}
 .sv-places li>svg{color:#5a7783}
+.sv-places li.is-ok>svg{color:#12694a}
 .sv-places li.is-out{border-color:#e6c98a;background:#fffaf0}
-.sv-places li.is-out>svg{color:#a86a00}
+.sv-places li.is-out>svg,.sv-places li.is-soft>svg{color:#a86a00}
 .sv-places li div{flex:1;min-width:0;overflow-wrap:anywhere}
 .sv-places li b{display:block;font-size:13.5px}
 .sv-places li small{display:block;margin-top:2px;font-size:12px;line-height:1.5;color:#566973}
@@ -232,12 +233,12 @@ body:not([data-sv-role="view"]) .tk{margin-right:10px}   /* 「実行」と押�
 .sv-map .is-warn small{color:#7a4b00;font-weight:700}
 .sv-map .line{flex:0 1 220px;height:0;margin-top:25px;border-top:3px dashed #b9c8cf}
 .sv-map .line.is-on{border-top:3px solid #0b6577}
-.sv-bad+.sv-places,.sv-map+.sv-places{margin-top:12px}
-.sv-url{display:flex;align-items:center;gap:10px;padding:14px 16px 14px 20px;border:1px solid #d7e0e5;border-radius:11px}
+.sv-bad+.sv-places,.sv-places+.sv-places,.sv-map+.sv-places{margin-top:12px}
+.sv-url{display:flex;align-items:center;gap:10px;padding:14px 12px 14px 20px;border:1px solid #d7e0e5;border-radius:11px}
 .sv-url div{flex:1;min-width:0;overflow-wrap:anywhere;user-select:text}
 .sv-url b{display:block;font:700 20px/1.3 Consolas,"Meiryo",monospace;color:#0b5a66}
 .sv-url small{font-size:12px;color:#566973}
-.sv-foot{display:flex;align-items:center;gap:14px;margin-top:14px}
+.sv-foot{display:flex;align-items:center;gap:14px;margin-top:14px;padding:0 13px 0 18px}
 .sv-care{display:flex;align-items:center;gap:8px;flex:1;margin:0;font-size:12.5px;color:#5c4a1c}
 .sv-care svg{flex:none;color:#a86a00}
 .sv-url .sv-text{height:20px;margin-left:4px;font-size:12px}

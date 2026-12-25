@@ -16,6 +16,7 @@ use crate::pages;
 use crate::places;
 use crate::roles::{self, Role, Stop, ROLES};
 use crate::session::{Sessions, Who};
+use crate::startup::Startup;
 use crate::take::{self, Want};
 use crate::words;
 use axum::body::Body;
@@ -72,6 +73,7 @@ pub struct Site {
     pub port: u16,
     pub guard: Guard,
     pub network: Network,
+    pub startup: Startup,
     /// サーバー本体で開くための鍵（起動のたびに変わる）
     pub key: String,
     pub accounts: Accounts,
@@ -307,6 +309,7 @@ impl Site {
             ("GET", None) if rest == "network" => Reply::json(200, &self.reach(c)),
             ("PUT", None) if rest == "network" => done(self.open_up(me, c, &sent)),
             ("POST", None) if rest == "network-settings" && c.peer.here() => done(firewall::settings().map(|_| json!({"ok": true}))),
+            ("PUT", None) if rest == "startup" => done(self.start_up(me, c, &sent)),
             ("POST", None) if rest == "accounts" => done(self.add_account(me, &sent)),
             ("PUT", Some(("accounts", id))) => done(self.change_account(me, id, &sent)),
             ("DELETE", Some(("accounts", id))) => done(self.remove_account(me, id)),
@@ -318,6 +321,7 @@ impl Site {
     fn reach(&self, c: &Call) -> Value {
         let mut now = self.network.show();
         now["here"] = json!(c.peer.here());
+        now["startup"] = self.startup.show();
         now["places"] = json!(fence::folders().map_or(0, |f| f.len()));
         now["people"] = json!(self.accounts.all().iter().filter(|a| a.active).count());
         now
@@ -340,6 +344,18 @@ impl Site {
         }
         let made = self.network.set(open);
         let act = if open { "ほかの PC から開けるようにする" } else { "ほかの PC から開けないようにする" };
+        self.note(&me.name, act, "", if made.is_ok() { 200 } else { 400 });
+        made.map(|_| self.reach(c))
+    }
+
+    /// 自動で起動する・やめる。登録するのは、サーバーを動かしている Windows の利用者の物なので、サーバーの PC の画面からだけ。
+    fn start_up(&self, me: &Person, c: &Call, sent: &Value) -> Result<Value, String> {
+        let on = sent["on"].as_bool().ok_or("送られた形が正しくありません")?;
+        if !c.peer.here() {
+            return Err("切り替えは、サーバーの PC の画面で行ってください".into());
+        }
+        let made = self.startup.set(on);
+        let act = if on { "サインインしたとき、自動で起動するようにする" } else { "自動の起動をやめる" };
         self.note(&me.name, act, "", if made.is_ok() { 200 } else { 400 });
         made.map(|_| self.reach(c))
     }
