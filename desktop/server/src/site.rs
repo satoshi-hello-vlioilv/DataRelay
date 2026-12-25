@@ -16,9 +16,10 @@ use crate::pages;
 use crate::places;
 use crate::roles::{self, Role, Stop, ROLES};
 use crate::session::{Sessions, Who};
+use crate::shell;
 use crate::startup::Startup;
 use crate::take::{self, Want};
-use crate::update::Versions;
+use crate::update::{self, Versions};
 use crate::words;
 use axum::body::Body;
 use axum::extract::{ConnectInfo, Request, State};
@@ -35,7 +36,7 @@ use std::time::Instant;
 
 /// 1 回に受け取る本文の大きさの上限。画面が送る物のうち一番大きいのは、見本のファイルと設定のひとまとめ。
 const BODY_LIMIT: usize = 64 * 1024 * 1024;
-/// サーバー版だけの画面の部品（利用者・操作の記録・自分の札・サーバーの中のファイルを選ぶ小窓・できたファイルを受け取るボタン・ほかの PC から開く・読み書きできる場所）。exe に組み込み、画面を返すときに足す。
+/// サーバー版だけの画面の部品（利用者・操作の記録・自分の札・サーバーの中のファイルを選ぶ小窓・できたファイルを受け取るボタン・ほかの PC から開く・読み書きできる場所・版を替える）。exe に組み込み、画面を返すときに足す。
 const UI_JS: &str = concat!(
     include_str!("../ui/server.js"),
     "\n",
@@ -45,7 +46,9 @@ const UI_JS: &str = concat!(
     "\n",
     include_str!("../ui/network.js"),
     "\n",
-    include_str!("../ui/places.js")
+    include_str!("../ui/places.js"),
+    "\n",
+    include_str!("../ui/update.js")
 );
 const UI_CSS: &str = include_str!("../ui/server.css");
 /// ログインの前の人から受け取る大きさの上限
@@ -313,13 +316,16 @@ impl Site {
             }
             ("GET", None) if rest == "network" => Reply::json(200, &self.reach(c)),
             ("PUT", None) if rest == "network" => done(self.open_up(me, c, &sent)),
-            ("POST", None) if rest == "network-settings" && c.peer.here() => done(firewall::settings().map(|_| json!({"ok": true}))),
+            ("POST", None) if rest == "network-settings" && c.peer.here() => {
+                done(shell::show("ms-settings:network-status").map(|_| json!({"ok": true})))
+            }
             ("PUT", None) if rest == "startup" => done(self.start_up(me, c, &sent)),
             ("GET", None) if rest == "update" => {
                 let mut now = self.versions.show();
                 now["here"] = json!(c.peer.here());
                 Reply::json(200, &now)
             }
+            ("POST", None) if rest == "update-page" && c.peer.here() => done(shell::show(update::PAGE).map(|_| json!({"ok": true}))),
             ("POST", None) if rest == "update-look" => done(self.look_at(c, &sent)),
             ("POST", None) if rest == "update" => done(self.change_version(me, c, &sent)),
             ("POST", None) if rest == "accounts" => done(self.add_account(me, &sent)),

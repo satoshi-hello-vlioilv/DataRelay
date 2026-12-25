@@ -17,6 +17,10 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
 pub const EXE: &str = if cfg!(windows) { "DataRelayServer.exe" } else { "DataRelayServer" };
+/// 新しい版を落とすページ
+pub const PAGE: &str = "https://github.com/satoshi-hello-vlioilv/DataRelay/releases/latest";
+/// つなぎ役に渡す、切り替えの用意
+const PLAN: &str = "switch.json";
 const PREFIX: &str = "DataRelayServer/";
 /// 広げた大きさと数の上限（壊れた・作りものの ZIP で、置き場を埋めない）
 const MAX_BYTES: u64 = 1024 * 1024 * 1024;
@@ -24,6 +28,8 @@ const MAX_FILES: usize = 5000;
 /// 前の版が終わるのを待つ長さ・起こした版が答えるのを待つ長さ
 const LEAVE: Duration = Duration::from_secs(120);
 const ANSWER: Duration = Duration::from_secs(90);
+/// 切り替えの途中と見なす長さ（つなぎ役が途中で止められたときに、いつまでも待たせない）
+const MOVING: Duration = Duration::from_secs(300);
 /// 残しておく版と、設定の写しの数
 const KEEP: usize = 3;
 
@@ -54,6 +60,7 @@ fn order(v: &str) -> Vec<u64> {
 pub struct Versions {
     home: PathBuf,
     version: String,
+    title: String,
     exe: PathBuf,
     port: u16,
     /// 次に起こす版へも渡す指定（置き場・番号・窓を出さない）
@@ -68,8 +75,8 @@ struct Pack {
 }
 
 impl Versions {
-    pub fn new(home: PathBuf, version: String, exe: PathBuf, port: u16, args: Vec<String>) -> Self {
-        Versions { home, version, exe, port, args }
+    pub fn new(home: PathBuf, version: String, title: String, exe: PathBuf, port: u16, args: Vec<String>) -> Self {
+        Versions { home, version, title, exe, port, args }
     }
 
     fn app(&self) -> PathBuf {
@@ -78,8 +85,14 @@ impl Versions {
 
     /// 起こした記録を残す。同じ exe は 1 行にまとめる。
     pub fn started(&self) {
-        let mut all: Vec<Value> = self.all().into_iter().filter(|v| v["exe"] != json!(self.exe)).collect();
-        all.insert(0, json!({"version": self.version, "exe": self.exe, "at": stamp("%Y-%m-%d %H:%M:%S"), "pid": std::process::id()}));
+        let now = stamp("%Y-%m-%d %H:%M:%S");
+        let mut all = self.all();
+        // 先頭が、この前まで動いていた版
+        if let Some(before) = all.first_mut() {
+            before["until"] = json!(now);
+        }
+        all.retain(|v| v["exe"] != json!(self.exe));
+        all.insert(0, json!({"version": self.version, "title": self.title, "exe": self.exe, "at": now, "pid": std::process::id()}));
         all.truncate(20);
         let _ = write(&self.home.join("versions.json"), &json!(all));
     }
@@ -104,8 +117,15 @@ impl Versions {
 
     /// 画面に出す様子。ダウンロードのフォルダーに新しい版の ZIP があれば、選ばなくても見つける。
     pub fn show(&self) -> Value {
-        let kept: Vec<Value> = self.kept().iter().map(|v| json!({"version": v["version"], "at": v["at"]})).collect();
-        json!({"ok": true, "version": self.version, "found": self.found(), "kept": kept, "last": read(&self.home.join("update.json"))})
+        let kept: Vec<Value> =
+            self.kept().iter().map(|v| json!({"version": v["version"], "title": v["title"], "until": v["until"]})).collect();
+        json!({"ok": true, "version": self.version, "found": self.found(), "kept": kept, "moving": self.moving(), "last": read(&self.home.join("update.json"))})
+    }
+
+    /// つなぎ役が、まだ見届けている途中か（結果は、このあと書かれる）。
+    fn moving(&self) -> bool {
+        let made = std::fs::metadata(self.home.join(PLAN)).and_then(|m| m.modified());
+        made.is_ok_and(|t| t.elapsed().unwrap_or_default() < MOVING)
     }
 
     /// ダウンロードのフォルダーの、いまより新しい版の ZIP のうち、いちばん新しい物。
@@ -166,12 +186,12 @@ impl Versions {
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())
                 .spawn()
-                .map_err(|e| format!("版 {name} を起こせませんでした: {e}"))?;
+                .map_err(|e| format!("版 {name} を起動できませんでした: {e}"))?;
             let ok = answers(&mut child, port, Duration::ZERO);
             let _ = child.kill();
             let _ = child.wait();
             let why = child.stderr.take().map(|e| BufReader::new(e).lines().map_while(Result::ok).last().unwrap_or_default());
-            ok.map_err(|_| format!("版 {name} を試しに起こしましたが、動きませんでした。{}", why.unwrap_or_default()))
+            ok.map_err(|_| format!("版 {name} を試しに起動しましたが、動きませんでした。{}", why.unwrap_or_default()))
         };
         let made = run();
         let _ = std::fs::remove_dir_all(&home);
@@ -182,7 +202,7 @@ impl Versions {
     pub fn leave(&self, version: &str, exe: &Path) -> Made<()> {
         let side = |v: &str, exe: &Path| json!({"version": v, "exe": exe});
         let plan = json!({"home": self.home, "port": self.port, "args": self.args, "from": side(&self.version, &self.exe), "to": side(version, exe)});
-        let file = self.home.join("switch.json");
+        let file = self.home.join(PLAN);
         write(&file, &plan).map_err(|e| format!("切り替えの用意を書けませんでした: {e}"))?;
         let mut child = clean(&self.exe)
             .arg("--switch")
@@ -198,7 +218,7 @@ impl Versions {
 }
 
 /// 置き場の指定を引き継がずに起こす（このプロセスが、自分のために書き換えてあるため）。
-fn clean(exe: &Path) -> Command {
+pub fn clean(exe: &Path) -> Command {
     let mut c = Command::new(exe);
     c.stdin(Stdio::null()).env_remove("NAVI_LOCAL_ROOT").env_remove("NAVI_DATA_ROOT");
     c
@@ -261,7 +281,18 @@ fn unpack(zip: &Path, to: &Path) -> Made<()> {
     Ok(())
 }
 
-/// ログインの頁が返るか。
+/// 画面から新しい版へ替えたあとで、前からの場所にある古い exe が起こされたら、替えた先の exe を返す（いつの間にか前の版に戻らないように）。
+/// もっと新しい版が別の所で起こされたとき・前の版へ戻してあるときは、起こされた物をそのまま使う。
+pub fn moved_on(home: &Path, exe: &Path) -> Option<PathBuf> {
+    let mine = version::of_program(&program::find_program_from(exe)?)?;
+    let last = read(&home.join("update.json"));
+    let to = last["to"].as_str().filter(|to| last["ok"] == true && order(to) > order(&mine))?;
+    let all = read(&home.join("versions.json"));
+    let found = all.as_array()?.iter().find(|v| v["version"] == to)?["exe"].as_str().map(PathBuf::from)?;
+    (found.is_file() && found != exe).then_some(found)
+}
+
+/// ログインのページが返るか。
 fn alive(port: u16) -> bool {
     let ask = || -> std::io::Result<String> {
         let mut s = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(2))?;
@@ -291,7 +322,7 @@ fn answers(child: &mut Child, port: u16, settle: Duration) -> Made<()> {
         }
         std::thread::sleep(Duration::from_millis(300));
     }
-    Err("起こしてから、答えが返りませんでした".into())
+    Err(format!("起動してから {} 秒待っても、答えが返りませんでした", ANSWER.as_secs()))
 }
 
 /// 設定の写し（利用者・つなぎ方・場所と、対象や予定）を取る。古い写しは KEEP 個まで残す。
@@ -351,7 +382,7 @@ pub fn switch(file: &Path) -> Made<()> {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| format!("起こせませんでした: {e}"))?;
+            .map_err(|e| format!("起動できませんでした: {e}"))?;
         answers(&mut child, port, Duration::from_secs(3)).inspect_err(|_| {
             let _ = child.kill();
             let _ = child.wait();
@@ -363,7 +394,14 @@ pub fn switch(file: &Path) -> Made<()> {
             let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
             let _ = tx.send(());
         });
-        rx.recv_timeout(LEAVE).map_err(|_| "前の版が終わりませんでした".to_string())
+        rx.recv_timeout(LEAVE).map_err(|_| "前の版が終わりませんでした".to_string())?;
+        // 置き場の錠と、窓を 1 つに限る印が外れるまで待つ（残っていると、新しい版が 2 つめと見なされて引っ込む）
+        let end = Instant::now() + Duration::from_secs(10);
+        while crate::hold(&home).is_err() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        Ok(())
     };
     let told = |r: &Made<()>| {
         let v = json!({"at": stamp("%Y-%m-%d %H:%M:%S"), "from": plan["from"]["version"], "to": plan["to"]["version"], "ok": r.is_ok(), "why": r.as_ref().err()});

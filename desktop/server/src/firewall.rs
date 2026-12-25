@@ -56,33 +56,22 @@ pub fn allow(_port: u16) -> Result<(), String> {
     Err("Windows ではないので、ここからは許可できません".into())
 }
 
-#[cfg(not(windows))]
-pub fn settings() -> Result<(), String> {
-    Err("Windows ではないので、ここからは開けません".into())
-}
-
 #[cfg(windows)]
-pub use real::{allow, settings, state};
+pub use real::{allow, state};
 
 #[cfg(windows)]
 mod real {
     use super::{rule_name, words, State};
-    use windows::core::{BSTR, HSTRING, PCWSTR};
-    use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED};
+    use crate::shell::{launch, ready_com};
+    use windows::core::BSTR;
+    use windows::Win32::Foundation::ERROR_CANCELLED;
     use windows::Win32::NetworkManagement::WindowsFirewall::{
         INetFwPolicy2, NetFwPolicy2, NET_FW_ACTION_ALLOW, NET_FW_MODIFY_STATE_GP_OVERRIDE, NET_FW_MODIFY_STATE_INBOUND_BLOCKED,
         NET_FW_PROFILE_TYPE2,
     };
-    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
     use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
-    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
-    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
-    use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
-
-    fn ready_com() {
-        // SAFETY: 引数は無い。すでに初期化されている糸で呼んでも、この糸で COM は使える
-        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-    }
+    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
     pub fn state(port: u16) -> State {
         read(port).unwrap_or(State::Unknown)
@@ -111,11 +100,6 @@ mod real {
         }
     }
 
-    /// Windows の「設定」の、ネットワークの頁を開く（「パブリック」を「プライベート」へ替えてもらう）。
-    pub fn settings() -> Result<(), String> {
-        launch("open", "ms-settings:network-status", "", SW_SHOWNORMAL.0).map(|_| ()).map_err(|e| format!("設定を開けませんでした: {e}"))
-    }
-
     /// 許可を足す。Windows の確かめ（ユーザー アカウント制御）が出るので、答えるまで待つ。
     pub fn allow(port: u16) -> Result<(), String> {
         let mut buf = [0u16; 260];
@@ -126,38 +110,11 @@ mod real {
         }
         // 同じ名前の偽物を動かさないよう、Windows のフォルダーの物を、場所つきで呼ぶ
         let tool = format!("{}\\netsh.exe", String::from_utf16_lossy(&buf[..n]));
-        match launch("runas", &tool, &words(port), SW_HIDE.0) {
+        match launch("runas", &tool, &words(port), SW_HIDE.0, true) {
             Ok(Some(0)) => Ok(()),
             Ok(n) => Err(format!("許可を足せませんでした（netsh の答え {}）", n.map_or("なし".into(), |n| n.to_string()))),
             Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => Err("許可が取り消されました".into()),
             Err(e) => Err(format!("許可を足せませんでした: {}", e.message())),
-        }
-    }
-
-    /// 開いて、終わるまで待つ。→ 終わったときの番号（別の所で開く物で、待つ相手が無ければ None）。
-    fn launch(verb: &str, file: &str, words: &str, show: i32) -> windows::core::Result<Option<u32>> {
-        ready_com();
-        let (verb, file, words) = (HSTRING::from(verb), HSTRING::from(file), HSTRING::from(words));
-        let mut call = SHELLEXECUTEINFOW {
-            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-            fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
-            lpVerb: PCWSTR(verb.as_ptr()),
-            lpFile: PCWSTR(file.as_ptr()),
-            lpParameters: PCWSTR(words.as_ptr()),
-            nShow: show,
-            ..Default::default()
-        };
-        // SAFETY: call が指す字は、どれも終わりが 0 の UTF-16 で、呼び終わるまで生きている。受け取った口は、待ったあとに 1 度だけ閉じる
-        unsafe {
-            ShellExecuteExW(&mut call)?;
-            if call.hProcess.is_invalid() {
-                return Ok(None);
-            }
-            let mut code = 1u32;
-            WaitForSingleObject(call.hProcess, INFINITE);
-            let _ = GetExitCodeProcess(call.hProcess, &mut code);
-            let _ = CloseHandle(call.hProcess);
-            Ok(Some(code))
         }
     }
 }

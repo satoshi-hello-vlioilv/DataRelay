@@ -636,6 +636,14 @@ class UpdateTest(unittest.TestCase):
   r=self.running();self.s.cookie=None if self.s.p.poll() is not None else self.s.cookie;self.s.stop()
   if r.get('pid') and r['pid']!=self.s.p.pid:self.kill(r['pid'])
 
+ def stopped(self):
+  """口が閉じるまで待つ。"""
+  end=time.monotonic()+20
+  while time.monotonic()<end:
+   with socket.socket() as k:
+    if k.connect_ex(('127.0.0.1',self.s.port)):return
+   time.sleep(.1)
+
  @staticmethod
  def kill(pid):
   if os.name=='nt':subprocess.run(['taskkill','/F','/PID',str(pid)],capture_output=True)
@@ -658,7 +666,7 @@ class UpdateTest(unittest.TestCase):
   self.zip('0.9.0');new=self.zip('1.10.0',name='DataRelayServer_v1.10.0 (1).zip');self.zip('1.9.0')
   b=look();self.assertEqual((b['version'],b['here'],b['kept'],b['last'],b['found']['version'],b['found']['newer'],b['found']['title']),('1.0.0',True,[],None,'1.10.0',1,'1.10.0 の題'))
   r=self.change(file=b['found']['file']);self.assertEqual((r['from'],r['to'],r['ok']),('1.0.0','1.10.0',True),r)
-  b=look();self.assertEqual((b['version'],[k['version'] for k in b['kept']],b['found']),('1.10.0',['1.0.0'],None))
+  b=look();self.assertEqual((b['version'],[k['version'] for k in b['kept']],b['found']),('1.10.0',['1.0.0'],None));self.assertTrue(b['kept'][0]['until'],'いつまで使った版か')
   copies=list((self.home/'backup').iterdir());self.assertEqual(len(copies),1);self.assertTrue((copies[0]/'accounts.json').is_file() and (copies[0]/'Config').is_dir())
   self.assertFalse((self.home/'trial').exists());pathlib.Path(new).unlink()
   r=self.change(version='1.0.0');self.assertEqual((r['to'],r['ok'],look()['version'],[k['version'] for k in look()['kept']]),('1.0.0',True,'1.0.0',['1.10.0']),r)
@@ -668,7 +676,7 @@ class UpdateTest(unittest.TestCase):
   """窓を出しているときも、新しい版の窓が続きをする（前の窓が残っていて、2 つめの起動として引っ込むことが無い）。"""
   self.s.stop();exe=self.top/'はじめ'/NAME;done=self.top/'終わり';args=[str(exe),'--port',str(self.s.port),'--home',str(self.home)]
   # Linux では、前の窓が終わっても、画面（Xvfb）と通知の道（D-Bus）を残しておく
-  if os.name!='nt':args=['dbus-run-session','--','xvfb-run','-a','sh','-c','"$@" & while [ ! -e "$0" ]; do sleep .2; done',str(done),*args]
+  if os.name!='nt':args=['dbus-run-session','--','xvfb-run','-a','sh','-c','"$@" & while [ ! -e "$0" ]; do [ -e "$0-2" ] && { rm "$0-2"; "$@" & }; sleep .2; done',str(done),*args]
   p=subprocess.Popen(args,env=self.env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
   try:
    end=time.monotonic()+60
@@ -678,6 +686,11 @@ class UpdateTest(unittest.TestCase):
    r=self.change(file=self.zip('1.10.0'));self.assertTrue(r['ok'],r)
    me=self.s.json('GET','/api/server/me')[1];self.assertEqual((self.s.json('GET','/api/server/update')[1]['version'],me['window']),('1.10.0',True))
    log=(self.home/'logs'/'app.log').read_text('utf-8');self.assertIn('SERVER_SWITCH to=1.10.0',log);self.assertIn('version=1.10.0 window=true',log)
+   # いつもの場所にある古い exe を起こしても、替えた先の版で始まる
+   old=self.running()['pid'];self.kill(old);self.stopped()
+   subprocess.Popen(args) if os.name=='nt' else pathlib.Path(f'{done}-2').touch();end=time.monotonic()+60
+   while self.running().get('pid')==old:self.assertLess(time.monotonic(),end,'起きない');time.sleep(.2)
+   self.assertEqual(self.running()['version'],'1.10.0')
   finally:
    os.name=='nt' or (self.kill(self.running().get('pid')),done.touch());p.wait(30)
 
@@ -693,7 +706,7 @@ class UpdateTest(unittest.TestCase):
 
  def test_a_version_that_does_not_start_is_refused_and_nothing_stops(self):
   bad=self.zip('2.0.0',exe=b'#!/bin/sh\necho kowareta >&2\nexit 3\n')
-  st,b=self.s.json('POST','/api/server/update',{'file':bad});self.assertEqual((st,'動きませんでした' in b['error'] or '起こせませんでした' in b['error']),(400,True),b)
+  st,b=self.s.json('POST','/api/server/update',{'file':bad});self.assertEqual((st,'動きませんでした' in b['error'] or '起動できませんでした' in b['error']),(400,True),b)
   self.assertEqual((self.s.json('GET','/api/server/update')[1]['version'],(self.home/'app'/'2.0.0').exists()),('1.0.0',False))
   for what in ({'file':str(self.top/'無い.zip')},{'version':'2.0.0'},{'version':'../x'},{'file':self.zip('1.0.0')},{}):
    self.assertEqual(self.s.json('POST','/api/server/update',what)[0],400,what)

@@ -25,6 +25,7 @@ mod pages;
 mod places;
 mod roles;
 mod session;
+mod shell;
 mod site;
 mod startup;
 mod take;
@@ -199,7 +200,8 @@ impl Server {
 
         let mut args = vec!["--port".to_string(), o.port.to_string(), "--home".into(), home.to_string_lossy().into_owned()];
         args.extend(o.headless.then(|| "--headless".into()));
-        let versions = update::Versions::new(home.clone(), version.clone(), exe.clone(), o.port, args);
+        let title = datarelay_core::version::changelog().first().and_then(|e| e["title"].as_str()).unwrap_or("").to_string();
+        let versions = update::Versions::new(home.clone(), version.clone(), title, exe.clone(), o.port, args);
         versions.started();
 
         let site = Arc::new(site::Site {

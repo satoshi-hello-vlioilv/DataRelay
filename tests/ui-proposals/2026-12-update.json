@@ -1,0 +1,187 @@
+{
+ "topic": "サーバー版を、サーバーの PC の画面から新しい版へ替える・前の版へ戻す画面",
+ "proposals": "2026-12-update.js",
+ "sizes": [
+  "1728x1152",
+  "1536x864"
+ ],
+ "scenes": {
+  "new": "新しい版の ZIP が、ダウンロードのフォルダーにある",
+  "none": "まだ落としていない",
+  "done": "替えたあと",
+  "fail": "新しい版が動かず、前の版に戻った"
+ },
+ "rounds": [
+  {
+   "n": 1,
+   "scores": {
+    "今": {
+     "order": 3,
+     "chunk": 4,
+     "hierarchy": 4,
+     "visual": 3,
+     "steps": 0,
+     "no_thinking": 1,
+     "intuitive": 4,
+     "beauty": 15,
+     "consistency": 16,
+     "deduct": -10,
+     "total": 40,
+     "why": "替える・戻す手段が画面に無い"
+    },
+    "A": {
+     "order": 8,
+     "chunk": 6,
+     "hierarchy": 7,
+     "visual": 6,
+     "steps": 9,
+     "no_thinking": 9,
+     "intuitive": 9,
+     "beauty": 17,
+     "consistency": 18,
+     "deduct": -5,
+     "total": 84,
+     "why": "帯で知らせ、戻せる版と更新履歴を下に並べる。使う順に並び、濃いボタンは 1 つだけ"
+    },
+    "B": {
+     "order": 7,
+     "chunk": 6,
+     "hierarchy": 5,
+     "visual": 8,
+     "steps": 9,
+     "no_thinking": 8,
+     "intuitive": 8,
+     "beauty": 16,
+     "consistency": 17,
+     "deduct": -5,
+     "total": 79,
+     "why": "「戻せる版・いまの版・新しい版」の図。読まずに分かるが、帯と同じことを 2 度言う"
+    },
+    "C": {
+     "order": 7,
+     "chunk": 6,
+     "hierarchy": 6,
+     "visual": 7,
+     "steps": 9,
+     "no_thinking": 8,
+     "intuitive": 9,
+     "beauty": 16,
+     "consistency": 17,
+     "deduct": -5,
+     "total": 80,
+     "why": "版を 1 本の列にし、行のボタンで替える・戻す。いつ戻すのかの説明が無い"
+    },
+    "D": {
+     "order": 6,
+     "chunk": 7,
+     "hierarchy": 5,
+     "visual": 5,
+     "steps": 9,
+     "no_thinking": 8,
+     "intuitive": 8,
+     "beauty": 13,
+     "consistency": 16,
+     "deduct": -10,
+     "total": 67,
+     "why": "左に替える、右に戻す。同じ強さで並び、新しい版が来たことが目立たない"
+    },
+    "E": {
+     "order": 8,
+     "chunk": 6,
+     "hierarchy": 6,
+     "visual": 8,
+     "steps": 8,
+     "no_thinking": 8,
+     "intuitive": 8,
+     "beauty": 14,
+     "consistency": 15,
+     "deduct": -10,
+     "total": 71,
+     "why": "3 つの手順。替えた直後に、また 1 番を勧める"
+    },
+    "F": {
+     "order": 5,
+     "chunk": 4,
+     "hierarchy": 5,
+     "visual": 5,
+     "steps": 7,
+     "no_thinking": 6,
+     "intuitive": 7,
+     "beauty": 13,
+     "consistency": 14,
+     "deduct": -20,
+     "total": 46,
+     "why": "画面の上の札と吹き出し。見出しを覆い、戻せる版が見えない"
+    },
+    "G": {
+     "order": 7,
+     "chunk": 6,
+     "hierarchy": 5,
+     "visual": 6,
+     "steps": 10,
+     "no_thinking": 6,
+     "intuitive": 7,
+     "beauty": 16,
+     "consistency": 17,
+     "deduct": -15,
+     "total": 65,
+     "why": "次の起動のとき自動で替える。動かなかった版を、また替えるのかが分からない"
+    }
+   },
+   "winner": "A"
+  }
+ ],
+ "picked": "A",
+ "why": "1 回目に 84 点で合格（下限 80）。2 位の C（80）・3 位の B（79）とは僅差で、「状態が一目で分かる」と「次にすることが分かる」の合計（20 点満点）が A は 18、C は 17、B は 18。1 位と 2 位を比べて A にした。作るとき、説明の折り返し・戻すあいだ使えない断り・左の一覧の説明を直した",
+ "note": "採点する人が替わると点の付け方が変わるので、作ったあとは、作る前・A の見本・作った物を、名前を伏せて同じ人に見比べてもらった",
+ "built": [
+  {
+   "n": 1,
+   "score": {
+    "order": 8,
+    "chunk": 7,
+    "hierarchy": 6,
+    "visual": 8,
+    "steps": 9,
+    "no_thinking": 8,
+    "intuitive": 9,
+    "beauty": 18,
+    "consistency": 18,
+    "deduct": 0,
+    "total": 91,
+    "why": "使う順に並び、左の一覧の札でも気づける。動かなかったときの次の手が無い"
+   },
+   "same_judge": {
+    "今": {
+     "order": 3,
+     "chunk": 4,
+     "hierarchy": 3,
+     "visual": 3,
+     "steps": 2,
+     "no_thinking": 2,
+     "intuitive": 5,
+     "beauty": 15,
+     "consistency": 16,
+     "deduct": -10,
+     "total": 43,
+     "why": "替える・戻すボタンが無い"
+    },
+    "A（見本）": {
+     "order": 8,
+     "chunk": 7,
+     "hierarchy": 6,
+     "visual": 6,
+     "steps": 9,
+     "no_thinking": 8,
+     "intuitive": 8,
+     "beauty": 17,
+     "consistency": 16,
+     "deduct": -5,
+     "total": 80,
+     "why": "左の一覧に印が無い。説明の最後が折り返す"
+    }
+   },
+   "fixed": "「〜まで使用」・「新しい版」の言葉をそろえる・落とす先を書く・左の札を薄い色に・動かなかったときの次の手を書く（どれも小さいので、採点し直してはいない）"
+  }
+ ]
+}

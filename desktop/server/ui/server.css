@@ -246,3 +246,15 @@ body:not([data-sv-role="view"]) .tk{margin-right:10px}   /* 「実行」と押�
 .sv-more summary{width:max-content;padding:1px 4px 1px 0;border-radius:5px;color:#0b6577;cursor:pointer}
 .sv-more ul{display:grid;gap:6px;margin:8px 0 0;padding:10px 14px;border-radius:9px;background:#fff;list-style:none}
 .sv-more li{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
+
+/* ---- 新しい版へ替える・前の版へ戻す（update.js） */
+.sv-ver #settings-version-summary{display:none}   /* いまの版は、見出しのとなりと更新履歴の先頭に出ている */
+.sv-ver .settings-block{margin-top:0;padding-top:0}
+.sv-ver .panelhead{margin-bottom:14px}
+.sv-ver .panelhead>div{display:flex;align-items:center;gap:12px}
+.sv-ver .panelhead :is(h2,p){margin:0}
+.sv-ver .panelhead p{font-size:12.5px;color:#566973}
+.sv-ver .sv-places li b i{margin-left:9px}
+.sn-st.is-new{background:#d3eaef;color:#0b5160}
+.sv-spin{flex:none;width:22px;height:22px;border:3px solid #c5dfe5;border-top-color:#0b6577;border-radius:50%;animation:spin .9s linear infinite}
+body[data-sv-switch] :is(#server-lost-overlay,.sv-lost){display:none}
