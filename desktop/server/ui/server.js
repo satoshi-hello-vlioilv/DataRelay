@@ -1,7 +1,7 @@
 /* サーバー版だけの画面: 右上の「いま使っている人」、共通設定の「利用者」と「操作の記録」。
    デスクトップ版の画面（static/app.js）のあとに読み、そこの部品（$・E・postJson・bindSettingsNav）を使う。
    できることの判断はサーバー（roles.rs）がする。ここで隠すのは、使えない操作を見せないため（server.css）。 */
-const SV={};   // サーバー版の部品どうしで使い回す物（files.js・take.js）
+const SV={};   // サーバー版の部品どうしで使い回す物（files.js・take.js・places.js）
 (() => {
 'use strict';
 const API='/api/server/';
@@ -64,14 +64,20 @@ function passwordDialog(){
 }
 
 /* ---- 共通設定の欄を足す */
-const ICON={people:'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c.6-3.6 3-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 6.5M18 15c2 .7 3.2 2.3 3.5 5',actions:'M12 7v5l3.5 2M4 5v4h4M4.6 9A8.5 8.5 0 1 1 3.5 13'};
-function addPane(cat,title,note,load){
+const ICON={places:'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5zM9 13.5l2 2 4-4',people:'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c.6-3.6 3-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 6.5M18 15c2 .7 3.2 2.3 3.5 5',actions:'M12 7v5l3.5 2M4 5v4h4M4.6 9A8.5 8.5 0 1 1 3.5 13'};
+/* next … すぐ下に来る欄 */
+function addPane(cat,title,note,load,next='bundle'){
  let b=document.createElement('button');b.type='button';b.className='settings-navbtn';b.dataset.cat=cat;
- b.innerHTML=`<i class="settings-badge" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[cat]}"/></svg></i><span class="settings-navtext"><b>${title}</b><small>${note}</small></span>`;
- $('#settings-nav .settings-navbtn[data-cat="bundle"]').before(b);
- let p=document.createElement('article');p.className='settings-pane sv';p.dataset.cat=cat;$('.settings-pane[data-cat="bundle"]').before(p);
+ b.innerHTML=`<i class="settings-badge" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[cat]}"/></svg></i><span class="settings-navtext"><b>${title}</b><small>${note}</small></span><span class="sn-st"></span>`;
+ $(`#settings-nav .settings-navbtn[data-cat="${next}"]`).before(b);
+ let p=document.createElement('article');p.className='settings-pane sv';p.dataset.cat=cat;$(`.settings-pane[data-cat="${next}"]`).before(p);
  bindSettingsNav();b.addEventListener('click',()=>load(p));
 }
+
+/* 左の一覧の札（直す所があるときだけ出す。言葉と色は、ほかの欄と同じ） */
+function flag(cat,on){let x=$(`#settings-nav [data-cat="${cat}"] .sn-st`);x.className='sn-st'+(on?' is-ng':'');x.textContent=on?'要対応':''}
+
+SV.addPane=addPane;SV.flag=flag;SV.manage=manage;
 
 /* ---- 利用者: 左の表と、右の 1 か所（足す・直す・パスワードを渡す） */
 let data={accounts:[],roles:[],me:null},side={at:'add'},pane=null;

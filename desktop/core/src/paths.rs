@@ -1033,6 +1033,10 @@ impl Bases {
     /// 設定値が、どこの物を指すのか（navi_paths.locate）。`folder` を渡すと、名前だけの指定はそのフォルダーの中として読む。
     /// missing_message（ファイルが見つからないときの知らせ。探した場所を、先に見た順にすべて並べる）。
     pub fn missing_message(&self, what: &str, value: &str, folder: Option<&str>) -> String {
+        let at = if folder.is_some() { self.resolve_in(value, folder) } else { self.resolve_path(Some(value), None) };
+        if let Err(why) = crate::fence::check(&at) {
+            return format!("{what}を開けません。{why}");
+        }
         let d = self.locate(value, folder);
         let list = |k: &str| {
             d[k].as_array().map(|a| a.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect::<Vec<String>>()).unwrap_or_default()

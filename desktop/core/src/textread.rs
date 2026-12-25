@@ -784,6 +784,9 @@ fn answer_preview(core: &Core, ask: &Ask) -> R<Reply> {
         Some(v) => pyish::int_opt(v).ok().flatten().ok_or(Pass)?,
     };
     let path = resolve_text(core, &c, &raw)?;
+    if let Err(why) = crate::fence::check(&path) {
+        return Ok(Reply::json(400, &json!({"ok": false, "error": why})));
+    }
     let mut out = preview_text(&l, &path, lines)?;
     out["width"] = json!(masters::layout_width(&l));
     Ok(Reply::json(if out["ok"] == json!(true) { 200 } else { 400 }, &out))
@@ -889,6 +892,9 @@ fn answer_sniff(core: &Core, ask: &Ask) -> R<Reply> {
         return Ok(Reply::json(400, &json!({"ok": false, "error": "見本のファイルを選んでください"})));
     }
     let path = resolve_text(core, &c, &raw)?;
+    if let Err(why) = crate::fence::check(&path) {
+        return Ok(Reply::json(400, &json!({"ok": false, "error": why})));
+    }
     // normalize_layout(dict(layout, mode='delimited'))
     let mut m = l0.as_object().cloned().ok_or(Pass)?;
     m.insert("mode".into(), json!("delimited"));

@@ -18,6 +18,7 @@ mod crash;
 mod files;
 mod guard;
 mod pages;
+mod places;
 mod roles;
 mod session;
 mod site;
@@ -25,7 +26,7 @@ mod take;
 mod window;
 mod words;
 
-use datarelay_core::{paths, program, runner, secret, Ask, Core};
+use datarelay_core::{fence, paths, program, runner, secret, Ask, Core};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -87,6 +88,7 @@ fn settle_home(given: Option<PathBuf>) -> Result<PathBuf, String> {
     let home = std::path::absolute(&home).map_err(|e| format!("置き場の道が読めません（{}）: {e}", home.display()))?;
     std::env::set_var("NAVI_LOCAL_ROOT", &home);
     std::env::set_var("NAVI_DATA_ROOT", home.join("data"));
+    std::env::set_var(fence::ENV, "1"); // 対象が読み書きできる場所を絞る（ワーカーにも伝わる）
     std::env::set_var(secret::TARGET_ENV, "DataRelayServer/Navigator");
     Ok(home)
 }

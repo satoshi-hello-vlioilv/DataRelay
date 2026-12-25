@@ -207,7 +207,7 @@ fn answer_preview(core: &Core, ask: &Ask) -> R<Reply> {
     let mut conditions: Option<Vec<Cond>> = None;
     let mut side: Vec<String> = Vec::new();
     if let Some(rp) = config::rne_path(core, &job, &cfg) {
-        if !rp.is_empty() && std::fs::metadata(&rp).map(|m| m.is_file()).unwrap_or(false) {
+        if !rp.is_empty() && crate::fence::is_file(&rp) {
             conditions = rnelayout::read_conditions(&rp);
             side = rnelayout::read_layout(&rp).map(|l| l.side).unwrap_or_default();
         }

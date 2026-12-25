@@ -139,7 +139,7 @@ fn check_source(kind: Kind, j: &mut Map<String, Value>, cfg: &Map<String, Value>
                 return Err("一覧にするフォルダーが決まっていません。対象の設定で、フォルダーを選んでください".into());
             }
             let root = b.resolve_path(Some(&path), None);
-            if !Path::new(&root).is_dir() {
+            if !crate::fence::is_dir(&root) {
                 return Err(b.missing_message("フォルダー", &path, None));
             }
             j.insert("_column_types".into(), folderlist::column_types());
@@ -175,7 +175,7 @@ fn check_source(kind: Kind, j: &mut Map<String, Value>, cfg: &Map<String, Value>
             if !bad.is_empty() {
                 return Err(format!("読取マスタ「{}」が使えません: {}", text(layout.get("name")), bad.join("／")));
             }
-            if !std::fs::metadata(&src).map(|m| m.is_file()).unwrap_or(false) {
+            if !crate::fence::is_file(&src) {
                 return Err(b.missing_message("テキストファイル", &text(j.get("text_path")), Some(&text_folder)));
             }
             // 列の型は、読み方の側（読取マスタ）で決まり、書き出す側で使う。名前で対応づけて渡す（並び順で渡すと 1 本ずれる）
@@ -217,6 +217,7 @@ fn inner(run: &Run, board: &Board, log: &mut Vec<String>) -> Result<Map<String, 
     let source = check_source(kind, &mut j, cfg, &b)?;
     let out_dir = PathBuf::from(joinplan::output_folder(&b, &j, cfg));
     let target = out_dir.join(&out_file);
+    crate::fence::check(&target.to_string_lossy()).map_err(|e| format!("出力できません。{e}"))?;
     let roots = Roots { local_root: paths::local_root(), local_backup: paths::local_root().join("backup") };
     let opts = finish::opts_of(&settings_map, run.timing.clone());
     publish::apply_pending(&target, run.backup, &roots, &opts, run.now, None, None, log)

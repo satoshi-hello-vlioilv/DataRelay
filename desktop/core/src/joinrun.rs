@@ -61,10 +61,13 @@ fn text_folder(c: &Map<String, Value>) -> String {
 }
 
 fn is_file(p: &str) -> bool {
-    std::fs::metadata(p).map(|m| m.is_file()).unwrap_or(false)
+    crate::fence::is_file(p)
 }
 
 // ==== 組み立て中だけ、手元の写しを読む =======================================
+
+/// 場所を手元の写しへ差し替えた材料の印。写しはアプリの置き場にあるので、場所の決まり（fence）では確かめない（元の場所で確かめてある）。
+const SAMPLED: &str = "_sampled";
 
 /// sampled_recipe（各ファイルの場所を手元の写しへ差し替えた取り決めと、ファイルごとの内訳）。
 fn sampled_recipe(core: &Core, b: &Bases, recipe: &Value, c: &Map<String, Value>) -> R<(Value, Vec<Value>)> {
@@ -75,6 +78,7 @@ fn sampled_recipe(core: &Core, b: &Bases, recipe: &Value, c: &Map<String, Value>
         let raw = s(&src["path"]).to_string();
         let mut info = json!({"alias": src["alias"], "path": raw, "ok": false, "note": ""});
         let path = joinplan::join_path(b, c, &json!(raw));
+        src[SAMPLED] = json!(false); // 送られてきた印は信じない
         if !raw.is_empty() && is_file(&path) {
             let got = localcopy::sample(&path, s(&src["format"]), &log).map_err(|_| Pass)?;
             for k in ["ok", "mode", "bytes", "total", "elapsed", "cached", "note"] {
@@ -86,6 +90,7 @@ fn sampled_recipe(core: &Core, b: &Bases, recipe: &Value, c: &Map<String, Value>
                     src["name"] = json!(paths::py_name(&raw));
                 }
                 src["path"] = json!(local);
+                src[SAMPLED] = json!(true);
             }
         } else {
             info["note"] = json!(if raw.is_empty() { "ファイルが決まっていません" } else { "ファイルがありません" });
@@ -101,6 +106,8 @@ fn sampled_recipe(core: &Core, b: &Bases, recipe: &Value, c: &Map<String, Value>
 fn read_source(b: &Bases, c: &Map<String, Value>, src: &Value, limit: usize, full: bool) -> F<textread::Table> {
     let alias = s(&src["alias"]);
     let raw = s(&src["path"]);
+    // 組み立て中（full でない）は、必ず sampled_recipe を通した物が来る
+    let found = |p: &str| if !full && src[SAMPLED] == json!(true) { std::path::Path::new(p).is_file() } else { is_file(p) };
     if s(&src["format"]) == "fixed" {
         let lid = s(&src["layout_id"]);
         let lay = c
@@ -112,7 +119,7 @@ fn read_source(b: &Bases, c: &Map<String, Value>, src: &Value, limit: usize, ful
         let Some(Value::Object(lay)) = lay else { return msg(format!("{alias}: 読取マスタが見つかりません")) };
         // 相対の道は、ほかの形式の材料と同じ決め方（テキストの置き場から）で読む
         let path = if paths::is_absolute(raw) { raw.to_string() } else { joinplan::join_path(b, c, &json!(raw)) };
-        if !is_file(&path) {
+        if !found(&path) {
             return msg(b.missing_message(&format!("{alias}: ファイル"), raw, Some(&text_folder(c))));
         }
         let l = config::normalize_layout(lay)?;
@@ -124,7 +131,7 @@ fn read_source(b: &Bases, c: &Map<String, Value>, src: &Value, limit: usize, ful
         });
     }
     let path = joinplan::join_path(b, c, &json!(raw));
-    if !is_file(&path) {
+    if !found(&path) {
         return msg(b.missing_message(&format!("{alias}: ファイル"), raw, Some(&text_folder(c))));
     }
     let fmt = naming::normalize_output_format(Some(&src["format"]), Some(&json!(paths::py_name(&path))));

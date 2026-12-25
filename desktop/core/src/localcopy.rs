@@ -218,6 +218,7 @@ fn not_copied(msg: String) -> CopyError {
 
 /// read_copy（公開先を読むための手元の写しの場所。写せなければ NotCopiedYet）。src は Python の str(Path) と同じ字。
 pub fn read_copy(src: &str, log: &dyn Fn(&str)) -> Result<String, CopyError> {
+    crate::fence::check(src).map_err(not_copied)?;
     read_copy_with(&cache_dir(), src, log, &copy_whole)
 }
 
@@ -407,6 +408,7 @@ pub fn sample(src: &str, fmt: &str, log: &dyn Fn(&str)) -> Result<Sample, CopyEr
     ] {
         info.insert(k.into(), v);
     }
+    crate::fence::check(src).map_err(not_copied)?;
     let st = std::fs::metadata(src).map_err(|_| CopyError::Other)?;
     let size = st.len();
     info.insert("total".into(), json!(size));

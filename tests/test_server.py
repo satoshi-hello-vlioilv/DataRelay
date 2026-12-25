@@ -403,9 +403,7 @@ class TakeTest(unittest.TestCase):
    'output_format':'csv','output_file':f,'naming_mode':'fixed','schedules':[],**k}
   _,c=cls.s.json('GET','/api/config')
   c['jobs']=[job('仕掛/日次','仕掛 A+B.csv',extra_formats=['xlsx','parquet']),job('big','大きい.csv'),job('まだ','無い.csv'),
-   job('値','値.csv',variants={'enabled':True,'item':'所','pattern':'値_{値}','values':['東 1','西','南']}),
-   job('accounts','accounts.json',output_folder=str(cls.home)),
-   job('db','app_settings.sqlite3',output_folder=str(cls.home/'data'/'Config'),output_format='sqlite3')]
+   job('値','値.csv',variants={'enabled':True,'item':'所','pattern':'値_{値}','values':['東 1','西','南']})]
   st,b=cls.s.json('PUT','/api/config',c)
   if st!=200:raise AssertionError(b)
 
@@ -419,7 +417,7 @@ class TakeTest(unittest.TestCase):
   st,b=self.s.json('GET','/api/server/outputs',cookie=self.view);self.assertEqual(st,200,b);j=b['jobs']
   self.assertEqual([(f['format'],f['name'],f['size']) for f in j['仕掛/日次']],[('csv','仕掛 A+B.csv',3),('xlsx','仕掛 A+B.xlsx',4)],'まだ無い形式は数えない')
   self.assertEqual([(f['value'],f['name']) for f in j['値']],[('東 1','値_東 1.csv'),('西','値_西.csv')])
-  self.assertEqual((j['まだ'],j['accounts'],j['db']),([],[],[]),'サーバーの置き場の物は、出力先にしても出さない')
+  self.assertEqual(j['まだ'],[])
   self.assertNotIn(pathlib.Path(self.tmp.name).name,json.dumps(b,ensure_ascii=False),'サーバーの中の場所は伝えない')
 
  def test_one_file_arrives_whole(self):
@@ -439,7 +437,7 @@ class TakeTest(unittest.TestCase):
   self.assertEqual(left(),[],'固めた ZIP は、送り終えたら残さない')
 
  def test_nothing_else_is_handed_out(self):
-  for q in ({'job':'まだ'},{'job':'accounts'},{'job':'db'},{'job':'無い対象'},{'job':'値','value':'南','format':'csv'},{'job':'big','value':'../秘密','format':'csv'},{}):
+  for q in ({'job':'まだ'},{'job':'無い対象'},{'job':'値','value':'南','format':'csv'},{'job':'big','value':'../秘密','format':'csv'},{}):
    st,h,b=self.get(**q);self.assertEqual((st,'content-disposition' in h),(404,False),q);self.assertTrue(json.loads(b)['error'],q)
   st,b=self.s.json('POST','/api/server/take',{'job':'まだ'},cookie=self.view);self.assertEqual(st,400);self.assertIn('いまはありません',b['error'])
   self.assertEqual(self.get(cookie='x=1',job='big')[0],401)
@@ -449,6 +447,144 @@ class TakeTest(unittest.TestCase):
   self.get(job='値',value='西',format='csv')
   a=self.s.json('GET','/api/server/actions')[1]['actions']
   self.assertEqual(sum(x['act']=='ファイルを受け取る' and x['target']=='値_西.csv' and x['who']=='受け取る人' for x in a),1,'用意だけでは残さない')
+
+
+class PlacesTest(unittest.TestCase):
+ """対象が読み書きできる場所を絞る。外の物は、中身も、在るかどうかも、どの口からも出てこない。"""
+ MARK='SECRET7731'
+ @classmethod
+ def setUpClass(cls):
+  cls.tmp=tempfile.TemporaryDirectory(ignore_cleanup_errors=True);cls.top=pathlib.Path(cls.tmp.name);cls.home=cls.top/'home'
+  cls.open,cls.shut=cls.top/'共有',cls.top/'よそ'
+  for d in (cls.open,cls.shut):
+   d.mkdir();text=cls.MARK if d==cls.shut else 'A1'
+   (d/'a.csv').write_bytes(f'番号,品名\r\n{text},x\r\n'.encode('cp932'))
+   (d/'a.RNE').write_bytes(f'NAVI>\r\nLWT\r\n{text}\r\n'.encode('cp932'))
+  cls.s=Server(cls.home);_,cls.edit=cls.s.person('編集する人','edit');_,cls.view=cls.s.person('見る人','view')
+  st,b=cls.s.json('POST','/api/text-layouts',{'name':'読み方','mode':'delimited','delimiter':'comma','header_row':True,'encoding':'cp932','columns':[{'name':'番号','field':1},{'name':'品名','field':2}]},cookie=cls.edit)
+  if st!=200:raise AssertionError(b)
+  cls.lid=cls.config()['text_layouts'][0]['id']
+
+ @classmethod
+ def tearDownClass(cls):
+  cls.s.stop();cls.tmp.cleanup()
+
+ @classmethod
+ def config(cls):return cls.s.json('GET','/api/config')[1]
+ def setUp(self):self.decide([]);self.save([])
+ def decide(self,folders,**k):return self.s.json('PUT','/api/server/places',{'folders':[str(f) for f in folders]},**k)
+ def job(self,i,src=None,out=None,**k):
+  return {'id':i,'name':i,'enabled':True,'source':'text','text_path':str(src or self.open/'a.csv'),'layout_id':self.lid,'rne':'','rne_path':'','output_folder':str(out or self.open),
+   'output_format':'csv','output_file':i+'.csv','naming_mode':'fixed','schedules':[],**k}
+ def save(self,jobs,**k):
+  c=self.config();c['jobs']=jobs;return self.s.json('PUT','/api/config',c,**k)
+ def run_job(self,i):
+  """流して、終わりまで待つ。その対象の記録を返す。"""
+  log=self.home/'logs'/'app.log';had=log.stat().st_size
+  st,b=self.s.json('POST','/api/run',{'job_ids':[i]},cookie=self.edit);self.assertEqual(st,200,b);end=time.time()+60;new=''
+  while time.time()<end:
+   time.sleep(.2)
+   with open(log,'rb') as f:f.seek(had);new=f.read().decode('utf-8','replace')
+   if 'COMMAND_QUEUE_END' in new:return new
+  self.fail('終わらない: '+new[-1500:])
+
+ def test_the_servers_own_place_is_kept_from_every_job(self):
+  db=self.home/'data'/'Config'/'app_settings.sqlite3'
+  for out,f,fmt in ((db.parent,'app_settings.sqlite3','sqlite3'),(self.home,'a.csv','csv'),(self.home/'data'/'output'/'..'/'Config','a.csv','csv')):
+   st,b=self.save([self.job('壊す',out=out,output_file=f,output_format=fmt)],cookie=self.edit)
+   self.assertEqual((st,'アプリ自身の置き場' in b['error'],'壊す' in b['error']),(400,True,True),b)
+  st,b=self.save([self.job('のぞく',src=self.home/'accounts.json')]);self.assertEqual(st,400,'管理する人でも、対象には使えない')
+  self.assertEqual(self.save([self.job('既定',out=self.home/'data'/'output')],cookie=self.edit)[0],200,'出力先の既定は使える')
+  self.assertIn('ok=True',self.run_job('既定'))
+  look=lambda who,at:self.s.json('POST','/api/server/files',{'at':str(at)},cookie=who)
+  for who in (self.edit,self.s.cookie):self.assertEqual(look(who,self.home)[0],400)
+  self.assertEqual(look(self.edit,self.home/'data')[0],200)
+
+ def test_jobs_stay_inside_the_chosen_places(self):
+  self.assertEqual(self.save([self.job('中'),self.job('前からの外',src=self.shut/'a.csv',out=self.shut)])[0],200,'決める前は、どこでも使える')
+  self.assertIn('ok=True',self.run_job('前からの外'));(self.shut/'前からの外.csv').unlink()
+  self.assertEqual(len(self.s.json('GET','/api/server/outputs',cookie=self.view)[1]['jobs']['前からの外']),0)
+  st,b=self.decide([self.open]);self.assertEqual(st,200,b)
+  self.assertEqual([(f['path'],f['there'],f['jobs']) for f in b['folders']],[(str(self.open),True,['中'])])
+  self.assertEqual([(o['path'],o['jobs']) for o in b['outside']],[(str(self.shut),['前からの外'])],'外に出る対象が分かる')
+  self.assertIn('ok=True',self.run_job('中'))
+  t=self.run_job('前からの外');self.assertIn('ok=False',t);self.assertIn('使ってよい場所の外',t);self.assertFalse((self.shut/'前からの外.csv').exists())
+  # 前からの対象が外にあっても、ほかの対象は直せる。外を新しく足すのは断る
+  jobs=self.config()['jobs'];jobs[0]['name']='中・改';self.assertEqual(self.save(jobs,cookie=self.edit)[0],200)
+  for k in ({'src':self.shut/'a.csv'},{'out':self.shut/'新'},{'src':self.open/'..'/'よそ'/'b.csv'}):
+   for who in (self.edit,self.s.cookie):
+    st,b=self.save([*jobs,self.job('足す',**k)],cookie=who);self.assertEqual((st,'使ってよい場所の外' in b.get('error','')),(400,True),b)
+  (self.shut/'前からの外.csv').write_text(self.MARK)
+  self.assertEqual(self.s.json('GET','/api/server/outputs',cookie=self.view)[1]['jobs']['前からの外'],[],'外の物は受け取れない')
+  s,_,b=self.s.ask('GET','/api/data-viewer/'+urllib.parse.quote('前からの外'),cookie=self.view);self.assertNotIn(self.MARK,b.decode())
+  (self.shut/'前からの外.csv').unlink()
+
+ def test_a_query_cannot_make_its_way_out(self):
+  self.decide([self.open]);half=str(self.shut);cut=len(half)//2
+  q='let p = "%s" & "%s", s = Csv.Document(File.Contents(p), [Delimiter=",", Encoding=932]), h = Table.PromoteHeaders(s) in h'%(half[:cut],half[cut:]+os.sep+'a.csv')
+  st,b=self.s.json('POST','/api/m-queries',{'name':'計算した道','code':q},cookie=self.edit);self.assertEqual(st,200,b)
+  c=self.config();qid=next(x['id'] for x in c['m_queries'] if x['name']=='計算した道')
+  self.assertEqual(self.save([self.job('式',source='mquery',query_id=qid,text_path='',layout_id='')],cookie=self.edit)[0],200)
+  t=self.run_job('式');self.assertIn('ok=False',t);self.assertIn('使ってよい場所の外',t)
+  self.assertFalse((self.open/'式.csv').exists())
+  for code in (q,'let s = Folder.Files("%s"){0}[Content] in Csv.Document(s)'%half):
+   s,_,b=self.s.ask('POST','/api/m-query/preview',{'code':code,'name':''},cookie=self.edit);self.assertNotIn(self.MARK,b.decode())
+
+ @staticmethod
+ def same(text,folder):
+  """答えから、違ってよい所だけを消す: 送ったフォルダーの名前（道の残りは 2 つとも同じなので、区切りの書き方に左右されない）と、測った時間。"""
+  return re.sub(r'"timing":\s*\{[^}]*\}|"(?:elapsed|seconds|at|now|time|updated_at)":\s*[^,}]+','',text.replace(folder,'所'))
+
+ def test_only_the_name_and_the_clock_are_ignored(self):
+  a,b=(r"""{"m":"File.Contents(\\"D:\\\\\\\\t\\\\\\\\%s\\")","timing":{"parse":%s,"show":0.0},"elapsed":%s}"""%x for x in (('よそ','0.0','0.1'),('虚空','0.001','0.2')))
+  self.assertEqual(self.same(a,'よそ'),self.same(b,'虚空'))
+  self.assertNotEqual(self.same('{"error":"ありません: よそ"}','よそ'),self.same('{"error":"使えません: 虚空"}','虚空'),'答えの違いは残る')
+
+ def test_nothing_outside_comes_back_from_any_question(self):
+  """編集する人が送れる口のすべてに、外の道をあらゆる項目で送る。外に在る物と無い物で、答えが変わらない（道の長さはそろえる）。"""
+  self.decide([self.open]);self.assertEqual(self.save([self.job('中')])[0],200)
+  rows=re.findall(r'\("(\w+)", "(/api/[^"]+)", (VIEW|RUN|EDIT), "([^"]*)"\)',(ROOT/'desktop/server/src/roles.rs').read_text('utf-8'))
+  asks=[p.replace('<kind>','columns') for m,p,_,act in rows if m=='POST' and not act and '<' not in p.replace('<kind>','')]
+  self.assertGreater(len(asks),25)
+  def body(p,folder):
+   lay={'name':'x','mode':'delimited','delimiter':'comma','header_row':True,'encoding':'cp932','sample_path':p,'columns':[{'name':'番号','field':1}]}
+   src=[{'alias':'A','path':p,'format':'csv'},{'alias':'B','path':str(self.open/'a.csv'),'format':'csv'}]
+   rec={'name':'x','sources':src,'joins':[{'type':'left','keys':[{'left':'番号','right':'番号'}]}],'columns':[{'from':'A','column':'番号'}]}
+   return {'path':p,'value':p,'rne_path':p,'rne':p,'text_path':p,'sample_path':p,'format':'csv','layout':lay,'layout_id':self.lid,'recipe':rec,**rec,'item':'rne','job_id':'中','index':0,
+    'code':'let s = Csv.Document(File.Contents("%s")) in s'%p,'folder':{'path':folder},'job':self.job('中',src=p,out=folder,rne_path=p),'output_folder':folder,'lines':5}
+  def answer(path,p,folder,flat):
+   b=body(str(p),str(folder))
+   if flat:b['folder']=str(folder)
+   s,_,r=self.s.ask('POST',path,b,cookie=self.edit)
+   return s,self.same(r.decode('utf-8','replace'),folder.name)
+  for path in asks:
+   for flat in (False,True):
+    for name in ('a.csv','a.RNE'):
+     there=answer(path,self.shut/name,self.shut,flat);none=answer(path,self.top/'虚空'/name,self.top/'虚空',flat)
+     with self.subTest(path=path,name=name,flat=flat):self.assertNotIn(self.MARK,there[1]);self.assertEqual(there,none)
+
+ def test_choosing_shows_only_the_chosen_places(self):
+  self.decide([self.open]);look=lambda who,**b:self.s.json('POST','/api/server/files',b,cookie=who)
+  st,b=look(self.edit);self.assertEqual((st,b['at'],b['roots'],b['drives'],len(b['trail'])),(200,str(self.open),[str(self.open)],[],1))
+  st,b=look(self.edit,at=str(self.shut));self.assertEqual((st,'使ってよい場所の外' in b['error']),(400,True))
+  self.assertEqual(look(self.edit,places=[str(self.shut),str(self.open)])[1]['places'],[None,str(self.open)])
+  st,b=look(self.s.cookie,at=str(self.shut));self.assertEqual((st,[f['name'] for f in b['files']]),(200,['a.csv','a.RNE'][::1] if b['files'][0]['name']=='a.csv' else ['a.RNE','a.csv']),'管理する人は、決めるために外も見られる')
+
+ def test_only_managers_decide(self):
+  for who in (self.edit,self.view):
+   self.assertEqual((self.s.json('GET','/api/server/places',cookie=who)[0],self.decide([],cookie=who)[0]),(403,403))
+  for bad in ('output','..',str(self.home),str(self.home/'data'),''):self.assertEqual(self.decide([bad])[0],400,bad)
+  self.assertEqual(self.s.json('PUT','/api/server/places',{})[0],400)
+  self.assertEqual([f['path'] for f in self.decide([self.open,f'"{self.open}"'])[1]['folders']],[str(self.open)],'同じ場所は 1 つにする')
+  self.assertTrue(any(a['act']=='読み書きできる場所を決める' and a['target']==str(self.open) for a in self.s.json('GET','/api/server/actions')[1]['actions']))
+
+ def test_a_broken_list_closes_everything(self):
+  self.assertEqual(self.save([self.job('中')])[0],200);(self.home/'places.json').write_text('{')
+  try:
+   self.assertTrue(self.s.json('GET','/api/server/places')[1]['broken'])
+   self.assertEqual(self.s.json('POST','/api/server/files',{'at':str(self.open)},cookie=self.edit)[0],400)
+   t=self.run_job('中');self.assertIn('ok=False',t);self.assertIn('places.json',t)
+  finally:self.decide([])
 
 
 if __name__=='__main__':unittest.main()

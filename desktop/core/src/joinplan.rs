@@ -29,7 +29,7 @@ pub(crate) fn output_folder(b: &Bases, job: &Map<String, Value>, cfg: &Map<Strin
 }
 
 fn is_file(p: &str) -> bool {
-    std::fs::metadata(p).map(|m| m.is_file()).unwrap_or(false)
+    crate::fence::is_file(p)
 }
 
 /// _viewer_output_path（前回の実行が作ったファイル。無ければ、いまの名前で作るファイル。どちらも無ければ前回の名前）。
@@ -383,6 +383,9 @@ fn answer_source(core: &Core, ask: &Ask) -> R<Reply> {
     let fmt = pyish::strip(&naming::text_or(src.get("format"), "")).to_lowercase();
     let b = core.bases().ok_or(Pass)?;
     let origin = join_path(&b, &c, &json!(raw));
+    if let Err(why) = crate::fence::check(&origin) {
+        return bad(why);
+    }
     let exists = is_file(&origin);
     let suffix = paths::py_suffix(&origin);
     let copy_fmt = if fmt.is_empty() { suffix.trim_start_matches('.').to_string() } else { fmt.clone() };

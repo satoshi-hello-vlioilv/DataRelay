@@ -46,7 +46,7 @@ fn num(v: Option<&Value>) -> f64 {
 }
 
 fn is_file(p: &str) -> bool {
-    std::fs::metadata(p).map(|m| m.is_file()).unwrap_or(false)
+    crate::fence::is_file(p)
 }
 
 fn mk(kv: Vec<(&str, Value)>) -> M {

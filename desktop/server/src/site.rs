@@ -11,6 +11,7 @@ use crate::audit::Audit;
 use crate::files;
 use crate::guard::{same, Guard};
 use crate::pages;
+use crate::places;
 use crate::roles::{self, Role, Stop, ROLES};
 use crate::session::{Sessions, Who};
 use crate::take::{self, Want};
@@ -18,9 +19,10 @@ use crate::words;
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, Response};
+use datarelay_core::fence::{self, Fence};
 use datarelay_core::web::{self, error_reply};
 use datarelay_core::writer::moved_on;
-use datarelay_core::{Ask, Core, Reply};
+use datarelay_core::{paths, usedplaces, Ask, Core, Reply};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,8 +31,16 @@ use std::time::Instant;
 
 /// 1 回に受け取る本文の大きさの上限。画面が送る物のうち一番大きいのは、見本のファイルと設定のひとまとめ。
 const BODY_LIMIT: usize = 64 * 1024 * 1024;
-/// サーバー版だけの画面の部品（利用者・操作の記録・自分の札・サーバーの中のファイルを選ぶ小窓・できたファイルを受け取るボタン）。exe に組み込み、画面を返すときに足す。
-const UI_JS: &str = concat!(include_str!("../ui/server.js"), "\n", include_str!("../ui/files.js"), "\n", include_str!("../ui/take.js"));
+/// サーバー版だけの画面の部品（利用者・操作の記録・自分の札・サーバーの中のファイルを選ぶ小窓・できたファイルを受け取るボタン・読み書きできる場所）。exe に組み込み、画面を返すときに足す。
+const UI_JS: &str = concat!(
+    include_str!("../ui/server.js"),
+    "\n",
+    include_str!("../ui/files.js"),
+    "\n",
+    include_str!("../ui/take.js"),
+    "\n",
+    include_str!("../ui/places.js")
+);
 const UI_CSS: &str = include_str!("../ui/server.css");
 /// ログインの前の人から受け取る大きさの上限
 const LOGIN_LIMIT: usize = 8 * 1024;
@@ -197,24 +207,22 @@ impl Site {
         }
         let rule = roles::rule(method, path);
         let role_stop = |why: String| Some(web::dress(error_reply(403, "role", &why), "server"));
+        let now = || {
+            let ask = Ask { method: "GET", path: "/api/config", query: "", headers: vec![], body: &[] };
+            serde_json::from_slice(&self.core.answer(&ask).body).unwrap_or(Value::Null)
+        };
         let stop = match &rule {
             None => return web::dress(error_reply(404, "not_found", "ありません。"), "server"),
             Some(r) if me.role < r.role => role_stop(format!("この操作は「{}」から使えます。", r.role.label())),
-            Some(_) if me.role == Role::Edit => {
-                let now = || {
-                    let ask = Ask { method: "GET", path: "/api/config", query: "", headers: vec![], body: &[] };
-                    serde_json::from_slice(&self.core.answer(&ask).body).unwrap_or(Value::Null)
-                };
-                match roles::beyond_edit(method, path, &c.body, now) {
-                    Some(Stop::Common(what)) => {
-                        role_stop(format!("共通設定（{what}）を変えられるのは「{}」だけです。", Role::Manage.label()))
-                    }
-                    Some(Stop::Moved(now)) => Some(web::dress(moved_on(now), "server")),
-                    None => None,
-                }
-            }
+            Some(_) if me.role == Role::Edit => match roles::beyond_edit(method, path, &c.body, now) {
+                Some(Stop::Common(what)) => role_stop(format!("共通設定（{what}）を変えられるのは「{}」だけです。", Role::Manage.label())),
+                Some(Stop::Moved(now)) => Some(web::dress(moved_on(now), "server")),
+                None => None,
+            },
             Some(_) => None,
         };
+        let stop =
+            stop.or_else(|| self.outside(me, method, path, &c.body, now).map(|why| web::dress(error_reply(400, "place", &why), "server")));
         let act = rule.map_or("", |r| r.act);
         let mut reply = stop.unwrap_or_else(|| {
             let ask = Ask { method, path, query: &c.query, headers: c.headers.clone(), body: &c.body };
@@ -256,7 +264,7 @@ impl Site {
                 let ready = Want::read(word).ok_or("対象を選んでください".to_string()).and_then(|w| take::ready(&self.core, &w));
                 return done(ready.map(|r| json!({"ok": true, "name": r.name})));
             }
-            ("POST", "files") if me.role >= Role::Edit => return done(self.files(&sent)),
+            ("POST", "files") if me.role >= Role::Edit => return done(self.files(me, &sent)),
             ("POST", "files") => return error_reply(403, "role", &format!("この操作は「{}」から使えます。", Role::Edit.label())),
             _ => {}
         }
@@ -270,6 +278,13 @@ impl Site {
                 Reply::json(200, &json!({"ok": true, "accounts": list, "roles": roles, "me": me.id}))
             }
             ("GET", None) if rest == "actions" => Reply::json(200, &json!({"ok": true, "actions": self.audit.last(200)})),
+            ("GET", None) if rest == "places" => done(places::show(&self.core)),
+            ("PUT", None) if rest == "places" => {
+                let made = places::decide(&self.core, &sent);
+                let kept = made.as_ref().map_or(String::new(), |f| if f.is_empty() { "絞らない".into() } else { f.join("、") });
+                self.note(&me.name, "読み書きできる場所を決める", &kept, if made.is_ok() { 200 } else { 400 });
+                done(made.and_then(|_| places::show(&self.core)))
+            }
             ("POST", None) if rest == "accounts" => done(self.add_account(me, &sent)),
             ("PUT", Some(("accounts", id))) => done(self.change_account(me, id, &sent)),
             ("DELETE", Some(("accounts", id))) => done(self.remove_account(me, id)),
@@ -289,17 +304,54 @@ impl Site {
         ready.map_or_else(|why| respond(refuse(404, &why, true)), |r| r.send())
     }
 
+    /// 使ってよい場所の外を指していれば、その理由。中身へ渡す前に、分かる言葉で断る（読む・公開する直前には、中身がもう一度確かめる）。
+    fn outside(&self, me: &Person, method: &str, path: &str, body: &[u8], now: impl Fn() -> Value) -> Option<String> {
+        let sent = || serde_json::from_slice::<Value>(body).unwrap_or(Value::Null);
+        match (method, path) {
+            ("PUT", "/api/config") => {
+                usedplaces::newly_refused(&self.core, &now(), &sent()).map(|(job, why)| format!("「{job}」を保存できません。{why}"))
+            }
+            // 書き方を直すついでに、在るかどうかも答える口。管理する人は、共通設定の場所にも使う
+            ("POST", "/api/path-convert") if me.role < Role::Manage => {
+                let (sent, bases) = (sent(), self.core.bases()?);
+                let value = sent["value"].as_str().unwrap_or("").trim();
+                let at = match sent["folder"].as_str() {
+                    Some(folder) => bases.resolve_in(value, Some(folder)),
+                    None => bases.resolve_path(Some(value), None),
+                };
+                (!value.is_empty()).then(|| fence::check(&at).err()).flatten()
+            }
+            _ => None,
+        }
+    }
+
     /// サーバーの中のフォルダーの中身（files.rs）。場所は、設定に書く形（相対・<PC>・%…%）のままで受け取る。
-    fn files(&self, sent: &Value) -> Result<Value, String> {
+    /// 編集する人が開けるのは、対象が読み書きできる場所だけ。決めてあれば、その場所を roots で返す（画面の左に並べる）。
+    fn files(&self, me: &Person, sent: &Value) -> Result<Value, String> {
         let bases = self.core.bases().ok_or("アプリの場所が分かりません")?;
+        let own = Fence::new(&paths::local_root(), &[]);
+        let may = |p: &std::path::Path| {
+            let p = p.to_string_lossy();
+            if me.role >= Role::Manage {
+                own.check(&p)
+            } else {
+                fence::check(&p)
+            }
+        };
+        let roots = fence::folders().unwrap_or_default();
         let at = sent["at"].as_str().unwrap_or("").trim().trim_matches('"');
-        let at = bases.resolve_path((!at.is_empty()).then_some(at), None);
+        let first = roots.iter().find(|r| std::path::Path::new(r).is_dir()).filter(|_| at.is_empty());
+        let at = first.cloned().unwrap_or_else(|| bases.resolve_path((!at.is_empty()).then_some(at), None));
         let exts: Vec<String> = sent["exts"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_lowercase).collect();
         let find = sent["find"].as_str().unwrap_or("").to_lowercase();
-        let mut found = files::list(std::path::Path::new(&at), &files::Want { folders: sent["folder"] == true, exts, find })?;
+        let mut found = files::list(std::path::Path::new(&at), &files::Want { folders: sent["folder"] == true, exts, find }, &may)?;
+        found["roots"] = json!(roots);
         // 画面の左に並べる「よく使う場所」。設定に書いた形を、サーバーの道に直して返す
         if let Some(raw) = sent["places"].as_array() {
-            found["places"] = raw.iter().map(|p| p.as_str().map(|p| bases.resolve_path(Some(p), None))).collect();
+            found["places"] = raw
+                .iter()
+                .map(|p| p.as_str().map(|p| bases.resolve_path(Some(p), None)).filter(|p| may(std::path::Path::new(p)).is_ok()))
+                .collect();
         }
         Ok(found)
     }

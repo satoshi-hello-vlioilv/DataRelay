@@ -295,6 +295,7 @@ pub fn apply_pending(
     on_found: Option<&dyn Fn()>,
     log: &mut Vec<String>,
 ) -> R<Option<PathBuf>> {
+    crate::fence::check(&dst.to_string_lossy()).map_err(PublishErr::Io)?;
     let mut pending = {
         let _g = gate.map(|g| g.hold());
         pending_files(dst)?
@@ -340,6 +341,7 @@ pub fn publish(
     gate: Option<&dyn Hold>,
     log: &mut Vec<String>,
 ) -> R<Published> {
+    crate::fence::check(&dst.to_string_lossy()).map_err(PublishErr::Io)?;
     let lock = || gate.map(|g| g.hold());
     let dst_dir = dst.parent().unwrap_or(Path::new(".")).to_path_buf();
     fs::create_dir_all(&dst_dir).map_err(io_err)?;

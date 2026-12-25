@@ -6,6 +6,7 @@
 'use strict';
 const I={dir:'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z',doc:'M7 3h7l4 4v14H7zM14 3v4h4',up:'M12 19V6M6 12l6-6 6 6',find:'M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM16 16l4 4',pin:'M12 21s6-5.5 6-10.5a6 6 0 0 0-12 0C6 15.5 12 21 12 21zM12 12.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4z'};
 const ic=(n,s=17)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${I[n]}"/></svg>`;
+SV.wholeDrive=p=>/^([a-z]:)?[\\/]?$/i.test(p);   // D:\ や / （共有の一番上は、ドライブ全体ではない）
 const FOLD=6;   // ファイルを選ぶとき、フォルダーが多いと一覧が下へ押し出されるので、ここまでを出して残りはたたむ（3 列 × 2 段）
 const lower=s=>s.toLowerCase(),leaf=p=>p.split(/[\\/]/).filter(Boolean).pop()||p,tail=(p,n=25)=>p.length>n?'…'+p.slice(1-n):p;
 
@@ -20,6 +21,7 @@ function placesOf(folder){
  if(folder)for(const j of cfg?.jobs||[]){let p=j.output_folder||cfg.default_output_folder;if(p)count.set(p,(count.get(p)||0)+1)}
  return [...base,...[...count].sort((a,b)=>b[1]-a[1]).slice(0,30).map(([raw,n])=>({raw,n}))];
 }
+/* 管理する人が場所を決めていれば、その場所を先に並べる。使えない場所は、サーバーが道を返さない（files.rs） */
 /* 同じ場所は 1 つにまとめる（書き方が違っても、サーバーが解いた道で見分ける） */
 function merge(list,full){
  let seen=new Map();
@@ -27,13 +29,14 @@ function merge(list,full){
  let all=[...seen.values()];return {pins:all.filter(p=>p.pin),used:all.filter(p=>!p.pin).sort((a,b)=>b.n-a.n).slice(0,5)};
 }
 
-function choose({initial='',types=null,what=''}={},folder){
+/* asked … 左に並べる場所（無ければ、共通設定の置き場と、使える場所）。have … もう選んである場所（もう一度は選べない） */
+function choose({initial='',types=null,what='',asked=null,have=[]}={},folder){
  let kinds=(types||[]).map(([name,pat])=>({name,exts:String(pat).split(';').map(x=>lower(x.trim().replace(/^\*/,''))).filter(x=>x&&x!=='.*')})),kind=kinds[0]||{name:'',exts:[]};
- let title=(what||kind.name&&kind.exts.length&&kind.name||(folder?'フォルダー':'ファイル'))+'を選ぶ',asked=placesOf(folder);
+ let title=(what||kind.name&&kind.exts.length&&kind.name||(folder?'フォルダー':'ファイル'))+'を選ぶ',own=!asked;asked??=placesOf(folder);have=have.map(p=>lower(p));
  let now=null,places={pins:[],used:[]},picked='',find='',byName=false,wide=false,turn=0,answer='';
  let d=document.createElement('dialog');d.className='fpk';d.setAttribute('aria-labelledby','fpk-title');
  d.innerHTML=`<div class="modal"><div class="modalhead"><div><h2 id="fpk-title">${E(title)}</h2></div><small>サーバーの中の${folder?'フォルダー':'ファイル'}</small><button type="button" class="iconbtn" aria-label="閉じる">×</button></div>
-  <div class="fpk-two"><aside class="fpk-side" aria-label="場所"></aside><section class="fpk-main"><div class="fpk-bar"><button type="button" class="secondary fpk-up">${ic('up',14)}上へ</button><div class="fpk-trail"></div><label class="fpk-find">${ic('find',16)}<input type="search" placeholder="この中を名前で絞り込む" aria-label="この中を名前で絞り込む"></label></div><p class="fpk-note" role="status" hidden></p><div class="fpk-list"></div></section></div>
+  <div class="fpk-two"><aside class="fpk-side" aria-label="場所"></aside><section class="fpk-main"><div class="fpk-bar"><button type="button" class="secondary fpk-up">${ic('up',14)}上へ</button><div class="fpk-trail"></div><label class="fpk-find">${ic('find',16)}<input type="search" placeholder="名前で絞る・場所を貼る" title="この中を名前で絞り込みます。\\\\ や D:\\ から始まる場所を入れると、そこを開きます" aria-label="この中を名前で絞り込む。場所を入れると、そこを開く"></label></div><p class="fpk-note" role="status" hidden></p><div class="fpk-list"></div></section></div>
   <div class="modalfoot"><div class="fpk-now"><small></small><b></b></div><button type="button" class="secondary">キャンセル</button><button type="button" class="fpk-ok">${folder?'このフォルダーにする':'このファイルにする'}</button></div></div>`;
  let q=s=>d.querySelector(s),note=q('.fpk-note'),list=q('.fpk-list'),input=q('.fpk-find input'),ok=q('.fpk-ok');
  let say=(t,bad)=>{note.hidden=!t;note.textContent=t;note.classList.toggle('is-bad',!!bad)};
@@ -46,7 +49,8 @@ function choose({initial='',types=null,what=''}={},folder){
    if(mine!==turn)return;
    if(!r.ok)throw new Error(got.error||'開けませんでした');
    let first=!now;now=got;
-   if(first){places=merge(asked,got.places||[]);let k=lower(now.at),at=places.pins.findIndex(p=>p.key===k);if(at>0)places.pins.unshift(...places.pins.splice(at,1))}   // いまの場面の場所を先頭に
+   if(first){let r=own&&got.roots||[];places=merge([...r.map(p=>({name:leaf(p),raw:p,pin:true})),...asked],[...r,...(got.places||[])]);let k=lower(now.at),at=places.pins.findIndex(p=>p.key===k);if(at>0)places.pins.unshift(...places.pins.splice(at,1))}   // いまの場面の場所を先頭に
+   if(first&&!own&&!at&&got.drives.length)return open(got.drives[0]);   // 場所を渡されて開くときは、アプリの置き場からは始めない（そこは選べない）
    if(!keep){find=input.value='';wide=false;picked=got.file||'';say(got.there||!at?'':`「${at}」が見つからないので、近い場所を開いています`)}
    draw();if(!keep)list.scrollTop=0;let row=list.querySelector('[aria-pressed=true]');row?.scrollIntoView({block:'nearest'});if(first)(row||(folder?ok:input)).focus();
   }catch(x){if(mine===turn){if(!now&&at){await open('');return say(x.message,true)}   // 最初の場所が読めなければ、アプリの置き場から探してもらう
@@ -55,8 +59,8 @@ function choose({initial='',types=null,what=''}={},folder){
  }
  function draw(){
   let key=lower(now.at).replace(/[\\/]+$/,''),here=p=>p.key===key?'aria-current="true"':'';
-  q('.fpk-side').innerHTML=`${places.pins.length?`<h3>よく使う場所</h3>${places.pins.map(p=>`<button type="button" data-at="${E(p.path)}" title="${E(p.path)}${p.n?`（${p.n} 件の対象の出力先）`:''}" ${here(p)}>${ic('pin',15)}<span>${E(p.name)}${p.n?`<em>${p.n} 件の対象</em>`:''}</span></button>`).join('')}`:''}
-   ${places.used.length?`<h3>ほかの対象の出力先</h3>${places.used.map(p=>`<button type="button" data-at="${E(p.path)}" title="${E(p.path)}" ${here(p)}>${ic('dir',15)}<span>${E(p.name)}<em>${p.n} 件の対象</em><small>${E(tail(p.path))}</small></span></button>`).join('')}`:''}
+  q('.fpk-side').innerHTML=`${places.pins.length?`<h3>よく使う場所</h3>${places.pins.map(p=>`<button type="button" data-at="${E(p.path)}" title="${E(p.path)}${p.n?`（${p.n} 件の対象の出力先）`:''}" ${here(p)}>${ic('pin',15)}<span>${E(p.name)}${p.n?`<em>${have.includes(p.key)?'追加済み':`${p.n} 件の対象`}</em>`:''}</span></button>`).join('')}`:''}
+   ${places.used.length?`<h3>ほかの対象の出力先</h3>${places.used.map(p=>`<button type="button" data-at="${E(p.path)}" title="${E(p.path)}" ${here(p)}>${ic('dir',15)}<span>${E(p.name)}<em>${have.includes(p.key)?'追加済み':`${p.n} 件の対象`}</em><small>${E(tail(p.path))}</small></span></button>`).join('')}`:''}
    ${now.drives.length?`<h3>サーバーのドライブ</h3><p>${now.drives.map(x=>`<button type="button" data-at="${E(x)}" ${lower(now.at).startsWith(lower(x))?'aria-current="true"':''}>${E(x.replace(/\\$/,''))}</button>`).join('')}</p>`:''}`;
   let t=now.trail;q('.fpk-trail').innerHTML=t.map((x,i)=>i===t.length-1?`<b title="${E(now.at)}">${E(x.name)}</b>`:`<button type="button" data-at="${E(x.path)}">${E(x.name)}</button>`).join('<i aria-hidden="true">›</i>');q('.fpk-trail').scrollLeft=1e6;
   q('.fpk-up').disabled=t.length<2;q('.fpk-up').dataset.at=t.at(-2)?.path||'';
@@ -66,15 +70,21 @@ function choose({initial='',types=null,what=''}={},folder){
   let hit=x=>!find||lower(x.name).includes(lower(find)),dirs=now.dirs.filter(hit),files=now.files.filter(hit),shown=folder||wide||find||dirs.length<=FOLD?dirs:dirs.slice(0,FOLD-1);
   if(byName)files=[...files].sort((a,b)=>a.name.localeCompare(b.name,'ja',{numeric:true}));
   let word=kind.exts.length?what||kind.name:'ファイル',other=kinds.find(k=>!k.exts.length),only=!folder&&kind.exts.length&&now.other&&other;
-  list.innerHTML=`${dirs.length?`<h3>フォルダー<small>${dirs.length} 個・名前の順・押すと中を開きます</small></h3><div class="fpk-tiles">${shown.map(x=>`<button type="button" data-at="${E(full(x.name))}" title="${E(x.name)}">${ic('dir')}<span>${E(x.name)}<small>${E(when(x.at))}</small></span></button>`).join('')}${shown.length<dirs.length?`<button type="button" class="fpk-more">ほか ${dirs.length-shown.length} 個を出す</button>`:''}</div>`:folder?`<p class="fpk-none">${find?'この名前のフォルダーは、この中にありません。':'この中に、フォルダーはありません。ここでよければ、右下のボタンで決めてください。'}</p>`:''}
+  list.innerHTML=`${dirs.length?`<h3>フォルダー<small>${dirs.length} 個・名前の順・押すと中を開きます</small></h3><div class="fpk-tiles">${shown.map(x=>`<button type="button" data-at="${E(full(x.name))}" title="${E(x.name)}">${ic('dir')}<span>${E(x.name)}<small>${E(when(x.at))}</small></span></button>`).join('')}${shown.length<dirs.length?`<button type="button" class="fpk-more">ほか ${dirs.length-shown.length} 個を出す</button>`:''}</div>`:folder?`<p class="fpk-none">${find?'この名前のフォルダーは、この中にありません。':'この中に、フォルダーはありません。'+(held()?'ここは、もう追加してあります。':'ここでよければ、右下のボタンで決めてください。')}</p>`:''}
    ${folder?'':`<h3>${E(word)}<small>${files.length} 件・${byName?'名前の順':'新しい順'}</small>${files.length>1?`<button type="button" class="fpk-text" data-do="sort">${byName?'新しい順に並べる':'名前の順に並べる'}</button>`:''}${only?`<button type="button" class="fpk-text" data-do="all">ほかの種類も出す（${now.other} 件）</button>`:''}</h3>
    ${files.map(x=>`<button type="button" class="fpk-file" data-name="${E(x.name)}" aria-pressed="${x.name===picked}">${ic('doc')}<b>${E(x.name)}</b><span>${E(fmtBytes(x.size)||'0KB')}</span><span>${E(when(x.at))}</span></button>`).join('')||`<p class="fpk-none">${find?'この名前のファイルは、この中にありません。':'この中に、選べるファイルはありません。'}</p>`}`}
    ${now.cut?`<p class="fpk-none">数が多いので、あと ${now.cut.toLocaleString()} 個は出していません。名前で絞り込むと出ます。</p>`:''}`;
   foot();
  }
+ // 場所をそのまま入れたら、絞り込みではなく、そこを開く（共有フォルダーは、ドライブから辿れない）。打ちかけの名前のサーバーを探しに行かないように、貼り付けか Enter で開く
+ let place=()=>{let t=input.value.trim().replace(/^"|"$/g,'');return /^([\\/]|[a-z]:[\\/])/i.test(t)?t:''};
+ let held=()=>folder&&have.includes(lower(now.at));
  function foot(){
-  let [k,v]=q('.fpk-now').children,what=folder?now.at:picked&&full(picked);
-  k.textContent=folder?'選んでいるフォルダー（いま開いている場所）':'選んでいるファイル';v.textContent=what||'一覧から選んでください';v.title=what;v.classList.toggle('is-none',!what);ok.disabled=!what;
+  // 場所を打ち込んであるあいだは、いま開いている場所ではなく、打ち込んだ場所へ進むボタンにする（別の物を決めてしまわない）
+  let [k,v]=q('.fpk-now').children,typed=place(),what=typed||(folder?now.at:picked&&full(picked)),had=!typed&&held(),top=!typed&&!own&&!had&&SV.wholeDrive(now.at);
+  k.textContent=typed?'打ち込んだ場所':had?'もう追加してあるフォルダーです':top?'いまはドライブ全体です。中のフォルダーを開いて選びます':folder?'選んでいるフォルダー（いま開いている場所）':'選んでいるファイル';
+  v.textContent=what||'一覧から選んでください';v.title=what;v.classList.toggle('is-none',!what);
+  ok.textContent=typed?'この場所を開く':folder?'このフォルダーにする':'このファイルにする';ok.classList.toggle('secondary',top);ok.disabled=!what||had;
   list.querySelectorAll('.fpk-file').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.name===picked)));
  }
  let done=()=>{answer=folder?now.at:full(picked);d.close()};
@@ -85,7 +95,7 @@ function choose({initial='',types=null,what=''}={},folder){
   if(b.dataset.do==='sort'){byName=!byName;return rows()}
   if(b.dataset.do==='all'){kind=kinds.find(k=>!k.exts.length);return open(now.at,true)}
   if(b.classList.contains('fpk-more')){wide=true;return rows()}
-  if(b===ok)return done();
+  if(b===ok)return place()?go():done();
   d.close();
  });
  list.addEventListener('dblclick',e=>{if(e.target.closest('.fpk-file')&&picked)done()});
@@ -96,7 +106,9 @@ function choose({initial='',types=null,what=''}={},folder){
   let to=e.key==='ArrowDown'?b.nextElementSibling:e.key==='ArrowUp'?b.previousElementSibling:null;
   if(to?.classList.contains('fpk-file')){e.preventDefault();to.focus();picked=to.dataset.name;foot()}
  });
- let wait;input.oninput=()=>{find=input.value.trim();clearTimeout(wait);if(now?.cut||now?.found)wait=setTimeout(()=>open(now.at,true),250);else rows()};
+ let go=()=>{let at=place();if(at)open(at)};
+ input.addEventListener('paste',()=>setTimeout(go));input.addEventListener('keydown',e=>{if(e.key==='Enter'&&place()){e.preventDefault();go()}});
+ let wait;input.oninput=()=>{if(place()){foot();return say('Enter を押すと、この場所を開きます')}say('');find=input.value.trim();clearTimeout(wait);if(now?.cut||now?.found)wait=setTimeout(()=>open(now.at,true),250);else rows()};
  hideWaiting();document.body.append(d);d.showModal();
  return new Promise(r=>{d.onclose=()=>{turn++;d.remove();r(answer)};open(initial)});
 }

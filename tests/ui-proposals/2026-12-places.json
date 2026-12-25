@@ -1,0 +1,190 @@
+{
+ "topic": "サーバー版で、対象が読み書きできる場所（フォルダー）を、管理する人が決める欄",
+ "proposals": "2026-12-places.js",
+ "sizes": [
+  "1728x1152",
+  "1536x864"
+ ],
+ "scenes": {
+  "start": "まだ決めていない。対象が 4 か所を使っている。止めずに絞りたい",
+  "set": "3 か所に決めたあと。外を使う対象が 2 件、見つからない場所が 1 つ"
+ },
+ "rounds": [
+  {
+   "n": 1,
+   "scores": {
+    "今": {
+     "order": 1,
+     "chunk": 3,
+     "hierarchy": 2,
+     "visual": 1,
+     "steps": 0,
+     "no_thinking": 1,
+     "intuitive": 3,
+     "beauty": 14,
+     "consistency": 17,
+     "deduct": -25,
+     "total": 17,
+     "why": "決める欄が無い（どこでも使えることも、画面に出ていない）"
+    },
+    "A": {
+     "order": 5,
+     "chunk": 5,
+     "hierarchy": 4,
+     "visual": 3,
+     "steps": 4,
+     "no_thinking": 4,
+     "intuitive": 7,
+     "beauty": 13,
+     "consistency": 17,
+     "deduct": -15,
+     "total": 47,
+     "why": "表と右の欄。使っている場所を 1 つずつ足す。外を使う対象が失敗することが書かれていない"
+    },
+    "B": {
+     "order": 6,
+     "chunk": 5,
+     "hierarchy": 4,
+     "visual": 5,
+     "steps": 6,
+     "no_thinking": 5,
+     "intuitive": 8,
+     "beauty": 16,
+     "consistency": 16,
+     "deduct": -10,
+     "total": 61,
+     "why": "スイッチ。全部オフなのに「どこでも使える」で、見た目と意味が逆になる"
+    },
+    "C": {
+     "order": 8,
+     "chunk": 7,
+     "hierarchy": 6,
+     "visual": 6,
+     "steps": 10,
+     "no_thinking": 8,
+     "intuitive": 9,
+     "beauty": 17,
+     "consistency": 17,
+     "deduct": 0,
+     "total": 88,
+     "why": "いまの状態 → 困っている所 → 使える場所。絞るのも、足し直すのも 1 回で済む"
+    },
+    "D": {
+     "order": 5,
+     "chunk": 5,
+     "hierarchy": 3,
+     "visual": 4,
+     "steps": 4,
+     "no_thinking": 3,
+     "intuitive": 6,
+     "beauty": 14,
+     "consistency": 15,
+     "deduct": -20,
+     "total": 39,
+     "why": "木に印。ドライブやサーバーを丸ごと許す押し間違いが起きやすい"
+    },
+    "E": {
+     "order": 4,
+     "chunk": 4,
+     "hierarchy": 3,
+     "visual": 1,
+     "steps": 7,
+     "no_thinking": 4,
+     "intuitive": 4,
+     "beauty": 12,
+     "consistency": 13,
+     "deduct": -10,
+     "total": 42,
+     "why": "文字の欄。見つからない場所が分からず、打ち間違えやすい"
+    },
+    "F": {
+     "order": 8,
+     "chunk": 5,
+     "hierarchy": 6,
+     "visual": 4,
+     "steps": 9,
+     "no_thinking": 8,
+     "intuitive": 8,
+     "beauty": 16,
+     "consistency": 14,
+     "deduct": -10,
+     "total": 68,
+     "why": "1 つの問いかけだけ出す。次にすることは最も早く分かるが、見つからない場所を「そのままで構いません」と伝える"
+    },
+    "G": {
+     "order": 5,
+     "chunk": 3,
+     "hierarchy": 3,
+     "visual": 5,
+     "steps": 3,
+     "no_thinking": 4,
+     "intuitive": 6,
+     "beauty": 15,
+     "consistency": 15,
+     "deduct": -20,
+     "total": 39,
+     "why": "対象ごとの表。決めるのは場所なのに、同じ場所のボタンが何度も出る"
+    }
+   },
+   "winner": "C"
+  }
+ ],
+ "picked": "C",
+ "why": "1 回目に 88 点で合格（下限 80）。2 位の F と 20 点の差。F の「絞っても、いまの対象はそのまま動きます」と、B・D の右上の「＋ 場所を追加」を取り入れて作った",
+ "built": [
+  {
+   "n": 1,
+   "score": {
+    "order": 8,
+    "chunk": 6,
+    "hierarchy": 7,
+    "visual": 7,
+    "steps": 10,
+    "no_thinking": 9,
+    "intuitive": 9,
+    "beauty": 18,
+    "consistency": 18,
+    "deduct": -5,
+    "total": 87,
+    "why": "「1 か所に絞っています」と「いま使える場所はありません」が、同じ画面で食い違う"
+   },
+   "fixed": "帯の数と一覧をそろえた・左の一覧に「要対応」・まとめて直すボタンを 1 つに"
+  },
+  {
+   "n": 2,
+   "score": {
+    "order": 8,
+    "chunk": 7,
+    "hierarchy": 7,
+    "visual": 7,
+    "steps": 10,
+    "no_thinking": 9,
+    "intuitive": 9,
+    "beauty": 18,
+    "consistency": 19,
+    "deduct": -15,
+    "total": 79,
+    "why": "「場所を追加」の小窓で、ドライブ全体が 1 回で決まる（−10）・追加済みなのに「ここでよければ決めて」と出る（−5）。start と set だけなら 94"
+   },
+   "fixed": "ドライブ全体は確かめてから・追加済みの文をそろえた・ドライブから辿れない共有を、貼り付けて開ける"
+  },
+  {
+   "n": 3,
+   "score": {
+    "order": 8,
+    "chunk": 7,
+    "hierarchy": 7,
+    "visual": 8,
+    "steps": 10,
+    "no_thinking": 9,
+    "intuitive": 9,
+    "beauty": 18,
+    "consistency": 19,
+    "deduct": 0,
+    "total": 95,
+    "why": "減点なし"
+   },
+   "fixed": "採点のあと、打ち込んだ場所と違う物が決まらないようにボタンを替えた・欄の文字の欠け・見つからない場所の目安（採点し直してはいない）"
+  }
+ ]
+}

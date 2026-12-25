@@ -21,7 +21,7 @@ body:not([data-sv-role="manage"]) :is([data-sec-act="login"],#log-delete-run,#ro
 .sv-lost{position:fixed;left:50%;top:58px;z-index:999;display:flex;align-items:center;gap:14px;padding:12px 16px;transform:translateX(-50%);background:#fff;color:#17232d;border:1px solid #e0a43a;border-radius:11px;box-shadow:0 14px 40px #0d253040;font-size:13.5px}
 
 /* ---- 利用者と、操作の記録 */
-/* 足元の「変更は自動で保存されます」は、ボタンで決めるこの 2 つの欄には当たらない */
+/* 足元の「変更は自動で保存されます」は、ボタンで決めるこれらの欄には当たらない */
 body:has(#paths.on .settings-pane.sv.on) :is(#dirty,:has(+#dirty)){visibility:hidden}
 .sv *{box-sizing:border-box}
 .sv [hidden]{display:none!important}
@@ -97,6 +97,28 @@ body:has(#paths.on .settings-pane.sv.on) :is(#dirty,:has(+#dirty)){visibility:hi
 .sv-ng{color:#a4362c;font-weight:700}
 .sv-dialog .modal{width:min(420px,92vw)}
 
+/* ---- 読み書きできる場所（places.js） */
+.sv-mode{display:flex;align-items:center;gap:14px;padding:14px 18px;border-radius:11px;background:#eff7f8;color:#0b5a66}
+.sv-mode.is-open{background:#fdf6e6;color:#7a4b00}
+.sv-mode.is-bad{background:#fdf1ef;color:#8c2a1c}
+.sv-mode div{flex:1;min-width:0}
+.sv-mode b{display:block;font-size:14.5px}
+.sv-mode span{font-size:12.5px;color:#3c5561}
+.sv-mode svg,.sv-places svg{flex:none}
+.sv-part{display:flex;align-items:baseline;gap:10px;margin:22px 0 9px}
+.sv-part h3{margin:0;font-size:13.5px}
+.sv-part small{flex:1;font-size:12px;color:#566973}
+.sv-places{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.sv-places li{display:flex;align-items:center;gap:13px;min-height:54px;padding:8px 12px 8px 16px;border:1px solid #d7e0e5;border-radius:10px;background:#fff}
+.sv-places li>svg{color:#5a7783}
+.sv-places li.is-out{border-color:#e6c98a;background:#fffaf0}
+.sv-places li.is-out>svg{color:#a86a00}
+.sv-places li div{flex:1;min-width:0;overflow-wrap:anywhere}
+.sv-places li b{display:block;font-size:13.5px}
+.sv-places li small{display:block;margin-top:2px;font-size:12px;line-height:1.5;color:#566973}
+.sv-places .sv-ask{margin:0}
+.sv-note{margin:14px 0 0;font-size:12.5px;color:#566973}
+
 /* ---- サーバーの中のファイル・フォルダーを選ぶ小窓（files.js） */
 .fpk{padding:0;border:0;border-radius:16px;box-shadow:0 28px 90px #0b253780}
 .fpk::backdrop{background:#0c25348c;backdrop-filter:blur(2px)}
@@ -128,7 +150,7 @@ body:has(#paths.on .settings-pane.sv.on) :is(#dirty,:has(+#dirty)){visibility:hi
 .fpk-trail button{height:30px;min-height:0;padding:0 7px;border:0;border-radius:6px;background:none;color:var(--act);font-size:13px;font-weight:700}
 .fpk-trail button:hover{background:#eef4f6}
 .fpk-trail b{padding:0 7px}.fpk-trail i{color:#8aa0a9;font-style:normal}
-.fpk-find{position:relative;flex:none;width:216px;margin:0}
+.fpk-find{position:relative;flex:none;width:236px;margin:0}
 .fpk-find svg{position:absolute;left:10px;top:10px}
 .fpk-find input{width:100%;height:36px;margin:0;padding:0 8px 0 33px;font-size:13px;border-radius:8px}
 .fpk-note{margin:0;padding:9px 18px;background:#fff7e6;color:#6d4c07;border-bottom:1px solid #f0dfb8}
