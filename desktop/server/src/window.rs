@@ -155,7 +155,7 @@ fn is_inside(u: &Url, port: u16) -> bool {
         || (u.scheme(), u.host_str(), u.port_or_known_default()) == ("http", Some("127.0.0.1"), Some(port))
 }
 
-fn open_window(app: &AppHandle, server: &Server) -> tauri::Result<()> {
+fn open_window(app: &AppHandle, server: &Server, visible: bool) -> tauri::Result<()> {
     let (port, url) = (server.site.port, server.site.url());
     let start = Url::parse(&url).map_err(tauri::Error::InvalidUrl)?;
     // ログインの頁に戻ってしまったら（印が切れた）、鍵で開き直す。この窓は、いつもサーバー本体として開く
@@ -172,6 +172,7 @@ fn open_window(app: &AppHandle, server: &Server) -> tauri::Result<()> {
         .inner_size(1600.0, 1000.0)
         .min_inner_size(1100.0, 700.0)
         .maximized(true)
+        .visible(visible)
         .background_color(tauri::window::Color(0xf3, 0xf6, 0xf8, 0xff))
         .data_directory(server.home.join("webview"))
         // Tauri がドラッグ＆ドロップを横取りすると、画面の中の並べ替えやファイル落としが効かなくなる（デスクトップ版の窓と同じ）
@@ -221,7 +222,7 @@ fn serve(app: &AppHandle, shell: &Arc<Shell>, o: Options, home: PathBuf) -> Resu
     };
     let server = Server::start(&o, home, ask_quit)?;
     let _ = shell.core.set(server.site.core.clone());
-    open_window(app, &server).map_err(|e| format!("窓を開けません: {e}"))?;
+    open_window(app, &server, !o.tray).map_err(|e| format!("窓を開けません: {e}"))?;
     match build_tray(app, shell) {
         Ok(t) => {
             let _ = shell.tray.set(t);
@@ -237,17 +238,17 @@ fn serve(app: &AppHandle, shell: &Arc<Shell>, o: Options, home: PathBuf) -> Resu
     });
     if let Some(to) = selftest() {
         let (app, site) = (app.clone(), server.site.clone());
-        std::thread::spawn(move || check(&app, &site, to));
+        std::thread::spawn(move || check(&app, &site, to, !o.tray));
     }
     server.run(shell.stop.clone())
 }
 
 /// 自己診断: 画面がサーバー本体として開く・閉じても隠れるだけ・また出せる・画面の「サーバーを終える」で終わる。
-fn check(app: &AppHandle, site: &crate::site::Site, to: PathBuf) {
+fn check(app: &AppHandle, site: &crate::site::Site, to: PathBuf, visible: bool) {
     let until = |what: &dyn Fn() -> bool| (0..300).any(|_| what() || (std::thread::sleep(Duration::from_millis(200)), false).1);
     let shown = |on: bool| app.get_webview_window("main").is_some_and(|w| w.is_visible().is_ok_and(|v| v == on));
     let opened = until(&|| site.opened.load(Ordering::SeqCst));
-    let first = until(&|| shown(true));
+    let first = until(&|| shown(visible));
     let w = app.get_webview_window("main");
     w.iter().for_each(|w| _ = w.close());
     let hidden = until(&|| shown(false));
@@ -259,12 +260,17 @@ fn check(app: &AppHandle, site: &crate::site::Site, to: PathBuf) {
 
 pub fn run(o: Result<Options, String>) -> ExitCode {
     // 置き場は、糸を起こす前に決める（環境変数を書き換えるため）
-    let ready = o.and_then(|mut o| settle_home(o.home.take()).map(|home| (o, home)));
+    let ready = o.and_then(|o| settle_home(o.home.clone()).map(|home| (o, home)));
     let shell: Arc<Shell> = Arc::default();
     let failed = Arc::new(AtomicBool::new(false));
     let closing = shell.clone();
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            // 自動の起動が重なっただけなら、窓は出さない
+            if !args.iter().any(|a| a == "--tray") {
+                show(app);
+            }
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
