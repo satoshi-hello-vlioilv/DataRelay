@@ -800,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "datarelay-desktop"
-version = "2.253.0"
+version = "2.254.0"
 dependencies = [
  "datarelay-core",
  "serde_json",
@@ -837,6 +837,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tokio",
  "uuid",
+ "windows",
  "zip",
 ]
 

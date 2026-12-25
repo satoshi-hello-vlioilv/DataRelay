@@ -2,7 +2,7 @@
 
 - 開けるのは、ログインした利用者と、サーバー本体で鍵つきの URL から開いた人だけ（宛先の名前・送り元も確かめる）
 - できることは役割で決まる。変える・止めると、次の問い合わせから効く。だれが何をしたかが残る
-- 127.0.0.1 だけで待つ（ほかの PC からは届かない）
+- はじめは 127.0.0.1 だけで待つ（ほかの PC からは届かない）。サーバーの PC で決めると、社内のほかの PC からも、ログインして使える
 - 画面・設定・抽出（本物のワーカー）・ダウンロードが動く
 - 窓だけができる操作は、使えないと答える
 - できたファイルは「見る人」から受け取れる。渡すのは対象の出力だけ（サーバーの置き場の物・ほかの場所は渡さない）
@@ -12,7 +12,7 @@
 - 配る zip を展開したフォルダーだけで動く
 実行: python -m unittest tests.test_server -v
 """
-import http.client,io,json,os,pathlib,re,shutil,signal,socket,subprocess,sys,tempfile,threading,time,unittest,urllib.parse,zipfile
+import http.client,io,ipaddress,json,os,pathlib,re,shutil,signal,socket,subprocess,sys,tempfile,threading,time,unittest,urllib.parse,zipfile
 
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 NAME='DataRelayServer'+('.exe' if os.name=='nt' else '')
@@ -27,6 +27,14 @@ def server_exe():
 def free_port():
  with socket.socket() as s:
   s.bind(('127.0.0.1',0));return s.getsockname()[1]
+
+
+def my_addresses():
+ """この PC の、127.0.0.1 ではない番号（ほかの PC から来たのと同じ道で試すため）。"""
+ found=[a[4][0] for a in socket.getaddrinfo(socket.gethostname(),None,socket.AF_INET)]
+ if os.name!='nt':found+=subprocess.run(['hostname','-I'],capture_output=True,text=True).stdout.split()
+ found+=filter(None,os.environ.get('DATARELAY_TEST_ADDRESS','').split(','))
+ return sorted({ip for ip in found if ':' not in ip and not ip.startswith('127.')})
 
 
 class Server:
@@ -51,10 +59,11 @@ class Server:
   self.cookie=self.token(self.ask('GET',f'/?key={self.key}',cookie=None,origin=None))
 
  def ask(self,method,path,body=None,**over):
-  """over: host・origin・cookie（None なら付けない）。"""
-  h={'Host':f'127.0.0.1:{self.port}','Origin':f'http://127.0.0.1:{self.port}','Cookie':self.cookie}
+  """over: host・origin・cookie（None なら付けない）・at（つなぐ番号）。"""
+  at=over.pop('at','127.0.0.1')
+  h={'Host':f'{at}:{self.port}','Origin':f'http://{at}:{self.port}','Cookie':self.cookie}
   h.update({k.title():v for k,v in over.items()})
-  c=http.client.HTTPConnection('127.0.0.1',self.port,timeout=30)
+  c=http.client.HTTPConnection(at,self.port,timeout=30)
   try:
    c.putrequest(method,path,skip_host=True)
    data=b'' if body is None else body if isinstance(body,bytes) else json.dumps(body).encode()
@@ -73,9 +82,9 @@ class Server:
   """答えのクッキー（印）。渡されなければ None。"""
   m=re.match(r'(datarelay_login_\d+=\w+);',answer[1].get('set-cookie',''));return m and m[1]
 
- def login(self,name,password):
+ def login(self,name,password,**over):
   """ログインの頁から送る。(番号, 印)。"""
-  r=self.ask('POST','/login',urllib.parse.urlencode({'name':name,'password':password}).encode(),cookie=None);return r[0],self.token(r)
+  r=self.ask('POST','/login',urllib.parse.urlencode({'name':name,'password':password}).encode(),cookie=None,**over);return r[0],self.token(r)
 
  def person(self,name,role,password='password-1'):
   """利用者を足してログインする。(番号, 印)。"""
@@ -125,9 +134,7 @@ class ServerTest(unittest.TestCase):
 
  def test_only_this_machine_can_reach_it(self):
   """127.0.0.1 以外の自分の住所では、つながらない（0.0.0.0 で待っていない）。"""
-  mine={a[4][0] for a in socket.getaddrinfo(socket.gethostname(),None,socket.AF_INET)}-{'127.0.0.1'}
-  for ip in mine:
-   if ip.startswith('127.') and os.name=='nt':continue
+  for ip in my_addresses():
    with socket.socket() as c:
     c.settimeout(3)
     self.assertNotEqual(c.connect_ex((ip,self.s.port)),0,ip)
@@ -447,6 +454,84 @@ class TakeTest(unittest.TestCase):
   self.get(job='値',value='西',format='csv')
   a=self.s.json('GET','/api/server/actions')[1]['actions']
   self.assertEqual(sum(x['act']=='ファイルを受け取る' and x['target']=='値_西.csv' and x['who']=='受け取る人' for x in a),1,'用意だけでは残さない')
+
+
+class NetworkTest(unittest.TestCase):
+ """ほかの PC から開けるようにする。この PC の番号（127.0.0.1 ではない物）でつなぐと、サーバーからは、ほかの PC と同じに見える。"""
+ @classmethod
+ def setUpClass(cls):
+  mine=my_addresses();inside=[ip for ip in mine if ipaddress.ip_address(ip).is_private and not ip.startswith(('192.0.2.','169.254.'))]
+  cls.far=inside[0] if inside else None;cls.outside=[ip for ip in mine if ip not in inside and not ip.startswith('169.254.')]
+  cls.tmp=tempfile.TemporaryDirectory(ignore_cleanup_errors=True);cls.home=pathlib.Path(cls.tmp.name)/'home';cls.share=pathlib.Path(cls.tmp.name)/'共有';cls.share.mkdir()
+  cls.s=Server(cls.home);cls.s.person('管理する人','manage');cls.s.person('見る人','view')
+
+ @classmethod
+ def tearDownClass(cls):
+  cls.s.stop();cls.tmp.cleanup()
+
+ def setUp(self):
+  self.assertEqual(self.places([self.share]),200);self.turn(False)
+ def places(self,folders):return self.s.json('PUT','/api/server/places',{'folders':[str(f) for f in folders]})[0]
+ def turn(self,on,**k):return self.s.json('PUT','/api/server/network',{'open':on},**k)
+ def reached(self,ip):
+  with socket.socket() as c:c.settimeout(3);return c.connect_ex((ip,self.s.port))==0
+ def need_far(self):
+  if not self.far:self.skipTest('この PC に、社内で使う番号（プライベート アドレス）が無い')
+
+ def test_it_opens_and_closes_without_a_restart(self):
+  self.need_far();self.assertFalse(self.reached(self.far))
+  st,b=self.turn(True);self.assertEqual((st,b['open'],b['here'],b['people'],b['places']),(200,True,True,2,1),b)
+  self.assertEqual(self.s.ask('GET','/',cookie=None,at=self.far)[0],401,'ログインの頁が出る')
+  self.assertEqual(self.s.json('GET','/api/server/network')[1]['came']['ip'],self.far)
+  self.assertEqual(self.s.ask('GET','/',origin=None)[0],200,'サーバーの中からも、続けて使える')
+  # つないだままの通信も、閉じたら止まる
+  c=http.client.HTTPConnection(self.far,self.s.port,timeout=30)
+  try:
+   c.request('GET','/');r=c.getresponse();r.read();self.assertEqual(r.status,401)
+   self.assertEqual(self.turn(False)[0],200)
+   try:c.request('GET','/');r=c.getresponse();r.read();self.assertEqual(r.status,403)
+   except OSError:pass
+  finally:c.close()
+  self.assertFalse(self.reached(self.far));self.assertTrue(self.reached('127.0.0.1'))
+
+ def test_people_sign_in_from_another_pc(self):
+  self.need_far();self.turn(True)
+  st,who=self.s.login('見る人','password-1',at=self.far);self.assertEqual(st,303);self.assertTrue(who)
+  st,me=self.s.json('GET','/api/server/me',cookie=who,at=self.far);self.assertEqual((st,me['name'],me['local'],me['far']),(200,'見る人',False,True))
+  html=self.s.ask('GET','/',cookie=who,at=self.far)[2].decode();self.assertIn('data-sv-far',html)
+  self.assertNotIn('data-sv-far',self.s.ask('GET','/')[2].decode())
+  self.assertIn(self.far,[a['target'] for a in self.s.json('GET','/api/server/actions')[1]['actions'] if a['act']=='ログイン'],'どこから入ったかも残す')
+
+ def test_what_only_the_server_pc_may_do(self):
+  self.need_far();self.turn(True);_,boss=self.s.login('管理する人','password-1',at=self.far);far=dict(cookie=boss,at=self.far)
+  self.assertEqual(self.s.ask('GET',f'/?key={self.s.key}',cookie=None,origin=None,at=self.far)[0],401,'鍵を知っていても、離れた所からは入れない')
+  self.assertEqual(self.s.ask('GET','/api/config',at=self.far)[0],401,'サーバー本体の印も、離れた所では効かない')
+  st,b=self.s.json('POST','/api/login',{'server':'x','user':'y','password':'z'},**far);self.assertEqual((st,b['kind']),(403,'only_here'),b)
+  st,b=self.turn(False,**far);self.assertEqual(st,400);self.assertIn('サーバーの PC',b['error'])
+  self.assertEqual(self.s.json('POST','/api/server/network-settings',{},**far)[0],404,'サーバーの PC の Windows の設定は、離れた所から開けない')
+  self.assertEqual(self.s.json('GET','/api/server/network',**far)[1]['open'],True)
+  self.assertEqual(self.s.ask('GET','/',cookie=boss,at=self.far,host=f'evil.example:{self.s.port}')[0],421)
+
+ def test_addresses_from_outside_are_turned_away(self):
+  if not self.outside:self.skipTest('この PC に、社内の番号ではない番号が無い')
+  self.turn(True);ip=self.outside[0]
+  self.assertEqual(self.s.ask('GET','/',cookie=None,at=ip)[0],403);self.assertEqual(self.s.login('見る人','password-1',at=ip)[0],403)
+  self.assertEqual(self.s.json('GET','/api/server/network')[1]['turned_away']['ip'],ip)
+
+ def test_places_come_first(self):
+  self.assertEqual(self.places([]),200)
+  st,b=self.turn(True);self.assertEqual(st,400);self.assertIn('読み書きできる場所',b['error'])
+  self.places([self.share]);self.assertEqual(self.turn(True)[0],200)
+  self.assertEqual((self.places([]),self.places([self.share])),(400,200),'開けているあいだは、どこでも使える形へ戻せない')
+
+ def test_only_managers_see_it_and_it_lasts(self):
+  _,view=self.s.login('見る人','password-1');self.assertEqual(self.s.json('GET','/api/server/network',cookie=view)[0],403);self.assertEqual(self.turn(True,cookie=view)[0],403)
+  with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+   home=pathlib.Path(t)/'home';home.mkdir();(home/'network.json').write_text('{"open": true}','utf-8');s=Server(home)
+   try:
+    self.assertTrue(s.json('GET','/api/server/network')[1]['open'],'起こし直しても、決めたとおりに開く')
+    if self.far:self.assertEqual(s.ask('GET','/',cookie=None,at=self.far)[0],401)
+   finally:s.stop()
 
 
 class PlacesTest(unittest.TestCase):

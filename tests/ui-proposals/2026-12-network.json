@@ -1,0 +1,173 @@
+{
+ "topic": "サーバー版で、管理する人が「ほかの PC から開ける」ようにし、URL を伝える欄",
+ "proposals": "2026-12-network.js",
+ "sizes": [
+  "1728x1152",
+  "1536x864"
+ ],
+ "scenes": {
+  "start": "まだ開けていない。読み書きできる場所を決めていない",
+  "open": "開けていて、ほかの PC から届いている",
+  "stuck": "開けたが、Windows の許可が無い"
+ },
+ "rounds": [
+  {
+   "n": 1,
+   "scores": {
+    "今": {
+     "order": 1,
+     "chunk": 2,
+     "hierarchy": 2,
+     "visual": 1,
+     "steps": 0,
+     "no_thinking": 0,
+     "intuitive": 2,
+     "beauty": 13,
+     "consistency": 15,
+     "deduct": -10,
+     "total": 26,
+     "why": "入口が無い"
+    },
+    "A": {
+     "order": 4,
+     "chunk": 4,
+     "hierarchy": 3,
+     "visual": 5,
+     "steps": 5,
+     "no_thinking": 3,
+     "intuitive": 5,
+     "beauty": 14,
+     "consistency": 14,
+     "deduct": -20,
+     "total": 37,
+     "why": "止まっているのに「開けます」と出る。先に場所を決めることが分からない"
+    },
+    "B": {
+     "order": 8,
+     "chunk": 6,
+     "hierarchy": 5,
+     "visual": 7,
+     "steps": 7,
+     "no_thinking": 7,
+     "intuitive": 8,
+     "beauty": 16,
+     "consistency": 15,
+     "deduct": 0,
+     "total": 79,
+     "why": "番号の付いた手順。順は最も分かりやすいが、済んだ 4 行が URL より上に残る"
+    },
+    "C": {
+     "order": 6,
+     "chunk": 7,
+     "hierarchy": 7,
+     "visual": 7,
+     "steps": 7,
+     "no_thinking": 8,
+     "intuitive": 8,
+     "beauty": 17,
+     "consistency": 16,
+     "deduct": 0,
+     "total": 83,
+     "why": "いまの状態と、次に押す物 1 つを帯で出す。準備の場面だけ、下から上へ戻る"
+    },
+    "D": {
+     "order": 7,
+     "chunk": 6,
+     "hierarchy": 6,
+     "visual": 8,
+     "steps": 9,
+     "no_thinking": 7,
+     "intuitive": 8,
+     "beauty": 15,
+     "consistency": 16,
+     "deduct": -5,
+     "total": 77,
+     "why": "つながりの図。いちばん伝わるが、暗号化の注意と URL の見出しが無く、ボタンの言葉がそろわない"
+    },
+    "E": {
+     "order": 4,
+     "chunk": 3,
+     "hierarchy": 3,
+     "visual": 3,
+     "steps": 5,
+     "no_thinking": 3,
+     "intuitive": 5,
+     "beauty": 12,
+     "consistency": 14,
+     "deduct": -10,
+     "total": 42,
+     "why": "8 行の表。どれも同じ重さに見える"
+    },
+    "F": {
+     "order": 5,
+     "chunk": 4,
+     "hierarchy": 6,
+     "visual": 6,
+     "steps": 5,
+     "no_thinking": 6,
+     "intuitive": 6,
+     "beauty": 16,
+     "consistency": 15,
+     "deduct": -10,
+     "total": 59,
+     "why": "「利用者」の欄に置く。入口が分からず、コピーの隣に「開けないようにする」がある"
+    },
+    "G": {
+     "order": 6,
+     "chunk": 5,
+     "hierarchy": 4,
+     "visual": 4,
+     "steps": 10,
+     "no_thinking": 8,
+     "intuitive": 7,
+     "beauty": 15,
+     "consistency": 15,
+     "deduct": -10,
+     "total": 64,
+     "why": "渡す案内の文から始める。1 回で済むが、状態が弱く、押し間違えやすい"
+    }
+   },
+   "winner": "C"
+  }
+ ],
+ "picked": "C",
+ "why": "1 回目に 83 点で合格（下限 80）。2 位の B（79）・D（77）とは僅差で、「状態が一目で分かる」と「次にすることが分かる」の合計は C と D が 15、B が 14。C と D はどちらも押し間違いの減点が無く、合計の高い C にした。D の図と 1 回で済むボタン、G の案内の文を取り入れて作った",
+ "built": [
+  {
+   "n": 1,
+   "score": {
+    "order": 7,
+    "chunk": 6,
+    "hierarchy": 6,
+    "visual": 7,
+    "steps": 9,
+    "no_thinking": 8,
+    "intuitive": 9,
+    "beauty": 17,
+    "consistency": 17,
+    "deduct": -5,
+    "total": 81,
+    "why": "開ける前に、暗号化していないことが出ていない。始められなかったときの直し方が無く、英語が出る。まだ届いていないのに緑で、線がつながっている。「使う人」と「利用者」の 2 つの言葉"
+   },
+   "fixed": "暗号化していない注意を、開ける前にも出す・始められなかったときの直し方・届くまでは緑にせず線も点線に・Windows の設定を開くボタン・絞る場所を見る・言葉を「利用者」にそろえる・番号の URL のコピー"
+  },
+  {
+   "n": 2,
+   "score": {
+    "order": 7,
+    "chunk": 6,
+    "hierarchy": 6,
+    "visual": 7,
+    "steps": 9,
+    "no_thinking": 8,
+    "intuitive": 8,
+    "beauty": 16,
+    "consistency": 17,
+    "deduct": 0,
+    "total": 84,
+    "why": "帯の色と 1 文、3 つをつなぐ図で、開けるか・どこで止まっているかが分かる。始められなかったことが図に出ない・会社の決まりのときの順番があいまい・利用者がいない知らせが後に来る"
+   },
+   "fixed": "合格（選んだ案の 83 点以上）。このあと、始められなかったことを図にも出す・先に試すことを書く・利用者がいない知らせを帯のすぐ下へ・「届いた」を「開かれた」に・図の幅。ここは採点し直していない"
+  }
+ ]
+}

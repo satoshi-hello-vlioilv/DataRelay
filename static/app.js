@@ -7,7 +7,7 @@ let layoutCache=[],layoutMeta={encodings:[],units:[],trims:[],modes:[],delimiter
 let joinCache=[],joinMeta={types:[],formats:[],layouts:[],max_sources:8},jnEditing=null,jnSearch='',
     jnProbe={},jnPreviewTimer=null,jnColMode='auto',
     jnCandidates=[],jnCandLoaded=false,jnPickFor=-1,jnPickQ='',jnPickIdx=0,
-    jnMode={},jnHints={},jnHintBusy={},jnHintOpen={};const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],E=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));const uid=()=>crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random();function toast(t){let el=$('#toast'),top=[...document.querySelectorAll('dialog[open]')].pop();(top||document.body).appendChild(el);el.textContent=t;el.style.display='block';setTimeout(()=>el.style.display='none',2500)}/* 知らせは開いているダイアログの中に出す（外に出すと覆いの下に隠れる。2.6.0） *//* 設定は変えた瞬間に保存する。保存ボタンの押し忘れで、画面に見えている設定と
+    jnMode={},jnHints={},jnHintBusy={},jnHintOpen={};const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],E=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));const uid=()=>crypto.randomUUID?crypto.randomUUID():'10000000-1000-4000-8000-100000000000'.replace(/[018]/g,c=>(c^crypto.getRandomValues(new Uint8Array(1))[0]&15>>c/4).toString(16));/* randomUUID は、暗号化していない所（http）には無い。同じ形の番号を、同じ OS の乱数から作る */function toast(t){let el=$('#toast'),top=[...document.querySelectorAll('dialog[open]')].pop();(top||document.body).appendChild(el);el.textContent=t;el.style.display='block';setTimeout(()=>el.style.display='none',2500)}/* 知らせは開いているダイアログの中に出す（外に出すと覆いの下に隠れる。2.6.0） *//* 設定は変えた瞬間に保存する。保存ボタンの押し忘れで、画面に見えている設定と
    実際に使われる設定が食い違うことがあったため、押す操作そのものを無くした。 */
 let saveTimer=null,saveSeq=0,saveRetry=0;
 function saveState(text,kind){let e=$('#dirty');if(e){e.textContent=text;e.className='autosave-state '+(kind||'')}}
@@ -1201,7 +1201,15 @@ function exportJobs(ids){
  location.href='/api/bundle/export?parts=jobs,schedules,layouts,recipes&job_ids='+encodeURIComponent(ids.join(','));
  toast(ids.length===1?'この対象の登録内容を書き出しました':`選択した ${ids.length}件の登録内容を書き出しました`);
 }
-async function copyTextValue(v,label){try{await navigator.clipboard.writeText(v||'');toast(label+'をコピーしました')}catch{toast('クリップボードへコピーできませんでした')}}
+/* 写す。写せたら true。暗号化していない所（http。サーバー版をほかの PC から開いたとき）では navigator.clipboard が無いので、選んで写す */
+async function toClipboard(text){
+ if(navigator.clipboard)try{await navigator.clipboard.writeText(text);return true}catch{}
+ let t=document.createElement('textarea'),from=document.activeElement;t.value=text;t.style.cssText='position:fixed;top:0;opacity:0';
+ // 開いている小窓（dialog）の外は選べないので、その中に置く
+ ([...document.querySelectorAll('dialog[open]')].pop()||document.body).append(t);t.select();
+ let ok=document.execCommand('copy');t.remove();from?.focus?.();return ok;
+}
+async function copyTextValue(v,label){toast(await toClipboard(v||'')?label+'をコピーしました':'クリップボードへコピーできませんでした')}
 async function openJobOutput(j){try{let r=await fetch('/api/open-path',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:j.output_folder||cfg.default_output_folder})}),d=await r.json();toast(r.ok&&d.ok?'出力先を開きました':d.error||'出力先を開けませんでした')}catch{toast('出力先を開けませんでした')}}
 function duplicateJob(j){let n=structuredClone(j);n.id=uid();n.name+=' コピー';n.schedules=(n.schedules||[]).map(r=>({...r,id:uid(),enabled:false}));cfg.jobs.splice(cfg.jobs.indexOf(j)+1,0,n);render();dirty()}
 /* 右クリックの操作盤。一覧の行から、その対象について「よくやること」へ直行できる。
@@ -2121,7 +2129,7 @@ function stripLogNoise(text){
   .map(x=>x.replace(/\s*｜\s*LOG_DEDUP [^\n]*$/,''))
   .join('\n');
 }
-function textToClipboard(text,msg){text=stripLogNoise(text);if(!text?.trim())return toast('コピー対象のログがありません');navigator.clipboard?.writeText(text).then(()=>toast(msg)).catch(()=>{let ta=document.createElement('textarea');ta.value=text;document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();toast(msg)})}
+function textToClipboard(text,msg){text=stripLogNoise(text);if(!text?.trim())return toast('コピー対象のログがありません');toClipboard(text).then(ok=>toast(ok?msg:'クリップボードへコピーできませんでした'))}
 let lastRunning=false,activeRunId='',activeExecutionMode='serial';
 /* 画面を開いた最初の1回。ページを開いた時点ですでに走っていた実行だけ、進捗を畳んだ
    状態から始める（自分で押した実行まで畳むと、終わったときの結果が出てこない）。 */
@@ -6909,7 +6917,7 @@ function renderReleaseEntry(st){
  box.className='rel-place';box.hidden=!e;if(!e)return;
  box.innerHTML='<b>新しいPCへ</b>'+(e.exists?`<code>${E(e.path)}</code><button type="button" class="secondary" id="rel-copy-entry">アドレスをコピー</button><small>このアドレスを渡して、ダブルクリックしてもらいます。そのPCへ配る版を写して開きます</small>`
   :'<small>配る版を決めると、置き場に入口（DataRelay.exe）ができ、渡すアドレスをここに出します。</small>');
- let cp=$('#rel-copy-entry');if(cp)cp.onclick=()=>navigator.clipboard?.writeText(e.path).then(()=>toast('入口のアドレスをコピーしました')).catch(()=>toast('コピーできませんでした'));
+ let cp=$('#rel-copy-entry');if(cp)cp.onclick=()=>copyTextValue(e.path,'入口のアドレス');
 }
 function renderReleaseFleet(st,want){
  let box=$('#rel-fleet'),f=(st.fleet||[]).slice().sort((a,b)=>(a.stale-b.stale)||(b.outdated-a.outdated)||(a.age-b.age));

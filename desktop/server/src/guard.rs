@@ -7,19 +7,30 @@
 
 pub struct Guard {
     port: u16,
+    /// この PC の名前（小文字）
+    names: Vec<String>,
 }
 
 impl Guard {
-    pub fn new(port: u16) -> Self {
-        Guard { port }
+    pub fn new(port: u16, names: Vec<String>) -> Self {
+        Guard { port, names }
+    }
+
+    /// 宛先が、このサーバーの名前か、番号（IP アドレス）か。よその頁が引き先を変えられるのは名前だけなので、番号は、どれでも通してよい。
+    fn ours(&self, host: &str) -> bool {
+        let name = match host.strip_suffix(&format!(":{}", self.port)) {
+            Some(n) => n,
+            None if self.port == 80 => host, // 80 は、ブラウザーが省く
+            None => return false,
+        };
+        let name = name.to_lowercase();
+        name == "localhost" || name.parse::<std::net::Ipv4Addr>().is_ok() || self.names.contains(&name)
     }
 
     /// 通してよければ Ok。断るなら（番号, 理由）。
     pub fn check(&self, method: &str, host: Option<&str>, origin: Option<&str>) -> Result<(), (u16, &'static str)> {
-        let own = [format!("127.0.0.1:{}", self.port), format!("localhost:{}", self.port)];
-        let host = host.filter(|h| own.iter().any(|o| o.eq_ignore_ascii_case(h)));
-        let Some(host) = host else {
-            return Err((421, "この宛先では開けません。http://127.0.0.1 から始まる URL で開いてください。"));
+        let Some(host) = host.filter(|h| self.ours(h)) else {
+            return Err((421, "この宛先では開けません。管理する人から聞いた URL を、そのまま使って開いてください。"));
         };
         // 読むだけの問い合わせでなければ、送り元がこの画面であることを確かめる（ブラウザーは書き込みに必ず Origin を付ける）
         let reads = matches!(method, "GET" | "HEAD");
@@ -48,15 +59,22 @@ mod tests {
     const OWN: &str = "http://127.0.0.1:5031";
 
     fn check(method: &str, host: Option<&str>, origin: Option<&str>) -> u16 {
-        Guard::new(5031).check(method, host, origin).map_or_else(|(n, _)| n, |_| 200)
+        Guard::new(5031, vec!["pc-01".into(), "pc-01.corp.example".into()]).check(method, host, origin).map_or_else(|(n, _)| n, |_| 200)
     }
 
     #[test]
     fn a_borrowed_name_is_refused() {
         assert_eq!((check("GET", Some(HOST), None), check("GET", Some("localhost:5031"), None)), (200, 200));
-        for host in [None, Some("evil.example:5031"), Some("127.0.0.1"), Some("127.0.0.1:80"), Some("127.0.0.1:5031.evil.example")] {
+        for host in ["PC-01:5031", "pc-01.corp.example:5031", "192.168.1.5:5031"] {
+            assert_eq!(check("GET", Some(host), None), 200, "{host}");
+            assert_eq!(check("POST", Some(host), Some(&format!("http://{host}"))), 200, "{host}");
+            assert_eq!(check("POST", Some(host), Some(OWN)), 403, "{host}");
+        }
+        let bad = ["evil.example:5031", "pc-01.evil.example:5031", "pc-01", "127.0.0.1", "127.0.0.1:80", "127.0.0.1:5031.evil.example", ""];
+        for host in bad.into_iter().map(Some).chain([None]) {
             assert_eq!(check("GET", host, None), 421, "{host:?}");
         }
+        assert!(Guard::new(80, vec![]).check("GET", Some("192.168.1.5"), None).is_ok(), "80 は、ブラウザーが省く");
     }
 
     #[test]

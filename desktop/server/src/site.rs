@@ -1,5 +1,5 @@
 //! 問い合わせの振り分け。順番に確かめ、通った物だけを中身へ渡す:
-//!   1. この画面からの問い合わせか（guard.rs）
+//!   1. 通してよい相手か（network.rs。ほかの PC から開けるようにしてあり、社内の番号からか）・この画面からの問い合わせか（guard.rs）
 //!   2. だれか（session.rs）。鍵つきの URL とログインの頁だけは、だれでも送れる
 //!   3. その人の役割でできることか（roles.rs。表に無い物は通さない）
 //!
@@ -9,7 +9,9 @@
 use crate::accounts::{new_password, Account, Accounts, Change};
 use crate::audit::Audit;
 use crate::files;
+use crate::firewall;
 use crate::guard::{same, Guard};
+use crate::network::{Network, Peer};
 use crate::pages;
 use crate::places;
 use crate::roles::{self, Role, Stop, ROLES};
@@ -17,7 +19,7 @@ use crate::session::{Sessions, Who};
 use crate::take::{self, Want};
 use crate::words;
 use axum::body::Body;
-use axum::extract::{Request, State};
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{header, HeaderMap, Response};
 use datarelay_core::fence::{self, Fence};
 use datarelay_core::web::{self, error_reply};
@@ -31,13 +33,15 @@ use std::time::Instant;
 
 /// 1 回に受け取る本文の大きさの上限。画面が送る物のうち一番大きいのは、見本のファイルと設定のひとまとめ。
 const BODY_LIMIT: usize = 64 * 1024 * 1024;
-/// サーバー版だけの画面の部品（利用者・操作の記録・自分の札・サーバーの中のファイルを選ぶ小窓・できたファイルを受け取るボタン・読み書きできる場所）。exe に組み込み、画面を返すときに足す。
+/// サーバー版だけの画面の部品（利用者・操作の記録・自分の札・サーバーの中のファイルを選ぶ小窓・できたファイルを受け取るボタン・ほかの PC から開く・読み書きできる場所）。exe に組み込み、画面を返すときに足す。
 const UI_JS: &str = concat!(
     include_str!("../ui/server.js"),
     "\n",
     include_str!("../ui/files.js"),
     "\n",
     include_str!("../ui/take.js"),
+    "\n",
+    include_str!("../ui/network.js"),
     "\n",
     include_str!("../ui/places.js")
 );
@@ -59,12 +63,15 @@ const WINDOW_ONLY: [&str; 7] = [
 /// デスクトップ版を各 PC へ配り、そこで使い始めるための仕組み（共通設定の「配布と更新」）。サーバーは写しを配って動く物ではないので、
 /// 画面に出さず（ui/server.css）、受け口も閉じる。「既定の設定」は、当てると全員の一覧が入れ替わるので、とくに通さない。
 const FOR_DESKTOPS: [&str; 4] = ["/api/release/", "/api/shortcut", "/api/defaults", "/api/users-root"];
+/// サーバーの PC の画面からだけ受け付ける操作。Navigator のパスワードを、暗号化していない通信に流さない。
+const ONLY_HERE: [(&str, &str); 1] = [("POST", "/api/login")];
 
 pub struct Site {
     pub program: PathBuf,
     pub core: Arc<Core>,
     pub port: u16,
     pub guard: Guard,
+    pub network: Network,
     /// サーバー本体で開くための鍵（起動のたびに変わる）
     pub key: String,
     pub accounts: Accounts,
@@ -91,6 +98,7 @@ struct Person {
 
 /// 通す問い合わせの中身。
 struct Call {
+    peer: Peer,
     method: String,
     path: String,
     query: String,
@@ -136,7 +144,8 @@ impl Site {
     }
 
     /// ログイン（POST /login。頁のフォームから）。
-    fn log_in(&self, form: &[u8]) -> Reply {
+    fn log_in(&self, peer: Peer, form: &[u8]) -> Reply {
+        let from = if peer.here() { String::new() } else { peer.0.to_string() };
         let text = String::from_utf8_lossy(form).replace('+', " ");
         let field = |k: &str| {
             text.split('&')
@@ -155,12 +164,12 @@ impl Site {
         match found {
             Some(a) => {
                 self.sessions.passed(&name);
-                self.note(&known, "ログイン", "", 200);
+                self.note(&known, "ログイン", &from, 200);
                 self.accounts.logged_in(&a.id, &self.core.stamp());
                 self.enter(Who::Account(a.id))
             }
             None => {
-                self.note(&known, "ログイン", "", 401);
+                self.note(&known, "ログイン", &from, 401);
                 pages::login(401, &name, "名前かパスワードが違います。", false)
             }
         }
@@ -186,7 +195,11 @@ impl Site {
     fn plain_answer(&self, me: &Person, c: &Call) -> Reply {
         let (method, path) = (c.method.as_str(), c.path.as_str());
         if let Some(rest) = path.strip_prefix("/api/server/") {
-            return web::dress(self.own(me, method, rest, &c.body), "server");
+            return web::dress(self.own(me, c, rest), "server");
+        }
+        if !c.peer.here() && ONLY_HERE.contains(&(method, path)) {
+            let why = "この登録は、サーバーの PC の画面で行ってください（パスワードを、暗号化していない通信に流さないため）。";
+            return web::dress(error_reply(403, "only_here", why), "server");
         }
         if (method, path) == ("POST", "/api/shutdown-app") && me.id.is_none() {
             (self.quit)();
@@ -202,7 +215,7 @@ impl Site {
             return web::dress(text, "server");
         }
         if let Some(r) = web::screen(&self.program, method, path, &c.query) {
-            let r = if path == "/" { with_ui(r, me.role) } else { r };
+            let r = if path == "/" { with_ui(r, me.role, !c.peer.here()) } else { r };
             return web::dress(r, "server");
         }
         let rule = roles::rule(method, path);
@@ -239,7 +252,8 @@ impl Site {
     }
 
     /// サーバー版だけの問い合わせ（/api/server/…）: 自分のこと・利用者の一覧・操作の記録。
-    fn own(&self, me: &Person, method: &str, rest: &str, body: &[u8]) -> Reply {
+    fn own(&self, me: &Person, c: &Call, rest: &str) -> Reply {
+        let (method, body) = (c.method.as_str(), c.body.as_slice());
         let sent: Value = if body.is_empty() { json!({}) } else { serde_json::from_slice(body).unwrap_or(Value::Null) };
         let done = |r: Result<Value, String>| match r {
             Ok(v) => Reply::json(200, &v),
@@ -253,7 +267,7 @@ impl Site {
                 let can = json!({"run": me.role >= Role::Run, "edit": me.role >= Role::Edit, "manage": me.role >= Role::Manage});
                 return Reply::json(
                     200,
-                    &json!({"ok": true, "name": me.name, "role": me.role.id(), "role_label": me.role.label(), "local": me.id.is_none(), "window": self.window, "can": can}),
+                    &json!({"ok": true, "name": me.name, "role": me.role.id(), "role_label": me.role.label(), "local": me.id.is_none(), "far": !c.peer.here(), "window": self.window, "can": can}),
                 );
             }
             ("POST", "password") => return done(self.own_password(me, &sent)),
@@ -280,16 +294,54 @@ impl Site {
             ("GET", None) if rest == "actions" => Reply::json(200, &json!({"ok": true, "actions": self.audit.last(200)})),
             ("GET", None) if rest == "places" => done(places::show(&self.core)),
             ("PUT", None) if rest == "places" => {
-                let made = places::decide(&self.core, &sent);
+                // 開けているあいだに、どこでも読み書きできる形へは戻さない
+                let bare = self.network.is_open() && sent["folders"].as_array().is_some_and(Vec::is_empty);
+                let made = match bare {
+                    true => Err("ほかの PC から開けるようにしているあいだは、場所を 1 つ以上決めておいてください".into()),
+                    false => places::decide(&self.core, &sent),
+                };
                 let kept = made.as_ref().map_or(String::new(), |f| if f.is_empty() { "絞らない".into() } else { f.join("、") });
                 self.note(&me.name, "読み書きできる場所を決める", &kept, if made.is_ok() { 200 } else { 400 });
                 done(made.and_then(|_| places::show(&self.core)))
             }
+            ("GET", None) if rest == "network" => Reply::json(200, &self.reach(c)),
+            ("PUT", None) if rest == "network" => done(self.open_up(me, c, &sent)),
+            ("POST", None) if rest == "network-settings" && c.peer.here() => done(firewall::settings().map(|_| json!({"ok": true}))),
             ("POST", None) if rest == "accounts" => done(self.add_account(me, &sent)),
             ("PUT", Some(("accounts", id))) => done(self.change_account(me, id, &sent)),
             ("DELETE", Some(("accounts", id))) => done(self.remove_account(me, id)),
             _ => error_reply(404, "not_found", "ありません。"),
         }
+    }
+
+    /// ほかの PC から開けるか（いまの様子と、開ける前に済ませること）。
+    fn reach(&self, c: &Call) -> Value {
+        let mut now = self.network.show();
+        now["here"] = json!(c.peer.here());
+        now["places"] = json!(fence::folders().map_or(0, |f| f.len()));
+        now["people"] = json!(self.accounts.all().iter().filter(|a| a.active).count());
+        now
+    }
+
+    /// ほかの PC から開けるようにする・やめる。サーバーの PC の画面からだけ（離れた所から閉じると、自分も戻せなくなる）。
+    fn open_up(&self, me: &Person, c: &Call, sent: &Value) -> Result<Value, String> {
+        let open = sent["open"].as_bool().ok_or("送られた形が正しくありません")?;
+        if !c.peer.here() {
+            return Err("切り替えは、サーバーの PC の画面で行ってください".into());
+        }
+        if open && fence::folders().is_none_or(|f| f.is_empty()) {
+            return Err("先に「読み書きできる場所」を決めてください".into());
+        }
+        // 許可を先に足す（あとにすると、Windows が別の確かめを出す）。会社で許可を済ませてあるときは、足さずに進める
+        if open && sent["firewall"] == true {
+            let made = firewall::allow(self.port);
+            self.note(&me.name, "ファイアウォールの許可を足す", "", if made.is_ok() { 200 } else { 400 });
+            made?;
+        }
+        let made = self.network.set(open);
+        let act = if open { "ほかの PC から開けるようにする" } else { "ほかの PC から開けないようにする" };
+        self.note(&me.name, act, "", if made.is_ok() { 200 } else { 400 });
+        made.map(|_| self.reach(c))
     }
 
     /// できたファイルを渡す（GET /api/server/take?job=…&value=…&format=…）。だれが何を受け取ったかも残す。
@@ -441,12 +493,12 @@ fn ui_part(path: &str) -> Option<Reply> {
     Some(Reply { status: 200, headers, body: text.as_bytes().to_vec() })
 }
 
-/// 画面に、サーバー版の部品と、この人の役割を足す。役割を先に書いておくので、使えない操作が一瞬見えることもない。
-fn with_ui(mut r: Reply, role: Role) -> Reply {
+/// 画面に、サーバー版の部品と、この人の役割・ほかの PC から開いているかを足す。役割を先に書いておくので、使えない操作が一瞬見えることもない。
+fn with_ui(mut r: Reply, role: Role, far: bool) -> Reply {
     if r.status == 200 {
         let html = String::from_utf8_lossy(&r.body)
             .replacen("</head>", "<link rel=\"stylesheet\" href=\"/server/ui.css\"></head>", 1)
-            .replacen("<body", &format!("<body data-sv-role=\"{}\"", role.id()), 1);
+            .replacen("<body", &format!("<body data-sv-role=\"{}\"{}", role.id(), if far { " data-sv-far" } else { "" }), 1);
         let html = match html.rfind("</body>") {
             Some(i) => format!("{}<script src=\"/server/ui.js\"></script>{}", &html[..i], &html[i..]),
             None => html,
@@ -488,16 +540,20 @@ async fn aside(api: bool, f: impl FnOnce() -> Reply + Send + 'static) -> Respons
     respond(tokio::task::spawn_blocking(f).await.unwrap_or_else(|_| refuse(500, "処理が途中で止まりました。", api)))
 }
 
-pub async fn handle(State(site): State<Arc<Site>>, req: Request) -> Response<Body> {
+pub async fn handle(State(site): State<Arc<Site>>, ConnectInfo(peer): ConnectInfo<Peer>, req: Request) -> Response<Body> {
     let (parts, body) = req.into_parts();
     let (method, path) = (parts.method.as_str().to_string(), parts.uri.path().to_string());
     let query = parts.uri.query().unwrap_or("").to_string();
     let api = path.starts_with("/api/");
+    if let Err(why) = site.network.check(peer, || site.core.stamp()) {
+        return respond(refuse(403, why, api));
+    }
     if let Err((status, why)) = site.guard.check(&method, text(&parts.headers, header::HOST), text(&parts.headers, header::ORIGIN)) {
         return respond(refuse(status, why, api));
     }
     if let (true, Some(k)) = (method == "GET" && path == "/", query.split('&').find_map(|kv| kv.strip_prefix("key="))) {
-        if !same(k, &site.key) {
+        // サーバー本体として開けるのは、サーバーの PC の中からだけ
+        if !same(k, &site.key) || !peer.here() {
             return respond(refuse(
                 401,
                 "鍵が違います。サーバーを起こしたときに出た URL で開き直してください（URL は起動のたびに変わります）。",
@@ -509,9 +565,10 @@ pub async fn handle(State(site): State<Arc<Site>>, req: Request) -> Response<Bod
     }
     if (method.as_str(), path.as_str()) == ("POST", "/login") {
         let Ok(form) = axum::body::to_bytes(body, LOGIN_LIMIT).await else { return respond(refuse(413, TOO_LARGE, false)) };
-        return aside(false, move || site.log_in(&form)).await;
+        return aside(false, move || site.log_in(peer, &form)).await;
     }
-    let Some(me) = site.person(text(&parts.headers, header::COOKIE)) else {
+    let me = site.person(text(&parts.headers, header::COOKIE)).filter(|p| p.id.is_some() || peer.here());
+    let Some(me) = me else {
         return respond(match api {
             true => web::dress(error_reply(401, "login", "ログインし直してください。"), "server"),
             false => pages::login(401, "", "", site.accounts.all().is_empty()),
@@ -534,7 +591,7 @@ pub async fn handle(State(site): State<Arc<Site>>, req: Request) -> Response<Bod
         .filter(|(k, _)| **k != header::COOKIE)
         .filter_map(|(k, v)| Some((k.as_str().to_string(), v.to_str().ok()?.to_string())))
         .collect();
-    let call = Call { method, path, query, headers, body: body.to_vec() };
+    let call = Call { peer, method, path, query, headers, body: body.to_vec() };
     aside(api, move || site.answer(&me, &call)).await
 }
 
