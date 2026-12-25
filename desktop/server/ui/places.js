@@ -3,8 +3,7 @@
    押したら、その場で決まる。まちがえても、外を使う対象が「確かめる所」に出て、1 回で足し直せる。 */
 if(SV.manage)(() => {
 'use strict';
-const I={dir:'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z',warn:'M12 4l9 16H3zM12 10v4M12 17v.5',lock:'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',open:'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 6.8-1.2'};
-const ic=(n,s=19)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${I[n]}"/></svg>`;
+const ic=SV.ic,ask=SV.confirm;
 const SHOWN=4;   // 名前を並べる対象の数。残りは数だけ
 let pane,data;
 async function load(p){pane=p;await show(()=>SV.ask('GET','places'))}
@@ -55,15 +54,6 @@ function draw(){
   if(!SV.wholeDrive(r.path))return add();
   ask(pane.querySelector('.sv-mode'),`「${r.path}」は、ドライブ全体です`,'これでは、ほとんど絞れません。中のフォルダーを選ぶときは、「＋ 場所を追加」からやり直してください。','ドライブ全体を使えるようにする',add);
  });
-}
-/* 取り返しの付かないことではないが、起きることが思っているのと逆・大きいときだけ、その場で確かめる */
-function ask(after,head,text,go,then){
- pane.querySelector('.sv-ask')?.remove();
- let z=document.createElement('div');z.className='sv-ask is-stop';
- z.innerHTML='<b></b><p></p><div class="sv-row"><span class="sp"></span><button type="button" class="secondary">キャンセル</button><button type="button" class="sv-go-stop"></button></div>';
- z.querySelector('b').textContent=head;z.querySelector('p').textContent=text;
- let [no,yes]=z.querySelectorAll('button');yes.textContent=go;no.onclick=()=>z.remove();yes.onclick=then;
- after.after(z);no.focus();
 }
 SV.addPane('places','読み書きできる場所','対象が使えるフォルダー',load,'actions');
 // ほかの欄を見ているあいだも気づけるように、開いたときに札だけ付けておく

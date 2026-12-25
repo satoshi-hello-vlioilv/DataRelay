@@ -115,7 +115,7 @@ function choose({initial='',types=null,what='',asked=null,have=[]}={},folder){
 
 /* 「フォルダーを開く」は、サーバーの画面に開いても見えない。場所を写して、それを伝える */
 async function copyPlace(path){
- try{await navigator.clipboard.writeText(path)}catch{let t=document.createElement('textarea');t.value=path;(document.querySelector('dialog[open]')||document.body).append(t);t.select();document.execCommand('copy');t.remove()}
+ await toClipboard(path);
  return `サーバーの中のフォルダーなので、ここからは開けません。場所をコピーしました: ${path}`;
 }
 const inner=window.fetch,reply=(v,status=200)=>new Response(JSON.stringify(v),{status,headers:{'Content-Type':'application/json'}});

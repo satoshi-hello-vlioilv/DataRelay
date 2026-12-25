@@ -5,7 +5,8 @@
 //! ダブルクリックすると、窓が開く（window.rs）。サーバーは同じプロセスの中で動き、窓を閉じても通知領域に残って動き続ける。
 //! `--headless` は、窓を出さずに動かす。サーバー本体で開くための URL（起動ごとの鍵つき）を標準出力に書く。試験と、窓を出せない所のため。
 //! 窓の前の人と、鍵つきの URL で開いた人は、ログインなしで管理できる（最初の利用者を作る・忘れたパスワードを付け直す）。
-//! ログインと役割がある。通信の暗号化（段 2b）をどうするか決めるまで、このサーバーの中からだけ開ける（127.0.0.1）。
+//! ログインと役割がある。はじめは、このサーバーの中からだけ開ける（127.0.0.1）。サーバーの PC の画面で決めると、社内のほかの PC からも開ける
+//! （network.rs）。通信の暗号化（段 2b）は、環境が整ってから。
 //!
 //! 置き場（設定・実行の記録・ログ・作業用のファイル）は、デスクトップ版とは別（既定は %LOCALAPPDATA%\DataRelayServer）。
 //! Navigator の接続情報も、別の名前で持つ。同じ PC でデスクトップ版と並べて動かしても、設定・自動実行・接続情報は混ざらない。
@@ -16,7 +17,9 @@ mod accounts;
 mod audit;
 mod crash;
 mod files;
+mod firewall;
 mod guard;
+mod network;
 mod pages;
 mod places;
 mod roles;
@@ -140,7 +143,7 @@ struct Server {
     /// 初めて使う置き場か（自動実行を止めた状態で始めた）
     fresh: bool,
     io: tokio::runtime::Runtime,
-    listener: tokio::net::TcpListener,
+    door: network::Door,
     _held: std::fs::File,
 }
 
@@ -162,7 +165,7 @@ impl Server {
             .build()
             .map_err(|e| format!("通信の係を起こせません: {e}"))?;
         // 実行役を起こす前に口を取る（取れなければ、何も始めずに終わる）
-        let listener = io.block_on(tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, o.port))).map_err(|e| {
+        let (network, door) = io.block_on(network::start(&home, o.port)).map_err(|e| {
             format!("ポート {} を開けません: {e}\nほかのプログラムが使っているなら、--port で別の番号を指定してください。", o.port)
         })?;
 
@@ -184,7 +187,8 @@ impl Server {
             program,
             core,
             port: o.port,
-            guard: guard::Guard::new(o.port),
+            guard: guard::Guard::new(o.port, network::names()),
+            network,
             key: guard::secret(),
             accounts,
             sessions: session::Sessions::default(),
@@ -193,14 +197,18 @@ impl Server {
             quit,
             opened: false.into(),
         });
-        Ok(Server { site, version, home, fresh, io, listener, _held: held })
+        Ok(Server { site, version, home, fresh, io, door, _held: held })
     }
 
     /// stop が知らせるまで答え続け、後始末（実行中の中断・設定の書き出し）をして返る。
     fn run(self, stop: Arc<Notify>) -> Result<(), String> {
         let core = self.site.core.clone();
-        core.log(&format!("SERVER_START port={} version={} window={}", self.site.port, self.version, self.site.window));
-        let app = axum::Router::new().fallback(site::handle).with_state(self.site);
+        let open = self.site.network.is_open();
+        if let Some(why) = self.site.network.failed() {
+            core.log(&format!("SERVER_OPEN_FAILED port={} {why}", self.site.port));
+        }
+        core.log(&format!("SERVER_START port={} version={} window={} open={open}", self.site.port, self.version, self.site.window));
+        let app = axum::Router::new().fallback(site::handle).with_state(self.site).into_make_service_with_connect_info::<network::Peer>();
         let told = Arc::new(Notify::new());
         let served = self.io.block_on(async {
             let stopping = {
@@ -215,7 +223,7 @@ impl Server {
                 tokio::time::sleep(LINGER).await;
             };
             tokio::select! {
-                r = async { axum::serve(self.listener, app).with_graceful_shutdown(stopping).await } => r,
+                r = async { axum::serve(self.door, app).with_graceful_shutdown(stopping).await } => r,
                 _ = late => Ok(()),
             }
         });
@@ -234,7 +242,7 @@ fn headless(o: &Options) -> Result<(), String> {
         let stop = stop.clone();
         Box::new(move || stop.notify_one())
     })?;
-    println!("DataRelay サーバー版 {}（試作。このサーバーの中からだけ開けます）", server.version);
+    println!("DataRelay サーバー版 {}（試作）", server.version);
     println!("置き場: {}", server.home.display());
     println!("使う人の URL: http://127.0.0.1:{}/ （登録済みの利用者 {} 人）", o.port, server.site.accounts.all().len());
     println!("サーバー本体で管理する URL（ログインなしで利用者を直せます。起動のたびに変わります。人に渡さないでください）:");

@@ -1,11 +1,12 @@
 /* サーバー版だけの画面: 右上の「いま使っている人」、共通設定の「利用者」と「操作の記録」。
    デスクトップ版の画面（static/app.js）のあとに読み、そこの部品（$・E・postJson・bindSettingsNav）を使う。
    できることの判断はサーバー（roles.rs）がする。ここで隠すのは、使えない操作を見せないため（server.css）。 */
-const SV={};   // サーバー版の部品どうしで使い回す物（files.js・take.js・places.js）
+const SV={};   // サーバー版の部品どうしで使い回す物（files.js・take.js・network.js・places.js）
 (() => {
 'use strict';
 const API='/api/server/';
 const role=document.body.dataset.svRole,manage=role==='manage';
+const far='svFar' in document.body.dataset;   // ほかの PC から開いている
 const mark=n=>[...String(n||'？').trim()][0];
 const avatar=n=>`<span class="sv-av" aria-hidden="true">${E(mark(n))}</span>`;
 async function ask(method,path,body){
@@ -54,7 +55,7 @@ function passwordDialog(){
  let d=document.createElement('dialog');d.className='sv-dialog';
  d.innerHTML=`<form class="modal sv"><div class="modalhead"><div><h2>パスワードを変える</h2></div><button type="button" class="iconbtn" aria-label="閉じる">×</button></div>
   <div class="modalbody"><label class="sv-field">いまのパスワード<input name="current" type="password" autocomplete="current-password" required></label>
-  <label class="sv-field">新しいパスワード（8 文字以上）<input name="new" type="password" autocomplete="new-password" minlength="8" required></label><p class="sv-bad" role="alert"></p></div>
+  <label class="sv-field">新しいパスワード（8 文字以上）<input name="new" type="password" autocomplete="new-password" minlength="8" required></label>${far?'<p class="sv-note">通信はまだ暗号化していません。Windows など、ほかで使っているパスワードは使わないでください。</p>':''}<p class="sv-bad" role="alert"></p></div>
   <div class="modalfoot"><button type="button" class="secondary">キャンセル</button><button>変える</button></div></form>`;
  let f=d.querySelector('form'),bad=d.querySelector('.sv-bad');
  d.querySelectorAll('button[type=button]').forEach(b=>b.onclick=()=>d.close());
@@ -64,7 +65,7 @@ function passwordDialog(){
 }
 
 /* ---- 共通設定の欄を足す */
-const ICON={places:'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5zM9 13.5l2 2 4-4',people:'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c.6-3.6 3-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 6.5M18 15c2 .7 3.2 2.3 3.5 5',actions:'M12 7v5l3.5 2M4 5v4h4M4.6 9A8.5 8.5 0 1 1 3.5 13'};
+const ICON={network:'M2.5 6h11v8h-11zM6 18h4M8 14v4M16 9h5.5v9H16zM17.5 21h2.5',places:'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5zM9 13.5l2 2 4-4',people:'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c.6-3.6 3-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 6.5M18 15c2 .7 3.2 2.3 3.5 5',actions:'M12 7v5l3.5 2M4 5v4h4M4.6 9A8.5 8.5 0 1 1 3.5 13'};
 /* next … すぐ下に来る欄 */
 function addPane(cat,title,note,load,next='bundle'){
  let b=document.createElement('button');b.type='button';b.className='settings-navbtn';b.dataset.cat=cat;
@@ -77,7 +78,20 @@ function addPane(cat,title,note,load,next='bundle'){
 /* 左の一覧の札（直す所があるときだけ出す。言葉と色は、ほかの欄と同じ） */
 function flag(cat,on){let x=$(`#settings-nav [data-cat="${cat}"] .sn-st`);x.className='sn-st'+(on?' is-ng':'');x.textContent=on?'要対応':''}
 
-SV.addPane=addPane;SV.flag=flag;SV.manage=manage;
+/* ---- 欄どうしで使い回す部品 */
+const LINE={dir:'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z',warn:'M12 4l9 16H3zM12 10v4M12 17v.5',lock:'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',open:'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 6.8-1.2',pc:'M3 5h18v11H3zM8 20h8M12 16v4',many:'M2.5 6h11v8h-11zM6 18h4M8 14v4M16 9h5.5v9H16zM17.5 21h2.5',wall:'M4 5h16v14H4zM4 9.7h16M4 14.3h16M9 5v4.7M15 9.7v4.6M9 14.3V19'};
+SV.ic=(n,s=19)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${LINE[n]}"/></svg>`;
+/* 取り返しの付かないことではないが、起きることが思っているのと逆・大きいときだけ、その場で確かめる */
+SV.confirm=(after,head,text,go,then)=>{
+ after.closest('.sv').querySelector('.sv-ask')?.remove();
+ let z=document.createElement('div');z.className='sv-ask is-stop';
+ z.innerHTML='<b></b><p></p><div class="sv-row"><span class="sp"></span><button type="button" class="secondary">キャンセル</button><button type="button" class="sv-go-stop"></button></div>';
+ z.querySelector('b').textContent=head;z.querySelector('p').textContent=text;
+ let [no,yes]=z.querySelectorAll('button');yes.textContent=go;no.onclick=()=>z.remove();yes.onclick=then;
+ after.after(z);no.focus();
+};
+
+SV.addPane=addPane;SV.flag=flag;SV.manage=manage;SV.far=far;
 
 /* ---- 利用者: 左の表と、右の 1 か所（足す・直す・パスワードを渡す） */
 let data={accounts:[],roles:[],me:null},side={at:'add'},pane=null;
@@ -125,9 +139,7 @@ function sideGiven(box){
  <div class="sv-row"><button type="button" class="secondary" data-close>閉じる</button>${side.more?'<span class="sp"></span><button type="button" class="secondary" data-more>続けて追加する</button>':''}</div>`;
  let copy=box.querySelector('[data-copy]');
  copy.onclick=async()=>{let text=`名前: ${a.name}\nパスワード: ${side.password}`;
-  // 暗号化していない所（http）では clipboard が使えないので、選んで写す方法へ落とす
-  try{await navigator.clipboard.writeText(text)}catch{let t=document.createElement('textarea');t.value=text;box.append(t);t.select();document.execCommand('copy');t.remove()}
-  copy.textContent='コピーしました'};
+  copy.textContent=await toClipboard(text)?'コピーしました':'コピーできませんでした。上の字を選んで写してください'};
  box.querySelector('[data-close]').onclick=()=>go({at:'edit',id:a.id});
  if(side.more)box.querySelector('[data-more]').onclick=()=>go({at:'add'});
 }
@@ -181,6 +193,8 @@ shut(2,'対象を直せるのは、編集する人・管理する人',['openEdit
 if(reach<1)window.pickRow=()=>{};   // 選んでも、できることが無い
 // Navigator の接続情報を登録できるのは管理する人だけなので、ほかの人には最初の案内を出さない
 if(!manage)loginAsked=true;
+// パスワードを、暗号化していない通信に流さない（断るのはサーバー。site.rs の ONLY_HERE）
+if(far){loginAsked=true;window.openLoginDialog=()=>toast('Navigator の接続情報は、サーバーの PC の画面で登録してください')}
 if(manage){addPane('people','利用者','使う人と、できること',loadPeople);addPane('actions','操作の記録','だれが何をしたか',loadActions)}
 // 編集する人には「まとめ」などの欄を出さないので、出ている最初の欄を開いておく
 else $('#settings-nav .settings-navbtn[data-cat="bundle"]')?.click();

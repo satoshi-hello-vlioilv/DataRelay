@@ -100,6 +100,7 @@ body:has(#paths.on .settings-pane.sv.on) :is(#dirty,:has(+#dirty)){visibility:hi
 /* ---- 読み書きできる場所（places.js） */
 .sv-mode{display:flex;align-items:center;gap:14px;padding:14px 18px;border-radius:11px;background:#eff7f8;color:#0b5a66}
 .sv-mode.is-open{background:#fdf6e6;color:#7a4b00}
+.sv-mode.is-ok{background:#e9f6ef;color:#12694a}
 .sv-mode.is-bad{background:#fdf1ef;color:#8c2a1c}
 .sv-mode div{flex:1;min-width:0}
 .sv-mode b{display:block;font-size:14.5px}
@@ -214,3 +215,33 @@ body:not([data-sv-role="view"]) .tk{margin-right:10px}   /* 「実行」と押�
 .tk-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 12px 11px 16px;border-top:1px solid var(--line);background:var(--soft)}
 .tk-all{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 15px;font-size:13px}
 :is(.tk-pop,.rowactions) :is(.tk-row,.tk-all,.tk-btn):focus-visible{outline:3px solid #0b657755;outline-offset:1px}
+
+/* 欄が増えたぶん、低い画面では間を詰めて、最後まで見えるようにする */
+@media(max-height:900px){body[data-sv-role="manage"] #settings-nav .settings-navbtn{min-height:0;padding-top:5px;padding-bottom:5px}}
+
+/* ---- ほかの PC から開く */
+/* どこまで届いているかの図。色の付いた線の所まで、通っている */
+.sv-map{display:flex;align-items:flex-start;justify-content:center;margin:14px 0 0;padding:15px 24px 12px;border:1px solid #d7e0e5;border-radius:11px;list-style:none}
+.sv-map li{display:grid;justify-items:center;gap:2px;width:160px;text-align:center;font-size:13px}
+.sv-map li>span{display:grid;place-items:center;width:52px;height:52px;margin-bottom:6px;border-radius:14px;background:#eceff1;color:#6b7f89}
+.sv-map .is-on>span{background:#e4eef1;color:#0b5a66}
+.sv-map .is-warn>span{background:#fdecc8;color:#7a4b00}
+.sv-map small{font-size:12px;color:#566973;overflow-wrap:anywhere}
+.sv-map .is-bad>span{background:#fbe3df;color:#a5271a}
+.sv-map .is-bad small{color:#a5271a;font-weight:700}
+.sv-map .is-warn small{color:#7a4b00;font-weight:700}
+.sv-map .line{flex:0 1 220px;height:0;margin-top:25px;border-top:3px dashed #b9c8cf}
+.sv-map .line.is-on{border-top:3px solid #0b6577}
+.sv-bad+.sv-places,.sv-map+.sv-places{margin-top:12px}
+.sv-url{display:flex;align-items:center;gap:10px;padding:14px 16px 14px 20px;border:1px solid #d7e0e5;border-radius:11px}
+.sv-url div{flex:1;min-width:0;overflow-wrap:anywhere;user-select:text}
+.sv-url b{display:block;font:700 20px/1.3 Consolas,"Meiryo",monospace;color:#0b5a66}
+.sv-url small{font-size:12px;color:#566973}
+.sv-foot{display:flex;align-items:center;gap:14px;margin-top:14px}
+.sv-care{display:flex;align-items:center;gap:8px;flex:1;margin:0;font-size:12.5px;color:#5c4a1c}
+.sv-care svg{flex:none;color:#a86a00}
+.sv-url .sv-text{height:20px;margin-left:4px;font-size:12px}
+.sv-more{margin:5px 0 0;font-size:12.5px;color:#3c5561}
+.sv-more summary{width:max-content;padding:1px 4px 1px 0;border-radius:5px;color:#0b6577;cursor:pointer}
+.sv-more ul{display:grid;gap:6px;margin:8px 0 0;padding:10px 14px;border-radius:9px;background:#fff;list-style:none}
+.sv-more li{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
