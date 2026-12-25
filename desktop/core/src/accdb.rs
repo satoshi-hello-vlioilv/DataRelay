@@ -958,11 +958,12 @@ mod com {
         Way, FLAGS_PROPERTY_PUT,
     };
     use std::cell::RefCell;
-    use windows::core::{BSTR, GUID, PCWSTR};
+    use std::ffi::c_void;
+    use windows::core::{Interface, BSTR, GUID, PCWSTR};
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Com::{
-        CLSIDFromProgID, CoCreateInstance, CoInitializeEx, CoUninitialize, IDispatch, CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER,
-        COINIT_APARTMENTTHREADED, DISPATCH_FLAGS, DISPPARAMS, EXCEPINFO,
+        CLSIDFromProgID, CoCreateInstance, CoInitializeEx, CoUninitialize, IDispatch, IDispatch_Vtbl, CLSCTX_INPROC_SERVER,
+        CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, DISPATCH_FLAGS, DISPPARAMS, EXCEPINFO,
     };
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
@@ -972,7 +973,7 @@ mod com {
     };
     use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
     use windows::Win32::System::Variant::{
-        VariantChangeTypeEx, VARIANT, VARIANT_ALPHABOOL, VT_ARRAY, VT_BSTR, VT_DATE, VT_EMPTY, VT_NULL, VT_VARIANT,
+        VariantChangeTypeEx, VARIANT, VARIANT_ALPHABOOL, VT_ARRAY, VT_BSTR, VT_DATE, VT_DISPATCH, VT_EMPTY, VT_NULL, VT_VARIANT,
     };
 
     /// DISPID_PROPERTYPUT。プロパティの設定は、この名前付き引数 1 つに値を載せて呼ぶ。
@@ -985,19 +986,42 @@ mod com {
     const LOCALE_FIXED: u32 = 0x007F;
 
     /// COM の物と、一度引いた名前の番号（同じ物を何万回も呼ぶので、毎回引き直さない）。
-    struct Obj(IDispatch, RefCell<Vec<(&'static str, i32)>>);
+    ///
+    /// 番地は、8 の倍数に揃っているとは限らない（DAO は、揃っていない番地の物を返すことがある。COM の決まりでは正しい）。
+    /// `IDispatch` のまま呼ぶと、揃っている前提で読むので、生の番地で持ち、表は `vtable` で読む。
+    struct Obj(*mut c_void, RefCell<Vec<(&'static str, i32)>>);
+
+    /// 揃っていない番地の物を受け取った数（試験が、上の決まりを通ったことを確かめる）。
+    #[cfg(test)]
+    pub(super) static UNALIGNED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    impl From<IDispatch> for Obj {
-        fn from(d: IDispatch) -> Obj {
-            Obj(d, RefCell::default())
+    impl Drop for Obj {
+        fn drop(&mut self) {
+            // SAFETY: own で受け取った 1 つ分を手放す
+            unsafe { (self.vtable().base__.Release)(self.0) };
         }
     }
 
     impl Obj {
+        /// 持ち主として受け取る（手放すとき Release する）。raw は、生きている IDispatch。
+        fn own(raw: *mut c_void) -> Obj {
+            #[cfg(test)]
+            if !(raw as usize).is_multiple_of(std::mem::align_of::<usize>()) {
+                UNALIGNED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            Obj(raw, RefCell::default())
+        }
+
+        /// 呼び出しの表。物の先頭に、表の番地が置いてある。どちらも、揃っていない番地として読む。
+        fn vtable(&self) -> IDispatch_Vtbl {
+            // SAFETY: self.0 は生きている IDispatch で、先頭の番地の先に IDispatch の表がある
+            unsafe { (self.0 as *const *const IDispatch_Vtbl).read_unaligned().read_unaligned() }
+        }
+
         /// `ctx` は、DLL の中の物（ADODB）なら CLSCTX_INPROC_SERVER、別のプロセスで動く物（Access.Application）なら CLSCTX_LOCAL_SERVER。
         fn create(prog_id: &str, ctx: windows::Win32::System::Com::CLSCTX) -> Result<Obj, AdoError> {
             let w = wide(prog_id);
@@ -1010,7 +1034,7 @@ mod com {
             // SAFETY: w は NUL で終わる。結果は IDispatch として受ける
             unsafe {
                 let clsid = CLSIDFromProgID(PCWSTR(w.as_ptr())).map_err(err)?;
-                CoCreateInstance::<_, IDispatch>(&clsid, None, ctx).map(Obj::from).map_err(err)
+                CoCreateInstance::<_, IDispatch>(&clsid, None, ctx).map(|d| Obj::own(d.into_raw())).map_err(err)
             }
         }
 
@@ -1023,11 +1047,13 @@ mod com {
             let mut id = 0i32;
             // SAFETY: 名前の配列は 1 つ、結果の番号も 1 つ
             unsafe {
-                self.0.GetIDsOfNames(&GUID::zeroed(), &PCWSTR(w.as_ptr()), 1, LOCALE_USER, &mut id).map_err(|e| AdoError {
-                    hresult: e.code().0,
-                    method: format!("GetIDsOfNames({name})"),
-                    hresult_text: e.message(),
-                    ..AdoError::default()
+                (self.vtable().GetIDsOfNames)(self.0, &GUID::zeroed(), &PCWSTR(w.as_ptr()), 1, LOCALE_USER, &mut id).ok().map_err(|e| {
+                    AdoError {
+                        hresult: e.code().0,
+                        method: format!("GetIDsOfNames({name})"),
+                        hresult_text: e.message(),
+                        ..AdoError::default()
+                    }
                 })?;
             }
             self.1.borrow_mut().push((name, id));
@@ -1067,16 +1093,18 @@ mod com {
             let mut excep = EXCEPINFO::default();
             // SAFETY: params の指す配列は rev（この関数の間は生きる）。結果と例外の置き場は自分の物
             let r = unsafe {
-                self.0.Invoke(
+                (self.vtable().Invoke)(
+                    self.0,
                     id,
                     &GUID::zeroed(),
                     LOCALE_USER,
                     DISPATCH_FLAGS(c.flags),
                     &params,
-                    if put { None } else { Some(&mut result) },
-                    Some(&mut excep),
-                    None,
+                    if put { std::ptr::null_mut() } else { &mut result },
+                    &mut excep,
+                    std::ptr::null_mut(),
                 )
+                .ok()
             };
             match r {
                 Ok(()) => Ok(result),
@@ -1100,12 +1128,17 @@ mod com {
 
         fn child(&self, c: &Call) -> Result<Obj, AdoError> {
             let v = self.invoke(c)?;
-            IDispatch::try_from(&v).map(Obj::from).map_err(|e| AdoError {
-                hresult: e.code().0,
-                method: format!("{}（戻りが IDispatch ではない）", c.name),
-                hresult_text: e.message(),
-                ..AdoError::default()
-            })
+            // SAFETY: 型の欄を読み、IDispatch のときだけ、その番地を読む。v が 1 つ分を持っているので、こちらの分を増やしてから受け取る
+            unsafe {
+                let inner = &v.Anonymous.Anonymous;
+                let raw = std::ptr::read(std::ptr::addr_of!(inner.Anonymous.pdispVal) as *const *mut c_void);
+                if inner.vt != VT_DISPATCH || raw.is_null() {
+                    return Err(AdoError { method: format!("{}（戻りが IDispatch ではない）", c.name), ..AdoError::default() });
+                }
+                let o = Obj::own(raw);
+                (o.vtable().base__.AddRef)(raw);
+                Ok(o)
+            }
         }
     }
 
@@ -2041,9 +2074,10 @@ Db.Close()"#;
     #[cfg(windows)]
     #[test]
     fn ace_roundtrip() {
+        use std::io::Write;
         if !com::registered(Way::Engine.prog_id()) {
             assert!(std::env::var_os("DATARELAY_ACE_REQUIRED").is_none(), "ACCESS のデータベース エンジンが入っていない");
-            eprintln!("ACE_ROUNDTRIP skipped");
+            let _ = writeln!(std::io::stderr(), "ACE_ROUNDTRIP skipped");
             return;
         }
         let tpl = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/empty.accdb");
@@ -2075,7 +2109,15 @@ Db.Close()"#;
         for name in ["表 1", "仕掛"] {
             let t = Instant::now();
             assert_eq!(write(&dst, &tpl, name, &headers, &body, &kinds), Ok(body.len()));
-            eprintln!("ACE_ROUNDTRIP rows={} columns={} ms={}", body.len(), headers.len(), t.elapsed().as_millis());
+            let unaligned = com::UNALIGNED.load(std::sync::atomic::Ordering::Relaxed);
+            // eprintln! は、合格した試験では表示されない。CI の記録に残すため、直接書く
+            let _ = writeln!(
+                std::io::stderr(),
+                "ACE_ROUNDTRIP rows={} columns={} ms={} unaligned={unaligned}",
+                body.len(),
+                headers.len(),
+                t.elapsed().as_millis()
+            );
             let (h, rows, total) = read_table(&dst, name, body.len()).unwrap();
             assert_eq!((h, total), (headers.clone(), body.len()));
             for (i, (got, want)) in rows.iter().zip(&body).enumerate() {
