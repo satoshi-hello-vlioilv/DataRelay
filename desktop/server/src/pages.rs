@@ -30,7 +30,7 @@ pub fn login(status: u16, name: &str, wrong: &str, empty: bool) -> Reply {
         return page(
             status,
             "利用者がまだいません",
-            "<p>利用者が、まだ登録されていません。</p><p class=\"note\">サーバーの画面に出ている URL で開くと、利用者を追加できます。</p>",
+            "<p data-login>利用者が、まだ登録されていません。</p><p class=\"note\">DataRelay を動かしている PC の画面で、「共通設定」の「利用者」から追加できます。</p>",
         );
     }
     let bad = if wrong.is_empty() { String::new() } else { format!("<p class=\"bad\" role=\"alert\">{}</p>", escape(wrong)) };
@@ -40,7 +40,7 @@ pub fn login(status: u16, name: &str, wrong: &str, empty: bool) -> Reply {
         status,
         "ログイン",
         &format!(
-            "{bad}<form method=\"post\" action=\"/login\">\
+            "{bad}<form data-login method=\"post\" action=\"/login\">\
              <label>名前<input name=\"name\" value=\"{}\" autocomplete=\"username\" required{f1}></label>\
              <label>パスワード<input name=\"password\" type=\"password\" autocomplete=\"current-password\" required{f2}></label>\
              <button>ログイン</button></form><p class=\"note\">パスワードを忘れたときは、管理する人に付け直してもらってください。</p>",

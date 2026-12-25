@@ -18,6 +18,7 @@ mod release;
 mod router;
 mod update;
 
+use datarelay_core::shell::{fresh_alerts, may_open_outside};
 use datarelay_core::{Ask, Reply};
 use router::{error_reply, Native, Router, Saver};
 use serde_json::{json, Value};
@@ -56,12 +57,6 @@ fn is_splash(u: &Url) -> bool {
 /// 窓の中で開いてよい所（アプリの画面・起動画面・その場で作った中身）。
 fn is_inside(u: &Url) -> bool {
     is_app_url(u) || is_splash(u) || matches!(u.scheme(), "about" | "blob" | "data")
-}
-
-/// 窓の外（既定のブラウザー・メール）へ渡してよい所。file: は渡さない（ShellExecute に渡ると、共有に置かれた
-/// .exe・.bat・.lnk を開く＝実行することになる。画面の JS が乗っ取られたときの入口になる）。フォルダーを開くのは /api/open-path の道だけ。
-fn may_open_outside(u: &Url) -> bool {
-    matches!(u.scheme(), "http" | "https" | "mailto")
 }
 
 /// 窓の側の出来事を残す（%LOCALAPPDATA%\DataRelay\logs\desktop.log）。中身の記録（app.log）とは別。
@@ -167,26 +162,6 @@ fn notify(app: &AppHandle, title: &str, body: &str) {
         return; // 自己診断では通知を出さない（CI の画面に残るだけ）
     }
     let _ = app.notification().builder().title(title).body(body).show();
-}
-
-/// まだ OS へ出していない知らせ（/api/alerts の alerts のうち、info 以外）。題と本文の組を返す。
-/// seen は「いま中身が持っている知らせ」で置き換える（読んで消えた知らせを覚え続けない）。
-fn fresh_alerts(seen: &mut std::collections::HashSet<String>, v: &Value) -> Vec<(String, String)> {
-    let items = v["alerts"].as_array().cloned().unwrap_or_default();
-    let mut out = Vec::new();
-    let mut now = std::collections::HashSet::new();
-    for a in &items {
-        let Some(id) = a["id"].as_str() else { continue };
-        now.insert(id.to_string());
-        if seen.contains(id) || a["kind"].as_str() == Some("info") {
-            continue;
-        }
-        let title = a["title"].as_str().unwrap_or(TITLE).to_string();
-        let detail: String = a["detail"].as_str().filter(|d| !d.is_empty()).unwrap_or(&title).chars().take(200).collect();
-        out.push((title, detail));
-    }
-    *seen = now;
-    out
 }
 
 fn hide_to_tray(app: &AppHandle, shell: &Shell, reason: &str) {
@@ -514,7 +489,7 @@ fn window(app: &AppHandle, shell: Arc<Shell>) -> tauri::Result<WebviewWindow> {
         .disable_drag_drop_handler()
         .on_navigation(move |u| {
             let inside = is_inside(u);
-            if !inside && may_open_outside(u) {
+            if !inside && may_open_outside(u.scheme()) {
                 use tauri_plugin_opener::OpenerExt;
                 let _ = nav.opener().open_url(u.as_str(), None::<&str>);
             }
@@ -522,7 +497,7 @@ fn window(app: &AppHandle, shell: Arc<Shell>) -> tauri::Result<WebviewWindow> {
         })
         // window.open・target=_blank の新しい窓は作らない（作ると、上の遷移の決まりが効かない素の窓になる）。外へ渡せる所だけブラウザーで開く
         .on_new_window(move |u, _| {
-            if may_open_outside(&u) {
+            if may_open_outside(u.scheme()) {
                 use tauri_plugin_opener::OpenerExt;
                 let _ = popup.opener().open_url(u.as_str(), None::<&str>);
             }
@@ -979,39 +954,20 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{fresh_alerts, is_inside, may_open_outside};
-    use serde_json::json;
+    use super::{is_inside, may_open_outside};
     use tauri::Url;
 
     #[test]
     fn only_web_and_mail_go_outside() {
         let u = |s: &str| Url::parse(s).unwrap();
         for ok in ["https://example.com/x", "http://intra/a", "mailto:a@b.c"] {
-            assert!(may_open_outside(&u(ok)), "{ok}");
+            assert!(may_open_outside(u(ok).scheme()), "{ok}");
         }
         for ng in ["file:///C:/Windows/System32/calc.exe", "file://server/share/x.exe", "ms-settings:", "javascript:alert(1)"] {
-            assert!(!may_open_outside(&u(ng)), "{ng} は外へ渡さない（実行につながる）");
+            assert!(!may_open_outside(u(ng).scheme()), "{ng} は外へ渡さない（実行につながる）");
         }
         assert!(is_inside(&u("datarelay://localhost/")) && is_inside(&u("http://datarelay.localhost/api/x")));
         assert!(!is_inside(&u("file:///C:/x.html")), "file: を窓の中で開かない");
-    }
-
-    #[test]
-    fn alerts_are_notified_once_and_info_is_not() {
-        let mut seen = std::collections::HashSet::new();
-        let v = json!({"alerts": [
-            {"id": "a", "kind": "error", "title": "抽出に失敗", "detail": "対象 X"},
-            {"id": "b", "kind": "info", "title": "完了", "detail": ""},
-            {"id": "c", "kind": "warn", "title": "取り直し待ち", "detail": ""}
-        ]});
-        assert_eq!(
-            fresh_alerts(&mut seen, &v),
-            vec![("抽出に失敗".into(), "対象 X".into()), ("取り直し待ち".into(), "取り直し待ち".into())]
-        );
-        assert!(fresh_alerts(&mut seen, &v).is_empty(), "同じ知らせは2回出さない");
-        let v2 = json!({"alerts": [{"id": "c", "kind": "warn", "title": "取り直し待ち"}, {"id": "d", "kind": "error", "title": "公開に失敗", "detail": "共有が使用中"}]});
-        assert_eq!(fresh_alerts(&mut seen, &v2), vec![("公開に失敗".into(), "共有が使用中".into())]);
-        assert!(!seen.contains("a"), "読んで消えた知らせは覚え続けない");
     }
 
     #[test]

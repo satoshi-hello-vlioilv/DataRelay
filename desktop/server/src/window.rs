@@ -1,0 +1,332 @@
+//! サーバーの PC で開く窓と、通知領域のアイコン。
+//!
+//!   - 窓は、このプロセスの中で動くサーバーの画面を開くだけ。ほかの人がブラウザーで開くのと、同じ道・同じ画面を使う
+//!   - 窓の前の人は、ログインなしで管理できる（起動ごとの鍵で開く。鍵は、画面にも記録にも出さない）
+//!   - 窓を閉じても、サーバーは止めない（ほかの人が使っている・自動実行がある）。通知領域に残り、「サーバーを終える」で終わる
+//!   - 2 つめを起こしたら、前の窓を出すだけ
+
+use crate::{settle_home, Options, Server, FRESH};
+use datarelay_core::shell::{fresh_alerts, may_open_outside};
+use datarelay_core::{Ask, Core};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
+use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_notification::NotificationExt;
+use tokio::sync::Notify;
+
+const TITLE: &str = "DataRelay サーバー";
+/// 自己診断（tests/test_server.py）の結果を書く場所。ダイアログと通知を出さずに、窓の開け閉めを確かめて終わる。
+const SELFTEST: &str = "DATARELAY_SERVER_SELFTEST";
+
+#[derive(Default)]
+struct Shell {
+    core: OnceLock<Arc<Core>>,
+    tray: OnceLock<TrayIcon>,
+    /// サーバーを終える合図
+    stop: Arc<Notify>,
+    /// 終わり始めた（もう、窓を閉じるのを止めない）
+    quitting: AtomicBool,
+    /// 終えてよいかを聞いている（二重に聞かない）
+    asking: AtomicBool,
+    /// 「閉じても動いています」を、もう伝えた
+    told: AtomicBool,
+}
+
+impl Shell {
+    fn get(&self, path: &str) -> Value {
+        let Some(core) = self.core.get() else { return Value::Null };
+        let ask = Ask { method: "GET", path, query: "", headers: vec![], body: &[] };
+        serde_json::from_slice(&core.answer(&ask).body).unwrap_or(Value::Null)
+    }
+
+    fn log(&self, line: &str) {
+        if let Some(core) = self.core.get() {
+            core.log(line);
+        }
+    }
+
+    fn tooltip(&self, text: &str) {
+        if let Some(t) = self.tray.get() {
+            let _ = t.set_tooltip(Some(format!("{TITLE}（{text}）")));
+        }
+    }
+}
+
+fn selftest() -> Option<PathBuf> {
+    std::env::var_os(SELFTEST).map(PathBuf::from)
+}
+
+fn notify(app: &AppHandle, title: &str, body: &str) {
+    if selftest().is_none() {
+        let _ = app.notification().builder().title(title).body(body).show();
+    }
+}
+
+fn show(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+/// 窓を閉じた: 隠すだけで、サーバーは動き続ける。
+fn hide(app: &AppHandle, shell: &Shell) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+    }
+    if !shell.told.swap(true, Ordering::SeqCst) {
+        notify(app, "DataRelay サーバーは動き続けています", "画面を開く・サーバーを終えるときは、通知領域のアイコンを使ってください。");
+    }
+}
+
+/// サーバーを終える。ほかの人も使えなくなるので、起きることを書いて確かめる。窓の糸を止めないよう、別の糸で呼ぶ。
+fn quit(app: &AppHandle, shell: &Shell) {
+    if shell.asking.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if selftest().is_none() {
+        let now = shell.get("/api/residency");
+        let busy = if now["running"] == true || now["queued"].as_u64().unwrap_or(0) > 0 {
+            format!("いま {} です。途中の実行は中断します。\n", now["status_text"].as_str().unwrap_or("実行中"))
+        } else {
+            String::new()
+        };
+        let ask = app
+            .dialog()
+            .message(format!("{busy}終えているあいだは、だれも画面を開けず、自動実行も動きません。"))
+            .title("DataRelay サーバーを終えますか？")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom("終える".into(), "続ける".into()));
+        // 出ている窓があれば、その手前に出す（後ろに隠れると、押しても何も起きないように見える）
+        let ask = match app.get_webview_window("main").filter(|w| w.is_visible().unwrap_or(false)) {
+            Some(w) => ask.parent(&w),
+            None => ask,
+        };
+        if !ask.blocking_show() {
+            shell.asking.store(false, Ordering::SeqCst);
+            return;
+        }
+    }
+    shell.quitting.store(true, Ordering::SeqCst);
+    shell.tooltip("終えています…");
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+    }
+    shell.stop.notify_one();
+}
+
+fn build_tray(app: &AppHandle, shell: &Arc<Shell>) -> tauri::Result<TrayIcon> {
+    let open = MenuItem::with_id(app, "open", "画面を開く", true, None::<&str>)?;
+    let end = MenuItem::with_id(app, "quit", "サーバーを終える", true, None::<&str>)?;
+    let shell = shell.clone();
+    TrayIconBuilder::with_id("main")
+        .icon(app.default_window_icon().cloned().expect("icon"))
+        .tooltip(TITLE)
+        .menu(&Menu::with_items(app, &[&open, &end])?)
+        .show_menu_on_left_click(false)
+        .on_menu_event(move |app, e| match e.id().as_ref() {
+            "open" => show(app),
+            "quit" => {
+                let (app, shell) = (app.clone(), shell.clone());
+                std::thread::spawn(move || quit(&app, &shell));
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, e| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+                show(tray.app_handle());
+            }
+        })
+        .build(app)
+}
+
+/// この窓の中で開いてよい所（このサーバーの画面・その場で作った中身）。
+fn is_inside(u: &Url, port: u16) -> bool {
+    matches!(u.scheme(), "about" | "blob" | "data")
+        || (u.scheme(), u.host_str(), u.port_or_known_default()) == ("http", Some("127.0.0.1"), Some(port))
+}
+
+fn open_window(app: &AppHandle, server: &Server) -> tauri::Result<()> {
+    let (port, url) = (server.site.port, server.site.url());
+    let start = Url::parse(&url).map_err(tauri::Error::InvalidUrl)?;
+    // ログインの頁に戻ってしまったら（印が切れた）、鍵で開き直す。この窓は、いつもサーバー本体として開く
+    let again = format!("if(document.querySelector('[data-login]'))location.replace({})", json!(url));
+    let (nav, pop) = (app.clone(), app.clone());
+    let outside = |app: &AppHandle, u: &Url| {
+        if may_open_outside(u.scheme()) {
+            use tauri_plugin_opener::OpenerExt;
+            let _ = app.opener().open_url(u.as_str(), None::<&str>);
+        }
+    };
+    WebviewWindowBuilder::new(app, "main", WebviewUrl::External(start))
+        .title(TITLE)
+        .inner_size(1600.0, 1000.0)
+        .min_inner_size(1100.0, 700.0)
+        .maximized(true)
+        .background_color(tauri::window::Color(0xf3, 0xf6, 0xf8, 0xff))
+        .data_directory(server.home.join("webview"))
+        // Tauri がドラッグ＆ドロップを横取りすると、画面の中の並べ替えやファイル落としが効かなくなる（デスクトップ版の窓と同じ）
+        .disable_drag_drop_handler()
+        .on_navigation(move |u| {
+            let inside = is_inside(u, port);
+            if !inside {
+                outside(&nav, u);
+            }
+            inside
+        })
+        .on_new_window(move |u, _| {
+            if !is_inside(&u, port) {
+                outside(&pop, &u);
+            }
+            NewWindowResponse::Deny
+        })
+        .on_page_load(move |w, p| {
+            if p.event() == PageLoadEvent::Finished && p.url().path() == "/" {
+                let _ = w.eval(&again);
+            }
+        })
+        .build()?;
+    Ok(())
+}
+
+/// 5 秒ごとに、新しい知らせ（抽出の失敗など）を通知へ出し、通知領域の文を、いまの様子にする。
+fn watch(app: AppHandle, shell: Arc<Shell>) {
+    let mut seen = std::collections::HashSet::new();
+    while !shell.quitting.load(Ordering::SeqCst) {
+        for (title, detail) in fresh_alerts(&mut seen, &shell.get("/api/alerts")) {
+            notify(&app, &title, &detail);
+        }
+        shell.tooltip(shell.get("/api/residency")["status_text"].as_str().filter(|t| !t.is_empty()).unwrap_or("動いています"));
+        std::thread::sleep(Duration::from_secs(5));
+    }
+}
+
+/// サーバーを起こして窓を開き、終わるまで答え続ける（裏の糸で）。
+fn serve(app: &AppHandle, shell: &Arc<Shell>, o: Options, home: PathBuf) -> Result<(), String> {
+    let ask_quit = {
+        let (app, shell) = (app.clone(), shell.clone());
+        Box::new(move || {
+            let (app, shell) = (app.clone(), shell.clone());
+            std::thread::spawn(move || quit(&app, &shell));
+        })
+    };
+    let server = Server::start(&o, home, ask_quit)?;
+    let _ = shell.core.set(server.site.core.clone());
+    open_window(app, &server).map_err(|e| format!("窓を開けません: {e}"))?;
+    match build_tray(app, shell) {
+        Ok(t) => {
+            let _ = shell.tray.set(t);
+        }
+        Err(e) => shell.log(&format!("TRAY_UNAVAILABLE error={e}")),
+    }
+    if server.fresh {
+        notify(app, "自動実行は止めてあります", FRESH);
+    }
+    std::thread::spawn({
+        let (app, shell) = (app.clone(), shell.clone());
+        move || watch(app, shell)
+    });
+    if let Some(to) = selftest() {
+        let (app, site) = (app.clone(), server.site.clone());
+        std::thread::spawn(move || check(&app, &site, to));
+    }
+    server.run(shell.stop.clone())
+}
+
+/// 自己診断: 画面がサーバー本体として開く・閉じても隠れるだけ・また出せる・画面の「サーバーを終える」で終わる。
+fn check(app: &AppHandle, site: &crate::site::Site, to: PathBuf) {
+    let until = |what: &dyn Fn() -> bool| (0..300).any(|_| what() || (std::thread::sleep(Duration::from_millis(200)), false).1);
+    let shown = |on: bool| app.get_webview_window("main").is_some_and(|w| w.is_visible().is_ok_and(|v| v == on));
+    let opened = until(&|| site.opened.load(Ordering::SeqCst));
+    let first = until(&|| shown(true));
+    let w = app.get_webview_window("main");
+    w.iter().for_each(|w| _ = w.close());
+    let hidden = until(&|| shown(false));
+    show(app);
+    let back = until(&|| shown(true));
+    let _ = std::fs::write(to, json!({"opened": opened, "first": first, "hidden": hidden, "back": back}).to_string());
+    w.iter().for_each(|w| _ = w.eval("fetch('/api/shutdown-app',{method:'POST'})"));
+}
+
+pub fn run(o: Result<Options, String>) -> ExitCode {
+    // 置き場は、糸を起こす前に決める（環境変数を書き換えるため）
+    let ready = o.and_then(|mut o| settle_home(o.home.take()).map(|home| (o, home)));
+    let shell: Arc<Shell> = Arc::default();
+    let failed = Arc::new(AtomicBool::new(false));
+    let closing = shell.clone();
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .on_window_event(move |w, e| {
+            if let (WindowEvent::CloseRequested { api, .. }, false) = (e, closing.quitting.load(Ordering::SeqCst)) {
+                api.prevent_close();
+                hide(w.app_handle(), &closing);
+            }
+        })
+        .setup({
+            let (shell, failed) = (shell.clone(), failed.clone());
+            move |app| {
+                let app = app.handle().clone();
+                std::thread::spawn(move || {
+                    if let Err(e) = ready.and_then(|(o, home)| serve(&app, &shell, o, home)) {
+                        failed.store(true, Ordering::SeqCst);
+                        match selftest() {
+                            Some(to) => _ = std::fs::write(to, json!({"error": e}).to_string()),
+                            None => {
+                                _ = app
+                                    .dialog()
+                                    .message(e)
+                                    .title("DataRelay サーバーを始められません")
+                                    .kind(MessageDialogKind::Error)
+                                    .blocking_show()
+                            }
+                        }
+                    }
+                    shell.quitting.store(true, Ordering::SeqCst);
+                    app.exit(0);
+                });
+                Ok(())
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("窓の部品を起こせません");
+    app.run_return(|_, e| {
+        // 窓が無くなっても、サーバーは終えない（終えるのは app.exit だけ）
+        if let RunEvent::ExitRequested { code: None, api, .. } = e {
+            api.prevent_exit();
+        }
+    });
+    if failed.load(Ordering::SeqCst) {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_inside;
+    use tauri::Url;
+
+    #[test]
+    fn only_this_server_is_shown_in_the_window() {
+        let at = |s: &str| is_inside(&Url::parse(s).unwrap(), 5031);
+        for ok in ["http://127.0.0.1:5031/", "http://127.0.0.1:5031/server/ui.js", "about:blank", "blob:http://127.0.0.1:5031/x"] {
+            assert!(at(ok), "{ok}");
+        }
+        for ng in ["http://127.0.0.1:80/", "http://127.0.0.1.evil.example:5031/", "https://example.com/", "file:///C:/x.html"] {
+            assert!(!at(ng), "{ng}");
+        }
+    }
+}

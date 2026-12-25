@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "DataRelay サーバー",
+  "mainBinaryName": "DataRelayServer",
+  "identifier": "local.datarelay.server",
+  "app": {
+    "windows": [],
+    "withGlobalTauri": false,
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["../icons/icon.png", "../icons/icon.ico"]
+  }
+}
