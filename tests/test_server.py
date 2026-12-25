@@ -115,7 +115,9 @@ class Server:
    else:self.p.send_signal(signal.SIGTERM if os.name=='nt' else signal.SIGINT)
    try:self.p.wait(40)
    except subprocess.TimeoutExpired:self.p.kill();self.p.wait()
-  self.reader.join(5);self.p.stdout.close()
+  self.reader.join(5)
+  # Windows では、起こした子にも出力の管が渡る。子が残っていると読み終わらず、閉じるのを待つと固まるので、そのままにする
+  if not self.reader.is_alive():self.p.stdout.close()
   return self.p.returncode
 
 
@@ -648,8 +650,10 @@ class UpdateTest(unittest.TestCase):
 
  def end(self):
   """替えたあとのサーバーは、この試験の子ではないので、番号で止める。"""
-  r=self.running();self.s.cookie=None if self.s.p.poll() is not None else self.s.cookie;self.s.stop()
-  if r.get('pid') and r['pid']!=self.s.p.pid:self.kill(r['pid'])
+  r=self.running()
+  if r.get('pid') and r['pid']!=self.s.p.pid:self.kill(r['pid'])   # 先に止める（出力の管をつかんでいるため）
+  if self.s.p.poll() is not None:self.s.cookie=None
+  self.s.stop()
 
  def stopped(self):
   """口が閉じるまで待つ。"""
