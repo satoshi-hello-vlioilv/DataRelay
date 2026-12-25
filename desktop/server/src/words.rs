@@ -19,8 +19,15 @@ const WORDS: [(&str, &str); 6] = [
 ];
 
 /// サーバーの様子（場所・Navigator・接続情報・登録の確かめ）を伝える問い合わせ。
-const TELLS: [&str; 6] =
-    ["/api/machine-paths", "/api/navigator-api", "/api/validate", "/api/login", "/api/path-check", "/api/bundle/import"];
+const TELLS: [&str; 7] = [
+    "/api/server/handover",
+    "/api/machine-paths",
+    "/api/navigator-api",
+    "/api/validate",
+    "/api/login",
+    "/api/path-check",
+    "/api/bundle/import",
+];
 
 /// 利用者が書いた場所も入る答え。札の名前（値が丸ごと「このPC」）だけを言い換え、書いた場所には触らない。
 const LABELS: &str = "/api/path-convert";

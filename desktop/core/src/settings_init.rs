@@ -210,7 +210,7 @@ pub fn init(core: &Core) -> E {
     // 持ち主の記録
     // すでに同じ中身なら書かない。書くたびに空へ切り詰めるので、同時に起きたほかのラインが空を読んで「別のマスターの写し」と取り違え、
     // 使用中の写しを取り上げてしまう
-    let owner = p.local.with_file_name("app_settings.master.txt");
+    let owner = p.local.with_file_name(crate::settings::OWNER);
     let now = config::owner_text(&p.master.to_string_lossy());
     let same = std::fs::read(&owner).is_ok_and(|raw| String::from_utf8(raw).is_ok_and(|had| had == now));
     if !same && std::fs::write(&owner, now).is_err() {
@@ -238,7 +238,7 @@ pub fn init(core: &Core) -> E {
 
 /// 別のマスターの写しは退ける（_settings_drop_foreign_cache）。記録の無い写しは、これまでどおり版で比べる。
 fn drop_foreign_cache(p: &Places) {
-    let owner = p.local.with_file_name("app_settings.master.txt");
+    let owner = p.local.with_file_name(crate::settings::OWNER);
     let Ok(raw) = std::fs::read(&owner) else { return };
     let Ok(had) = String::from_utf8(raw) else { return };
     let had = pyish::strip(&had).to_string();

@@ -10,6 +10,7 @@
 - 止めると、同じ置き場でまた起こせる。同じ置き場では 2 つ動かない
 - 初めての置き場では、自動実行を止めた状態で始まる（デスクトップ版と二重に走らない）
 - 配る zip を展開したフォルダーだけで動く
+- 同じ PC のデスクトップ版から、登録内容と自動実行を移せる。同じ予定は、両方では動かない
 - 新しい版へ替え、前の版へ戻せる。動かない版へは替えず、替えたあとで動かなければ、前の版が起きる
 実行: python -m unittest tests.test_server -v
 """
@@ -737,6 +738,80 @@ class UpdateTest(unittest.TestCase):
   r=self.change(file=self.zip('2.0.0',exe=f'#!/bin/sh\ncase "$*" in *trial*) exec "{real}" "$@";; esac\nexit 3\n'.encode()))
   self.assertEqual((r['ok'],r['to'],'途中で終わりました' in r['why']),(False,'2.0.0',True),r)
   b=self.s.json('GET','/api/server/update')[1];self.assertEqual((b['version'],b['last']['ok']),('1.0.0',False))
+
+
+class HandoverTest(unittest.TestCase):
+ """同じ PC のデスクトップ版から移す。デスクトップ版の代わりに、別の置き場で動く本物の中身を使う（設定の写しの形は同じ）。"""
+ RULE={'enabled':True,'name':'毎日','type':'daily','time':'06:00'}
+ def setUp(self):
+  t=Place();self.addCleanup(t.cleanup);self.top=pathlib.Path(t.name);self.old=self.top/'デスク トップ';self.home=self.top/'サーバー'
+  self.desk=Server(self.old);self.addCleanup(self.desk.stop)
+  (self.old/'data'/'取込').mkdir(parents=True);(self.old/'data'/'取込'/'a.csv').write_bytes('番号,品名\r\n1,x\r\n'.encode('cp932'))
+  s,lay=self.desk.json('POST','/api/text-layouts',{'name':'読み方','mode':'delimited','delimiter':'comma','header_row':True,'encoding':'cp932','columns':[{'name':'番号','field':1},{'name':'品名','field':2}]});self.assertEqual(s,200,lay)
+  c=self.desk.json('GET','/api/config')[1];job=lambda n,**k:{'id':n,'name':n,'enabled':True,'source':'text','text_path':'.\\取込\\a.csv','layout_id':lay['layout']['id'],'rne':'','rne_path':'','output_folder':'.\\出す','output_format':'csv','output_file':n+'.csv','naming_mode':'fixed','schedules':[],**k}
+  c['jobs']=[job('日次',schedules=[self.RULE,{**self.RULE,'name':'一定','type':'interval','interval_minutes':60}]),job('手動'),job('休み',enabled=False,schedules=[self.RULE])]
+  c['rne_folder']=str(self.top/'共有'/'rne');c['settings']['retry_max']=4
+  s,b=self.desk.json('PUT','/api/config',c);self.assertEqual(s,200,b);self.pause(self.desk,False)
+  self.s=Server(self.home,env={**os.environ,'DATARELAY_DESKTOP_HOME':str(self.old)});self.addCleanup(self.s.stop)
+  lock=self.old/'runtime'/'window.lock';lock.parent.mkdir(exist_ok=True);self.lock=open(lock,'wb');self.addCleanup(self.lock.close)
+  if os.name=='nt':import msvcrt;msvcrt.locking(self.lock.fileno(),msvcrt.LK_NBLCK,1)
+  else:import fcntl;fcntl.flock(self.lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+
+ @staticmethod
+ def pause(server,on,**k):return server.json('POST','/api/schedule-pause',{'paused':on,**k})
+ def look(self):
+  s,b=self.s.json('GET','/api/server/handover');self.assertEqual(s,200,b);return b
+ def bring(self,**k):return self.s.json('POST','/api/server/handover',{},**k)
+ def config(self):return self.s.json('GET','/api/config')[1]
+ def job(self,name):return next(j for j in self.config()['jobs'] if j['name']==name)
+
+ def test_bring_try_switch(self):
+  files=lambda:{f:f.read_bytes() for d in ('cache','data','runtime') for f in (self.old/d).rglob('*') if f.is_file() and f.name!='window.lock'}
+  b=self.look();self.assertEqual((b['step'],b['missing'],b['desktop']['jobs'],b['desktop']['rules'],b['desktop']['runs'],b['desktop']['open'],b['server']['paused'],b['at']),('first',3,3,2,True,True,True,None),b)
+  self.assertEqual(self.pause(self.desk,False)[0],200);time.sleep(2);before=files()
+  s,b=self.bring();self.assertEqual(files(),before,'デスクトップ版には、何も書かない');self.assertEqual((s,b['added'],b['replaced'],b['notes']),(200,['日次','手動','休み'],[],[]),b)
+  c=self.config();j=self.job('日次');data=os.path.realpath(self.old/'data')
+  self.assertEqual([os.path.normcase(j[k].replace('\\',os.sep)) for k in ('text_path','output_folder')],[os.path.normcase(os.path.join(data,*p)) for p in (('取込','a.csv'),('出す',))],'相対の道は、デスクトップ版で指していた所へ')
+  self.assertEqual((c['rne_folder'],c['settings']['retry_max'],c['backup_folder']),(str(self.top/'共有'/'rne'),4,'<PC>\\backup'))
+  self.assertEqual(j['layout_id'],c['text_layouts'][0]['id']);self.assertEqual([r['type'] for r in j['schedules']],['daily','interval']);self.assertFalse(self.job('休み')['enabled'])
+  # デスクトップ版で動いているあいだは、始められない
+  self.assertEqual(self.look()['step'],'try');s,b=self.pause(self.s,False);self.assertEqual((s,'デスクトップ版' in b['error']),(409,True),b)
+  until=time.strftime('%Y-%m-%dT%H:%M',time.localtime(time.time()+3600));self.assertEqual(self.pause(self.desk,True,until=until)[0],200)
+  b=self.look();self.assertEqual((b['step'],b['desktop']['until']),('try',until),'1 時間だけ止めたのは、止めたことにならない');self.assertEqual(self.pause(self.s,False)[0],409)
+  self.assertEqual((self.pause(self.s,True,until=until)[0],self.pause(self.s,True)[0]),(409,200),'時刻を決めて、あとで始めるのも同じ')
+  self.assertEqual(self.pause(self.desk,True)[0],200);self.assertEqual(self.look()['step'],'go')
+  s,b=self.pause(self.s,False);self.assertEqual(s,200,b);b=self.look();self.assertEqual((b['step'],b['server']['rules'],b['changed']),('done',2,False),b)
+  # あとからデスクトップ版が動き出したら、分かる
+  self.assertEqual(self.pause(self.desk,False)[0],200);b=self.look();self.assertEqual((b['step'],b['both']),('both',1),b)
+  self.assertEqual(self.pause(self.s,True,until=until)[0],200,'動いている物を止めるのは、妨げない')
+  self.assertEqual(self.pause(self.s,True)[0],200);self.assertEqual(self.look()['step'],'try')
+  self.assertIn('デスクトップ版から持ってくる',[a['act'] for a in self.s.json('GET','/api/server/actions')[1]['actions']])
+
+ def test_bringing_again_follows_the_desktop(self):
+  self.assertEqual(self.bring()[0],200);c=self.config();mine={**c['jobs'][0],'id':'x','name':'サーバーだけ','schedules':[]};c['jobs']=[{**c['jobs'][0],'comment':'直した'},*c['jobs'][1:],mine];self.assertEqual(self.s.json('PUT','/api/config',c)[0],200)
+  d=self.desk.json('GET','/api/config')[1];d['jobs'][0]['schedules']=[];d['jobs'][1]['comment']='新しい';self.assertEqual(self.desk.json('PUT','/api/config',d)[0],200);self.assertTrue(self.look()['changed'])
+  s,b=self.bring();self.assertEqual((s,b['added'],len(b['replaced'])),(200,[],3),b)
+  self.assertEqual([(j['name'],j['comment'],len(j['schedules'])) for j in self.config()['jobs']],[('日次','',0),('手動','新しい',0),('休み','',1),('サーバーだけ','',0)],'予定を外した対象は、予定も外れる')
+  self.assertFalse(self.look()['changed'])
+
+ def test_the_same_turn_does_not_run_twice(self):
+  """デスクトップ版が済ませた回を、切り替えた直後のサーバー版が、猶予のあいだにもう一度動かさない。"""
+  now=time.localtime();d=self.desk.json('GET','/api/config')[1];d['jobs'][0]['schedules']=[{**self.RULE,'time':time.strftime('%H:%M',now)}];self.assertEqual(self.desk.json('PUT','/api/config',d)[0],200)
+  self.assertEqual(self.pause(self.desk,True)[0],200);self.assertEqual(self.pause(self.s,False)[0],200,'重なる予定が無ければ、止めない')
+  self.assertEqual(self.bring()[0],200);self.assertEqual(self.look()['step'],'done');time.sleep(6)
+  self.assertNotIn('SCHEDULE_BATCH_READY',(self.home/'logs'/'app.log').read_text('utf-8'))
+
+ def test_a_closed_desktop_does_not_block_but_is_told(self):
+  self.assertEqual(self.bring()[0],200);self.lock.close();b=self.look();self.assertEqual((b['step'],b['desktop']['runs'],b['desktop']['open']),('go',True,False),b)
+  self.assertEqual(self.pause(self.s,False)[0],200);self.assertEqual(self.look()['step'],'done')
+
+ def test_only_the_manager_and_only_when_it_can_be_read(self):
+  edit=self.s.person('編集','edit')[1]
+  for m in ('GET','POST'):self.assertEqual(self.s.json(m,'/api/server/handover',cookie=edit)[0],403)
+  self.desk.stop();db=self.old/'cache'/'app_settings.sqlite3';kept=db.read_bytes();db.write_bytes(b'broken'*200)
+  b=self.look();self.assertTrue(b['found'] and '読めませんでした' in b['problem'],b);self.assertEqual(self.bring()[0],400);self.assertEqual(self.config()['jobs'],[])
+  self.assertEqual(self.pause(self.s,False)[0],200,'読めないときに、サーバー版まで止めない')
+  db.unlink();self.assertEqual(self.look(),{'ok':True,'found':False});db.write_bytes(kept)
 
 
 class PlacesTest(unittest.TestCase):

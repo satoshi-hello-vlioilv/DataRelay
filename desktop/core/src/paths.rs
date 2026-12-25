@@ -21,6 +21,8 @@ pub const DATA_DIR: &str = "data";
 pub const DATA_MARK: &str = "data.json";
 pub const USERS_DIR: &str = "users";
 pub const USERS_KEY: &str = "users_root";
+/// デスクトップ版が、写した先（アプリのフォルダー）を覚えておくファイル。作業場所に置く。
+pub const INSTALL_NOTE: &str = "install_root.txt";
 pub const PC_TOKEN: &str = "<PC>";
 /// 相対パスを「相対パスの基準から」と明示する書き出し
 pub const EXPLICIT_RELATIVE: [&str; 4] = [".\\", "..\\", "./", "../"];
@@ -786,6 +788,11 @@ pub fn local_root() -> PathBuf {
     }
     let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("TEMP")).map(PathBuf::from).unwrap_or_else(home);
     base.join("DataRelay")
+}
+
+/// デスクトップ版の窓が、動いているあいだ持つ錠。
+pub fn window_lock(local_root: &Path) -> PathBuf {
+    local_root.join("runtime").join("window.lock")
 }
 
 /// 環境の読み口（試験で差し替える。Python の data_root(…, env=…) と同じ）。

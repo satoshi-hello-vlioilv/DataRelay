@@ -1156,7 +1156,7 @@ pub(crate) fn unsettled(core: &Core, local: &Path, c: &Connection) -> Option<Str
         return Some("マスターがファイルでない・写しが空".into());
     }
     // 写しが別のマスターの物 → Python が退けて取り直す
-    let owner = local.with_file_name("app_settings.master.txt");
+    let owner = local.with_file_name(settings::OWNER);
     if let Ok(raw) = std::fs::read(&owner) {
         let Ok(had) = String::from_utf8(raw) else { return Some("写しの持ち主の記録が UTF-8 でない".into()) };
         if pyish::strip(&had) != owner_text(&master.to_string_lossy()) {
@@ -1173,7 +1173,21 @@ pub(crate) fn unsettled(core: &Core, local: &Path, c: &Connection) -> Option<Str
             lmeta.modified().ok()
         ));
     }
-    // 表の形が古い（列を足す）・設定の移行がまだ（値を書き換える）・古い config.json から移す
+    if let Some(why) = old_shape(c) {
+        return Some(why);
+    }
+    let count: i64 = c.query_row("SELECT COUNT(*) FROM app_settings", [], |r| r.get(0)).unwrap_or(0);
+    if count == 0 {
+        let Some(b) = core.bases() else { return Some("基準の場所が決まらない".into()) };
+        if Path::new(&paths::join(&b.data_root, "config.json")).exists() {
+            return Some("設定が空で、古い config.json から移す前".into());
+        }
+    }
+    None
+}
+
+/// 表の形が古い（列を足す前）・設定の移行がまだ（値を書き換える前）なら、その理由。
+pub(crate) fn old_shape(c: &Connection) -> Option<String> {
     let cols = |t: &str| -> Vec<String> {
         c.prepare(&format!("SELECT name FROM pragma_table_info('{t}')"))
             .and_then(|mut s| s.query_map([], |r| r.get::<_, String>(0)).and_then(|m| m.collect()))
@@ -1218,13 +1232,6 @@ pub(crate) fn unsettled(core: &Core, local: &Path, c: &Connection) -> Option<Str
         .all(|k| c.query_row("SELECT 1 FROM schema_info WHERE key=?", [k], |_| Ok(true)).unwrap_or(false));
     if !migrated {
         return Some("設定値の移行（schema_info の印）がまだ".into());
-    }
-    let count: i64 = c.query_row("SELECT COUNT(*) FROM app_settings", [], |r| r.get(0)).unwrap_or(0);
-    if count == 0 {
-        let Some(b) = core.bases() else { return Some("基準の場所が決まらない".into()) };
-        if Path::new(&paths::join(&b.data_root, "config.json")).exists() {
-            return Some("設定が空で、古い config.json から移す前".into());
-        }
     }
     None
 }

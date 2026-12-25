@@ -33,7 +33,7 @@ mod update;
 mod window;
 mod words;
 
-use datarelay_core::{fence, paths, program, runner, secret, Ask, Core};
+use datarelay_core::{edits, fence, paths, program, runner, secret, Core};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -116,12 +116,8 @@ fn hold(home: &Path) -> Result<std::fs::File, String> {
 /// 初めて使う置き場では、自動実行を止めた状態から始める。デスクトップ版の登録内容を取り込んだとき、同じ予定が両方で走らないように。
 /// 画面の「再開」を押せば動く。止められなければ、二重に走るおそれがあるので、始めない。
 fn start_paused(core: &Core) -> Result<(), String> {
-    let headers = vec![("Content-Type".to_string(), "application/json".to_string())];
-    let ask = Ask { method: "POST", path: "/api/schedule-pause", query: "", headers, body: br#"{"paused":true}"# };
-    match core.answer(&ask).status {
-        200 => Ok(()),
-        n => Err(format!("自動実行を止めた状態にできませんでした（{n}）。もう一度起こしてください。")),
-    }
+    let stopped = edits::stop_schedules(core);
+    stopped.then_some(()).ok_or_else(|| "自動実行を止めた状態にできませんでした。もう一度起動してください。".into())
 }
 
 /// 外から止める合図（Ctrl+C・停止の合図・Windows の終了）を待つ。窓を出さないときだけ使う。

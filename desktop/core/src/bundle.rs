@@ -858,49 +858,21 @@ fn preview(cfg: &Map<String, Value>, plan: Plan) -> R<Map<String, Value>> {
     Ok(out)
 }
 
-fn answer_import(core: &Core, ask: &Ask) -> R<Reply> {
-    let (blob, _) = masters::upload(ask);
-    if blob.is_empty() {
-        return error(400, "ファイルが届いていません");
-    }
-    let want = wanted_parts(applog::query_arg(ask.query, "parts").as_deref());
-    let read = match read_zip(blob) {
-        Some(r) => r,
-        None => {
-            // 部分の JSON が単体で来た。印を見て、どの部分かを決める
-            let one = match masters::parse_json(&masters::utf8_sig(blob)) {
-                Ok(v) => v,
-                Err(why) => return error(400, &format!("ZIPでもJSONでもありません（{why}）")),
-            };
-            let kind = one.as_object().map(|m| pyish::text_or_empty(m.get("kind"))).unwrap_or_default();
-            let Some(part) = PARTS.iter().find(|p| !kind.is_empty() && kind_of(p) == kind) else {
-                return error(400, "DataRelay の持ち出しファイルではありません");
-            };
-            Read { bodies: vec![(part, one)], manifest: Map::new(), bad: vec![] }
-        }
-    };
-    let Read { bodies, manifest, bad } = read;
-    let bodies: Vec<(&str, Value)> = bodies.into_iter().filter(|(p, _)| want.contains(p)).collect();
-    if bodies.is_empty() {
-        return error(400, &if bad.is_empty() { "取り込めるものが入っていません".to_string() } else { bad.join("／") });
-    }
+fn read_plan(bodies: &[(&str, Value)]) -> R<Plan> {
     let body = |p: &str| bodies.iter().find(|(q, _)| *q == p).map(|(_, v)| v);
     let master = |p: &str, how: &masters::Import| body(p).map(|v| masters::read_import_value(v.clone(), how)).transpose();
-    let plan = Plan {
+    Ok(Plan {
         layouts: master("layouts", &masters::LAYOUT_IMPORT)?,
         recipes: master("recipes", &masters::RECIPE_IMPORT)?,
         queries: master("queries", &crate::mqueries::IMPORT)?,
         jobs: body("jobs").map(jobs_import).transpose()?,
         schedules: body("schedules").map(schedules_import).transpose()?,
-    };
-    let pick = |k: &str| manifest.get(k).cloned().unwrap_or(json!(""));
-    if applog::query_arg(ask.query, "preview").as_deref() == Some("1") {
-        let mut out = preview(&config::read(core)?, plan)?;
-        out.insert("exported_at".into(), pick("exported_at"));
-        out.insert("app_version".into(), pick("app_version"));
-        return Ok(Reply::json(200, &Value::Object(out)));
-    }
-    let mut notes = bad;
+    })
+}
+
+/// 読めた部分を、登録へ足す・置き換える。→（部分ごとの結果, 覚書）
+fn take_in(core: &Core, plan: Plan) -> R<(Map<String, Value>, Vec<String>)> {
+    let mut notes = Vec::new();
     let mut result = Map::new();
     // 順番が要る。対象は読取マスタ・結合マスタ・クエリを名前で引き、予定は対象を名前で引く
     for (key, how, got) in [
@@ -944,6 +916,70 @@ fn answer_import(core: &Core, ask: &Ask) -> R<Reply> {
             result.insert("schedules".into(), v);
         }
     }
+    Ok((result, notes))
+}
+
+/// ほかの設定（読んだ物）の登録内容を、まるごと足す・置き換える（handover.rs）。持ち出して取り込むのと同じ道を通す。
+/// 予定の無い対象は、予定も無い状態にそろえる（持ち出しの ZIP は、予定の無い対象に触らない）。
+pub(crate) fn take_all(core: &Core, cfg: &Map<String, Value>, jobs: &[&Value]) -> R<(Map<String, Value>, Vec<String>)> {
+    let mut bodies = Vec::new();
+    for p in PARTS.into_iter().filter(|p| *p != "schedules") {
+        let v = part_payload(core, cfg, p, jobs, false)?;
+        if count_of(p, &v) > 0 {
+            bodies.push((p, v));
+        }
+    }
+    let mut plan = read_plan(&bodies)?;
+    let (mut rules, mut bad) = (Vec::new(), Vec::new());
+    for j in jobs {
+        let one = schedules_export(core, &[j])?;
+        let (mut got, why) = if count_of("schedules", &one) > 0 { schedules_import(&one)? } else { Default::default() };
+        rules.push((text(j.get("name"), 120), got.pop().map_or_else(Vec::new, |(_, r)| r)));
+        bad.extend(why);
+    }
+    plan.schedules = Some((rules, bad));
+    let (result, mut notes) = take_in(core, plan)?;
+    // 読めずに飛ばした物も、覚書で伝える
+    notes.extend(result.values().filter_map(|v| v["skipped"].as_array()).flatten().filter_map(Value::as_str).map(String::from));
+    Ok((result, notes))
+}
+
+fn answer_import(core: &Core, ask: &Ask) -> R<Reply> {
+    let (blob, _) = masters::upload(ask);
+    if blob.is_empty() {
+        return error(400, "ファイルが届いていません");
+    }
+    let want = wanted_parts(applog::query_arg(ask.query, "parts").as_deref());
+    let read = match read_zip(blob) {
+        Some(r) => r,
+        None => {
+            // 部分の JSON が単体で来た。印を見て、どの部分かを決める
+            let one = match masters::parse_json(&masters::utf8_sig(blob)) {
+                Ok(v) => v,
+                Err(why) => return error(400, &format!("ZIPでもJSONでもありません（{why}）")),
+            };
+            let kind = one.as_object().map(|m| pyish::text_or_empty(m.get("kind"))).unwrap_or_default();
+            let Some(part) = PARTS.iter().find(|p| !kind.is_empty() && kind_of(p) == kind) else {
+                return error(400, "DataRelay の持ち出しファイルではありません");
+            };
+            Read { bodies: vec![(part, one)], manifest: Map::new(), bad: vec![] }
+        }
+    };
+    let Read { bodies, manifest, bad } = read;
+    let bodies: Vec<(&str, Value)> = bodies.into_iter().filter(|(p, _)| want.contains(p)).collect();
+    if bodies.is_empty() {
+        return error(400, &if bad.is_empty() { "取り込めるものが入っていません".to_string() } else { bad.join("／") });
+    }
+    let plan = read_plan(&bodies)?;
+    let pick = |k: &str| manifest.get(k).cloned().unwrap_or(json!(""));
+    if applog::query_arg(ask.query, "preview").as_deref() == Some("1") {
+        let mut out = preview(&config::read(core)?, plan)?;
+        out.insert("exported_at".into(), pick("exported_at"));
+        out.insert("app_version".into(), pick("app_version"));
+        return Ok(Reply::json(200, &Value::Object(out)));
+    }
+    let (result, more) = take_in(core, plan)?;
+    let notes = [bad, more].concat();
     let parts: Vec<&str> = bodies.iter().map(|(p, _)| *p).collect();
     let count = |v: &Value, k: &str| v.get(k).and_then(Value::as_array).map_or(0, Vec::len);
     let brief: Map<String, Value> =

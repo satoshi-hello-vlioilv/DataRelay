@@ -14,6 +14,7 @@ use crate::runner::Runner;
 use crate::{commands, pyish, routes::Core, schedule, writer};
 use chrono::{Datelike, NaiveDateTime, TimeZone};
 use serde_json::{json, Map, Value};
+use std::collections::HashSet;
 
 type R<T> = Result<T, Pass>;
 
@@ -113,6 +114,18 @@ fn rules(job: &Map<String, Value>) -> Vec<Map<String, Value>> {
 
 fn state_key(job: &Map<String, Value>, rule: &Map<String, Value>) -> String {
     format!("{}:{}", text(job.get("id"), ""), text(rule.get("id"), ""))
+}
+
+/// 名前の挙がった対象の、いまの回の（鍵, 値）。登録した直後に、済んだことにするときに使う。
+pub(crate) fn turns(cfg: &Map<String, Value>, names: &HashSet<String>, now: NaiveDateTime) -> R<Vec<(String, String)>> {
+    let catchup = catchup_of(cfg.get("settings").and_then(Value::as_object).ok_or(Pass)?)?;
+    let mut out = vec![];
+    for j in jobs(cfg).iter().filter(|j| names.contains(&text(j.get("name"), ""))) {
+        for r in rules(j) {
+            out.extend(schedule_key(&r, now, catchup)?.map(|turn| (state_key(j, &r), turn)));
+        }
+    }
+    Ok(out)
 }
 
 /// missed_schedules（実行中に時刻が過ぎ、猶予も切れた予定。(対象の名前, ルールの名前, 'YYYY-MM-DD HH:MM')）。

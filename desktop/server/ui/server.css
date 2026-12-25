@@ -247,6 +247,33 @@ body:not([data-sv-role="view"]) .tk{margin-right:10px}   /* 「実行」と押�
 .sv-more ul{display:grid;gap:6px;margin:8px 0 0;padding:10px 14px;border-radius:9px;background:#fff;list-style:none}
 .sv-more li{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
 
+/* ---- デスクトップ版から移す（handover.js） */
+.ho-steps{display:grid;gap:7px;margin:7px 0 8px;padding:0;list-style:none;counter-reset:n}
+.ho-steps li{position:relative;padding-left:29px;line-height:20px;color:#17232d;counter-increment:n}
+.ho-steps li::before{content:counter(n);position:absolute;left:0;display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#7a4b00;color:#fff;font-size:12px;font-weight:700}
+.ho-steps li button{height:26px;margin:-3px 0 -3px 12px;padding:0 11px;font-size:12px}
+.sv-mode .ho-at{display:inline;font-size:inherit;color:#17232d}
+.ho-at svg{margin-right:5px;vertical-align:-3px}
+body[data-ho-hold] #pause-resume{background:#fff;color:#5c3f96;border:1px solid #d6c6ef}
+
+.ho-two{display:grid;grid-template-columns:1fr 64px 1fr;margin-top:14px}
+.ho-go{display:grid;place-items:center;color:#0b6577}
+.ho-go.is-bad{color:#a5271a}
+.ho-card{padding:16px 18px;border:1px solid #d7e0e5;border-top-width:4px;border-radius:11px}
+.ho-card.is-on{border-top-color:#12694a}
+.ho-card.is-bad{border-color:#d98b7e;background:#fffafa}
+.ho-card h3{display:flex;align-items:center;gap:10px;margin:0 0 12px;font-size:15px}
+.ho-card h3 svg{color:#5a7783}
+.ho-card dl{display:grid;grid-template-columns:auto 1fr;gap:10px 20px;margin:0;font-size:13px;line-height:22px}
+.ho-card dt{color:#566973}
+.ho-card dd{margin:0;font-weight:700}
+.ho-card small{display:block;font-size:12px;font-weight:400;line-height:1.6;color:#566973}
+.ho-card .sv-text{height:20px;margin-left:8px;font-size:12px}
+.ho-run{display:inline-flex;align-items:center;gap:6px;padding:0 10px;border-radius:6px;background:#eceff1;color:#56646c;font-size:12.5px;font-style:normal}
+.ho-run.is-go{background:#e2f2ea;color:#12694a}
+.ho-run.is-bad{background:#fbe3df;color:#a5271a}
+.ho-care{margin-top:16px;padding:0 4px}
+
 /* ---- 新しい版へ替える・前の版へ戻す（update.js） */
 .sv-ver #settings-version-summary{display:none}   /* いまの版は、見出しのとなりと更新履歴の先頭に出ている */
 .sv-ver .settings-block{margin-top:0;padding-top:0}

@@ -1,0 +1,251 @@
+{
+ "topic": "デスクトップ版の登録内容と自動実行を、サーバー版へ移す画面",
+ "proposals": "2026-12-handover.js",
+ "sizes": [
+  "1728x1152",
+  "1536x864"
+ ],
+ "scenes": {
+  "first": "まだ移していない",
+  "try": "登録内容は持ってきた。自動実行はデスクトップ版で動いている",
+  "go": "デスクトップ版を止めた",
+  "done": "サーバー版で動いている",
+  "both": "両方で動いている"
+ },
+ "state_next": "「状態が一目で分かる」/「次にすることが分かる」（各 10 点。合計には入れない）",
+ "rounds": [
+  {
+   "n": 1,
+   "scores": {
+    "今": {
+     "order": 2,
+     "chunk": 4,
+     "hierarchy": 3,
+     "visual": 2,
+     "steps": 2,
+     "no_thinking": 1,
+     "intuitive": 4,
+     "beauty": 12,
+     "consistency": 14,
+     "deduct": -20,
+     "total": 24,
+     "state_next": "2/1",
+     "why": "ZIP の持ち出しだけ。どちらで動いているかも、次にすることも出ない"
+    },
+    "A": {
+     "order": 7,
+     "chunk": 6,
+     "hierarchy": 6,
+     "visual": 7,
+     "steps": 8,
+     "no_thinking": 9,
+     "intuitive": 9,
+     "beauty": 17,
+     "consistency": 18,
+     "deduct": 0,
+     "total": 87,
+     "state_next": "9/9",
+     "why": "帯で次にすることを言い、下に移した物を並べる"
+    },
+    "B": {
+     "order": 8,
+     "chunk": 7,
+     "hierarchy": 6,
+     "visual": 6,
+     "steps": 8,
+     "no_thinking": 9,
+     "intuitive": 9,
+     "beauty": 17,
+     "consistency": 17,
+     "deduct": -5,
+     "total": 82,
+     "state_next": "7/10",
+     "why": "3 つの手順。両方で動く場面で、手順の印が帯と食い違う"
+    },
+    "C": {
+     "order": 7,
+     "chunk": 6,
+     "hierarchy": 6,
+     "visual": 8,
+     "steps": 8,
+     "no_thinking": 9,
+     "intuitive": 9,
+     "beauty": 18,
+     "consistency": 18,
+     "deduct": 0,
+     "total": 89,
+     "state_next": "10/9",
+     "why": "デスクトップ版とサーバー版の 2 枚のカードと矢印。どちらで動いているかが読まずに分かる"
+    },
+    "D": {
+     "order": 5,
+     "chunk": 6,
+     "hierarchy": 4,
+     "visual": 6,
+     "steps": 8,
+     "no_thinking": 8,
+     "intuitive": 9,
+     "beauty": 16,
+     "consistency": 17,
+     "deduct": 0,
+     "total": 79,
+     "state_next": "8/7",
+     "why": "表で比べる。大事な行が目立たない"
+    },
+    "E": {
+     "order": 7,
+     "chunk": 6,
+     "hierarchy": 5,
+     "visual": 4,
+     "steps": 5,
+     "no_thinking": 6,
+     "intuitive": 6,
+     "beauty": 15,
+     "consistency": 16,
+     "deduct": -15,
+     "total": 55,
+     "state_next": "4/5",
+     "why": "別の窓で順に進める。終わったあとも「続きから」が残る"
+    },
+    "F": {
+     "order": 5,
+     "chunk": 6,
+     "hierarchy": 6,
+     "visual": 5,
+     "steps": 8,
+     "no_thinking": 6,
+     "intuitive": 5,
+     "beauty": 16,
+     "consistency": 14,
+     "deduct": -15,
+     "total": 56,
+     "state_next": "5/6",
+     "why": "切り替えの形。まだ始めていないのに、切り替わって見える"
+    },
+    "G": {
+     "order": 6,
+     "chunk": 6,
+     "hierarchy": 7,
+     "visual": 6,
+     "steps": 10,
+     "no_thinking": 8,
+     "intuitive": 8,
+     "beauty": 17,
+     "consistency": 18,
+     "deduct": 0,
+     "total": 86,
+     "state_next": "7/8",
+     "why": "ボタン 1 つで全部。いまの様子が文だけ"
+    }
+   },
+   "winner": "C"
+  }
+ ],
+ "picked": "C",
+ "why": "1 回目に 89 点で合格（下限 80）。2 位の A（87）とは僅差で、「状態が一目で分かる」と「次にすることが分かる」の合計が C は 19、A は 18",
+ "note": "採点する人が替わると点の付け方が変わるので、作ったあとは、作る前・C の見本・作った物を、名前を伏せて同じ人に見比べてもらった",
+ "built": [
+  {
+   "n": 1,
+   "score": {
+    "order": 7,
+    "chunk": 6,
+    "hierarchy": 6,
+    "visual": 7,
+    "steps": 8,
+    "no_thinking": 8,
+    "intuitive": 7,
+    "beauty": 17,
+    "consistency": 17,
+    "deduct": -5,
+    "total": 78,
+    "state_next": "9/9",
+    "why": "選んだ案は上回ったが、80 に届かない。番号の札がボタンに見え、サーバー版の画面の上の同じ名前のボタンと取り違える"
+   },
+   "same_judge": {
+    "今": {
+     "order": 3,
+     "chunk": 4,
+     "hierarchy": 3,
+     "visual": 2,
+     "steps": 3,
+     "no_thinking": 2,
+     "intuitive": 5,
+     "beauty": 11,
+     "consistency": 14,
+     "deduct": -20,
+     "total": 27,
+     "state_next": "2/2",
+     "why": "2 回動く注意が無い"
+    },
+    "C（見本）": {
+     "order": 7,
+     "chunk": 6,
+     "hierarchy": 6,
+     "visual": 6,
+     "steps": 8,
+     "no_thinking": 6,
+     "intuitive": 8,
+     "beauty": 16,
+     "consistency": 17,
+     "deduct": -5,
+     "total": 75,
+     "state_next": "9/6",
+     "why": "両方で動く場面で、どちらを止めるかを選ばせる"
+    }
+   },
+   "fixed": "番号を丸だけにし、試すことも番号に入れた。押す窓（デスクトップ版の窓）を絵と太字で先に出した。画面の上の「再開」を、断られるあいだは控えめにした。「設定」に言葉をそろえた。接続情報の案内を結果へ移した"
+  },
+  {
+   "n": 2,
+   "score": {
+    "order": 8,
+    "chunk": 6,
+    "hierarchy": 6,
+    "visual": 8,
+    "steps": 8,
+    "no_thinking": 8,
+    "intuitive": 8,
+    "beauty": 17,
+    "consistency": 18,
+    "deduct": 0,
+    "total": 87,
+    "state_next": "9/8",
+    "why": "することを言い切り、番号で順が分かる。両方で動く場面は、止める側を 1 つに決めている"
+   },
+   "same_judge": {
+    "今": {
+     "order": 3,
+     "chunk": 5,
+     "hierarchy": 3,
+     "visual": 2,
+     "steps": 2,
+     "no_thinking": 2,
+     "intuitive": 5,
+     "beauty": 13,
+     "consistency": 14,
+     "deduct": -30,
+     "total": 19,
+     "state_next": "2/2",
+     "why": "様子も手順も出ない"
+    },
+    "C（見本）": {
+     "order": 7,
+     "chunk": 6,
+     "hierarchy": 6,
+     "visual": 7,
+     "steps": 8,
+     "no_thinking": 6,
+     "intuitive": 7,
+     "beauty": 17,
+     "consistency": 16,
+     "deduct": -15,
+     "total": 65,
+     "state_next": "8/6",
+     "why": "上の「再開」がいちばん目立つ"
+    }
+   },
+   "fixed": "「この画面ではなく」を足す・「対象ファイルを開く」を手順 1 の行へ寄せる・「2 回ずつ実行されます」を足す（どれも小さいので、採点し直してはいない）"
+  }
+ ]
+}
