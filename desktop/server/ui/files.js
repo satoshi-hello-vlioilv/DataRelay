@@ -80,9 +80,11 @@ function choose({initial='',types=null,what='',asked=null,have=[]}={},folder){
  let place=()=>{let t=input.value.trim().replace(/^"|"$/g,'');return /^([\\/]|[a-z]:[\\/])/i.test(t)?t:''};
  let held=()=>folder&&have.includes(lower(now.at));
  function foot(){
-  let [k,v]=q('.fpk-now').children,what=folder?now.at:picked&&full(picked),had=held(),top=!own&&!had&&SV.wholeDrive(now.at);
-  k.textContent=had?'もう追加してあるフォルダーです':top?'いまはドライブ全体です。中のフォルダーを開いて選びます':folder?'選んでいるフォルダー（いま開いている場所）':'選んでいるファイル';v.textContent=what||'一覧から選んでください';v.title=what;v.classList.toggle('is-none',!what);// 場所を打ち込んであるあいだは、いま開いている場所ではなく、打ち込んだ場所へ進むボタンにする（別の物を決めてしまわない）
-  let typed=place();ok.textContent=typed?'この場所を開く':folder?'このフォルダーにする':'このファイルにする';ok.classList.toggle('secondary',top||!!typed);ok.disabled=!typed&&(!what||had);
+  // 場所を打ち込んであるあいだは、いま開いている場所ではなく、打ち込んだ場所へ進むボタンにする（別の物を決めてしまわない）
+  let [k,v]=q('.fpk-now').children,typed=place(),what=typed||(folder?now.at:picked&&full(picked)),had=!typed&&held(),top=!typed&&!own&&!had&&SV.wholeDrive(now.at);
+  k.textContent=typed?'打ち込んだ場所':had?'もう追加してあるフォルダーです':top?'いまはドライブ全体です。中のフォルダーを開いて選びます':folder?'選んでいるフォルダー（いま開いている場所）':'選んでいるファイル';
+  v.textContent=what||'一覧から選んでください';v.title=what;v.classList.toggle('is-none',!what);
+  ok.textContent=typed?'この場所を開く':folder?'このフォルダーにする':'このファイルにする';ok.classList.toggle('secondary',top);ok.disabled=!what||had;
   list.querySelectorAll('.fpk-file').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.name===picked)));
  }
  let done=()=>{answer=folder?now.at:full(picked);d.close()};
