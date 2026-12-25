@@ -264,14 +264,18 @@ impl Site {
         reply
     }
 
-    /// 自動実行を始めると、デスクトップ版と二重に動くなら、その理由。
+    /// 自動実行を始める（時刻を決めて、あとで始めるのも同じ）と、デスクトップ版と二重に動くなら、その理由。
     fn twice(&self, method: &str, path: &str, body: &[u8]) -> Option<String> {
-        let sent = || serde_json::from_slice::<Value>(body).unwrap_or(Value::Null);
-        if (method, path) != ("POST", "/api/schedule-pause") || sent()["paused"] == true {
+        if (method, path) != ("POST", "/api/schedule-pause") {
             return None;
         }
-        let n = handover::clash(&self.core);
-        (n > 0).then(|| format!("再開していません。同じ {n} 件の予定が、サーバーの PC のデスクトップ版で動いています。先に、共通設定の「デスクトップ版から移す」を見て、デスクトップ版の自動実行を止めてください"))
+        let sent = serde_json::from_slice::<Value>(body).unwrap_or(Value::Null);
+        let later = sent["paused"] == true;
+        if later && sent["until"].as_str().is_none_or(|t| t.trim().is_empty()) {
+            return None; // 手で再開するまで止める
+        }
+        let n = handover::clash(&self.core, later);
+        (n > 0).then(|| format!("止めたままにしました。同じ {n} 件の予定が、サーバーの PC のデスクトップ版で動いています。先に、共通設定の「デスクトップ版から移す」を見て、デスクトップ版の自動実行を止めてください"))
     }
 
     /// サーバー版だけの問い合わせ（/api/server/…）: 自分のこと・利用者の一覧・操作の記録。

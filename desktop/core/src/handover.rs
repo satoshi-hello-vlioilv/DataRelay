@@ -162,12 +162,14 @@ pub fn look(core: &Core) -> Result<Value, String> {
 }
 
 /// サーバー版の自動実行を始めると、デスクトップ版と二重に動く対象の数。
-pub fn clash(core: &Core) -> usize {
+/// later … 時刻を決めて止める頼み。止めたままの物をこれに替えると、そのうち動き出すので数える。動いている物を止めるのは、妨げない。
+pub fn clash(core: &Core, later: bool) -> usize {
     let Some(Ok(d)) = Desktop::read(core) else { return 0 };
     if !(d.runs() && d.open) {
         return 0;
     }
-    here(core).map_or(0, |(cfg, _)| scheduled(&cfg).intersection(&scheduled(&d.cfg)).count())
+    let still = |p: &Map<String, Value>| p["paused"] == json!(true) && p["until"] == json!("");
+    here(core).map_or(0, |(cfg, pause)| if later && !still(&pause) { 0 } else { scheduled(&cfg).intersection(&scheduled(&d.cfg)).count() })
 }
 
 /// 登録内容と共通設定を持ってくる。同じ名前は置き換え、無い物は足す（ほかの登録は消さない）。→ 足した対象・置き換えた対象・覚書。

@@ -760,10 +760,12 @@ class HandoverTest(unittest.TestCase):
   self.assertEqual(self.look()['step'],'try');s,b=self.pause(self.s,False);self.assertEqual((s,'デスクトップ版' in b['error']),(409,True),b)
   until=time.strftime('%Y-%m-%dT%H:%M',time.localtime(time.time()+3600));self.assertEqual(self.pause(self.desk,True,until=until)[0],200)
   b=self.look();self.assertEqual((b['step'],b['desktop']['until']),('try',until),'1 時間だけ止めたのは、止めたことにならない');self.assertEqual(self.pause(self.s,False)[0],409)
+  self.assertEqual((self.pause(self.s,True,until=until)[0],self.pause(self.s,True)[0]),(409,200),'時刻を決めて、あとで始めるのも同じ')
   self.assertEqual(self.pause(self.desk,True)[0],200);self.assertEqual(self.look()['step'],'go')
   s,b=self.pause(self.s,False);self.assertEqual(s,200,b);b=self.look();self.assertEqual((b['step'],b['server']['rules'],b['changed']),('done',2,False),b)
   # あとからデスクトップ版が動き出したら、分かる
   self.assertEqual(self.pause(self.desk,False)[0],200);b=self.look();self.assertEqual((b['step'],b['both']),('both',1),b)
+  self.assertEqual(self.pause(self.s,True,until=until)[0],200,'動いている物を止めるのは、妨げない')
   self.assertEqual(self.pause(self.s,True)[0],200);self.assertEqual(self.look()['step'],'try')
   self.assertIn('デスクトップ版から持ってくる',[a['act'] for a in self.s.json('GET','/api/server/actions')[1]['actions']])
 

@@ -251,6 +251,7 @@ body:not([data-sv-role="view"]) .tk{margin-right:10px}   /* 「実行」と押�
 .ho-steps{display:grid;gap:7px;margin:7px 0 8px;padding:0;list-style:none;counter-reset:n}
 .ho-steps li{position:relative;padding-left:29px;line-height:20px;color:#17232d;counter-increment:n}
 .ho-steps li::before{content:counter(n);position:absolute;left:0;display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#7a4b00;color:#fff;font-size:12px;font-weight:700}
+.ho-steps li button{height:26px;margin:-3px 0 -3px 12px;padding:0 11px;font-size:12px}
 .sv-mode .ho-at{display:inline;font-size:inherit;color:#17232d}
 .ho-at svg{margin-right:5px;vertical-align:-3px}
 body[data-ho-hold] #pause-resume{background:#fff;color:#5c3f96;border:1px solid #d6c6ef}
