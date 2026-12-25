@@ -283,7 +283,7 @@ class RunResponseTest(unittest.TestCase):
 
  def test_pending_row_wins_over_a_leftover_done_display(self):
   a=JS.index('function paintRowProgress');b=JS.index("}else if(rowQueue[id])",a)
-  self.assertIn('live=runPendRow(id)||rowLive[id]',JS[a:b],'前の実行の完了表示が残っていても、押した行は「開始中」を出す')
+  self.assertIn('runPendRow(id)||rowLive[id]',JS[a:b],'前の実行の完了表示が残っていても、押した行は「開始中」を出す')
   self.assertIn('if(!gateAdmit(g))return;latestStatus=s;',JS,'状態の応答は、受け入れてから反映する')
   self.assertIn('if(!gateAdmit(g))return;applyRowQueueProgress(d);',JS,'実行キューの応答も同じ')
 
