@@ -116,10 +116,12 @@ fn walk_files(dir: &str, rel: &str, out: &mut Vec<(String, String)>) -> Option<(
 fn inspect_folder(core: &Core, folder: &str) -> Option<Value> {
     let bases = core.bases()?;
     let root = bases.resolve_path(Some(&paths::expand(folder)), None);
+    let no = |why: String| Some(json!({"ok": false, "folder": root, "files": [], "sheets": [], "total": 0, "error": why}));
+    if let Err(why) = crate::fence::check(&root) {
+        return no(why);
+    }
     if !std::path::Path::new(&root).is_dir() {
-        return Some(
-            json!({"ok": false, "folder": root, "files": [], "sheets": [], "total": 0, "error": format!("フォルダーが見つかりません: {root}")}),
-        );
+        return no(format!("フォルダーが見つかりません: {root}"));
     }
     let mut all = Vec::new();
     walk_files(&root, "", &mut all)?;

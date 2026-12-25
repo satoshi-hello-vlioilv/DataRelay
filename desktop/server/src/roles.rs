@@ -148,7 +148,7 @@ const RULES: &[Row] = &[
     ("POST", "/api/join-keys", EDIT, ""),
     ("POST", "/api/join-preview", EDIT, ""),
     ("POST", "/api/post/preview", EDIT, ""),
-    ("POST", "/api/post/to-query", EDIT, ""),
+    ("POST", "/api/post/to-query", EDIT, "後処理をクエリにする"),
     ("POST", "/api/m-query/repeat", EDIT, ""),
     ("POST", "/api/m-query/folder", EDIT, ""),
     ("POST", "/api/m-query/samples", EDIT, ""),

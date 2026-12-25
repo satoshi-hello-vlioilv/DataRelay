@@ -606,7 +606,7 @@ pub(crate) fn post_peek(core: &Core, ask: &Ask, _: &[String]) -> Reply {
     let Some(b) = core.bases() else { return Reply::error(500, "アプリの場所が分かりません") };
     let path = pyish::text_or_empty(spec.get("path"));
     let root = b.resolve_path(Some(&path), None);
-    if !Path::new(&root).is_dir() {
+    if !crate::fence::is_dir(&root) {
         return bad(b.missing_message("フォルダー", &path, None));
     }
     let plan = Plan::of(&spec);

@@ -305,12 +305,13 @@ fn inner(
     }
     let out_dir = PathBuf::from(joinplan::output_folder(&b, &j, cfg));
     let target = out_dir.join(&out_file);
+    crate::fence::check(&target.to_string_lossy()).map_err(|e| format!("出力できません。{e}"))?;
     let roots = Roots { local_root: paths::local_root(), local_backup: paths::local_root().join("backup") };
     let opts = finish::opts_of(&settings, run.timing.clone());
     // 保留ファイルの確認・適用は、公開先（ネットワーク共有）への操作。抽出前の待ちとして先に行う
     publish::apply_pending(&target, run.backup, &roots, &opts, run.now, None, None, log)
         .map_err(|_| "保留ファイルを確認できません".to_string())?;
-    if !std::fs::metadata(&rp).map(|m| m.is_file()).unwrap_or(false) {
+    if !crate::fence::is_file(&rp) {
         let value = if pyish::truthy(j.get("rne_path").unwrap_or(&Value::Null)) { text(j.get("rne_path")) } else { text(j.get("rne")) };
         let folder = naming::text_or(cfg.get("rne_folder"), r".\rne");
         return Err(b.missing_message("RNE", &value, Some(&folder)));

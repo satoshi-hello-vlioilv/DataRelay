@@ -34,7 +34,7 @@ fn truthy(v: Option<&Value>) -> bool {
 }
 
 fn is_file(p: &str) -> bool {
-    std::fs::metadata(p).map(|m| m.is_file()).unwrap_or(false)
+    crate::fence::is_file(p)
 }
 
 fn ok_false(msg: &str) -> Value {

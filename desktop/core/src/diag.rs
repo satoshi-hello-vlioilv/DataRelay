@@ -215,10 +215,12 @@ fn answer_path_check(core: &Core, ask: &Ask) -> R<Reply> {
             }
             let raw = j.get("rne_path").filter(|v| pyish::truthy(v)).or_else(|| j.get("rne")).cloned();
             let rp = config::rne_path(core, &j, &c).ok_or(Pass)?;
-            let ok = is_file(&rp);
+            let ok = crate::fence::is_file(&rp);
             let candidates = if ok { vec![] } else { nearby::find_one(core, &pyish::text_or_empty(j.get("rne"))) };
             let folder = crate::naming::text_or(c.get("rne_folder"), r".\rne");
-            let w = b.locate(&pyish::text_or_empty(raw.as_ref()), Some(&folder));
+            // 使えない場所なら、探した跡（在るかどうか）も答えない
+            let w =
+                if crate::fence::check(&rp).is_ok() { b.locate(&pyish::text_or_empty(raw.as_ref()), Some(&folder)) } else { Map::new() };
             let list = |k: &str| w.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
             let tried: Vec<Value> =
                 list("tried").into_iter().zip(list("tried_from")).map(|(p, lb)| json!({"path": p, "label": lb})).collect();

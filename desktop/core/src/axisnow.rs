@@ -327,7 +327,7 @@ pub(crate) fn axis_value_weights(
         Ok(joinplan::viewer_output_path(core, &bases, job, cfg, &runs_))
     })
     .map_err(|_| PrepErr::Unsure)?;
-    if !std::fs::metadata(&output).map(|m| m.is_file()).unwrap_or(false) {
+    if !crate::fence::is_file(&output) {
         return Ok(None);
     }
     let got = rowplan::column_dists(&output, job, &[name.to_string()]).map_err(|_| PrepErr::Unsure)?;

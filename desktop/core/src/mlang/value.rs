@@ -394,6 +394,8 @@ impl MBinary {
             return Ok(d.clone());
         }
         let path = self.path.as_ref().ok_or(EvalErr::Unsupported)?;
+        // 一覧にした後で開く物（Folder.Files の [Content]）も、開く直前に確かめる
+        crate::fence::check(path).map_err(|e| EvalErr::M(MErr::with_reason(e, "DataSource.Error", path)))?;
         let d = Rc::new(std::fs::read(path).map_err(|e| unreadable("ファイル", path, &e))?);
         *self.data.borrow_mut() = Some(d.clone());
         Ok(d)

@@ -6,7 +6,7 @@
 //! 見つからない RNE は、近くを名前で探して候補を添える（`nearby`）。クエリは、式に書いた場所が在るかも見る。
 use crate::config::{self, Pass};
 use crate::http::{Ask, Reply};
-use crate::{export, login, masters, naming, navidiag, naviscan as ns, nearby, paths, pyish, routes::Core, settings};
+use crate::{export, fence, login, masters, naming, navidiag, naviscan as ns, nearby, paths, pyish, routes::Core, settings};
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 
@@ -90,6 +90,10 @@ fn folder_check(core: &Core, cfg: &Map<String, Value>, j: &Map<String, Value>, o
         },
     };
     let op = b.resolve_path(Some(&value), None);
+    if let Err(why) = crate::fence::check(&op) {
+        out.add("出力先", &format!("{name} 出力先"), false, &why, None, json!({"item": ""}));
+        return Ok(());
+    }
     let ok = is_dir(&op);
     let (lv, note) = if ok { where_check(core, &value, None)? } else { (None, String::new()) };
     out.add("出力先", &format!("{name} 出力先"), ok, if note.is_empty() { &op } else { &note }, lv, json!({"item": ""}));
@@ -101,8 +105,13 @@ fn query_check(b: &paths::Bases, q: &Value, job: &Map<String, Value>) -> (bool, 
     let (mut bad, _) = crate::mqueries::validate(q);
     let (files, folders) = crate::queryinputs::literal_paths(&pyish::text_or_empty(q.get("code"))).unwrap_or_default();
     let at = |raw: &String| crate::queryinputs::place(b, raw);
-    let lost: Vec<String> =
-        files.iter().filter(|x| !is_file(&at(x))).chain(folders.iter().filter(|x| !is_dir(&at(x)))).take(3).cloned().collect();
+    let lost: Vec<String> = files
+        .iter()
+        .filter(|x| !fence::is_file(&at(x)))
+        .chain(folders.iter().filter(|x| !fence::is_dir(&at(x))))
+        .take(3)
+        .cloned()
+        .collect();
     let mut shown = String::new();
     if bad.is_empty() {
         match crate::queryrun::shown_name(q, job) {
@@ -115,7 +124,8 @@ fn query_check(b: &paths::Bases, q: &Value, job: &Map<String, Value>) -> (bool, 
         return (true, format!("{} / 出すクエリ {shown} / 読む場所 {places}か所", pyish::text_or_empty(q.get("name"))), false);
     }
     if !lost.is_empty() {
-        bad.push(format!("見つからない場所: {}", lost.join("、")));
+        let shut = lost.iter().find_map(|x| fence::check(&at(x)).err());
+        bad.push(shut.unwrap_or_else(|| format!("見つからない場所: {}", lost.join("、"))));
     }
     (false, bad.join("／"), !lost.is_empty())
 }
@@ -238,7 +248,7 @@ fn answer(core: &Core) -> R<Reply> {
             continue;
         }
         let rp = config::rne_path(core, j, &c).ok_or(Pass)?;
-        let exists = is_file(&rp);
+        let exists = fence::is_file(&rp);
         job_results.push((j, rp, exists));
     }
     let all_ok = job_results.iter().all(|x| x.2);
@@ -315,7 +325,7 @@ fn answer(core: &Core) -> R<Reply> {
                 let mut miss: Vec<String> = vec![];
                 for x in sources {
                     let p = crate::joinplan::join_path(&b, &c, x.get("path").unwrap_or(&Value::Null));
-                    if !is_file(&p) {
+                    if !fence::is_file(&p) {
                         miss.push(str_of(x.get("path"))?);
                     }
                 }
@@ -369,7 +379,7 @@ fn answer(core: &Core) -> R<Reply> {
         let name = name_of(j)?;
         let path = pyish::text_or_empty(crate::folderlist::normalize(j.get("folder")).get("path"));
         let at = b.resolve_path(Some(&path), None);
-        let ok = !path.is_empty() && std::fs::metadata(&at).is_ok_and(|m| m.is_dir());
+        let ok = !path.is_empty() && fence::is_dir(&at);
         let detail = if ok {
             at
         } else if path.is_empty() {
@@ -397,7 +407,7 @@ fn answer(core: &Core) -> R<Reply> {
         let id = j.get("id").cloned().unwrap_or(Value::Null);
         let text_path = str_of(j.get("text_path"))?;
         let tp = b.resolve_in(&text_path, Some(&text_folder));
-        let ok = is_file(&tp);
+        let ok = fence::is_file(&tp);
         let (lv, note) = if ok { where_check(core, &text_path, Some(&text_folder))? } else { (None, String::new()) };
         let detail = if !note.is_empty() {
             note

@@ -72,6 +72,7 @@ fn ids(text: &str) -> Option<Vec<i64>> {
 
 /// RNE を行に分ける（値の区切りの NUL は '|' に置き換え、行の前後の空白と区切りは落とす）。読めなければ None。
 fn lines_of(path: &str) -> Option<Vec<String>> {
+    crate::fence::check(path).ok()?;
     let raw = std::fs::read(path).ok()?;
     let (text, _) = decode(Enc::Cp932, &raw);
     Some(
@@ -220,7 +221,7 @@ fn locate(core: &Core, cfg: &Map<String, Value>, value: &str) -> R<Result<String
     let tmp = json!({"rne_path": value, "rne": std::path::Path::new(value).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()});
     let job = tmp.as_object().cloned().unwrap_or_default();
     let rp = config::rne_path(core, &job, cfg).ok_or(Pass)?;
-    if std::fs::metadata(&rp).map(|m| m.is_file()).unwrap_or(false) {
+    if crate::fence::is_file(&rp) {
         return Ok(Ok(rp));
     }
     let bases = core.bases().ok_or(Pass)?;

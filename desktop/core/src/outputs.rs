@@ -28,7 +28,7 @@ pub struct JobOutputs {
 /// 出力として作ることのある拡張子（いまは作らない古い物も含む）。
 fn made_here(path: &str) -> bool {
     let ext = paths::py_suffix(path).to_lowercase();
-    [".sqlite3", ".sqlite", ".accdb", ".xlsx", ".csv", ".txt", ".parquet"].contains(&ext.as_str()) && Path::new(path).is_file()
+    [".sqlite3", ".sqlite", ".accdb", ".xlsx", ".csv", ".txt", ".parquet"].contains(&ext.as_str()) && crate::fence::is_file(path)
 }
 
 /// できているファイル。only を渡せば、その番号の対象だけ。読めなければ None。

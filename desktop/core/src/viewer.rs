@@ -319,7 +319,7 @@ fn jobs(cfg: &Map<String, Value>) -> &[Value] {
 }
 
 fn is_file(p: &str) -> bool {
-    std::fs::metadata(p).map(|m| m.is_file()).unwrap_or(false)
+    crate::fence::is_file(p)
 }
 
 // ==== 受け口 ================================================================

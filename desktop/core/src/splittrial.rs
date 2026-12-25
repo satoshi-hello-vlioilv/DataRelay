@@ -27,7 +27,7 @@ const BATCH_MAX: usize = 8;
 const SHAPES: [&str; 3] = ["column", "row", "grid"];
 
 fn is_file(p: &str) -> bool {
-    std::fs::metadata(p).map(|m| m.is_file()).unwrap_or(false)
+    crate::fence::is_file(p)
 }
 
 fn ok_false(msg: &str) -> Reply {

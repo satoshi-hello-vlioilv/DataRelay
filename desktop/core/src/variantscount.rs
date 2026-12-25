@@ -188,7 +188,7 @@ fn answer_count(core: &Core, ask: &Ask) -> R<Reply> {
         return Ok(ok_false("分ける項目を決めてください"));
     }
     let rp = config::rne_path(core, &job, &cfg).ok_or(Pass)?;
-    if !std::fs::metadata(&rp).map(|m| m.is_file()).unwrap_or(false) {
+    if !crate::fence::is_file(&rp) {
         let bases = core.bases().ok_or(Pass)?;
         let value = if pyish::truthy(job.get("rne_path").unwrap_or(&Value::Null)) { job.get("rne_path") } else { job.get("rne") };
         let folder = naming::text_or(cfg.get("rne_folder"), r".\rne");

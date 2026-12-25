@@ -1,7 +1,8 @@
 //! できたファイルを、ブラウザーへ渡す（/api/server/outputs・/api/server/take）。
 //!
 //! 渡すのは、対象の出力として決まる物だけ（datarelay_core::outputs）。画面からは「どの対象の・どの値の・どの形式か」だけを受け取り、
-//! ファイルの場所は受け取らない。サーバーの置き場（利用者の一覧・設定・パスワードの控え）の中にある物も渡さない。
+//! ファイルの場所は受け取らない。使ってよい場所の外と、サーバーの置き場（利用者の一覧・設定・パスワードの控え）の中にある物は、
+//! 在っても無いことになる（datarelay_core::fence）。
 //!
 //! 公開先は直接開かず、手元の写し（localcopy）を送る。送っているあいだに次の実行が公開しても、中身が混ざらず、公開も止めない。
 //! 大きいファイルでもメモリに載せないよう、読みながら送る。2 つ以上は、手元で ZIP に固めてから送る。
@@ -16,7 +17,6 @@ use futures_core::Stream;
 use serde_json::{json, Map, Value};
 use std::fs::File;
 use std::io::{self, Read, Write};
-use std::path::Path;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use tokio::sync::mpsc;
@@ -56,19 +56,8 @@ struct Piece {
     at: std::time::SystemTime,
 }
 
-/// サーバーの置き場の中の物か。出力先の既定（data の下）だけは除く。設定の DB（data/Config）は渡さない。
-fn kept_inside(path: &Path, home: &Path) -> bool {
-    let real = |p: &Path| std::fs::canonicalize(p).ok();
-    let (Some(path), Some(home)) = (real(path), real(home)) else { return true };
-    let data = home.join("data");
-    path.starts_with(&home) && (!path.starts_with(&data) || path.starts_with(data.join("Config")))
-}
-
 fn found(core: &Core, only: Option<&str>) -> Result<Vec<JobOutputs>, String> {
-    let mut all = outputs::find(core, only).ok_or("対象の一覧を読めませんでした。少し待ってから、もう一度試してください")?;
-    let home = paths::local_root();
-    all.iter_mut().for_each(|j| j.files.retain(|f| !kept_inside(Path::new(&f.path), &home)));
-    Ok(all)
+    outputs::find(core, only).ok_or("対象の一覧を読めませんでした。少し待ってから、もう一度試してください".into())
 }
 
 /// 対象ごとの、できているファイル（まだ無い対象は、空の並び）。

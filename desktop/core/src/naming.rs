@@ -486,7 +486,7 @@ impl Tokens {
         let stem = paths::py_stem(&pyish::text_or_empty(src));
         let (mut mtime, mut ctime) = (None, None);
         if let Some(p) = rne_path.filter(|p| !p.is_empty()) {
-            if let Some(md) = std::fs::metadata(p).ok().filter(|m| m.is_file()) {
+            if let Some(md) = Some(p).filter(|p| crate::fence::is_file(p)).and_then(|p| std::fs::metadata(p).ok()) {
                 mtime = md.modified().ok().and_then(local_stamp);
                 ctime = created(&md).and_then(local_stamp).or(mtime);
             }

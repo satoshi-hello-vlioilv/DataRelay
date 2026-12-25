@@ -69,6 +69,7 @@ pub fn variant_file(
         crate::export::validate_output_contract(one).map_err(finish::fail_text)?;
         let out_file = pyish::text_or_empty(one.get("output_file"));
         let target = PathBuf::from(joinplan::output_folder(&b, one, inp.cfg)).join(&out_file);
+        crate::fence::check(&target.to_string_lossy()).map_err(|e| format!("出力できません。{e}"))?;
         let settings = inp.cfg.get("settings").and_then(Value::as_object).cloned().unwrap_or_default();
         let opts = finish::opts_of(&settings, inp.timing.clone());
         let roots = Roots { local_root: paths::local_root(), local_backup: paths::local_root().join("backup") };

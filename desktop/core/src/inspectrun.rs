@@ -145,6 +145,7 @@ pub fn open_navi_traced(core: &Core, cfg: &Map<String, Value>) -> Result<Opened,
 
 /// セッションを開き、データソースへ接続し、RNE を読み込む（open_api_catalog）。呼び出し側で閉じること。
 pub fn open_api_catalog(core: &Core, cfg: &Map<String, Value>, rne_path: &str) -> Result<(Navi, i32), String> {
+    crate::fence::check(rne_path)?;
     let (user, password, server) = navi_login(core, cfg)?;
     let mut api = open_navi(core, cfg)?;
     api.open_session(&user, &password, &server).map_err(|e| e.to_string())?;

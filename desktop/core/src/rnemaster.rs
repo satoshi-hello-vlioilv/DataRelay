@@ -330,7 +330,7 @@ pub(crate) fn master_view(core: &Core, conn: &Connection, job: &Map<String, Valu
     let rp = config::rne_path(core, job, cfg).ok_or(Pass)?;
     let sig = runs::rne_signature(&rp);
     let key = runs::rne_key(&rp);
-    let exists = std::fs::metadata(&rp).map(|m| m.is_file()).unwrap_or(false);
+    let exists = crate::fence::is_file(&rp);
     let cached = load_column_cache(conn, &rp, &key, &sig)?.unwrap_or_default();
     let survey = read_axis_survey(core, &rp, &key)?;
     let timing = load_rne_timing(conn, &key)?.unwrap_or_default();

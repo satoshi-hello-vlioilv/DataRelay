@@ -1075,7 +1075,7 @@ fn answer_preview_filename(core: &Core, ask: &crate::http::Ask) -> R<Reply> {
     job.insert("output_pattern".into(), or("pattern", ""));
     let rp = rne_path(core, &job, &c).ok_or(Pass)?;
     let (mut found, mut mtime, mut ctime) = (false, Value::Null, Value::Null);
-    if let Ok(m) = std::fs::metadata(&rp) {
+    if let Some(m) = Some(&rp).filter(|p| crate::fence::check(p).is_ok()).and_then(|p| std::fs::metadata(p).ok()) {
         if m.is_file() {
             found = true;
             if let Some((a, b)) = file_times(&m) {

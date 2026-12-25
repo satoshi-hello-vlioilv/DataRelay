@@ -43,7 +43,9 @@ fn resolve_arg(v: &Value) -> R<String> {
     if s.contains('\0') {
         return merr("ファイル・フォルダーの場所に、使えない文字（NUL）が入っています。");
     }
-    Ok(py_path(&host::resolve(&s)))
+    let p = py_path(&host::resolve(&s));
+    crate::fence::check(&p).map_err(|e| EvalErr::M(MErr::with_reason(e, "DataSource.Error", &p)))?;
+    Ok(p)
 }
 
 /// os.path.join（区切り・ドライブの「:」で終わっていればそのまま足す）。

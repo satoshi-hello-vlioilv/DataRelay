@@ -216,6 +216,9 @@ pub fn rne_key(p: &str) -> String {
 
 /// rne_signature（RNE の版の指紋: 更新日時のナノ秒の字と大きさ。読めなければ ('', 0)）。
 pub fn rne_signature(p: &str) -> (String, i64) {
+    if !p.is_empty() && crate::fence::check(p).is_err() {
+        return (String::new(), 0);
+    }
     // Path('') は今いるフォルダー（'.'）を指す
     let Ok(m) = std::fs::metadata(if p.is_empty() { "." } else { p }) else { return (String::new(), 0) };
     let ns = match m.modified() {

@@ -194,7 +194,7 @@ fn put<T>(list: &mut Vec<(String, T)>, k: String, x: T) {
 }
 
 fn is_file(p: &str) -> bool {
-    !p.is_empty() && std::fs::metadata(p).map(|m| m.is_file()).unwrap_or(false)
+    !p.is_empty() && crate::fence::is_file(p)
 }
 
 /// viewer_files の、値ごとに分けて出す対象の分（前回の実行が作ったファイルを先に、無ければ今の設定から決まる道）。
