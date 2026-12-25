@@ -16,7 +16,7 @@ use crate::{joinplan, lane, naming, pyish, routes::Core, runs, schedule, secret}
 use chrono::NaiveDateTime;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeSet, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -119,13 +119,25 @@ impl Background {
 /// C:\ の直下は、同じ PC のほかの利用者も読み書きできるので、作るときに本人だけのアクセス権にする（privatedir.rs）。
 pub fn staging_folder() -> Option<PathBuf> {
     use crate::privatedir as pd;
+    let local = crate::paths::local_root();
     let ready =
         |p: &PathBuf, make: &dyn Fn(&PathBuf) -> std::io::Result<()>| p.to_string_lossy().is_ascii() && make(p).is_ok() && pd::writable(p);
-    let cands = [crate::paths::local_root().join("work"), std::env::temp_dir().join("DataRelay").join("work")];
+    let cands = [local.join("work"), std::env::temp_dir().join("DataRelay").join(apart("work", &local))];
     if let Some(p) = cands.into_iter().find(|p| ready(p, &|p| std::fs::create_dir_all(p))) {
         return Some(p);
     }
-    cfg!(windows).then(|| PathBuf::from("C:/DataRelayWork")).filter(|p| ready(p, &|p| pd::ensure_logged(p, "work")))
+    cfg!(windows).then(|| Path::new("C:/").join(apart("DataRelayWork", &local))).filter(|p| ready(p, &|p| pd::ensure_logged(p, "work")))
+}
+
+/// 置き場の外に作る作業用フォルダーの名前。デスクトップ版（いつもの置き場）は base のまま、ほかの置き場は印を付けて分ける
+/// （起動のとき前の回の残りを片づけるので、デスクトップ版・サーバー版・版を替える前の試しが同じ所を使うと、動いている実行の物を消してしまう）。
+fn apart(base: &str, local: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    if local.file_name().is_some_and(|n| n == "DataRelay") {
+        return base.into();
+    }
+    let mark: String = Sha256::digest(local.to_string_lossy().as_bytes()).iter().take(4).map(|b| format!("{b:02x}")).collect();
+    format!("{base}-{mark}")
 }
 
 /// 画面の状態の最初の形（app.status の初期値）。
@@ -918,5 +930,19 @@ mod num_tests {
         assert_eq!(num_zero(&s(json!({"k": 250})), "k", 700.0), 250.0);
         assert_eq!(num_zero(&s(json!({"k": "300"})), "k", 700.0), 300.0, "字で書いた数も読む");
         assert_eq!(num_zero(&s(json!({"k": "abc"})), "k", 700.0), 700.0, "数に読めなければ既定");
+    }
+}
+
+#[cfg(test)]
+mod place_tests {
+    use super::*;
+
+    #[test]
+    fn homes_do_not_share_the_work_folder() {
+        let at = |home: &str| apart("work", &Path::new("置き場").join(home));
+        assert_eq!(at("DataRelay"), "work", "デスクトップ版は今までの所");
+        let (server, trial) = (at("DataRelayServer"), at("DataRelayServer/trial"));
+        assert!(server != trial && server != "work" && trial != "work", "{server} {trial}");
+        assert!(server.is_ascii() && server == at("DataRelayServer"), "起動のたびに同じ、ASCII の名前");
     }
 }

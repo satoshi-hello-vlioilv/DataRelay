@@ -10,6 +10,7 @@
 - 止めると、同じ置き場でまた起こせる。同じ置き場では 2 つ動かない
 - 初めての置き場では、自動実行を止めた状態で始まる（デスクトップ版と二重に走らない）
 - 配る zip を展開したフォルダーだけで動く
+- 新しい版へ替え、前の版へ戻せる。動かない版へは替えず、替えたあとで動かなければ、前の版が起きる
 実行: python -m unittest tests.test_server -v
 """
 import http.client,io,ipaddress,json,os,pathlib,re,shutil,signal,socket,subprocess,sys,tempfile,threading,time,unittest,urllib.parse,zipfile
@@ -35,6 +36,20 @@ def my_addresses():
  if os.name!='nt':found+=subprocess.run(['hostname','-I'],capture_output=True,text=True).stdout.split()
  found+=filter(None,os.environ.get('DATARELAY_TEST_ADDRESS','').split(','))
  return sorted({ip for ip in found if ':' not in ip and not ip.startswith('127.')})
+
+
+class Place:
+ """試験の置き場。片づけは、できるだけ行い、できなくても試験は落とさない。
+ 窓を閉じたあとも、WebView2 の子のプロセスが少しのあいだファイルを書いている。Python 3.12 の TemporaryDirectory(ignore_cleanup_errors=True) は、
+ そのときの Windows のエラー（権限を戻せない）を外へ出すので、使わない。"""
+ def __init__(self):self.name=tempfile.mkdtemp()
+ def __enter__(self):return self.name
+ def __exit__(self,*_):self.cleanup()
+ def cleanup(self):
+  for _ in range(20):
+   shutil.rmtree(self.name,ignore_errors=True)
+   if not os.path.exists(self.name):return
+   time.sleep(.1)
 
 
 class Server:
@@ -99,7 +114,9 @@ class Server:
    else:self.p.send_signal(signal.SIGTERM if os.name=='nt' else signal.SIGINT)
    try:self.p.wait(40)
    except subprocess.TimeoutExpired:self.p.kill();self.p.wait()
-  self.reader.join(5);self.p.stdout.close()
+  self.reader.join(5)
+  # Windows では、起こした子にも出力の管が渡る。子が残っていると読み終わらず、閉じるのを待つと固まるので、そのままにする
+  if not self.reader.is_alive():self.p.stdout.close()
   return self.p.returncode
 
 
@@ -107,7 +124,7 @@ class ServerTest(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
   if not server_exe():raise AssertionError(f'サーバー（desktop/target/debug/{NAME}）がありません。先に `cd desktop && cargo build --locked` を流してください')
-  cls.tmp=tempfile.TemporaryDirectory(ignore_cleanup_errors=True);cls.home=pathlib.Path(cls.tmp.name)/'home'
+  cls.tmp=Place();cls.home=pathlib.Path(cls.tmp.name)/'home'
   cls.s=Server(cls.home)
 
  @classmethod
@@ -149,7 +166,7 @@ class ServerTest(unittest.TestCase):
 
  def test_only_the_server_itself_can_stop_it(self):
   """管理する人でも、ブラウザーからは終えられない。サーバー本体で開いた人（窓の前の人）は終えられる。"""
-  with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+  with Place() as t:
    s=Server(pathlib.Path(t)/'home')
    try:
     _,boss=s.person('管理さん','manage')
@@ -185,7 +202,7 @@ class PeopleTest(unittest.TestCase):
  """ログインと役割。"""
  @classmethod
  def setUpClass(cls):
-  cls.tmp=tempfile.TemporaryDirectory(ignore_cleanup_errors=True);cls.home=pathlib.Path(cls.tmp.name)/'home'
+  cls.tmp=Place();cls.home=pathlib.Path(cls.tmp.name)/'home'
   cls.s=Server(cls.home);cls.empty=cls.s.ask('GET','/',cookie=None)
   cls.who={r:cls.s.person(n,r) for r,n in (('view','見る 太郎'),('run','実行+次郎'),('edit','編集&三郎'),('manage','管理=四郎'))}
 
@@ -329,7 +346,7 @@ class PeopleTest(unittest.TestCase):
 
 class ServerLifeTest(unittest.TestCase):
  def test_one_home_one_server_and_it_starts_again(self):
-  with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+  with Place() as t:
    home=pathlib.Path(t)/'home';a=Server(home)
    try:
     with self.assertRaisesRegex(AssertionError,'すでに動いています'):Server(home)
@@ -349,7 +366,7 @@ class ServerLifeTest(unittest.TestCase):
  def test_a_new_home_starts_with_schedules_stopped(self):
   """初めてのときだけ止める。再開した後は、起こし直しても止めない。"""
   paused=lambda s:s.json('GET','/api/schedule-preview')[1]['pause']['paused']
-  with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+  with Place() as t:
    s=Server(pathlib.Path(t)/'home')
    try:
     self.assertTrue(paused(s));self.assertIn('自動実行は、止めた状態',''.join(s.lines))
@@ -362,7 +379,7 @@ class ServerLifeTest(unittest.TestCase):
  @unittest.skipUnless((ROOT/'.git').exists(),'git の作業場所でないので zip を作れない')
  def test_the_zip_runs_by_itself(self):
   sys.path.insert(0,str(ROOT/'.github'/'scripts'));import release
-  with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+  with Place() as t:
    t=pathlib.Path(t);exe=t/'DataRelayServer.exe';shutil.copy(server_exe(),exe);(t/'DataRelay.exe').write_bytes(b'MZ')
    v,_=release.package(t/'DataRelay.exe',exe,t/'out')
    with zipfile.ZipFile(t/'out'/release.zip_name(v,server=True)) as z:z.extractall(t/'app')
@@ -379,7 +396,7 @@ class WindowTest(unittest.TestCase):
  WRAP=[] if os.name=='nt' else ['dbus-run-session','--','xvfb-run','-a']
 
  def test_closing_hides_and_quitting_ends(self):
-  with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+  with Place() as t:
    t=pathlib.Path(t);home=t/'home';got=t/'got.json'
    p=subprocess.run([*self.WRAP,str(server_exe()),'--port',str(free_port()),'--home',str(home),'--program',str(ROOT)],
     env={**os.environ,'DATARELAY_SERVER_SELFTEST':str(got)},stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=170)
@@ -391,7 +408,7 @@ class WindowTest(unittest.TestCase):
 
  def test_a_failure_is_told_and_ends(self):
   """始められないときは、理由を伝えて、失敗として終わる。"""
-  with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t,socket.socket() as busy:
+  with Place() as t,socket.socket() as busy:
    t=pathlib.Path(t);got=t/'got.json';busy.bind(('127.0.0.1',0));busy.listen()
    p=subprocess.run([*self.WRAP,str(server_exe()),'--port',str(busy.getsockname()[1]),'--home',str(t/'home'),'--program',str(ROOT)],
     env={**os.environ,'DATARELAY_SERVER_SELFTEST':str(got)},stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=60)
@@ -429,7 +446,7 @@ class RunTable:
 class StartupTest(unittest.TestCase):
  """サーバーの PC にサインインしたとき、自動で起動する。"""
  def setUp(self):
-  t=tempfile.TemporaryDirectory(ignore_cleanup_errors=True);self.addCleanup(t.cleanup);self.top=pathlib.Path(t.name);self.home=self.top/'置き 場'
+  t=Place();self.addCleanup(t.cleanup);self.top=pathlib.Path(t.name);self.home=self.top/'置き 場'
   self.run_=RunTable(self.top);self.addCleanup(self.run_.clear)
   if self.run_.read() is not None:self.skipTest('この PC では、もう自動で起動するようにしてある（登録を壊さない）')
 
@@ -467,7 +484,7 @@ class TakeTest(unittest.TestCase):
  """できたファイルを受け取る。"""
  @classmethod
  def setUpClass(cls):
-  cls.tmp=tempfile.TemporaryDirectory(ignore_cleanup_errors=True);top=pathlib.Path(cls.tmp.name);cls.home=top/'home';cls.out=top/'出力';cls.out.mkdir()
+  cls.tmp=Place();top=pathlib.Path(cls.tmp.name);cls.home=top/'home';cls.out=top/'出力';cls.out.mkdir()
   cls.s=Server(cls.home);_,cls.view=cls.s.person('受け取る人','view')
   cls.big=os.urandom(1<<20)*9;put=lambda n,b:(cls.out/n).write_bytes(b)
   put('仕掛 A+B.csv',b'a,b');put('仕掛 A+B.xlsx',b'PK-x');put('大きい.csv',cls.big);put('秘密.csv',b'no');put('値_東 1.csv',b'e');put('値_西.csv',b'w')
@@ -527,7 +544,7 @@ class NetworkTest(unittest.TestCase):
  def setUpClass(cls):
   mine=my_addresses();inside=[ip for ip in mine if ipaddress.ip_address(ip).is_private and not ip.startswith(('192.0.2.','169.254.'))]
   cls.far=inside[0] if inside else None;cls.outside=[ip for ip in mine if ip not in inside and not ip.startswith('169.254.')]
-  cls.tmp=tempfile.TemporaryDirectory(ignore_cleanup_errors=True);cls.home=pathlib.Path(cls.tmp.name)/'home';cls.share=pathlib.Path(cls.tmp.name)/'共有';cls.share.mkdir()
+  cls.tmp=Place();cls.home=pathlib.Path(cls.tmp.name)/'home';cls.share=pathlib.Path(cls.tmp.name)/'共有';cls.share.mkdir()
   cls.s=Server(cls.home);cls.s.person('管理する人','manage');cls.s.person('見る人','view')
 
  @classmethod
@@ -574,6 +591,7 @@ class NetworkTest(unittest.TestCase):
   st,b=self.s.json('POST','/api/login',{'server':'x','user':'y','password':'z'},**far);self.assertEqual((st,b['kind']),(403,'only_here'),b)
   st,b=self.turn(False,**far);self.assertEqual(st,400);self.assertIn('サーバーの PC',b['error'])
   self.assertEqual(self.s.json('PUT','/api/server/startup',{'on':True},**far)[0],400,'自動の起動は、離れた所から変えられない')
+  for path in ('update','update-look'):self.assertEqual(self.s.json('POST','/api/server/'+path,{'file':'x.zip'},**far)[0],400,'版は、離れた所から替えられない')
   self.assertEqual(self.s.json('POST','/api/server/network-settings',{},**far)[0],404,'サーバーの PC の Windows の設定は、離れた所から開けない')
   self.assertEqual(self.s.json('GET','/api/server/network',**far)[1]['open'],True)
   self.assertEqual(self.s.ask('GET','/',cookie=boss,at=self.far,host=f'evil.example:{self.s.port}')[0],421)
@@ -592,7 +610,7 @@ class NetworkTest(unittest.TestCase):
 
  def test_only_managers_see_it_and_it_lasts(self):
   _,view=self.s.login('見る人','password-1');self.assertEqual(self.s.json('GET','/api/server/network',cookie=view)[0],403);self.assertEqual(self.turn(True,cookie=view)[0],403)
-  with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+  with Place() as t:
    home=pathlib.Path(t)/'home';home.mkdir();(home/'network.json').write_text('{"open": true}','utf-8');s=Server(home)
    try:
     self.assertTrue(s.json('GET','/api/server/network')[1]['open'],'起こし直しても、決めたとおりに開く')
@@ -600,12 +618,133 @@ class NetworkTest(unittest.TestCase):
    finally:s.stop()
 
 
+class UpdateTest(unittest.TestCase):
+ """新しい版へ替える・前の版へ戻す。本物の exe を、版だけを書き換えたフォルダーに入れて試す。"""
+ def setUp(self):
+  t=Place();self.addCleanup(t.cleanup);self.top=pathlib.Path(t.name);self.home=self.top/'置き 場'
+  self.down=self.top/'user'/'Downloads';self.down.mkdir(parents=True);self.addCleanup(self.end)
+  self.env={**os.environ,'HOME':str(self.down.parent),'USERPROFILE':str(self.down.parent)}
+  self.s=Server(self.home,exe=self.app('1.0.0',self.top/'はじめ'),env=self.env)
+  self.s.person('管理','manage');self.s.person('編集','edit')
+
+ def app(self,version,to,exe=None):
+  """版だけを書き換えたアプリのフォルダー。exe を渡すと、その中身を exe にする。"""
+  for d in ('lib','static','templates','config','assets'):shutil.copytree(ROOT/d,to/d,ignore=shutil.ignore_patterns('__pycache__'))
+  f=to/'lib'/'navi_version.py';f.write_text(re.sub(r"(?m)^APP_VERSION='[^']*'",f"APP_VERSION='{version}'",f.read_text('utf-8')),'utf-8')
+  (to/'lib'/'changelog.toml').write_text(f"[[release]]\nversion='{version}'\ndate='2026-01-01'\ntitle='{version} の題'\nnotes=[]\n",'utf-8')
+  if exe is None:shutil.copy2(server_exe(),to/NAME)
+  else:(to/NAME).write_bytes(exe);(to/NAME).chmod(0o755)
+  return to/NAME
+
+ def zip(self,version,exe=None,name=None):
+  src=self.top/f'作る{version}';self.app(version,src,exe);out=self.down/(name or f'DataRelayServer_v{version}.zip')
+  with zipfile.ZipFile(out,'w') as z:
+   for f in src.rglob('*'):
+    if f.is_file():z.write(f,f'DataRelayServer/{f.relative_to(src).as_posix()}')
+  shutil.rmtree(src);return str(out)
+
+ def running(self):
+  try:return json.loads((self.home/'versions.json').read_text('utf-8'))[0]
+  except (OSError,ValueError,IndexError):return {}
+
+ def end(self):
+  """替えたあとのサーバーは、この試験の子ではないので、番号で止める。"""
+  r=self.running()
+  if r.get('pid') and r['pid']!=self.s.p.pid:self.kill(r['pid'])   # 先に止める（出力の管をつかんでいるため）
+  if self.s.p.poll() is not None:self.s.cookie=None
+  self.s.stop()
+
+ def stopped(self):
+  """口が閉じるまで待つ。"""
+  end=time.monotonic()+20
+  while time.monotonic()<end:
+   with socket.socket() as k:
+    if k.connect_ex(('127.0.0.1',self.s.port)):return
+   time.sleep(.1)
+
+ @staticmethod
+ def kill(pid):
+  if os.name=='nt':subprocess.run(['taskkill','/F','/PID',str(pid)],capture_output=True)
+  else:
+   try:os.kill(pid,signal.SIGKILL)
+   except (ProcessLookupError,TypeError):pass
+
+ def change(self,**what):
+  """替えるよう頼み、切り替えが終わる（結果が書かれる）まで待って、管理する人で入り直す。→ 結果"""
+  last=self.home/'update.json';last.unlink(missing_ok=True)
+  st,b=self.s.json('POST','/api/server/update',what);self.assertEqual(st,200,b);self.s.p.wait(60)
+  end=time.monotonic()+100
+  while not (last.is_file() and not (self.home/'switch.json').exists()):
+   self.assertLess(time.monotonic(),end,'切り替えが終わらない');time.sleep(.2)
+  self.s.cookie=self.s.login('管理','password-1')[1];self.assertTrue(self.s.cookie,'利用者は、版を替えても残る')
+  return json.loads(last.read_text('utf-8'))
+
+ def test_change_and_go_back(self):
+  look=lambda:self.s.json('GET','/api/server/update')[1]
+  self.zip('0.9.0');new=self.zip('1.10.0',name='DataRelayServer_v1.10.0 (1).zip');self.zip('1.9.0')
+  b=look();self.assertEqual((b['version'],b['here'],b['kept'],b['last'],b['found']['version'],b['found']['newer'],b['found']['title']),('1.0.0',True,[],None,'1.10.0',1,'1.10.0 の題'))
+  r=self.change(file=b['found']['file']);self.assertEqual((r['from'],r['to'],r['ok']),('1.0.0','1.10.0',True),r)
+  b=look();self.assertEqual((b['version'],[k['version'] for k in b['kept']],b['found']),('1.10.0',['1.0.0'],None));self.assertTrue(b['kept'][0]['until'],'いつまで使った版か')
+  copies=list((self.home/'backup').iterdir());self.assertEqual(len(copies),1);self.assertTrue((copies[0]/'accounts.json').is_file() and (copies[0]/'Config').is_dir())
+  self.assertFalse((self.home/'trial').exists());pathlib.Path(new).unlink()
+  r=self.change(version='1.0.0');self.assertEqual((r['to'],r['ok'],look()['version'],[k['version'] for k in look()['kept']]),('1.0.0',True,'1.0.0',['1.10.0']),r)
+  acts=[a['act'] for a in self.s.json('GET','/api/server/actions')[1]['actions']];self.assertIn('新しい版へ替える',acts);self.assertIn('前の版へ戻す',acts)
+
+ def test_the_window_is_handed_over(self):
+  """窓を出しているときも、新しい版の窓が続きをする（前の窓が残っていて、2 つめの起動として引っ込むことが無い）。"""
+  self.s.stop();exe=self.top/'はじめ'/NAME;done=self.top/'終わり';args=[str(exe),'--port',str(self.s.port),'--home',str(self.home)]
+  # Linux では、前の窓が終わっても、画面（Xvfb）と通知の道（D-Bus）を残しておく
+  if os.name!='nt':args=['dbus-run-session','--','xvfb-run','-a','sh','-c','"$@" & while [ ! -e "$0" ]; do [ -e "$0-2" ] && { rm "$0-2"; "$@" & }; sleep .2; done',str(done),*args]
+  p=subprocess.Popen(args,env=self.env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+  try:
+   end=time.monotonic()+60
+   while True:
+    try:self.s.cookie=self.s.login('管理','password-1')[1];break
+    except OSError:self.assertLess(time.monotonic(),end,'窓の版が起きない');time.sleep(.3)
+   r=self.change(file=self.zip('1.10.0'));self.assertTrue(r['ok'],r)
+   me=self.s.json('GET','/api/server/me')[1];self.assertEqual((self.s.json('GET','/api/server/update')[1]['version'],me['window']),('1.10.0',True))
+   log=(self.home/'logs'/'app.log').read_text('utf-8');self.assertIn('SERVER_SWITCH to=1.10.0',log);self.assertIn('version=1.10.0 window=true',log)
+   # いつもの場所にある古い exe を起こしても、替えた先の版で始まる
+   old=self.running()['pid'];self.kill(old);self.stopped()
+   subprocess.Popen(args) if os.name=='nt' else pathlib.Path(f'{done}-2').touch();end=time.monotonic()+60
+   while self.running().get('pid')==old:self.assertLess(time.monotonic(),end,'起きない');time.sleep(.2)
+   self.assertEqual(self.running()['version'],'1.10.0')
+  finally:
+   os.name=='nt' or (self.kill(self.running().get('pid')),done.touch());p.wait(30)
+
+ def test_nothing_changes_while_a_job_runs(self):
+  """途中の実行を、版を替えるために止めない。"""
+  new=self.zip('1.10.0');src=self.top/'大きい.csv';src.write_bytes('番号,品名\r\n'.encode('cp932')+b''.join(b'%d,abc\r\n'%i for i in range(400000)))
+  s,lay=self.s.json('POST','/api/text-layouts',{'name':'試験','mode':'delimited','delimiter':'comma','header_row':True,'encoding':'cp932','columns':[{'name':'番号','field':1},{'name':'品名','field':2}]});self.assertEqual(s,200,lay)
+  c=self.s.json('GET','/api/config')[1];c['jobs']=[{'id':'長い','name':'長い','enabled':True,'source':'text','text_path':str(src),'layout_id':lay['layout']['id'],'rne':'','rne_path':'','output_folder':str(self.top/'出力'),'output_format':'csv','output_file':'a.csv','naming_mode':'fixed','schedules':[]}]
+  s,b=self.s.json('PUT','/api/config',c);self.assertEqual(s,200,b)
+  s,b=self.s.json('POST','/api/run',{'job_ids':['長い']});self.assertEqual(s,200,b)
+  s,b=self.s.json('POST','/api/server/update',{'file':new});self.assertEqual((s,'実行中' in b['error']),(400,True),b)
+  self.assertIsNone(self.s.p.poll());self.assertFalse((self.home/'switch.json').exists())
+
+ def test_a_version_that_does_not_start_is_refused_and_nothing_stops(self):
+  bad=self.zip('2.0.0',exe=b'#!/bin/sh\necho kowareta >&2\nexit 3\n')
+  st,b=self.s.json('POST','/api/server/update',{'file':bad});self.assertEqual((st,'動きませんでした' in b['error'] or '起動できませんでした' in b['error']),(400,True),b)
+  self.assertEqual((self.s.json('GET','/api/server/update')[1]['version'],(self.home/'app'/'2.0.0').exists()),('1.0.0',False))
+  for what in ({'file':str(self.top/'無い.zip')},{'version':'2.0.0'},{'version':'../x'},{'file':self.zip('1.0.0')},{}):
+   self.assertEqual(self.s.json('POST','/api/server/update',what)[0],400,what)
+  edit=self.s.login('編集','password-1')[1]
+  for method,path in (('GET','/api/server/update'),('POST','/api/server/update'),('POST','/api/server/update-look')):self.assertEqual(self.s.json(method,path,{'file':bad} if method=='POST' else None,cookie=edit)[0],403,path)
+
+ @unittest.skipIf(os.name=='nt','途中で動かなくなる exe を、手軽に作れない')
+ def test_a_version_that_fails_after_the_trial_hands_back(self):
+  real=self.app('2.0.0',self.top/'本物')
+  r=self.change(file=self.zip('2.0.0',exe=f'#!/bin/sh\ncase "$*" in *trial*) exec "{real}" "$@";; esac\nexit 3\n'.encode()))
+  self.assertEqual((r['ok'],r['to'],'途中で終わりました' in r['why']),(False,'2.0.0',True),r)
+  b=self.s.json('GET','/api/server/update')[1];self.assertEqual((b['version'],b['last']['ok']),('1.0.0',False))
+
+
 class PlacesTest(unittest.TestCase):
  """対象が読み書きできる場所を絞る。外の物は、中身も、在るかどうかも、どの口からも出てこない。"""
  MARK='SECRET7731'
  @classmethod
  def setUpClass(cls):
-  cls.tmp=tempfile.TemporaryDirectory(ignore_cleanup_errors=True);cls.top=pathlib.Path(cls.tmp.name);cls.home=cls.top/'home'
+  cls.tmp=Place();cls.top=pathlib.Path(cls.tmp.name);cls.home=cls.top/'home'
   cls.open,cls.shut=cls.top/'共有',cls.top/'よそ'
   for d in (cls.open,cls.shut):
    d.mkdir();text=cls.MARK if d==cls.shut else 'A1'

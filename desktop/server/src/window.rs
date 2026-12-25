@@ -5,6 +5,7 @@
 //!   - 窓を閉じても、サーバーは止めない（ほかの人が使っている・自動実行がある）。通知領域に残り、「サーバーを終える」で終わる
 //!   - 2 つめを起こしたら、前の窓を出すだけ
 
+use crate::update::{clean, moved_on};
 use crate::{settle_home, Options, Server, FRESH};
 use datarelay_core::shell::{fresh_alerts, may_open_outside};
 use datarelay_core::{Ask, Core};
@@ -116,6 +117,11 @@ fn quit(app: &AppHandle, shell: &Shell) {
             return;
         }
     }
+    leave(app, shell);
+}
+
+/// 確かめずに終える（版を替えるとき。もう画面で確かめてある）。
+fn leave(app: &AppHandle, shell: &Shell) {
     shell.quitting.store(true, Ordering::SeqCst);
     shell.tooltip("終えています…");
     if let Some(w) = app.get_webview_window("main") {
@@ -215,9 +221,9 @@ fn watch(app: AppHandle, shell: Arc<Shell>) {
 fn serve(app: &AppHandle, shell: &Arc<Shell>, o: Options, home: PathBuf) -> Result<(), String> {
     let ask_quit = {
         let (app, shell) = (app.clone(), shell.clone());
-        Box::new(move || {
+        Box::new(move |ask: bool| {
             let (app, shell) = (app.clone(), shell.clone());
-            std::thread::spawn(move || quit(&app, &shell));
+            std::thread::spawn(move || if ask { quit(&app, &shell) } else { leave(&app, &shell) });
         })
     };
     let server = Server::start(&o, home, ask_quit)?;
@@ -261,6 +267,13 @@ fn check(app: &AppHandle, site: &crate::site::Site, to: PathBuf, visible: bool) 
 pub fn run(o: Result<Options, String>) -> ExitCode {
     // 置き場は、糸を起こす前に決める（環境変数を書き換えるため）
     let ready = o.and_then(|o| settle_home(o.home.clone()).map(|home| (o, home)));
+    if let Some(exe) =
+        ready.as_ref().ok().filter(|(o, _)| o.program.is_none()).and_then(|(_, home)| moved_on(home, &std::env::current_exe().ok()?))
+    {
+        if clean(&exe).args(std::env::args().skip(1)).spawn().is_ok() {
+            return ExitCode::SUCCESS;
+        }
+    }
     let shell: Arc<Shell> = Arc::default();
     let failed = Arc::new(AtomicBool::new(false));
     let closing = shell.clone();

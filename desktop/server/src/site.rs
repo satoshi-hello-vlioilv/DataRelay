@@ -16,8 +16,10 @@ use crate::pages;
 use crate::places;
 use crate::roles::{self, Role, Stop, ROLES};
 use crate::session::{Sessions, Who};
+use crate::shell;
 use crate::startup::Startup;
 use crate::take::{self, Want};
+use crate::update::{self, Versions};
 use crate::words;
 use axum::body::Body;
 use axum::extract::{ConnectInfo, Request, State};
@@ -34,7 +36,7 @@ use std::time::Instant;
 
 /// 1 回に受け取る本文の大きさの上限。画面が送る物のうち一番大きいのは、見本のファイルと設定のひとまとめ。
 const BODY_LIMIT: usize = 64 * 1024 * 1024;
-/// サーバー版だけの画面の部品（利用者・操作の記録・自分の札・サーバーの中のファイルを選ぶ小窓・できたファイルを受け取るボタン・ほかの PC から開く・読み書きできる場所）。exe に組み込み、画面を返すときに足す。
+/// サーバー版だけの画面の部品（利用者・操作の記録・自分の札・サーバーの中のファイルを選ぶ小窓・できたファイルを受け取るボタン・ほかの PC から開く・読み書きできる場所・版を替える）。exe に組み込み、画面を返すときに足す。
 const UI_JS: &str = concat!(
     include_str!("../ui/server.js"),
     "\n",
@@ -44,7 +46,9 @@ const UI_JS: &str = concat!(
     "\n",
     include_str!("../ui/network.js"),
     "\n",
-    include_str!("../ui/places.js")
+    include_str!("../ui/places.js"),
+    "\n",
+    include_str!("../ui/update.js")
 );
 const UI_CSS: &str = include_str!("../ui/server.css");
 /// ログインの前の人から受け取る大きさの上限
@@ -64,6 +68,7 @@ const WINDOW_ONLY: [&str; 7] = [
 /// デスクトップ版を各 PC へ配り、そこで使い始めるための仕組み（共通設定の「配布と更新」）。サーバーは写しを配って動く物ではないので、
 /// 画面に出さず（ui/server.css）、受け口も閉じる。「既定の設定」は、当てると全員の一覧が入れ替わるので、とくに通さない。
 const FOR_DESKTOPS: [&str; 4] = ["/api/release/", "/api/shortcut", "/api/defaults", "/api/users-root"];
+const ONLY_THERE: &str = "切り替えは、サーバーの PC の画面で行ってください";
 /// サーバーの PC の画面からだけ受け付ける操作。Navigator のパスワードを、暗号化していない通信に流さない。
 const ONLY_HERE: [(&str, &str); 1] = [("POST", "/api/login")];
 
@@ -74,6 +79,7 @@ pub struct Site {
     pub guard: Guard,
     pub network: Network,
     pub startup: Startup,
+    pub versions: Versions,
     /// サーバー本体で開くための鍵（起動のたびに変わる）
     pub key: String,
     pub accounts: Accounts,
@@ -82,7 +88,9 @@ pub struct Site {
     /// 窓を出しているか。出しているなら、サーバー本体で開いている人は、窓の前の人だけ（鍵つきの URL を、ほかに出さない）
     pub window: bool,
     /// サーバーを終える（窓なら、確かめてから）。頼めるのは、サーバー本体で開いている人だけ
-    pub quit: Box<dyn Fn() + Send + Sync>,
+    pub quit: crate::Quit,
+    /// 版を替えている途中か
+    pub changing: std::sync::Mutex<()>,
     /// サーバー本体として、画面が開いた（自己診断が待つ）
     pub opened: AtomicBool,
     /// 名乗り（GET /api/desktop-status。画面の「アプリ監視」が読む）
@@ -204,7 +212,7 @@ impl Site {
             return web::dress(error_reply(403, "only_here", why), "server");
         }
         if (method, path) == ("POST", "/api/shutdown-app") && me.id.is_none() {
-            (self.quit)();
+            (self.quit)(true);
             return web::dress(Reply::json(200, &json!({"ok": true})), "server");
         }
         if (method == "POST" && WINDOW_ONLY.contains(&path)) || FOR_DESKTOPS.iter().any(|p| path.starts_with(p)) {
@@ -308,8 +316,18 @@ impl Site {
             }
             ("GET", None) if rest == "network" => Reply::json(200, &self.reach(c)),
             ("PUT", None) if rest == "network" => done(self.open_up(me, c, &sent)),
-            ("POST", None) if rest == "network-settings" && c.peer.here() => done(firewall::settings().map(|_| json!({"ok": true}))),
+            ("POST", None) if rest == "network-settings" && c.peer.here() => {
+                done(shell::show("ms-settings:network-status").map(|_| json!({"ok": true})))
+            }
             ("PUT", None) if rest == "startup" => done(self.start_up(me, c, &sent)),
+            ("GET", None) if rest == "update" => {
+                let mut now = self.versions.show();
+                now["here"] = json!(c.peer.here());
+                Reply::json(200, &now)
+            }
+            ("POST", None) if rest == "update-page" && c.peer.here() => done(shell::show(update::PAGE).map(|_| json!({"ok": true}))),
+            ("POST", None) if rest == "update-look" => done(self.look_at(c, &sent)),
+            ("POST", None) if rest == "update" => done(self.change_version(me, c, &sent)),
             ("POST", None) if rest == "accounts" => done(self.add_account(me, &sent)),
             ("PUT", Some(("accounts", id))) => done(self.change_account(me, id, &sent)),
             ("DELETE", Some(("accounts", id))) => done(self.remove_account(me, id)),
@@ -331,7 +349,7 @@ impl Site {
     fn open_up(&self, me: &Person, c: &Call, sent: &Value) -> Result<Value, String> {
         let open = sent["open"].as_bool().ok_or("送られた形が正しくありません")?;
         if !c.peer.here() {
-            return Err("切り替えは、サーバーの PC の画面で行ってください".into());
+            return Err(ONLY_THERE.into());
         }
         if open && fence::folders().is_none_or(|f| f.is_empty()) {
             return Err("先に「読み書きできる場所」を決めてください".into());
@@ -352,12 +370,52 @@ impl Site {
     fn start_up(&self, me: &Person, c: &Call, sent: &Value) -> Result<Value, String> {
         let on = sent["on"].as_bool().ok_or("送られた形が正しくありません")?;
         if !c.peer.here() {
-            return Err("切り替えは、サーバーの PC の画面で行ってください".into());
+            return Err(ONLY_THERE.into());
         }
         let made = self.startup.set(on);
         let act = if on { "サインインしたとき、自動で起動するようにする" } else { "自動の起動をやめる" };
         self.note(&me.name, act, "", if made.is_ok() { 200 } else { 400 });
         made.map(|_| self.reach(c))
+    }
+
+    /// 選んだ ZIP の中身のあらまし。
+    fn look_at(&self, c: &Call, sent: &Value) -> Result<Value, String> {
+        if !c.peer.here() {
+            return Err(ONLY_THERE.into());
+        }
+        self.versions.look(std::path::Path::new(sent["file"].as_str().ok_or("ZIP を選んでください")?))
+    }
+
+    /// 新しい版へ替える（file）・前の版へ戻す（version）。試しに起こして動いた物へだけ替え、答えを返してからこのサーバーは終わる。
+    fn change_version(&self, me: &Person, c: &Call, sent: &Value) -> Result<Value, String> {
+        if !c.peer.here() {
+            return Err(ONLY_THERE.into());
+        }
+        // 二重に押されても、広げている途中のフォルダーを取り合わない
+        let _turn = self.changing.try_lock().map_err(|_| "いま、版を替えています。そのままお待ちください")?;
+        self.idle()?;
+        let (act, made) = match (sent["file"].as_str(), sent["version"].as_str()) {
+            (Some(zip), None) => ("新しい版へ替える", self.versions.take_zip(std::path::Path::new(zip))),
+            (None, Some(v)) => ("前の版へ戻す", self.versions.take_kept(v)),
+            _ => return Err("送られた形が正しくありません".into()),
+        };
+        // 試しているあいだに、実行が始まっていないか
+        let made = made.and_then(|to| self.idle().map(|_| to)).and_then(|(v, exe)| self.versions.leave(&v, &exe).map(|_| v));
+        self.note(&me.name, act, made.as_deref().unwrap_or(""), if made.is_ok() { 200 } else { 400 });
+        let v = made?;
+        self.core.log(&format!("SERVER_SWITCH to={v}"));
+        (self.quit)(false);
+        Ok(json!({"ok": true, "version": v}))
+    }
+
+    /// 実行中の対象が無いか（版を替えると、途中の実行が止まってしまう）。
+    fn idle(&self) -> Result<(), String> {
+        let ask = Ask { method: "GET", path: "/api/residency", query: "", headers: vec![], body: &[] };
+        let now: Value = serde_json::from_slice(&self.core.answer(&ask).body).unwrap_or(Value::Null);
+        match now["running"] == true || now["queued"].as_u64().unwrap_or(0) > 0 {
+            true => Err("実行中の対象があります。終わってから、もう一度押してください".into()),
+            false => Ok(()),
+        }
     }
 
     /// できたファイルを渡す（GET /api/server/take?job=…&value=…&format=…）。だれが何を受け取ったかも残す。
