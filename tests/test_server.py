@@ -39,6 +39,20 @@ def my_addresses():
  return sorted({ip for ip in found if ':' not in ip and not ip.startswith('127.')})
 
 
+class Place:
+ """試験の置き場。片づけは、できるだけ行い、できなくても試験は落とさない。
+ 窓を閉じたあとも、WebView2 の子のプロセスが少しのあいだファイルを書いている。Python 3.12 の TemporaryDirectory(ignore_cleanup_errors=True) は、
+ そのときの Windows のエラー（権限を戻せない）を外へ出すので、使わない。"""
+ def __init__(self):self.name=tempfile.mkdtemp()
+ def __enter__(self):return self.name
+ def __exit__(self,*_):self.cleanup()
+ def cleanup(self):
+  for _ in range(20):
+   shutil.rmtree(self.name,ignore_errors=True)
+   if not os.path.exists(self.name):return
+   time.sleep(.1)
+
+
 class Server:
  def __init__(self,home,port=None,exe=None,env=None):
   """exe を渡すと、それを使い、アプリのフォルダーも教えない（exe の場所から探させる）。"""
@@ -109,7 +123,7 @@ class ServerTest(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
   if not server_exe():raise AssertionError(f'サーバー（desktop/target/debug/{NAME}）がありません。先に `cd desktop && cargo build --locked` を流してください')
-  cls.tmp=tempfile.TemporaryDirectory(ignore_cleanup_errors=True);cls.home=pathlib.Path(cls.tmp.name)/'home'
+  cls.tmp=Place();cls.home=pathlib.Path(cls.tmp.name)/'home'
   cls.s=Server(cls.home)
 
  @classmethod
@@ -151,7 +165,7 @@ class ServerTest(unittest.TestCase):
 
  def test_only_the_server_itself_can_stop_it(self):
   """管理する人でも、ブラウザーからは終えられない。サーバー本体で開いた人（窓の前の人）は終えられる。"""
-  with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+  with Place() as t:
    s=Server(pathlib.Path(t)/'home')
    try:
     _,boss=s.person('管理さん','manage')
@@ -187,7 +201,7 @@ class PeopleTest(unittest.TestCase):
  """ログインと役割。"""
  @classmethod
  def setUpClass(cls):
-  cls.tmp=tempfile.TemporaryDirectory(ignore_cleanup_errors=True);cls.home=pathlib.Path(cls.tmp.name)/'home'
+  cls.tmp=Place();cls.home=pathlib.Path(cls.tmp.name)/'home'
   cls.s=Server(cls.home);cls.empty=cls.s.ask('GET','/',cookie=None)
   cls.who={r:cls.s.person(n,r) for r,n in (('view','見る 太郎'),('run','実行+次郎'),('edit','編集&三郎'),('manage','管理=四郎'))}
 
@@ -331,7 +345,7 @@ class PeopleTest(unittest.TestCase):
 
 class ServerLifeTest(unittest.TestCase):
  def test_one_home_one_server_and_it_starts_again(self):
-  with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+  with Place() as t:
    home=pathlib.Path(t)/'home';a=Server(home)
    try:
     with self.assertRaisesRegex(AssertionError,'すでに動いています'):Server(home)
@@ -351,7 +365,7 @@ class ServerLifeTest(unittest.TestCase):
  def test_a_new_home_starts_with_schedules_stopped(self):
   """初めてのときだけ止める。再開した後は、起こし直しても止めない。"""
   paused=lambda s:s.json('GET','/api/schedule-preview')[1]['pause']['paused']
-  with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+  with Place() as t:
    s=Server(pathlib.Path(t)/'home')
    try:
     self.assertTrue(paused(s));self.assertIn('自動実行は、止めた状態',''.join(s.lines))
@@ -364,7 +378,7 @@ class ServerLifeTest(unittest.TestCase):
  @unittest.skipUnless((ROOT/'.git').exists(),'git の作業場所でないので zip を作れない')
  def test_the_zip_runs_by_itself(self):
   sys.path.insert(0,str(ROOT/'.github'/'scripts'));import release
-  with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+  with Place() as t:
    t=pathlib.Path(t);exe=t/'DataRelayServer.exe';shutil.copy(server_exe(),exe);(t/'DataRelay.exe').write_bytes(b'MZ')
    v,_=release.package(t/'DataRelay.exe',exe,t/'out')
    with zipfile.ZipFile(t/'out'/release.zip_name(v,server=True)) as z:z.extractall(t/'app')
@@ -381,7 +395,7 @@ class WindowTest(unittest.TestCase):
  WRAP=[] if os.name=='nt' else ['dbus-run-session','--','xvfb-run','-a']
 
  def test_closing_hides_and_quitting_ends(self):
-  with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+  with Place() as t:
    t=pathlib.Path(t);home=t/'home';got=t/'got.json'
    p=subprocess.run([*self.WRAP,str(server_exe()),'--port',str(free_port()),'--home',str(home),'--program',str(ROOT)],
     env={**os.environ,'DATARELAY_SERVER_SELFTEST':str(got)},stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=170)
@@ -393,7 +407,7 @@ class WindowTest(unittest.TestCase):
 
  def test_a_failure_is_told_and_ends(self):
   """始められないときは、理由を伝えて、失敗として終わる。"""
-  with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t,socket.socket() as busy:
+  with Place() as t,socket.socket() as busy:
    t=pathlib.Path(t);got=t/'got.json';busy.bind(('127.0.0.1',0));busy.listen()
    p=subprocess.run([*self.WRAP,str(server_exe()),'--port',str(busy.getsockname()[1]),'--home',str(t/'home'),'--program',str(ROOT)],
     env={**os.environ,'DATARELAY_SERVER_SELFTEST':str(got)},stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=60)
@@ -431,7 +445,7 @@ class RunTable:
 class StartupTest(unittest.TestCase):
  """サーバーの PC にサインインしたとき、自動で起動する。"""
  def setUp(self):
-  t=tempfile.TemporaryDirectory(ignore_cleanup_errors=True);self.addCleanup(t.cleanup);self.top=pathlib.Path(t.name);self.home=self.top/'置き 場'
+  t=Place();self.addCleanup(t.cleanup);self.top=pathlib.Path(t.name);self.home=self.top/'置き 場'
   self.run_=RunTable(self.top);self.addCleanup(self.run_.clear)
   if self.run_.read() is not None:self.skipTest('この PC では、もう自動で起動するようにしてある（登録を壊さない）')
 
@@ -469,7 +483,7 @@ class TakeTest(unittest.TestCase):
  """できたファイルを受け取る。"""
  @classmethod
  def setUpClass(cls):
-  cls.tmp=tempfile.TemporaryDirectory(ignore_cleanup_errors=True);top=pathlib.Path(cls.tmp.name);cls.home=top/'home';cls.out=top/'出力';cls.out.mkdir()
+  cls.tmp=Place();top=pathlib.Path(cls.tmp.name);cls.home=top/'home';cls.out=top/'出力';cls.out.mkdir()
   cls.s=Server(cls.home);_,cls.view=cls.s.person('受け取る人','view')
   cls.big=os.urandom(1<<20)*9;put=lambda n,b:(cls.out/n).write_bytes(b)
   put('仕掛 A+B.csv',b'a,b');put('仕掛 A+B.xlsx',b'PK-x');put('大きい.csv',cls.big);put('秘密.csv',b'no');put('値_東 1.csv',b'e');put('値_西.csv',b'w')
@@ -529,7 +543,7 @@ class NetworkTest(unittest.TestCase):
  def setUpClass(cls):
   mine=my_addresses();inside=[ip for ip in mine if ipaddress.ip_address(ip).is_private and not ip.startswith(('192.0.2.','169.254.'))]
   cls.far=inside[0] if inside else None;cls.outside=[ip for ip in mine if ip not in inside and not ip.startswith('169.254.')]
-  cls.tmp=tempfile.TemporaryDirectory(ignore_cleanup_errors=True);cls.home=pathlib.Path(cls.tmp.name)/'home';cls.share=pathlib.Path(cls.tmp.name)/'共有';cls.share.mkdir()
+  cls.tmp=Place();cls.home=pathlib.Path(cls.tmp.name)/'home';cls.share=pathlib.Path(cls.tmp.name)/'共有';cls.share.mkdir()
   cls.s=Server(cls.home);cls.s.person('管理する人','manage');cls.s.person('見る人','view')
 
  @classmethod
@@ -595,7 +609,7 @@ class NetworkTest(unittest.TestCase):
 
  def test_only_managers_see_it_and_it_lasts(self):
   _,view=self.s.login('見る人','password-1');self.assertEqual(self.s.json('GET','/api/server/network',cookie=view)[0],403);self.assertEqual(self.turn(True,cookie=view)[0],403)
-  with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+  with Place() as t:
    home=pathlib.Path(t)/'home';home.mkdir();(home/'network.json').write_text('{"open": true}','utf-8');s=Server(home)
    try:
     self.assertTrue(s.json('GET','/api/server/network')[1]['open'],'起こし直しても、決めたとおりに開く')
@@ -606,7 +620,7 @@ class NetworkTest(unittest.TestCase):
 class UpdateTest(unittest.TestCase):
  """新しい版へ替える・前の版へ戻す。本物の exe を、版だけを書き換えたフォルダーに入れて試す。"""
  def setUp(self):
-  t=tempfile.TemporaryDirectory(ignore_cleanup_errors=True);self.addCleanup(t.cleanup);self.top=pathlib.Path(t.name);self.home=self.top/'置き 場'
+  t=Place();self.addCleanup(t.cleanup);self.top=pathlib.Path(t.name);self.home=self.top/'置き 場'
   self.down=self.top/'user'/'Downloads';self.down.mkdir(parents=True);self.addCleanup(self.end)
   self.env={**os.environ,'HOME':str(self.down.parent),'USERPROFILE':str(self.down.parent)}
   self.s=Server(self.home,exe=self.app('1.0.0',self.top/'はじめ'),env=self.env)
@@ -726,7 +740,7 @@ class HandoverTest(unittest.TestCase):
  """同じ PC のデスクトップ版から移す。デスクトップ版の代わりに、別の置き場で動く本物の中身を使う（設定の写しの形は同じ）。"""
  RULE={'enabled':True,'name':'毎日','type':'daily','time':'06:00'}
  def setUp(self):
-  t=tempfile.TemporaryDirectory(ignore_cleanup_errors=True);self.addCleanup(t.cleanup);self.top=pathlib.Path(t.name);self.old=self.top/'デスク トップ';self.home=self.top/'サーバー'
+  t=Place();self.addCleanup(t.cleanup);self.top=pathlib.Path(t.name);self.old=self.top/'デスク トップ';self.home=self.top/'サーバー'
   self.desk=Server(self.old);self.addCleanup(self.desk.stop)
   (self.old/'data'/'取込').mkdir(parents=True);(self.old/'data'/'取込'/'a.csv').write_bytes('番号,品名\r\n1,x\r\n'.encode('cp932'))
   s,lay=self.desk.json('POST','/api/text-layouts',{'name':'読み方','mode':'delimited','delimiter':'comma','header_row':True,'encoding':'cp932','columns':[{'name':'番号','field':1},{'name':'品名','field':2}]});self.assertEqual(s,200,lay)
@@ -801,7 +815,7 @@ class PlacesTest(unittest.TestCase):
  MARK='SECRET7731'
  @classmethod
  def setUpClass(cls):
-  cls.tmp=tempfile.TemporaryDirectory(ignore_cleanup_errors=True);cls.top=pathlib.Path(cls.tmp.name);cls.home=cls.top/'home'
+  cls.tmp=Place();cls.top=pathlib.Path(cls.tmp.name);cls.home=cls.top/'home'
   cls.open,cls.shut=cls.top/'共有',cls.top/'よそ'
   for d in (cls.open,cls.shut):
    d.mkdir();text=cls.MARK if d==cls.shut else 'A1'
