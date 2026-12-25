@@ -116,6 +116,11 @@ fn quit(app: &AppHandle, shell: &Shell) {
             return;
         }
     }
+    leave(app, shell);
+}
+
+/// 確かめずに終える（版を替えるとき。もう画面で確かめてある）。
+fn leave(app: &AppHandle, shell: &Shell) {
     shell.quitting.store(true, Ordering::SeqCst);
     shell.tooltip("終えています…");
     if let Some(w) = app.get_webview_window("main") {
@@ -215,9 +220,9 @@ fn watch(app: AppHandle, shell: Arc<Shell>) {
 fn serve(app: &AppHandle, shell: &Arc<Shell>, o: Options, home: PathBuf) -> Result<(), String> {
     let ask_quit = {
         let (app, shell) = (app.clone(), shell.clone());
-        Box::new(move || {
+        Box::new(move |ask: bool| {
             let (app, shell) = (app.clone(), shell.clone());
-            std::thread::spawn(move || quit(&app, &shell));
+            std::thread::spawn(move || if ask { quit(&app, &shell) } else { leave(&app, &shell) });
         })
     };
     let server = Server::start(&o, home, ask_quit)?;

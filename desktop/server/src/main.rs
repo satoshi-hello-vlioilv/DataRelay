@@ -28,6 +28,7 @@ mod session;
 mod site;
 mod startup;
 mod take;
+mod update;
 mod window;
 mod words;
 
@@ -152,9 +153,12 @@ struct Server {
     _held: std::fs::File,
 }
 
+/// サーバーを終える。true なら、窓の前の人に確かめてから（窓を出していないときは、確かめない）。
+type Quit = Box<dyn Fn(bool) + Send + Sync>;
+
 impl Server {
     /// home は settle_home で決めた置き場。quit は、サーバー本体で開いている人が「終える」を押したときにすること。
-    fn start(o: &Options, home: PathBuf, quit: Box<dyn Fn() + Send + Sync>) -> Result<Server, String> {
+    fn start(o: &Options, home: PathBuf, quit: Quit) -> Result<Server, String> {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let program = program_dir(o.program.clone(), &exe)?;
         let held = hold(&home)?;
@@ -193,6 +197,11 @@ impl Server {
             core.log(&format!("SERVER_STARTUP_MOVED from={}", old.display()));
         }
 
+        let mut args = vec!["--port".to_string(), o.port.to_string(), "--home".into(), home.to_string_lossy().into_owned()];
+        args.extend(o.headless.then(|| "--headless".into()));
+        let versions = update::Versions::new(home.clone(), version.clone(), exe.clone(), o.port, args);
+        versions.started();
+
         let site = Arc::new(site::Site {
             info: site::info(&version, &core.stamp(), &program, &exe),
             program,
@@ -201,12 +210,14 @@ impl Server {
             guard: guard::Guard::new(o.port, network::names()),
             network,
             startup,
+            versions,
             key: guard::secret(),
             accounts,
             sessions: session::Sessions::default(),
             audit: audit::Audit::new(&home),
             window: !o.headless,
             quit,
+            changing: Default::default(),
             opened: false.into(),
         });
         Ok(Server { site, version, home, fresh, io, door, _held: held })
@@ -252,7 +263,7 @@ fn headless(o: &Options) -> Result<(), String> {
     let stop = Arc::new(Notify::new());
     let server = Server::start(o, home, {
         let stop = stop.clone();
-        Box::new(move || stop.notify_one())
+        Box::new(move |_| stop.notify_one())
     })?;
     println!("DataRelay サーバー版 {}（試作）", server.version);
     println!("置き場: {}", server.home.display());
@@ -282,6 +293,11 @@ fn main() -> ExitCode {
     if args.first().map(String::as_str) == Some("--navi-worker") {
         let payload = args.get(1).cloned().unwrap_or_default();
         return ExitCode::from(datarelay_core::inspectrun::worker_main(Path::new(&payload)) as u8);
+    }
+    // 版を替えるときの、つなぎ役（update.rs）
+    if args.first().map(String::as_str) == Some("--switch") {
+        let done = update::switch(Path::new(args.get(1).map_or("", String::as_str)));
+        return if done.is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
     let o = options(&args);
     if !args.iter().any(|a| a == "--headless") {

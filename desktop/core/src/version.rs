@@ -35,7 +35,7 @@ fn to_json(v: toml::Value) -> Value {
 }
 
 /// 別の版の更新履歴（置き場の `versions\<版>\lib\changelog.toml`）の [[release]]。読めなければ空。
-pub(crate) fn releases_in(text: &str) -> Vec<Value> {
+pub fn releases_in(text: &str) -> Vec<Value> {
     let Ok(mut t) = text.parse::<toml::Table>() else { return Vec::new() };
     match t.remove("release").map(to_json) {
         Some(Value::Array(a)) => a,
@@ -56,15 +56,19 @@ pub fn version() -> &'static str {
     latest("version")
 }
 
+pub use crate::releasepub::version_in;
+
+/// アプリのフォルダーの版（lib/navi_version.py）。
+pub fn of_program(dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join("lib").join("navi_version.py")).ok()?;
+    Some(version_in(&text)).filter(|v| !v.is_empty())
+}
+
 /// いま動いているアプリの版（Python の APP_VERSION）。アプリのフォルダーの lib/navi_version.py から読む。
 /// 配る版では exe と lib は同じ版だが、更新の確かめ（自己診断）は lib だけを書き換えて新しい版にするので、exe に取り込んだ版とは別に読む。
 /// 読めなければ、exe に取り込んだ版。
 pub fn running(core: &Core) -> String {
-    core.program_root()
-        .and_then(|p| std::fs::read_to_string(p.join("lib").join("navi_version.py")).ok())
-        .map(|t| crate::releasepub::version_in(&t))
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| version().to_string())
+    core.program_root().and_then(|p| of_program(&p)).unwrap_or_else(|| version().to_string())
 }
 
 /// GET /api/version の答え（Python の version_info と同じ鍵）。
