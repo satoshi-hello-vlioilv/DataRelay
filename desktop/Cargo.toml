@@ -1,6 +1,6 @@
 [package]
 name = "datarelay-desktop"
-version = "2.248.0"
+version = "2.249.0"
 description = "DataRelay デスクトップ版（Tauri の窓＋Python の中身・ポートなし）"
 edition = "2021"
 rust-version = "1.90"
@@ -48,3 +48,9 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# サーバー版だけは、1 人の問い合わせが途中で落ちても全員を止めないように、巻き戻せる形で作る（desktop/server/src/crash.rs）
+#   cargo build --profile server -p datarelay-server --locked → target/server/DataRelayServer.exe
+[profile.server]
+inherits = "release"
+panic = "unwind"

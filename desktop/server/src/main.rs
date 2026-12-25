@@ -2,15 +2,17 @@
 //!
 //!   DataRelayServer [--port 5031] [--home <置き場>] [--program <アプリのフォルダー>]
 //!
-//! いまは段 2a: ログインと役割がある。通信の暗号化（段 2b）ができるまで、このサーバーの中からだけ開ける（127.0.0.1）。
+//! ログインと役割がある。通信の暗号化（段 2b）をどうするか決めるまで、このサーバーの中からだけ開ける（127.0.0.1）。
 //! 起動すると、サーバー本体で開くための URL（起動ごとの鍵つき）を画面に出す。この URL で開いた人は、ログインなしで管理できる
-//! （最初の利用者を作る・忘れたパスワードを付け直す）。止めるときは Ctrl+C。
+//! （最初の利用者を作る・忘れたパスワードを付け直す）。ダブルクリックで起こしたときは、その URL をブラウザーで開く。止めるときは Ctrl+C。
 //!
 //! 置き場（設定・実行の記録・ログ・作業用のファイル）は、デスクトップ版とは別（既定は %LOCALAPPDATA%\DataRelayServer）。
 //! Navigator の接続情報も、別の名前で持つ。同じ PC でデスクトップ版と並べて動かしても、設定・自動実行・接続情報は混ざらない。
 
 mod accounts;
 mod audit;
+mod crash;
+mod desk;
 mod files;
 mod guard;
 mod pages;
@@ -20,7 +22,7 @@ mod site;
 mod take;
 mod words;
 
-use datarelay_core::{paths, program, runner, secret, Core};
+use datarelay_core::{paths, program, runner, secret, Ask, Core};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -85,8 +87,21 @@ fn settle_home(given: Option<PathBuf>) -> Result<PathBuf, String> {
 fn hold(home: &Path) -> Result<std::fs::File, String> {
     let file = home.join("server.lock");
     let f = std::fs::File::create(&file).map_err(|e| format!("錠を作れません（{}）: {e}", file.display()))?;
-    f.try_lock().map_err(|_| format!("この置き場のサーバーは、すでに動いています: {}", home.display()))?;
+    f.try_lock().map_err(|_| {
+        format!("この置き場のサーバーは、すでに動いています: {}\n先に開いた画面に出ている URL で開いてください。", home.display())
+    })?;
     Ok(f)
+}
+
+/// 初めて使う置き場では、自動実行を止めた状態から始める。デスクトップ版の登録内容を取り込んだとき、同じ予定が両方で走らないように。
+/// 画面の「再開」を押せば動く。止められなければ、二重に走るおそれがあるので、始めない。
+fn start_paused(core: &Core) -> Result<(), String> {
+    let headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+    let ask = Ask { method: "POST", path: "/api/schedule-pause", query: "", headers, body: br#"{"paused":true}"# };
+    match core.answer(&ask).status {
+        200 => Ok(()),
+        n => Err(format!("自動実行を止めた状態にできませんでした（{n}）。もう一度起こしてください。")),
+    }
 }
 
 /// 止める合図（Ctrl+C・サービスの停止・黒い画面を閉じた・Windows の終了）を待つ。
@@ -113,11 +128,17 @@ fn run(args: &[String]) -> Result<(), String> {
     let program = program_dir(o.program, &exe)?;
     let home = settle_home(o.home)?;
     let _held = hold(&home)?;
+    crash::watch(&home);
+    let fresh = !home.join("data").join("Config").exists();
 
     let vault = secret::Vault::named("DataRelayServer/Password", home.join("secrets").join("password.json"));
     let accounts = accounts::Accounts::open(&home, &vault)?;
 
-    let io = tokio::runtime::Runtime::new().map_err(|e| format!("通信の係を起こせません: {e}"))?;
+    let io = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_name(crash::WEB)
+        .build()
+        .map_err(|e| format!("通信の係を起こせません: {e}"))?;
     // 実行役を起こす前に口を取る（取れなければ、何も始めずに終わる）
     let listener = io.block_on(tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, o.port))).map_err(|e| {
         format!("ポート {} を開けません: {e}\nほかのプログラムが使っているなら、--port で別の番号を指定してください。", o.port)
@@ -131,6 +152,9 @@ fn run(args: &[String]) -> Result<(), String> {
     let env = runner::Env { worker: exe.clone(), program_root: program.clone(), work, tick: Duration::from_millis(100) };
     let run = runner::Runner::new(&format!("{version}-server"), env);
     core.set_runner(run.clone());
+    if fresh {
+        start_paused(&core)?;
+    }
     let _ = run.spawn_background(core.clone());
 
     let site = Arc::new(site::Site {
@@ -149,7 +173,15 @@ fn run(args: &[String]) -> Result<(), String> {
     println!("使う人の URL: http://127.0.0.1:{}/ （登録済みの利用者 {} 人）", o.port, site.accounts.all().len());
     println!("サーバー本体で管理する URL（ログインなしで利用者を直せます。起動のたびに変わります。人に渡さないでください）:");
     println!("  {}", site.url());
-    println!("止めるときは Ctrl+C を押してください。");
+    if fresh {
+        println!(
+            "自動実行は、止めた状態で始めます（デスクトップ版と二重に走らないように）。動かすときは、画面の「再開」を押してください。"
+        );
+    }
+    println!("止めるときは Ctrl+C を押すか、この画面を閉じてください。閉じるまで動き続けます。");
+    if desk::double_clicked() && !desk::open(&site.url()) {
+        println!("ブラウザーを開けませんでした。上の URL を、ブラウザーに貼り付けて開いてください。");
+    }
     core.log(&format!("SERVER_START port={} version={version}", o.port));
 
     let app = axum::Router::new().fallback(site::handle).with_state(site);
@@ -171,6 +203,9 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
+            if desk::double_clicked() {
+                desk::wait_for_enter();
+            }
             ExitCode::FAILURE
         }
     }

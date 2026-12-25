@@ -800,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "datarelay-desktop"
-version = "2.248.0"
+version = "2.249.0"
 dependencies = [
  "datarelay-core",
  "serde_json",

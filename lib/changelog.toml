@@ -15,6 +15,16 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.249.0"
+date = "2026-12-25"
+title = "サーバー版（試作）を、Release からダウンロードして試せるようにした（デスクトップ版の動きは変わらない）"
+notes = [
+  "【サーバー版】Release に <code>DataRelayServer_v2.249.0.zip</code> を足した。展開して <code>DataRelayServer.exe</code> をダブルクリックすると、ブラウザーで画面が開く。開けるのは、動かしたその PC からだけ。",
+  "【サーバー版】初めて動かすときは、自動実行を止めた状態で始める。デスクトップ版の登録内容を取り込んでも、同じ予定が二重に走らない。",
+  "【サーバー版】1 つの操作が途中で落ちても、サーバー全体は止まらないようにした。",
+]
+
+[[release]]
 version = "2.248.0"
 date = "2026-12-24"
 title = "サーバー版で、できたファイルをブラウザーから受け取れるようにした（デスクトップ版の動きは変わらない）"
