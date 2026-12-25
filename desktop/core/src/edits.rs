@@ -225,6 +225,13 @@ pub(crate) fn post_schedule_pause(core: &Core, ask: &Ask, _: &[String]) -> Reply
     answer_pause(core, ask).unwrap_or_else(|_| Reply::pass())
 }
 
+/// 自動実行を、手で再開するまで止める。止められたら true。
+pub fn stop_schedules(core: &Core) -> bool {
+    let headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+    let ask = Ask { method: "POST", path: "/api/schedule-pause", query: "", headers, body: br#"{"paused":true}"# };
+    core.answer(&ask).status == 200
+}
+
 fn answer_pause(core: &Core, ask: &Ask) -> R<Reply> {
     // request.get_json(silent=True) or {}
     let d = crate::writer::body_object(ask, false)?;

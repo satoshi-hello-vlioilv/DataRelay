@@ -17,6 +17,9 @@ pub fn job_source(v: &str) -> &'static str {
     JOB_SOURCES.iter().find(|s| **s == v).copied().unwrap_or("rne")
 }
 
+/// 手元の写しが、どのマスターの写しかを書いておくファイル（写しと並べて置く）。
+pub(crate) const OWNER: &str = "app_settings.master.txt";
+
 /// 設定の手元の写しの置き場（app.SETTINGS_DB）。
 pub fn local_db(local_root: &Path) -> PathBuf {
     local_root.join("cache").join("app_settings.sqlite3")

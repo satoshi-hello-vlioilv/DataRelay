@@ -29,7 +29,7 @@ pub const ARG: &str = "--install-from";
 /// 前の窓が終わるのを待たせる引数（更新で exe が変わった・画面から開き直すとき）。
 pub const AFTER_ARG: &str = "--after-pid";
 /// 写す先を覚えておくファイル（この PC の作業場所・窓だけが書く）。
-const REMEMBERED: &str = "install_root.txt";
+const REMEMBERED: &str = datarelay_core::paths::INSTALL_NOTE;
 
 /// 引数 `name <値>` の値。
 fn arg_value(name: &str) -> Option<String> {
@@ -165,7 +165,7 @@ pub fn handoff(dir: &Path, log: &dyn Fn(&str)) -> Handoff {
 static WINDOW_LOCK: OnceLock<File> = OnceLock::new();
 
 fn lock_path() -> PathBuf {
-    locate::local_root().join("runtime").join("window.lock")
+    datarelay_core::paths::window_lock(&locate::local_root())
 }
 
 fn open_lock() -> Option<File> {

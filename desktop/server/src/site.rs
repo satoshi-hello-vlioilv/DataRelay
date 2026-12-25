@@ -27,7 +27,7 @@ use axum::http::{header, HeaderMap, Response};
 use datarelay_core::fence::{self, Fence};
 use datarelay_core::web::{self, error_reply};
 use datarelay_core::writer::moved_on;
-use datarelay_core::{paths, usedplaces, Ask, Core, Reply};
+use datarelay_core::{handover, paths, usedplaces, Ask, Core, Reply};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -47,6 +47,8 @@ const UI_JS: &str = concat!(
     include_str!("../ui/network.js"),
     "\n",
     include_str!("../ui/places.js"),
+    "\n",
+    include_str!("../ui/handover.js"),
     "\n",
     include_str!("../ui/update.js")
 );
@@ -244,6 +246,7 @@ impl Site {
             },
             Some(_) => None,
         };
+        let stop = stop.or_else(|| self.twice(method, path, &c.body).map(|why| web::dress(error_reply(409, "twice", &why), "server")));
         let stop =
             stop.or_else(|| self.outside(me, method, path, &c.body, now).map(|why| web::dress(error_reply(400, "place", &why), "server")));
         let act = rule.map_or("", |r| r.act);
@@ -259,6 +262,16 @@ impl Site {
             self.note(&me.name, act, &target(path, &c.body), reply.status);
         }
         reply
+    }
+
+    /// 自動実行を始めると、デスクトップ版と二重に動くなら、その理由。
+    fn twice(&self, method: &str, path: &str, body: &[u8]) -> Option<String> {
+        let sent = || serde_json::from_slice::<Value>(body).unwrap_or(Value::Null);
+        if (method, path) != ("POST", "/api/schedule-pause") || sent()["paused"] == true {
+            return None;
+        }
+        let n = handover::clash(&self.core);
+        (n > 0).then(|| format!("再開していません。同じ {n} 件の予定が、サーバーの PC のデスクトップ版で動いています。先に、共通設定の「デスクトップ版から移す」を見て、デスクトップ版の自動実行を止めてください"))
     }
 
     /// サーバー版だけの問い合わせ（/api/server/…）: 自分のこと・利用者の一覧・操作の記録。
@@ -313,6 +326,14 @@ impl Site {
                 let kept = made.as_ref().map_or(String::new(), |f| if f.is_empty() { "絞らない".into() } else { f.join("、") });
                 self.note(&me.name, "読み書きできる場所を決める", &kept, if made.is_ok() { 200 } else { 400 });
                 done(made.and_then(|_| places::show(&self.core)))
+            }
+            ("GET", None) if rest == "handover" => done(handover::look(&self.core)),
+            ("POST", None) if rest == "handover" => {
+                let made = handover::bring(&self.core);
+                let n = |k: &str| made.as_ref().map_or(0, |v| v[k].as_array().map_or(0, Vec::len));
+                let what = format!("対象 追加 {}・置き換え {}", n("added"), n("replaced"));
+                self.note(&me.name, "デスクトップ版から持ってくる", &what, if made.is_ok() { 200 } else { 400 });
+                done(made)
             }
             ("GET", None) if rest == "network" => Reply::json(200, &self.reach(c)),
             ("PUT", None) if rest == "network" => done(self.open_up(me, c, &sent)),

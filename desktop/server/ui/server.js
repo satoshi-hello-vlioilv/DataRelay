@@ -1,7 +1,7 @@
 /* サーバー版だけの画面: 右上の「いま使っている人」、共通設定の「利用者」と「操作の記録」。
    デスクトップ版の画面（static/app.js）のあとに読み、そこの部品（$・E・postJson・bindSettingsNav）を使う。
    できることの判断はサーバー（roles.rs）がする。ここで隠すのは、使えない操作を見せないため（server.css）。 */
-const SV={};   // サーバー版の部品どうしで使い回す物（files.js・take.js・network.js・places.js・update.js）
+const SV={};   // サーバー版の部品どうしで使い回す物（files.js・take.js・network.js・places.js・handover.js・update.js）
 (() => {
 'use strict';
 const API='/api/server/';
@@ -65,7 +65,7 @@ function passwordDialog(){
 }
 
 /* ---- 共通設定の欄を足す */
-const ICON={network:'M2.5 6h11v8h-11zM6 18h4M8 14v4M16 9h5.5v9H16zM17.5 21h2.5',places:'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5zM9 13.5l2 2 4-4',people:'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c.6-3.6 3-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 6.5M18 15c2 .7 3.2 2.3 3.5 5',actions:'M12 7v5l3.5 2M4 5v4h4M4.6 9A8.5 8.5 0 1 1 3.5 13'};
+const ICON={handover:'M3 4h10v8H3zM6 15h4M11 13v7h10v-8h-5M15 8h4v2',network:'M2.5 6h11v8h-11zM6 18h4M8 14v4M16 9h5.5v9H16zM17.5 21h2.5',places:'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5zM9 13.5l2 2 4-4',people:'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c.6-3.6 3-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 6.5M18 15c2 .7 3.2 2.3 3.5 5',actions:'M12 7v5l3.5 2M4 5v4h4M4.6 9A8.5 8.5 0 1 1 3.5 13'};
 /* next … すぐ下に来る欄 */
 function addPane(cat,title,note,load,next='bundle'){
  let b=document.createElement('button');b.type='button';b.className='settings-navbtn';b.dataset.cat=cat;
@@ -79,7 +79,7 @@ function addPane(cat,title,note,load,next='bundle'){
 function flag(cat,on,text='要対応',kind='is-ng'){let b=$(`#settings-nav [data-cat="${cat}"]`),x=b.querySelector('.sn-st')||b.appendChild(document.createElement('span'));x.className='sn-st'+(on?' '+kind:'');x.textContent=on?text:''}
 
 /* ---- 欄どうしで使い回す部品 */
-const LINE={up:'M12 19V5M6 11l6-6 6 6',back:'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',down:'M12 4v11M7 11l5 5 5-5M5 20h14',ok:'M5 12.5l4.5 4.5L19 7.5',power:'M12 3v9M6.5 6.8a8 8 0 1 0 11 0',dir:'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z',warn:'M12 4l9 16H3zM12 10v4M12 17v.5',lock:'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',open:'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 6.8-1.2',pc:'M3 5h18v11H3zM8 20h8M12 16v4',many:'M2.5 6h11v8h-11zM6 18h4M8 14v4M16 9h5.5v9H16zM17.5 21h2.5',wall:'M4 5h16v14H4zM4 9.7h16M4 14.3h16M9 5v4.7M15 9.7v4.6M9 14.3V19'};
+const LINE={srv:'M4 4h16v7H4zM4 13h16v7H4zM7.5 7.5h.01M7.5 16.5h.01M11 7.5h5M11 16.5h5',go:'M4 12h15M13 6l6 6-6 6',play:'M8 5v14l11-7z',pause:'M8 5v14M16 5v14',clock:'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',box:'M4 8h16v12H4zM3 4h18v4H3zM10 12h4',up:'M12 19V5M6 11l6-6 6 6',back:'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',down:'M12 4v11M7 11l5 5 5-5M5 20h14',ok:'M5 12.5l4.5 4.5L19 7.5',power:'M12 3v9M6.5 6.8a8 8 0 1 0 11 0',dir:'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z',warn:'M12 4l9 16H3zM12 10v4M12 17v.5',lock:'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',open:'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 6.8-1.2',pc:'M3 5h18v11H3zM8 20h8M12 16v4',many:'M2.5 6h11v8h-11zM6 18h4M8 14v4M16 9h5.5v9H16zM17.5 21h2.5',wall:'M4 5h16v14H4zM4 9.7h16M4 14.3h16M9 5v4.7M15 9.7v4.6M9 14.3V19'};
 SV.ic=(n,s=19)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${LINE[n]}"/></svg>`;
 /* 取り返しの付かないことではないが、起きることが思っているのと逆・大きいときだけ、その場で確かめる */
 SV.confirm=(after,head,text,go,then)=>{

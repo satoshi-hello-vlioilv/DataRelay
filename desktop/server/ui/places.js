@@ -57,5 +57,6 @@ function draw(){
 }
 SV.addPane('places','読み書きできる場所','対象が使えるフォルダー',load,'actions');
 // ほかの欄を見ているあいだも気づけるように、開いたときに札だけ付けておく
-SV.ask('GET','places').then(j=>{data=j;mark()}).catch(()=>{});
+SV.placesMark=()=>SV.ask('GET','places').then(j=>{data=j;mark();return j});
+SV.placesMark().catch(()=>{});
 })();
