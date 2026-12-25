@@ -100,14 +100,18 @@ fn quit(app: &AppHandle, shell: &Shell) {
         } else {
             String::new()
         };
-        let yes = app
+        let ask = app
             .dialog()
             .message(format!("{busy}終えているあいだは、だれも画面を開けず、自動実行も動きません。"))
             .title("DataRelay サーバーを終えますか？")
             .kind(MessageDialogKind::Warning)
-            .buttons(MessageDialogButtons::OkCancelCustom("終える".into(), "続ける".into()))
-            .blocking_show();
-        if !yes {
+            .buttons(MessageDialogButtons::OkCancelCustom("終える".into(), "続ける".into()));
+        // 出ている窓があれば、その手前に出す（後ろに隠れると、押しても何も起きないように見える）
+        let ask = match app.get_webview_window("main").filter(|w| w.is_visible().unwrap_or(false)) {
+            Some(w) => ask.parent(&w),
+            None => ask,
+        };
+        if !ask.blocking_show() {
             shell.asking.store(false, Ordering::SeqCst);
             return;
         }
