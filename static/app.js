@@ -2296,7 +2296,7 @@ if($('#dll-root-reset'))$('#dll-root-reset').onclick=async()=>{setDllRoots(DLL_D
 if($('#dll-depth'))$('#dll-depth').onchange=()=>saveDllRoots();
 async function testNavigatorApi(){
  let b=$('#api-test'),box=$('#api-attempts'),inp=$('#navigator-api-dll');
- if(inp&&cfg){cfg.navigator_api_dll=inp.value.trim();await putConfig();}
+ if(inp&&cfg&&!inp.closest('[inert]')){cfg.navigator_api_dll=inp.value.trim();await putConfig();}   // 見るだけの欄（server.js の hereOnly）は、書き戻さない
  if(b)b.disabled=true;
  renderApiReadiness(null);
  showWaiting('Navigator APIを確認中','探す範囲の候補・bit数・依存ランタイムを順に確かめています...','api');

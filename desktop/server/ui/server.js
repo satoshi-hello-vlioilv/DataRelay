@@ -174,6 +174,13 @@ function sideEdit(box){
  on('[data-remove]',()=>confirm(`${a.name} さんを一覧から消す`,['一覧から消すと、元に戻せません。','これまでの操作の記録は残ります。'],'一覧から消す',true,()=>send(box,'DELETE',path,null,()=>({at:'add'}))));
 }
 
+/* ---- サーバーの PC でだけ直せる所（断るのはサーバー）。中身は読めるように残し、押せなくして、訳を上に書く */
+function hereOnly(box,head,why){
+ if(!box)return;
+ box.inert=true;box.classList.add('sv-shut');
+ box.insertAdjacentHTML('beforebegin',`<div class="sv-mode sv-here">${SV.ic('pc',22)}<div><b>${head}</b><span>${why}</span></div></div>`);
+}
+
 /* ---- 操作の記録 */
 // 対象は番号で残っているので、名前に直して見せる。今は無い対象は番号のまま。内部の道（/api/…）は出さない
 function whom(t){
@@ -194,7 +201,7 @@ if(reach<1)window.pickRow=()=>{};   // 選んでも、できることが無い
 // Navigator の接続情報を登録できるのは管理する人だけなので、ほかの人には最初の案内を出さない
 if(!manage)loginAsked=true;
 // パスワードを、暗号化していない通信に流さない（断るのはサーバー。site.rs の ONLY_HERE）
-if(far){loginAsked=true;window.openLoginDialog=()=>toast('Navigator の接続情報は、サーバーの PC の画面で登録してください')}
+if(far){loginAsked=true;window.openLoginDialog=()=>toast('Navigator の接続情報は、サーバーの PC の画面で登録してください');hereOnly($('#api-fix .ar-fix-body'),'DLL の場所は、サーバーの PC の画面で変えます','サーバーと同じ権限で動く物なので、ほかの PC からは見るだけです。');$('#api-fix>summary span').textContent='いまの指定を見られます'}
 if(manage){addPane('people','利用者','使う人と、できること',loadPeople);addPane('actions','操作の記録','だれが何をしたか',loadActions)}
 // 編集する人には「まとめ」などの欄を出さないので、出ている最初の欄を開いておく
 else $('#settings-nav .settings-navbtn[data-cat="bundle"]')?.click();

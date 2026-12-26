@@ -604,11 +604,30 @@ class NetworkTest(unittest.TestCase):
   self.assertEqual(self.s.ask('GET','/api/config',at=self.far)[0],401,'サーバー本体の印も、離れた所では効かない')
   st,b=self.s.json('POST','/api/login',{'server':'x','user':'y','password':'z'},**far);self.assertEqual((st,b['kind']),(403,'only_here'),b)
   st,b=self.turn(False,**far);self.assertEqual(st,400);self.assertIn('サーバーの PC',b['error'])
+  # DLL はサーバーと同じ権限で動くので、選ぶ口も、設定の丸ごとの保存も、離れた所からは通さない。ほかの共通設定は変えられる
+  for path in ('select','search-roots','scan'):st,b=self.s.json('POST','/api/navigator-api/'+path,{'path':'C:\\x.dll','roots':['C:\\x']},**far);self.assertEqual((st,b['kind']),(403,'only_here'),path)
+  was=self.s.json('GET','/api/config',**far)[1]
+  st,b=self.s.json('PUT','/api/config',{**was,'navigator_api_dll':'C:\\x\\SymNaviA.dll'},**far);self.assertEqual((st,b['kind']),(403,'only_here'),b)
+  st,b=self.s.json('PUT','/api/config',{**was,'text_folder':'.\\text2'},**far);self.assertEqual(st,200,b)
+  st,b=self.s.json('PUT','/api/config',{**was,'navigator_api_dll':'C:\\x\\SymNaviA.dll'},**far);self.assertEqual(st,409,'古い画面からの保存は、いつもの「先に変わっていた」で返す')
+  now=self.s.json('GET','/api/config')[1];self.assertEqual((now.get('navigator_api_dll'),now['text_folder']),(was.get('navigator_api_dll'),'.\\text2'))
   self.assertEqual(self.s.json('PUT','/api/server/startup',{'on':True},**far)[0],400,'自動の起動は、離れた所から変えられない')
   for path in ('update','update-look'):self.assertEqual(self.s.json('POST','/api/server/'+path,{'file':'x.zip'},**far)[0],400,'版は、離れた所から替えられない')
   self.assertEqual(self.s.json('POST','/api/server/network-settings',{},**far)[0],404,'サーバーの PC の Windows の設定は、離れた所から開けない')
   self.assertEqual(self.s.json('GET','/api/server/network',**far)[1]['open'],True)
   self.assertEqual(self.s.ask('GET','/',cookie=boss,at=self.far,host=f'evil.example:{self.s.port}')[0],421)
+
+ def test_a_flood_of_logins_does_not_hold_up_the_others(self):
+  """名前を替えながら送りつけられても、断ったあとはパスワードの計算も記録もしない。ログイン済みの人は、そのまま使える。"""
+  with Place() as t:
+   s=Server(pathlib.Path(t)/'home')
+   try:
+    _,who=s.person('見る人','view')
+    got=[s.login(f'知らない人{i}','password-1')[0] for i in range(30)]
+    self.assertEqual(got,[401]*20+[429]*10);self.assertEqual(s.login('見る人','password-1')[0],429,'同じ番号からは、しばらく試せない')
+    self.assertEqual(s.json('GET','/api/status',cookie=who)[0],200)
+    a=s.json('GET','/api/server/actions')[1]['actions'];self.assertEqual(sum(x['act']=='ログイン' and x['status']==401 for x in a),20,'断った分で、記録を押し流さない')
+   finally:s.stop()
 
  def test_addresses_from_outside_are_turned_away(self):
   if not self.outside:self.skipTest('この PC に、社内の番号ではない番号が無い')
