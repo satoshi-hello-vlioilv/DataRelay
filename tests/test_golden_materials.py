@@ -161,7 +161,7 @@ class RecordedMaterialsTest(unittest.TestCase):
   materials.restore_db(rec['local'],self.t/'rec.sqlite3')
   def shape(p):
    with contextlib.closing(sqlite3.connect(str(p))) as c:
-    return {t:[(r[1],r[2]) for r in c.execute(f'PRAGMA table_info("{t}")')] for (t,) in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name!='sqlite_sequence' ORDER BY name")}
+    return {t:[(r[1],r[2]) for r in c.execute(f'PRAGMA table_info("{t}")')] for (t,) in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name!='sqlite_sequence' ORDER BY name") if t not in golden.ADDED_TABLES}
   self.assertEqual(shape(self.t/'rec.sqlite3'),shape(d/'local'/'cache'/'app_settings.sqlite3'))
 
 

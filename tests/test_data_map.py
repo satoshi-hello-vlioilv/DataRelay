@@ -67,7 +67,7 @@ class OldRecordTest(unittest.TestCase):
    with closing(sqlite3.connect(p)) as c,c:
     for t,st,rows,f in (('08','ok',10,'日次.CSV'),('09','ok',12,'日次.CSV'),('10','failed',None,'日次.CSV'),('11','ok',5,'値_東.xlsx')):
      c.execute('INSERT INTO run_history(job_id,job_name,finished_at,status,rows,output_file) VALUES(?,?,?,?,?,?)',('j','日次',f'{day}T{t}:00:00',st,rows,f))
-    c.execute("DELETE FROM made_daily");c.execute("DELETE FROM schema_info WHERE key='migrated_made_daily'")
+    c.execute('DELETE FROM made_daily')
   for _ in range(2):
    s=Server(home)
    try:st,b=s.json('GET','/api/data-map')

@@ -18,7 +18,7 @@
  /* まだ動いていない・止めている・一定間隔の予定・用途。紫 */
  --p25:#fcfafe;--p50:#f8f3fc;--p100:#f2e8f9;--p150:#ebdcf5;--p200:#e3cff0;--p300:#cfb0e3;--p400:#b689d1;--p500:#9b5fbd;--p600:#7c419d;--p700:#61317b;--p800:#48235d;--p900:#331642;--p950:#220d2e;
  /* データの種類（図の色）。色覚の違いでも見分けられる 3 色。状態の色（緑・黄土・赤）とは別の物として、図の中だけで使う */
- --k0:#5776d6;--k1:#e07b2e;--k2:#12a594;
+ --kind-0:#5776d6;--kind-1:#e07b2e;--kind-2:#12a594;
  /* 字の大きさ（補足・道具・本文・見出し…）と、角の丸さ */
  --f-1:11px;--f-2:12px;--f-3:13px;--f-4:14px;--f-5:16px;--f-6:18px;--f-7:22px;--f-8:26px;
  --rad-s:4px;--rad-m:8px;--rad-l:12px;
@@ -3588,8 +3588,9 @@ body>footer{grid-column:2;grid-row:3;height:30px;padding:0 var(--app-gutter);dis
 /* データマップ（data-map.js）。段＝頻度、四角の広さ＝大きさ、色＝種類。1 画面に収まらないときは、面ごと送る */
 #datamap .dm{height:100%;overflow:auto;padding:12px 0}
 .dm :is(h3,h4,h5,p){margin:0}.dm h3{font-size:var(--f-4)}.dm small{font-size:var(--f-2);color:var(--sub);font-weight:400}
-.dm .k0{--k:var(--k0)}.dm .k1{--k:var(--k1)}.dm .k2{--k:var(--k2)}.dm i{background:var(--k)}.dm rect{fill:var(--k,var(--n500))}
-.dm-say{display:flex;align-items:center;gap:14px;margin:0 0 12px}.dm-say p{flex:1;font-size:var(--f-5)}.dm-say b{font-size:var(--f-6)}
+.dm .k0{--k:var(--kind-0)}.dm .k1{--k:var(--kind-1)}.dm .k2{--k:var(--kind-2)}.dm i{background:var(--k)}.dm rect{fill:var(--k,var(--n500))}
+.dm-say{display:flex;align-items:center;gap:14px;margin:0 0 12px}.dm-say p{margin-right:auto;font-size:var(--f-5)}.dm-say b{font-size:var(--f-6)}
+.dm-grew{padding:6px 12px;border:1px solid var(--w200);background:var(--w50);color:var(--w700)}.dm-grew:hover{border-color:var(--w600);filter:none}
 .dm-row{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:14px}
 .dm-card{padding:14px 17px;background:var(--n0);border:1px solid var(--n150);border-radius:var(--rad-l)}
 .dm-hd{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;margin:0 0 10px}.dm-face{display:flex;align-items:center;gap:10px;margin-left:auto}

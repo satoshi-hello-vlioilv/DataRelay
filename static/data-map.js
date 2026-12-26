@@ -4,10 +4,10 @@
    材料は 2 つ: 日ごとの集計（/api/data-map）と、いまあるファイル（/api/server/outputs）。 */
 const DRMap=(()=>{
 /* 種類（色）。形式は 6 つあるが、色で見分けられるのは 3 つほどなので、使い道でまとめ、形式の名前は字で添える */
-const KINDS=[{name:'データベース・分析',formats:['parquet','sqlite3','accdb']},{name:'文字のデータ',formats:['csv','txt']},{name:'Excel で開く',formats:['xlsx']}];
+const KINDS=[{name:'データベース・分析',formats:['parquet','sqlite3','accdb']},{name:'文字のデータ',formats:['csv','txt']},{name:'表計算',formats:['xlsx']}];
 const kindOf=f=>Math.max(0,KINDS.findIndex(k=>k.formats.includes(f)));
 /* 段（頻度）。min は、1 日あたりの回数の下限 */
-const LANES=[{name:'1 日に何十回も',min:10},{name:'1 日に数回',min:1.5},{name:'ほぼ毎日',min:.5},{name:'週に数回',min:1.5/7},{name:'週に 1 回ほど',min:.75/7},{name:'月に数回',min:1.5/30},{name:'月に 1 回ほど',min:.02},{name:'まれに',min:1e-9},{name:'作っていない',min:0}];
+const LANES=[{name:'1 日に 10 回以上',min:9.5},{name:'1 日に数回',min:1.5},{name:'ほぼ毎日',min:.5},{name:'週に数回',min:1.5/7},{name:'週に 1 回ほど',min:.75/7},{name:'月に数回',min:1.5/30},{name:'月に 1 回ほど',min:.02},{name:'まれに',min:1e-9},{name:'作っていない',min:0}];
 const laneOf=perDay=>LANES.findIndex(l=>perDay>=l.min);
 function often(runs,span){
  let d=runs/span;if(!runs)return 'この期間は 0 回';
@@ -49,13 +49,13 @@ return {KINDS,LANES,kindOf,laneOf,often,rows,bins,sum}})();
 if(typeof module!=='undefined')module.exports=DRMap;
 
 if(typeof document!=='undefined')(()=>{
-const {KINDS,LANES,sum}=DRMap,PERIODS=[[7,'7 日'],[30,'30 日'],[365,'1 年']],FACES=[['size','いまの大きさ','いま残っているファイルの大きさ。同じ名前で作り直す対象は、いちばん新しい 1 つだけが残ります。ごく小さい物は、見えるように同じ大きさの四角で描きます'],['made','作った量','この期間に作ったぜんぶの合計。作り直すたびに足します。ごく小さい物は、見えるように同じ大きさの四角で描きます']],KEEP='dr-datamap',GREW=1.3;   // 1 回の大きさがこれ以上伸びたら、印を付ける
+const {KINDS,LANES,sum}=DRMap,PERIODS=[[7,'7 日'],[30,'30 日'],[365,'1 年']],FACES=[['size','いまの大きさ','対象ごとに、いちばん新しいファイルの大きさ。前に作った物は数えません。ごく小さい物は、見えるように同じ大きさの四角で描きます'],['made','作った量','この期間に作ったぜんぶの合計。作り直すたびに足します。ごく小さい物は、見えるように同じ大きさの四角で描きます']],KEEP='dr-datamap',GREW=1.3;   // 1 回の大きさがこれ以上伸びたら、印を付ける
 let box=$('#datamap .dm'),kept={};try{kept=JSON.parse(localStorage[KEEP]||'{}')}catch{}
 let days=PERIODS.some(p=>p[0]===kept.days)?kept.days:30,face=kept.face==='made'?'made':'size',pick='',data=null,seq=0,timer=0;
 const big=n=>fmtBytes(n).replace('.0','')||'0KB',count=n=>Math.round(n).toLocaleString('ja-JP'),md=d=>`${+d.slice(5,7)}/${+d.slice(8,10)}`,about=r=>r.guessed?'約 ':'';
 /* 種類の色。2 つ以上なら、量の割合で塗り分ける */
 function fill(k,way){let all=sum(k,v=>v),n=0;if(!all)return 'var(--n200)';
- let stops=k.flatMap((v,i)=>{if(!v)return [];let a=n;n+=v/all*100;return [`var(--k${i}) ${a.toFixed(1)}% ${n.toFixed(1)}%`]});return stops.length>1?`linear-gradient(${way},${stops})`:stops[0].split(' ')[0]}
+ let stops=k.flatMap((v,i)=>{if(!v)return [];let a=n;n+=v/all*100;return [`var(--kind-${i}) ${a.toFixed(1)}% ${n.toFixed(1)}%`]});return stops.length>1?`linear-gradient(${way},${stops})`:stops[0].split(' ')[0]}
 const kindsOf=r=>r.formats.map(formatName).join('・')||'形式は不明';
 const toggle=(name,list,on)=>`<div class="cal-view-toggle" role="group">${list.map(([v,t,tip])=>`<button type="button"${tip?` title="${tip}"`:''} class="cal-viewbtn${v===on?' on':''}" data-${name}="${v}" aria-pressed="${v===on}">${t}</button>`).join('')}</div>`;
 
@@ -74,14 +74,15 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&load.late
 function draw(){
  let rows=data.rows;
  if(!rows.length){box.innerHTML='<div class="dm-none"><h3>まだ、作ったデータがありません</h3><p>対象を実行すると、ここに種類・大きさ・頻度の地図ができます。</p><button type="button" class="secondary">対象ファイルを開く</button></div>';box.querySelector('button').onclick=()=>showPane('jobs');return}
- let made=sum(rows,r=>r.made),guessed=rows.some(r=>r.guessed),now=rows.find(r=>r.id===pick)||rows.reduce((a,r)=>r.made>a.made?r:a);pick=now.id;
+ let grew=rows.filter(r=>r.grow>=GREW).sort((a,b)=>b.grow-a.grow),made=sum(rows,r=>r.made),guessed=rows.some(r=>r.guessed),now=rows.find(r=>r.id===pick)||rows.reduce((a,r)=>r.made>a.made?r:a);pick=now.id;
  let word=data.span>=days?`この ${PERIODS.find(p=>p[0]===days)[1]}に `:data.span>1?`${md(data.first)} からの ${data.span} 日に `:'今日は ',top=box.scrollTop;
- box.innerHTML=`<div class="dm-say"><p>${word}<b>${rows.filter(r=>r.runs).length} 件</b>の対象から <b>${guessed?'約 ':''}${big(made)}</b>（${count(sum(rows,r=>r.runs))} 回）を作り、いま残っているのは <b>${big(sum(rows,r=>r.size))}</b> です</p>${toggle('days',PERIODS,days)}</div>
+ box.innerHTML=`<div class="dm-say"><p>${word}<b>${rows.filter(r=>r.runs).length} 件</b>の対象から <b>${guessed?'約 ':''}${big(made)}</b>（${count(sum(rows,r=>r.runs))} 回）を作り、いまの大きさは <b>${big(sum(rows,r=>r.size))}</b>（いちばん新しい物だけ）です</p>${grew.length?`<button type="button" class="dm-grew" title="${E(grew.map(r=>r.name).join('\n'))}">↑ 大きくなっている対象 ${grew.length} 件</button>`:''}${toggle('days',PERIODS,days)}</div>
  <div class="dm-row"><div class="dm-card"><div class="dm-hd">${KINDS.map((k,i)=>`<span class="dm-key"><i class="k${i}"></i><b>${k.name}</b>${k.formats.map(formatName).join('・')}<b>${big(sum(rows,r=>r.kinds[face][i]))}</b></span>`).join('')}<span class="dm-face"><small>四角の広さ</small>${toggle('face',FACES,face)}</span></div>
  <div class="dm-lanes"></div><div class="dm-hd dm-line"><h3>${data.days.length>60?'週':'日'}ごとに作った量</h3>${data.days.length>60?'':'<small class="dm-wk"><i></i>土日</small>'}${guessed?'<small>大きさの記録が無い回は、分かっている大きさで見積もっています</small>':''}</div><div class="dm-cols"></div>
- ${data.none.length?`<p class="dm-note"><span>まだ何も作っていない対象: ${E(data.none.slice(0,3).join('、'))}${data.none.length>3?`、ほか ${data.none.length-3} 件`:''}</span><button type="button" class="dm-jobs">対象ファイルで見る</button></p>`:''}</div>
+ ${data.none.length?`<p class="dm-note"><span>まだ 1 度も作っていない対象 ${data.none.length} 件: ${E(data.none.slice(0,3).join('、'))}${data.none.length>3?`、ほか ${data.none.length-3} 件`:''}</span><button type="button" class="dm-jobs">対象ファイルで見る</button></p>`:''}</div>
  <aside class="dm-side">${detail(now)}${rank(rows)}</aside></div>`;
  fit(rows); box.scrollTop=top;
+ let up=box.querySelector('.dm-grew');if(up)up.onclick=()=>{pick=grew[(grew.findIndex(r=>r.id===pick)+1)%grew.length].id;draw();box.querySelector('.dm-grew').focus({preventScroll:true})};   // 押すたびに、次の対象
  let go=box.querySelector('.dm-jobs');if(go)go.onclick=()=>showPane('jobs');
  let list=box.querySelector('.dm-rank'),row=list.firstElementChild?.getBoundingClientRect().height;if(row&&list.scrollHeight>list.clientHeight)list.style.setProperty('--row',list.clientHeight/Math.max(2,Math.floor(list.clientHeight/row))+'px');   // 行の途中で切らず、余りも作らない
  let more=()=>{let rows=[...list.children],end=list.getBoundingClientRect().bottom,n=rows.filter(b=>b.getBoundingClientRect().bottom>end+4).length;list.nextElementSibling.textContent=n?`下に、あと ${n} 件`:''};list.onscroll=more;more();
@@ -140,7 +141,7 @@ function detail(r){
  ${r.size?`<button type="button" class="secondary" data-open="${E(r.id)}">データビュワーで開く</button>`:''}</div>`}
 function rank(rows){
  let list=rows.filter(r=>r[face]).sort((a,b)=>b[face]-a[face]),max=list[0]?.[face]||1;
- return `<div class="dm-card dm-list"><h3>${face==='made'?'作った量の多い順':'いまの大きさの順'}<small>${list.length} 件</small></h3><div class="dm-rank">${list.map(r=>`<button type="button" class="dm-rk${r.id===pick?' on':''}" data-pick="${E(r.id)}"><b>${E(r.name)}</b><span>${face==='made'?about(r):''}${big(r[face])}</span><i style="width:${Math.max(1,r[face]/max*100)}%;background:${fill(r.kinds[face],'to right')}"></i></button>`).join('')||`<p class="dm-note">${face==='made'?'この期間に作った物は、ありません':'いま残っているファイルは、ありません'}</p>`}</div><p class="dm-more"></p></div>`}
+ return `<div class="dm-card dm-list"><h3>${face==='made'?'作った量の多い順':'いまの大きさの大きい順'}<small>${list.length} 件</small></h3><div class="dm-rank">${list.map(r=>`<button type="button" class="dm-rk${r.id===pick?' on':''}" data-pick="${E(r.id)}"><b>${E(r.name)}</b><span>${face==='made'?about(r):''}${big(r[face])}</span><i style="width:${Math.max(1,r[face]/max*100)}%;background:${fill(r.kinds[face],'to right')}"></i></button>`).join('')||`<p class="dm-note">${face==='made'?'この期間に作った物は、ありません':'いま残っているファイルは、ありません'}</p>`}</div><p class="dm-more"></p></div>`}
 
 let wide=0;addEventListener('resize',()=>{clearTimeout(wide);wide=setTimeout(()=>{if(data&&document.body.dataset.pane==='datamap')draw()},200)});
 window.openDataMap=()=>load();
