@@ -625,9 +625,9 @@ function setColOpt(key,name,value){
 /* 列の幅（2.12.0）: 決めた幅を下限にし、表の幅の余りを、文字が長くなりやすい列（名前・入力・出力ファイル）へ割合で配る。
    隠した列のぶんは下限にも入れない（固定のまま残すと、列を減らしたのに横スクロールが残る） */
 const COL_GROW={name:3,source:4,file:4};
-// 操作の列は、出すボタンの数だけの幅（ボタン1つ 54px）。rowMore は、サーバー版が足すボタンと、並べ替えられる人か（desktop/server/ui/take.js）
+// 操作の列は、出すボタンの数だけの幅（ボタン1つ 64px。印と間を含む）。rowMore は、サーバー版が足すボタンと、並べ替えられる人か（desktop/server/ui/take.js）
 let rowMore={width:0,html:()=>'',reorder:true};
-const colBase=k=>k==='action'?24+rowMore.width+54*Math.max(2,(colOpt('action','buttons')||[]).length):colDef(k).w;
+const colBase=k=>k==='action'?24+rowMore.width+64*Math.max(2,(colOpt('action','buttons')||[]).length):colDef(k).w;
 function colMinWidth(cols){return cols.reduce((a,k)=>a+colBase(k),0)}
 function textWidth(t,font){let c=textWidth.c||(textWidth.c=document.createElement('canvas').getContext('2d'));c.font=font;return Math.ceil(c.measureText(t).width)}
 function colWidths(cols){

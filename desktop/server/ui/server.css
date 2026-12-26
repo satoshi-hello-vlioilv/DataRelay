@@ -210,6 +210,8 @@ body:not([data-sv-role="view"]) .tk{margin-right:10px}   /* 「実行」と押�
 .rowactions .tk-btn:hover{background:var(--n100);filter:none}
 .rowactions .tk-btn.is-open{background:var(--act);border-color:var(--act);color:var(--n0)}
 .rowactions .tk-btn.is-done:not(.is-open){border-color:var(--quiet-line);color:var(--ok)}
+/* 動いている行は「止める」が並ぶので、数は出さない（押すと中で選べる） */
+.jobs-table tr.is-live .tk-btn em{display:none}
 .tk-btn em{padding-left:7px;border-left:1px solid currentColor;font-style:normal;font-weight:600;font-size:var(--f-2);opacity:.85}
 :is(.tk-btn,.tk-row,.tk-all).is-busy{opacity:.6;cursor:progress}
 .tk-pop{position:fixed;inset:auto;margin:0;padding:0;width:500px;max-width:calc(100vw - 24px);overflow:hidden;border:1px solid var(--n200);border-radius:var(--rad-l);background:var(--n0);color:var(--n900);box-shadow:0 18px 50px color-mix(in srgb,var(--n900) 27%,transparent)}
