@@ -7,7 +7,7 @@ const DRMap=(()=>{
 const KINDS=[{name:'データベース・分析',formats:['parquet','sqlite3','accdb']},{name:'文字のデータ',formats:['csv','txt']},{name:'Excel で開く',formats:['xlsx']}];
 const kindOf=f=>Math.max(0,KINDS.findIndex(k=>k.formats.includes(f)));
 /* 段（頻度）。min は、1 日あたりの回数の下限 */
-const LANES=[{name:'1 日に何十回も',min:10},{name:'1 日に数回',min:1.5},{name:'ほぼ毎日',min:.5},{name:'週に数回',min:.1},{name:'月に数回',min:.02},{name:'まれに',min:1e-9},{name:'作っていない',min:0}];
+const LANES=[{name:'1 日に何十回も',min:10},{name:'1 日に数回',min:1.5},{name:'ほぼ毎日',min:.5},{name:'週に数回',min:1.5/7},{name:'週に 1 回ほど',min:.75/7},{name:'月に数回',min:1.5/30},{name:'月に 1 回ほど',min:.02},{name:'まれに',min:1e-9},{name:'作っていない',min:0}];
 const laneOf=perDay=>LANES.findIndex(l=>perDay>=l.min);
 function often(runs,span){
  let d=runs/span;if(!runs)return 'この期間は 0 回';
@@ -49,7 +49,7 @@ return {KINDS,LANES,kindOf,laneOf,often,rows,bins,sum}})();
 if(typeof module!=='undefined')module.exports=DRMap;
 
 if(typeof document!=='undefined')(()=>{
-const {KINDS,LANES,sum}=DRMap,PERIODS=[[7,'7 日'],[30,'30 日'],[365,'1 年']],FACES=[['size','いまの大きさ','いま残っているファイルの大きさ。同じ名前で作り直す対象は、いちばん新しい 1 つだけが残ります'],['made','作った量','この期間に作ったぜんぶの合計。作り直すたびに足します']],KEEP='dr-datamap',GREW=1.3;   // 1 回の大きさがこれ以上伸びたら、印を付ける
+const {KINDS,LANES,sum}=DRMap,PERIODS=[[7,'7 日'],[30,'30 日'],[365,'1 年']],FACES=[['size','いまの大きさ','いま残っているファイルの大きさ。同じ名前で作り直す対象は、いちばん新しい 1 つだけが残ります。ごく小さい物は、見えるように同じ大きさの四角で描きます'],['made','作った量','この期間に作ったぜんぶの合計。作り直すたびに足します。ごく小さい物は、見えるように同じ大きさの四角で描きます']],KEEP='dr-datamap',GREW=1.3;   // 1 回の大きさがこれ以上伸びたら、印を付ける
 let box=$('#datamap .dm'),kept={};try{kept=JSON.parse(localStorage[KEEP]||'{}')}catch{}
 let days=PERIODS.some(p=>p[0]===kept.days)?kept.days:30,face=kept.face==='made'?'made':'size',pick='',data=null,seq=0,timer=0;
 const big=n=>fmtBytes(n).replace('.0','')||'0KB',count=n=>Math.round(n).toLocaleString('ja-JP'),md=d=>`${+d.slice(5,7)}/${+d.slice(8,10)}`,about=r=>r.guessed?'約 ':'';
@@ -77,13 +77,13 @@ function draw(){
  let made=sum(rows,r=>r.made),guessed=rows.some(r=>r.guessed),now=rows.find(r=>r.id===pick)||rows.reduce((a,r)=>r.made>a.made?r:a);pick=now.id;
  let word=data.span>=days?`この ${PERIODS.find(p=>p[0]===days)[1]}に `:data.span>1?`${md(data.first)} からの ${data.span} 日に `:'今日は ',top=box.scrollTop;
  box.innerHTML=`<div class="dm-say"><p>${word}<b>${rows.filter(r=>r.runs).length} 件</b>の対象から <b>${guessed?'約 ':''}${big(made)}</b>（${count(sum(rows,r=>r.runs))} 回）を作り、いま残っているのは <b>${big(sum(rows,r=>r.size))}</b> です</p>${toggle('days',PERIODS,days)}</div>
- <div class="dm-row"><div class="dm-card"><div class="dm-hd">${KINDS.map((k,i)=>`<span class="dm-key"><i class="k${i}"></i><b>${k.name}</b>${k.formats.map(formatName).join('・')}</span>`).join('')}<span class="dm-face"><small>四角の広さ</small>${toggle('face',FACES,face)}</span></div>
+ <div class="dm-row"><div class="dm-card"><div class="dm-hd">${KINDS.map((k,i)=>`<span class="dm-key"><i class="k${i}"></i><b>${k.name}</b>${k.formats.map(formatName).join('・')}<b>${big(sum(rows,r=>r.kinds[face][i]))}</b></span>`).join('')}<span class="dm-face"><small>四角の広さ</small>${toggle('face',FACES,face)}</span></div>
  <div class="dm-lanes"></div><div class="dm-hd dm-line"><h3>${data.days.length>60?'週':'日'}ごとに作った量</h3>${data.days.length>60?'':'<small class="dm-wk"><i></i>土日</small>'}${guessed?'<small>大きさの記録が無い回は、分かっている大きさで見積もっています</small>':''}</div><div class="dm-cols"></div>
  ${data.none.length?`<p class="dm-note"><span>まだ何も作っていない対象: ${E(data.none.slice(0,3).join('、'))}${data.none.length>3?`、ほか ${data.none.length-3} 件`:''}</span><button type="button" class="dm-jobs">対象ファイルで見る</button></p>`:''}</div>
  <aside class="dm-side">${detail(now)}${rank(rows)}</aside></div>`;
  fit(rows); box.scrollTop=top;
  let go=box.querySelector('.dm-jobs');if(go)go.onclick=()=>showPane('jobs');
- let list=box.querySelector('.dm-rank'),row=list.firstElementChild?.getBoundingClientRect().height;list.style.maxHeight=row?Math.max(2,Math.floor(list.clientHeight/row))*row+1+'px':'';   // 行の途中で切らない
+ let list=box.querySelector('.dm-rank'),row=list.firstElementChild?.getBoundingClientRect().height;if(row&&list.scrollHeight>list.clientHeight)list.style.setProperty('--row',list.clientHeight/Math.max(2,Math.floor(list.clientHeight/row))+'px');   // 行の途中で切らず、余りも作らない
  let more=()=>{let rows=[...list.children],end=list.getBoundingClientRect().bottom,n=rows.filter(b=>b.getBoundingClientRect().bottom>end+4).length;list.nextElementSibling.textContent=n?`下に、あと ${n} 件`:''};list.onscroll=more;more();
  let on=(k,f)=>box.querySelectorAll(`[data-${k}]`).forEach(b=>b.onclick=()=>f(b.dataset[k]));
  on('days',v=>{days=+v;keep();load(true)});on('face',v=>{face=v;keep();draw()});
@@ -107,7 +107,7 @@ function lanes(rows,side){
  return LANES.map((l,i)=>{
   let mine=rows.filter(r=>r.lane===i).sort((a,b)=>b[face]-a[face]);if(!mine.length)return '';
   return `<div class="dm-lane"><div><h4>${l.name}</h4><p>${mine.length} 件${l.min?`<br>作った量 ${mine.some(r=>r.guessed)?'約 ':''}${big(sum(mine,r=>r.made))}`:'<br>この期間は 0 回'}</p></div><div class="dm-shelf">${mine.map(r=>{
-   let s=Math.max(3,Math.round(Math.sqrt(r[face]/max)*side)),val=face==='made'?(r.made?about(r)+big(r.made):'なし'):r.size?big(r.size):'ファイルなし';
+   let s=Math.max(6,Math.round(Math.sqrt(r[face]/max)*side)),val=face==='made'?(r.made?about(r)+big(r.made):'なし'):r.size?big(r.size):'ファイルなし';
    return `<button type="button" class="dm-it${r.id===pick?' on':''}" data-pick="${E(r.id)}" aria-pressed="${r.id===pick}" title="${E(`${r.name}\n${r.often}・いま ${big(r.size)}・作った量 ${r.made?about(r)+big(r.made):'なし'}`)}"><i style="width:${s}px;height:${s}px;border-radius:${Math.min(5,Math.round(s/7))}px;background:${fill(r.kinds[face],'to top')}"></i><span><b>${E(r.name)}</b><small>${val}・${E(kindsOf(r))}${r.grow>=GREW?`<em title="1 回の大きさが、${md(r.growFrom)} の ${r.grow.toFixed(1)} 倍">↑${r.grow.toFixed(1)} 倍</em>`:''}</small></span></button>`}).join('')}</div></div>`}).join('')}
 
 /* 積み上げの棒。1 本が 1 日（長い期間は 1 週間） */
@@ -134,9 +134,9 @@ function detail(r){
  let from=r.job?`${SOURCE[r.job.source||'rne']||'元のデータ'} から ${kindsOf(r)}`:`${kindsOf(r)}・いまは登録されていない対象`,g=r.job&&normGroup(r.job.group),rest=r.days.filter(d=>!d.runs&&d.day>=data.first).length,one=b=>{let s=b.filter(d=>d.sized);return s.length?sum(s,d=>d.one)/s.length:0};
  return `<div class="dm-card dm-one"><h3>${E(r.name)}</h3><p>${g?E(g)+'・':''}${E(from)}</p>
  ${r.grow>=GREW?`<p class="dm-grow">1 回の大きさが、${md(r.growFrom)} の ${r.grow.toFixed(1)} 倍に増えています。心当たりが無ければ、中身を確かめてください</p>`:''}
- <dl><dt>頻度</dt><dd>${r.often}</dd><dt>作った量</dt><dd>${r.made?about(r)+big(r.made):'なし'}<small>${count(r.runs)} 回</small></dd><dt>いまの大きさ</dt><dd>${r.size?big(r.size):'ファイルなし'}</dd>${r.rows==null?'':`<dt>行数</dt><dd>${count(r.rows)} 行</dd>`}</dl>
+ <dl><dt>頻度</dt><dd>${r.often}</dd><dt>作った量</dt><dd>${r.made?about(r)+big(r.made):'なし'}<small>${count(r.runs)} 回${r.made?`・${data.rows.filter(x=>x.made>r.made).length+1} 位`:''}</small></dd><dt>いまの大きさ</dt><dd>${r.size?big(r.size):'ファイルなし'}</dd>${r.rows==null?'':`<dt>行数</dt><dd>${count(r.rows)} 行</dd>`}</dl>
  <h5>${data.days.length>60?'週':'日'}ごとの回数<small>最大 ${count(Math.max(...DRMap.bins(r.days).map(b=>sum(b,d=>d.runs))))} 回${rest?`・作らなかった日 ${rest} 日`:''}</small></h5>${spark(r,b=>sum(b,d=>d.runs),'作った回数の動き')}
- ${r.days.some(d=>d.sized)?`<h5>1 回の大きさ<small>最大 ${big(Math.max(...DRMap.bins(r.days).map(one)))}</small></h5>${spark(r,one,'1 回の大きさの動き')}`:''}<div class="dm-ax"><span>${md(data.days[0])}</span><span>${md(data.days.at(-1))}</span></div>
+ ${r.days.some(d=>d.sized)?`<h5>1 回の大きさ<small>${data.days.length>60?'週':'日'}ごとの平均</small></h5>${spark(r,one,'1 回の大きさの動き')}`:''}<div class="dm-ax"><span>${md(data.days[0])}</span><span>${md(data.days.at(-1))}</span></div>
  ${r.size?`<button type="button" class="secondary" data-open="${E(r.id)}">データビュワーで開く</button>`:''}</div>`}
 function rank(rows){
  let list=rows.filter(r=>r[face]).sort((a,b)=>b[face]-a[face]),max=list[0]?.[face]||1;

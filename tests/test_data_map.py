@@ -99,13 +99,20 @@ class CountTest(unittest.TestCase):
               {'a':[{'format':'csv','size':100},{'format':'xlsx','size':300}],'c':[{'format':'parquet','size':9}]},
               [{'id':'a','name':'A'},{'id':'b','name':'B'},{'id':'c','name':'C'},{'id':'d','name':'D'}])
   r={x['id']:x for x in d['rows']};self.assertEqual((d['n'],d['span'],d['none']),(10,10,['D']),'まだ何も作っていない対象は、名前だけ')
-  self.assertEqual((r['a']['runs'],r['a']['made'],r['a']['size'],r['a']['kinds'],r['a']['guessed'],r['a']['lane']),(2,800,400,{'size':[0,100,300],'made':[0,200,600]},False,'週に数回'),'同時に出した 2 つの形式は、1 回と数える')
+  self.assertEqual((r['a']['runs'],r['a']['made'],r['a']['size'],r['a']['kinds'],r['a']['guessed'],r['a']['lane']),(2,800,400,{'size':[0,100,300],'made':[0,200,600]},False,'週に 1 回ほど'),'同時に出した 2 つの形式は、1 回と数える')
   self.assertEqual((r['b']['runs'],r['b']['made'],r['b']['guessed'],r['b']['often']),(5,250,True,'週に約 4 回'),'大きさの無い回は、分かっている 1 回分で見積もる')
   self.assertEqual((r['c']['runs'],r['c']['lane'],r['昔']['name']),(0,'作っていない','前の名前'))
 
  def test_how_often_counts_from_the_first_record(self):
   d=self.rows([self.made(f'2026-12-{n:02}','a','csv',1,1,1) for n in (8,9,10)],{},[{'id':'a','name':'A'}])
   self.assertEqual((d['span'],d['rows'][0]['often'],d['rows'][0]['lane']),(3,'1 日に約 1 回','ほぼ毎日'),'使い始めて 3 日の毎日の対象は、毎日と言う')
+
+ def test_lane_names_match_the_real_count(self):
+  """段の名前は、実際の回数を大きく言わない（月に 1 回の物を「月に数回」と呼ばない）。"""
+  want={(1,):'月に 1 回ほど',(1,15):'月に数回',(1,8,15,22):'週に 1 回ほど',tuple(range(1,31,3)):'週に数回',tuple(range(1,31)):'ほぼ毎日'}
+  for days,lane in want.items():
+   made=[self.made(f'2026-11-{n:02}','a','csv',1,1,1) for n in days]+[self.made('2026-11-01','b','csv',1,1,1)]
+   d=self.rows(made,{},[],start='2026-11-01',today='2026-11-30');self.assertEqual({x['id']:x['lane'] for x in d['rows']}['a'],lane,days)
 
  def test_a_long_period_starts_at_the_first_record(self):
   a=self.rows([self.made('2026-06-01','a','csv',1,1,1)],{},[],start='2025-12-11');self.assertEqual((a['first'],a['bars']),('2026-06-01',28))
