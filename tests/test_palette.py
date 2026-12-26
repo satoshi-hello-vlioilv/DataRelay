@@ -49,7 +49,7 @@ class PaletteTest(unittest.TestCase):
   for name,css in (('app.css',APP[len(TABLE):]),('server.css',SERVER)):
    css=re.sub(r'(^|[}\s,>+~])#[\w-]+(?=[^{};]*\{)',' ',bare(css))   # 選び方（#id）を除く
    self.assertEqual(re.findall(r'#[0-9a-fA-F]{3,8}\b|\brgba?\([^)]*\)',css),[],f'{name}: 色は表の名前（var(--…)）で書く')
-  for f in [ROOT/'static'/'app.js',*sorted((ROOT/'desktop'/'server'/'ui').glob('*.js'))]:
+  for f in [ROOT/'static'/'app.js',ROOT/'static'/'data-map.js',*sorted((ROOT/'desktop'/'server'/'ui').glob('*.js'))]:
    js=re.sub(r'CHART_COLORS=\[[^\]]*\]','',f.read_text(encoding='utf-8'))
    self.assertEqual(re.findall(r'(?:color|background|border|fill|stroke)[^;"\'`\n]{0,24}#[0-9a-fA-F]{3,6}\b',js),[],f'{f.name}: 色は表の名前で書く')
 
@@ -69,6 +69,11 @@ class PaletteTest(unittest.TestCase):
   for i,a in enumerate(marks):
    for b in marks[i+1:]:
     self.assertGreater(sum((x-y)**2 for x,y in zip(lab(p[a]),lab(p[b])))**.5,20,f'{a} と {b} が似ている')
+
+ def test_kinds_of_data_differ(self):
+  """データマップの 3 色。隣り合っても、別の物に見える。"""
+  k=re.findall(r'--kind-\d:(#\w{6});',TABLE);self.assertEqual(len(k),3)
+  for a,b in ((0,1),(0,2),(1,2)):self.assertGreater(sum((x-y)**2 for x,y in zip(lab(k[a]),lab(k[b])))**.5,40,(k[a],k[b]))
 
 
 if __name__=='__main__':unittest.main()

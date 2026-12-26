@@ -12,7 +12,7 @@
 use crate::lane::{self, Entry};
 use crate::runs::{self, JobRecord};
 use crate::worker::{End, Spawn, Worker};
-use crate::{pyish, routes::Core};
+use crate::{datamap, pyish, routes::Core};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -201,6 +201,7 @@ impl Board {
         if runs::record_job_run(core, r).is_err() {
             core.log(&format!("JOB_RUN_RECORD_FAILED job={}", pyish::py_str(&r.job_name)));
         }
+        datamap::note(core, r);
     }
 
     /// 1件を失敗として締める（_fail_locked。材料が失敗して走らせなかった物は skipped にも）。

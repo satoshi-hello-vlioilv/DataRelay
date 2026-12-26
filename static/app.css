@@ -17,6 +17,8 @@
  --r25:#fff9f8;--r50:#fef2f0;--r100:#fee7e4;--r150:#ffd9d4;--r200:#fec9c3;--r300:#f6a59d;--r400:#e87970;--r500:#d5413e;--r600:#b21920;--r700:#8c1016;--r800:#6a080d;--r900:#4c0306;--r950:#360103;
  /* まだ動いていない・止めている・一定間隔の予定・用途。紫 */
  --p25:#fcfafe;--p50:#f8f3fc;--p100:#f2e8f9;--p150:#ebdcf5;--p200:#e3cff0;--p300:#cfb0e3;--p400:#b689d1;--p500:#9b5fbd;--p600:#7c419d;--p700:#61317b;--p800:#48235d;--p900:#331642;--p950:#220d2e;
+ /* データの種類（図の色）。色覚の違いでも見分けられる 3 色。状態の色（緑・黄土・赤）とは別の物として、図の中だけで使う */
+ --kind-0:#5776d6;--kind-1:#e07b2e;--kind-2:#12a594;
  /* 字の大きさ（補足・道具・本文・見出し…）と、角の丸さ */
  --f-1:11px;--f-2:12px;--f-3:13px;--f-4:14px;--f-5:16px;--f-6:18px;--f-7:22px;--f-8:26px;
  --rad-s:4px;--rad-m:8px;--rad-l:12px;
@@ -3583,3 +3585,28 @@ body>footer{grid-column:2;grid-row:3;height:30px;padding:0 var(--app-gutter);dis
 }
 @media(max-width:1180px){.rt-text>span{display:none}}
 @media(max-height:720px){.brand,.appbar-tools{height:44px}.appbar>nav button{height:44px}body>footer{height:28px}}
+/* データマップ（data-map.js）。段＝頻度、四角の広さ＝大きさ、色＝種類。1 画面に収まらないときは、面ごと送る */
+#datamap .dm{height:100%;overflow:auto;padding:12px 0}
+.dm :is(h3,h4,h5,p){margin:0}.dm h3{font-size:var(--f-4)}.dm small{font-size:var(--f-2);color:var(--sub);font-weight:400}
+.dm .k0{--k:var(--kind-0)}.dm .k1{--k:var(--kind-1)}.dm .k2{--k:var(--kind-2)}.dm i{background:var(--k)}.dm rect{fill:var(--k,var(--n500))}
+.dm-say{display:flex;align-items:center;gap:14px;margin:0 0 12px}.dm-say p{margin-right:auto;font-size:var(--f-5)}.dm-say b{font-size:var(--f-6)}
+.dm-grew{padding:6px 12px;border:1px solid var(--w200);background:var(--w50);color:var(--w700)}.dm-grew span{margin-left:10px;color:var(--a600)}.dm-grew:hover{border-color:var(--w600);filter:none}
+.dm-row{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:14px}
+.dm-card{padding:14px 17px;background:var(--n0);border:1px solid var(--n150);border-radius:var(--rad-l)}
+.dm-hd{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;margin:0 0 10px}.dm-face{display:flex;align-items:center;gap:10px;margin-left:auto}
+.dm-key{font-size:var(--f-2);color:var(--sub)}.dm-key i{display:inline-block;width:11px;height:11px;margin-right:6px;border-radius:3px;vertical-align:-1px}.dm-key b{margin-right:6px;color:var(--n800)}.dm-key b+b,.dm-key b:last-child{margin:0 0 0 6px}
+.dm-lane{display:grid;grid-template-columns:136px minmax(0,1fr);align-items:center;padding:calc(9px + var(--air,0px)) 0;border-top:1px solid var(--n150)}.dm-lane h4{font-size:var(--f-4)}.dm-lane p,.dm-note{font-size:var(--f-2);line-height:1.5;color:var(--sub)}
+.dm-shelf{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center}
+.dm-it{display:flex;max-width:100%;align-items:center;gap:9px;padding:5px 10px 5px 6px;border:1px solid var(--n150);background:var(--n0);color:var(--n900);text-align:left;line-height:1.4}.dm-it i{flex:none}.dm small em{margin-left:6px;color:var(--w600);font-style:normal;font-weight:700}.dm-it span{min-width:0}.dm-it b,.dm-it small{display:block}.dm-it b{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:is(.dm-it,.dm-rk):hover{background:var(--n50);border-color:var(--n300);filter:none}:is(.dm-it,.dm-rk).on{background:var(--a50)}.dm-it.on{box-shadow:0 0 0 2px var(--a600)}:is(.dm-it,.dm-rk):focus-visible{outline:2px solid var(--a400);outline-offset:2px}
+.dm-line{margin:10px 0 4px;padding-top:12px;border-top:1px solid var(--n150)}.dm-note{display:flex;margin-top:10px!important}.dm-note span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dm-cols svg{display:block}.dm-cols line{stroke:var(--n150)}.dm-cols text{font-size:var(--f-2);fill:var(--sub)}.dm .dm-rest{fill:var(--n50)}.dm .dm-zero{fill:var(--n300)}.dm-wk i{display:inline-block;width:11px;height:11px;margin-right:5px;border:1px solid var(--n150);background:var(--n50);vertical-align:-1px}.dm .dm-hit{fill:transparent}.dm .dm-hit:hover{fill:color-mix(in srgb,var(--n900) 6%,transparent)}
+/* 右の列は、左の高さに合わせる（多い順の一覧は、入りきらない分を中で送る） */
+.dm-side{display:flex;flex-direction:column;gap:14px;height:0;min-height:100%}
+.dm-one>p{margin:4px 0 12px;font-size:var(--f-2);color:var(--sub)}.dm-one>.dm-grow{padding:7px 10px;border-radius:var(--rad-m);background:var(--w50);color:var(--w700)}
+.dm-one dl{display:grid;grid-template-columns:auto 1fr;gap:6px 10px;margin:0;font-size:var(--f-3)}.dm-one dt{color:var(--sub)}.dm-one dd{margin:0;text-align:right;font-weight:700}.dm-one dd small{margin-left:7px}
+.dm-one h5{display:flex;justify-content:space-between;margin:12px 0 5px;font-size:var(--f-2);color:var(--sub)}.dm-spark{display:block;width:100%;height:38px}.dm-ax{display:flex;justify-content:space-between;margin:3px 0 12px;font-size:var(--f-1);color:var(--sub)}.dm-one>button{width:100%}
+.dm-list h3 small{margin-left:8px}.dm-more{flex:none;min-height:1.6em;margin:6px 0 -4px!important;font-size:var(--f-2);color:var(--sub);text-align:center}.dm-jobs{flex:none;margin-left:10px;padding:0;background:none;color:var(--a600);font-size:inherit}.dm-jobs:hover{text-decoration:underline;filter:none}
+.dm-list{flex:1;min-height:180px;display:flex;flex-direction:column;overflow:hidden}.dm-rank{flex:1;min-height:0;margin:8px -8px -4px;overflow:auto}
+.dm-rk{height:var(--row,auto);align-content:center;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px;width:100%;padding:6px 8px;background:none;color:var(--n900);text-align:left}.dm-rk b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dm-rk span{font-weight:400}.dm-rk i{grid-column:1/3;height:5px;margin-bottom:1px;border-radius:0 3px 3px 0}
+.dm-none{padding:60px 0;text-align:center}.dm-none p{margin:8px 0 16px;color:var(--sub);font-size:var(--f-3)}

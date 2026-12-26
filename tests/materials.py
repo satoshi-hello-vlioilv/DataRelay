@@ -75,7 +75,7 @@ def dump_db(p):
  p=Path(p)
  if not p.is_file():return None
  with contextlib.closing(sqlite3.connect(str(p))) as c:
-  objs=[list(r) for r in c.execute("SELECT type,name,sql FROM sqlite_master WHERE sql IS NOT NULL AND name!='sqlite_sequence' ORDER BY rowid")]
+  objs=[list(r) for r in c.execute("SELECT type,name,sql FROM sqlite_master WHERE sql IS NOT NULL AND name!='sqlite_sequence' ORDER BY rowid") if r[1] not in golden.ADDED_TABLES]
   rows={n:[list(r) for r in c.execute('SELECT * FROM "'+n.replace('"','""')+'" ORDER BY rowid')] for t,n,_ in objs if t=='table'}
   has_seq=c.execute("SELECT 1 FROM sqlite_master WHERE name='sqlite_sequence'").fetchone()
   seq=[list(r) for r in c.execute('SELECT name,seq FROM sqlite_sequence ORDER BY name')] if has_seq else []

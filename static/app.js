@@ -64,6 +64,7 @@ function showPane(p){
  if(p==='logs')loadLog();
  if(p==='calendar')openCalendar();
  if(p==='viewer')loadViewerJobs();
+ if(p==='datamap')openDataMap();
  if(p==='layouts')openLayouts();
  if(p==='joins')openJoins();
  if(p==='mqueries')openMQueries();
@@ -2838,7 +2839,7 @@ function nextRunText(j,info){
  // 同じ「予定なし」で片付けると、設定を見に行くまでどちらか分からない。
  return (j.schedules||[]).some(r=>r.enabled)?'次の予定なし':'手動のみ';
 }
-function fmtBytes(n){n=Number(n||0);if(!n)return '';return n>=1048576?`${(n/1048576).toFixed(1)}MB`:`${Math.max(1,Math.round(n/1024))}KB`}
+function fmtBytes(n){n=Number(n||0);if(!n)return '';return n>=1073741824?`${(n/1073741824).toFixed(1)}GB`:n>=1048576?`${(n/1048576).toFixed(1)}MB`:`${Math.max(1,Math.round(n/1024))}KB`}
 function fmtSeconds(n){n=Number(n||0);if(!n)return '';return n>=60?`${Math.floor(n/60)}分${String(Math.round(n%60)).padStart(2,'0')}秒`:`${n.toFixed(1)}秒`}
 // 実行が終わってから実績が画面に載るまでには、ほんの少し間がある（結果を保存し、
 // それを読み直すまで）。その間を無言にすると「出ないのでは」と見えるので、
