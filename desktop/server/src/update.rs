@@ -82,7 +82,6 @@ struct Pack {
     exe: &'static str,
     version: String,
     title: String,
-    notes: Vec<Value>,
 }
 
 impl Versions {
@@ -158,20 +157,18 @@ impl Versions {
         all.iter().rev().take_while(|(v, _)| *v > order(&self.version)).find_map(|(_, p)| self.look(p).ok()).unwrap_or(Value::Null)
     }
 
-    /// 画面へ落とした ZIP を置き、版と、いまの版から変わることを返す。
+    /// 画面へ落とした ZIP を置き、版と題を返す。
     pub fn dropped(&self, zip: &[u8]) -> Made<Value> {
         let at = self.home.join(DROPPED);
         std::fs::write(&at, zip).map_err(|e| format!("ZIP を受け取れませんでした: {e}"))?;
         self.look(&at).inspect_err(|_| _ = std::fs::remove_file(&at))
     }
 
-    /// 選んだ ZIP の版と、いまの版から変わること。
+    /// 選んだ ZIP の版と題。
     pub fn look(&self, zip: &Path) -> Made<Value> {
         let p = read_pack(zip)?;
         let newer = order(&p.version).cmp(&order(&self.version)) as i8;
-        let since = order(&self.version);
-        let notes: Vec<&Value> = p.notes.iter().filter(|n| order(n["version"].as_str().unwrap_or("")) > since).take(30).collect();
-        Ok(json!({"ok": true, "file": zip, "version": p.version, "title": p.title, "newer": newer, "notes": notes}))
+        Ok(json!({"ok": true, "file": zip, "version": p.version, "title": p.title, "newer": newer}))
     }
 
     /// ZIP の版へ替える用意をする。返した物を `leave` に渡すと、つなぎ役が起きる。
@@ -288,14 +285,13 @@ fn read_pack(zip: &Path) -> Made<Pack> {
         f.by_ref().take(32 * 1024 * 1024).read_to_string(&mut s).map_err(|_| bad(()))?;
         Ok(s)
     };
-    let found = version::version_in(&text("lib/navi_version.py")?);
-    let notes = version::releases_in(&text("lib/changelog.toml")?);
+    // 配る ZIP に入っている、版の目印だけを読む（更新履歴は exe の中にあり、ZIP には入れていない。tests/test_server.py が、配る形の ZIP で確かめる）
+    let mark = text("lib/navi_version.py")?;
+    let found = version::version_in(&mark);
     if !paths::safe_version(&found) {
         return Err(bad(()));
     }
-    let short = |n: &Value| json!({"version": n["version"], "title": n["title"]});
-    let title = notes.first().and_then(|n| n["title"].as_str()).unwrap_or("").to_string();
-    Ok(Pack { prefix, exe, version: found, title, notes: notes.iter().map(short).collect() })
+    Ok(Pack { prefix, exe, version: found, title: version::title_in(&mark) })
 }
 
 fn open(zip: &Path) -> Made<zip::ZipArchive<std::fs::File>> {
@@ -544,12 +540,11 @@ mod tests {
         let (exe, z) = (format!("{PREFIX}{EXE}"), d.join("a.zip"));
         let good = [
             (exe.as_str(), "x"),
-            ("DataRelay/lib/navi_version.py", "APP_VERSION='9.9.9'"),
-            ("DataRelay/lib/changelog.toml", "[[release]]\nversion='9.9.9'\ntitle='題'\n"),
+            ("DataRelay/lib/navi_version.py", "APP_VERSION='9.9.9'; APP_VERSION_TITLE='題'"),
         ];
         zip(&z, &good);
         let p = read_pack(&z).unwrap();
-        assert_eq!((p.version.as_str(), p.title.as_str(), p.notes.len()), ("9.9.9", "題", 1));
+        assert_eq!((p.version.as_str(), p.title.as_str()), ("9.9.9", "題"));
         unpack(&z, &d.join("to"), &p).unwrap();
         assert!(d.join("to").join(EXE).is_file() && d.join("to/lib/navi_version.py").is_file());
 
@@ -558,7 +553,7 @@ mod tests {
         zip(&z, &[&good[..], &[(DESKTOP_ONLY, "x")]].concat());
         assert!(read_pack(&z).err().unwrap().contains("デスクトップ版"), "同じ名前の、デスクトップ版の ZIP");
         let (old, lib) = (format!("{OLD_PREFIX}{OLD_EXE}"), format!("{OLD_PREFIX}lib/navi_version.py"));
-        zip(&z, &[(&old, "x"), (&lib, "APP_VERSION='2.260.0'"), (&format!("{OLD_PREFIX}lib/changelog.toml"), good[2].1)]);
+        zip(&z, &[(&old, "x"), (&lib, "APP_VERSION='2.260.0'")]);
         let was = read_pack(&z).unwrap();
         unpack(&z, &d.join("old"), &was).unwrap();
         assert!(was.version == "2.260.0" && d.join("old").join(OLD_EXE).is_file(), "2.260.0 までの名前の ZIP も読める");

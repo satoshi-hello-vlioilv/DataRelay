@@ -663,8 +663,8 @@ class UpdateTest(unittest.TestCase):
  def app(self,version,to,exe=None):
   """版だけを書き換えたアプリのフォルダー。exe を渡すと、その中身を exe にする。"""
   for d in ('lib','static','templates','config','assets'):shutil.copytree(ROOT/d,to/d,ignore=shutil.ignore_patterns('__pycache__'))
-  f=to/'lib'/'navi_version.py';f.write_text(re.sub(r"(?m)^APP_VERSION='[^']*'",f"APP_VERSION='{version}'",f.read_text('utf-8')),'utf-8')
-  (to/'lib'/'changelog.toml').write_text(f"[[release]]\nversion='{version}'\ndate='2026-01-01'\ntitle='{version} の題'\nnotes=[]\n",'utf-8')
+  f=to/'lib'/'navi_version.py';f.write_text(re.sub(r"(?m)^APP_VERSION='[^']*'; APP_VERSION_TITLE='[^']*'",f"APP_VERSION='{version}'; APP_VERSION_TITLE='{version} の題'",f.read_text('utf-8')),'utf-8')
+  (to/'lib'/'changelog.toml').unlink()   # 配る ZIP には入れていない（.gitattributes の release-ignore）
   if exe is None:shutil.copy2(server_exe(),to/NAME)
   else:(to/NAME).write_bytes(exe);(to/NAME).chmod(0o755)
   return to/NAME
@@ -722,6 +722,14 @@ class UpdateTest(unittest.TestCase):
   self.assertFalse((self.home/'trial').exists());pathlib.Path(new).unlink()
   r=self.change(version='1.0.0');self.assertEqual((r['to'],r['ok'],look()['version'],[k['version'] for k in look()['kept']]),('1.0.0',True,'1.0.0',['1.10.0']),r)
   acts=[a['act'] for a in self.s.json('GET','/api/server/actions')[1]['actions']];self.assertIn('新しい版へ替える',acts);self.assertIn('前の版へ戻す',acts)
+
+ @unittest.skipUnless((ROOT/'.git').exists(),'git の作業場所でないので zip を作れない')
+ def test_the_zip_we_really_ship_is_accepted(self):
+  """Release に置く形のまま（release.py が作る ZIP）で、版を替えられる。試験だけに在るファイルを頼りにしない。"""
+  out=self.top/'配る';done=subprocess.run([sys.executable,str(ROOT/'.github'/'scripts'/'release.py'),'package','--exe',str(server_exe()),'--out',str(out)],capture_output=True,text=True,encoding='utf-8')
+  self.assertEqual(done.returncode,0,done.stderr);z=next(out.glob('*.zip'));sys.path.insert(0,str(ROOT/'lib'));import navi_version
+  s,b=self.s.json('POST','/api/server/update-look',{'file':str(z)});self.assertEqual((s,b['version'],b['title']),(200,navi_version.APP_VERSION,navi_version.APP_VERSION_TITLE),b)
+  r=self.change(file=str(z));self.assertEqual((r['ok'],r['to']),(True,navi_version.APP_VERSION),r)
 
  def test_the_window_is_handed_over(self):
   """窓を出しているときも、新しい版の窓が続きをする（前の窓が残っていて、2 つめの起動として引っ込むことが無い）。"""
