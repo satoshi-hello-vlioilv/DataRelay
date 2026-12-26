@@ -2,5 +2,5 @@
 
 置き場の版を見分ける決まり（2.0.0 から）がこのファイルを読むので、名前と 1 行目の書き方は変えない。更新履歴は changelog.toml。
 """
-APP_VERSION='2.264.0'; APP_VERSION_TITLE='VPN の PC からも開けるようにした'; APP_RELEASED_AT='2026-12-27'
+APP_VERSION='2.265.0'; APP_VERSION_TITLE='ほかの PC から利用を申し込めるようにした'; APP_RELEASED_AT='2026-12-27'
 BUILD_VERSION=f'{APP_VERSION}-web'

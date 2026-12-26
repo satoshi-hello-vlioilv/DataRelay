@@ -60,6 +60,15 @@ body:has(#paths.on .settings-pane.sv.on) :is(#dirty,:has(+#dirty)){visibility:hi
 .sv-table .is-off :is(.sv-av,.sv-name>span,.sv-role){opacity:.55}
 .sv-tag{padding:2px 8px;border-radius:var(--rad-s);background:var(--n100);color:var(--n600);font-size:var(--f-2);font-style:normal;font-weight:700;white-space:nowrap}
 .sv-tag.is-stop{background:var(--r100);color:var(--r700)}
+.sv-tag.is-wait{background:var(--w100);color:var(--w700)}
+.sv-waits{color:var(--w700)}
+.sv-wait{background:var(--w50);border-color:var(--w300);color:var(--w700);font-weight:700}
+.sv-wait:hover{background:var(--w100)}
+.sv-name small,.sv-actions td small{display:block;font-weight:400}
+.sv-just{display:flex;align-items:center;gap:8px;margin:0 0 14px;padding:9px 12px;border-radius:var(--rad-m);background:var(--g50);color:var(--ok);font-size:var(--f-3)}
+.sv-just b{flex:1}
+.sv-side .sv-hint{margin:0 0 14px;padding:9px 12px;border-radius:var(--rad-m);background:var(--n50)}
+.sv-side .is-care{display:flex;gap:8px;align-items:center;color:var(--w700);background:var(--w50)}
 .sv-role{display:inline-flex;align-items:center;gap:10px;font-size:var(--f-3);font-weight:700;white-space:nowrap}
 .sv-meter{display:inline-flex;gap:3px}
 .sv-meter i{width:15px;height:8px;border-radius:var(--rad-s);background:var(--n150)}

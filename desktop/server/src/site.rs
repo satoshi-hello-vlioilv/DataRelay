@@ -12,7 +12,9 @@ use crate::files;
 use crate::firewall;
 use crate::guard::{same, Guard};
 use crate::network::{Network, Peer};
+use crate::ntlm;
 use crate::pages;
+use crate::pcs::Pcs;
 use crate::places;
 use crate::releases::Releases;
 use crate::roles::{self, Role, Stop, ROLES};
@@ -85,6 +87,10 @@ pub struct Site {
     /// サーバー本体で開くための鍵（起動のたびに変わる）
     pub key: String,
     pub accounts: Accounts,
+    /// サーバーの PC で動かしている人の、Windows のログイン名（サーバー本体で開いた人の名前にする）
+    pub owner: String,
+    /// 番号から調べた PC の名前
+    pub pcs: Pcs,
     pub sessions: Sessions,
     pub audit: Audit,
     /// 窓を出しているか。出しているなら、サーバー本体で開いている人は、窓の前の人だけ（鍵つきの URL を、ほかに出さない）
@@ -106,6 +112,8 @@ struct Person {
     name: String,
     role: Role,
     token: String,
+    /// どの PC から開いているか
+    peer: Peer,
 }
 
 /// 通す問い合わせの中身。
@@ -136,41 +144,136 @@ impl Site {
     }
 
     /// クッキーの印から、いま使っている人。止められた・消された利用者は None。
-    fn person(&self, cookie: Option<&str>) -> Option<Person> {
-        let name = self.cookie_name();
-        let token = cookie?.split(';').filter_map(|kv| kv.trim().split_once('=')).find(|(k, _)| *k == name)?.1;
-        let token = token.to_string();
+    fn person(&self, cookie: Option<&str>, peer: Peer) -> Option<Person> {
+        let token = cookie_of(cookie, &self.cookie_name())?;
         match self.sessions.who(&token, Instant::now())? {
-            Who::Local => Some(Person { id: None, name: "サーバー本体".into(), role: Role::Manage, token }),
+            Who::Local => Some(Person { id: None, name: self.owner.clone(), role: Role::Manage, token, peer }),
             Who::Account(id) => {
                 let a = self.accounts.get(&id).filter(|a| a.active)?;
-                Some(Person { id: Some(id), name: a.name, role: a.role, token })
+                Some(Person { id: Some(id), name: a.name, role: a.role, token, peer })
             }
         }
     }
 
-    fn note(&self, who: &str, act: &str, target: &str, status: u16) {
-        if !self.audit.add(&self.core.stamp(), who, act, target, status) {
+    /// 許可を待っている人の印か。Some(None) は、断られた（一覧から消えた）人。
+    fn waiting(&self, cookie: Option<&str>) -> Option<Option<Account>> {
+        match self.sessions.who(&cookie_of(cookie, &self.cookie_name())?, Instant::now())? {
+            Who::Local => None,
+            Who::Account(id) => match self.accounts.get(&id) {
+                Some(a) => a.waiting.then_some(Some(a)),
+                None => Some(None),
+            },
+        }
+    }
+
+    fn note(&self, me: &Person, act: &str, target: &str, status: u16) {
+        self.mark(&me.name, Some(me.peer), act, target, status);
+    }
+
+    /// 操作の記録に残す。どの PC からかは番号で残し、名前は見せるときに添える（いまのうちに調べ始めておく）。
+    fn mark(&self, who: &str, from: Option<Peer>, act: &str, target: &str, status: u16) {
+        let from = from.map(|p| self.from(p)).unwrap_or_default();
+        self.pcs.say(&from);
+        if !self.audit.add(&self.core.stamp(), who, &from, act, target, status) {
             self.core.log("ACTIONS_LOG_FAILED 操作の記録を書けませんでした");
         }
     }
 
+    /// 残しておく番号。サーバーの PC の中からなら 127.0.0.1。
+    fn from(&self, peer: Peer) -> String {
+        if peer.here() {
+            HERE.into()
+        } else {
+            peer.0.to_string()
+        }
+    }
+
+    /// 残した番号を、PC の名前にして見せる（分からなければ番号）。
+    fn pc(&self, from: &str) -> String {
+        if from == HERE {
+            paths::host_name().unwrap_or_default()
+        } else {
+            self.pcs.say(from)
+        }
+    }
+
+    /// 利用者の一覧に、最後に開いた PC の名前を添える。
+    fn shown(&self, a: &Account) -> Value {
+        let mut v = a.public();
+        v["pc"] = json!(self.pc(&a.last_from));
+        v
+    }
+
+    /// はじめて開いた PC か（申し込みの頁から見せる）。前にここから入ったことが分かる印か番号があれば、ログインの頁から。
+    /// 番号を残していなかった版で入った人が居るあいだは、見分けられないので、ログインの頁から。
+    fn is_new(&self, peer: Peer, cookie: Option<&str>, query: &str) -> bool {
+        let from = self.from(peer);
+        let known = |a: &Account| a.last_from == from || a.active && a.last_from.is_empty() && a.has_been_in();
+        !peer.here()
+            && query != "login"
+            && cookie_of(cookie, &self.name_cookie()).is_none()
+            && cookie_of(cookie, &self.cookie_name()).is_none()
+            && !self.accounts.all().iter().any(known)
+    }
+
+    /// 申し込みの頁（GET /first/name）。聞ける相手なら、先に Windows のログイン名を聞いて、入れておく。
+    fn first(&self, peer: Peer, head: &HeaderMap) -> Reply {
+        let read = |h| text(head, h).unwrap_or("");
+        let told = match peer.here() {
+            true => ntlm::Told { login: self.owner.clone(), pc: String::new() },
+            false if !ntlm::may_ask(read(header::HOST), read(header::USER_AGENT)) => ntlm::Told::default(),
+            false => match ntlm::step(text(head, header::AUTHORIZATION)) {
+                ntlm::Step::Ask(how) => {
+                    // 答えないブラウザーには、この頁の中身がそのまま出る
+                    let mut r = pages::join(401, "", &self.pc(&self.from(peer)), "");
+                    r.headers.push(("WWW-Authenticate".into(), how));
+                    return r;
+                }
+                ntlm::Step::Told(t) => t,
+                ntlm::Step::Unknown => ntlm::Told::default(),
+            },
+        };
+        self.pcs.told(peer.0, &told.pc);
+        pages::join(200, &told.login, &self.pc(&self.from(peer)), "")
+    }
+
+    /// 申し込む（POST /join）。印を渡しておき、許可されたら、そのまま画面が開く。
+    fn join(&self, peer: Peer, form: &[u8]) -> Reply {
+        let f = Form::read(form);
+        let (name, from) = (f.get("name"), self.from(peer));
+        let again = |status, why: &str| pages::join(status, &name, &self.pc(&from), why);
+        if let Err(left) = self.sessions.attempt_from(peer.0, Instant::now()) {
+            return again(429, &format!("続けて申し込んだため、{left} 秒待ってからもう一度試してください。"));
+        }
+        match self.accounts.apply(&name, &f.get("password"), &from, &self.core.stamp()) {
+            Ok(a) => {
+                self.mark(&a.name, Some(peer), "利用を申し込む", "", 200);
+                (self.ask)(Wish::Applied(format!("{}（{}）", a.name, self.pc(&from))));
+                self.enter(Who::Account(a.id), &a.name)
+            }
+            Err(why) => again(400, &format!("{why}。")),
+        }
+    }
+
+    /// 申し込みをやめる（POST /join/cancel）。
+    fn leave(&self, peer: Peer, cookie: Option<&str>) -> Reply {
+        if let Some(Some(a)) = self.waiting(cookie) {
+            if self.accounts.remove(&a.id).is_ok() {
+                self.sessions.end_all(&a.id, None);
+                self.mark(&a.name, Some(peer), "申し込みをやめる", "", 200);
+            }
+        }
+        self.to_top("", vec![])
+    }
+
     /// ログイン（POST /login。頁のフォームから）。
     fn log_in(&self, peer: Peer, form: &[u8]) -> Reply {
-        let from = if peer.here() { String::new() } else { peer.0.to_string() };
-        let text = String::from_utf8_lossy(form).replace('+', " ");
-        let field = |k: &str| {
-            text.split('&')
-                .filter_map(|kv| kv.split_once('='))
-                .find(|(n, _)| *n == k)
-                .map(|(_, v)| web::percent_decode(v))
-                .unwrap_or_default()
-        };
-        let (name, password) = (field("name"), field("password"));
+        let f = Form::read(form);
+        let (name, password) = (f.get("name"), f.get("password"));
         // 先に送り元で数える。断った分は、パスワードの計算も、記録もしない（足止めと、記録の押し流しを防ぐ）
         let now = Instant::now();
         if let Err(left) = self.sessions.attempt_from(peer.0, now).and_then(|_| self.sessions.attempt(&name, now)) {
-            return pages::login(429, &name, &format!("続けて間違えたため、{left} 秒待ってからもう一度試してください。"), false);
+            return pages::login(429, &name, &format!("続けて間違えたため、{left} 秒待ってからもう一度試してください。"));
         }
         let found = self.accounts.verify(&name, &password);
         // 名前の欄にパスワードを打ってしまうことがあるので、登録の無い名前は、そのまま残さない
@@ -179,26 +282,39 @@ impl Site {
             Some(a) => {
                 self.sessions.passed(&name);
                 self.sessions.passed_from(peer.0);
-                self.note(&known, "ログイン", &from, 200);
-                self.accounts.logged_in(&a.id, &self.core.stamp());
-                self.enter(Who::Account(a.id))
+                self.mark(&known, Some(peer), "ログイン", "", 200);
+                if a.active {
+                    self.accounts.logged_in(&a.id, &self.from(peer), &self.core.stamp());
+                }
+                self.enter(Who::Account(a.id), &a.name)
             }
             None => {
-                self.note(&known, "ログイン", &from, 401);
-                pages::login(401, &name, "名前かパスワードが違います。", false)
+                self.mark(&known, Some(peer), "ログイン", "", 401);
+                pages::login(401, &name, "名前かパスワードが違います。")
             }
         }
     }
 
     /// 印を渡して、画面へ送る。
-    fn enter(&self, who: Who) -> Reply {
+    /// 名前は、このブラウザーに覚えさせる（次のログインで、打たずに済む）。
+    fn enter(&self, who: Who, name: &str) -> Reply {
         let token = self.sessions.start(who, Instant::now());
-        self.to_top(&token)
+        let kept = format!("{}={}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000", self.name_cookie(), web::percent_encode(name));
+        self.to_top(&token, if name.is_empty() { vec![] } else { vec![("Set-Cookie".into(), kept)] })
+    }
+
+    fn name_cookie(&self) -> String {
+        format!("datarelay_name_{}", self.port)
+    }
+
+    fn to(&self, at: &str) -> Reply {
+        Reply { status: 303, headers: vec![("Location".into(), at.into()), ("Cache-Control".into(), "no-store".into())], body: vec![] }
     }
 
     /// 画面（/）へ送り直す。鍵やフォームを、履歴・画面の URL に残さない。
-    fn to_top(&self, token: &str) -> Reply {
-        let headers = vec![("Location".into(), "/".into()), self.cookie(token), ("Cache-Control".into(), "no-store".into())];
+    fn to_top(&self, token: &str, more: Vec<(String, String)>) -> Reply {
+        let mut headers = vec![("Location".into(), "/".into()), self.cookie(token), ("Cache-Control".into(), "no-store".into())];
+        headers.extend(more);
         Reply { status: 303, headers, body: vec![] }
     }
 
@@ -230,6 +346,12 @@ impl Site {
             return web::dress(text, "server");
         }
         if let Some(r) = web::screen(&self.program, method, path, &c.query) {
+            if let (true, Some(id)) = (path == "/", me.id.as_deref()) {
+                // 許可を待っていた画面が、そのまま始まった人（ログインの頁を通らない）
+                if self.accounts.get(id).is_some_and(|a| !a.has_been_in()) {
+                    self.accounts.logged_in(id, &self.from(c.peer), &self.core.stamp());
+                }
+            }
             let r = if path == "/" { with_ui(r, me.role, !c.peer.here()) } else { r };
             return web::dress(r, "server");
         }
@@ -265,8 +387,12 @@ impl Site {
         if (method, path) == ("GET", "/api/status") {
             reply.headers.push(("X-DR-Config".into(), datarelay_core::config::current_revision().to_string()));
         }
+        if (method, path, me.role) == ("GET", "/api/status", Role::Manage) {
+            let waiting = self.accounts.all().iter().filter(|a| a.waiting).count();
+            reply.headers.push(("X-DR-Waiting".into(), waiting.to_string()));
+        }
         if !act.is_empty() {
-            self.note(&me.name, act, &target(path, &c.body), reply.status);
+            self.note(me, act, &target(path, &c.body), reply.status);
         }
         reply
     }
@@ -301,7 +427,7 @@ impl Site {
                 let can = json!({"run": me.role >= Role::Run, "edit": me.role >= Role::Edit, "manage": me.role >= Role::Manage});
                 return Reply::json(
                     200,
-                    &json!({"ok": true, "name": me.name, "role": me.role.id(), "role_label": me.role.label(), "local": me.id.is_none(), "far": !c.peer.here(), "window": self.window, "can": can}),
+                    &json!({"ok": true, "name": me.name, "role": me.role.id(), "role_label": me.role.label(), "local": me.id.is_none(), "pc": self.pc(&self.from(c.peer)), "far": !c.peer.here(), "window": self.window, "can": can}),
                 );
             }
             // 窓を通知領域へ隠す（右上の「タスクトレイへ」）。サーバーは動き続ける
@@ -327,10 +453,16 @@ impl Site {
         match (method, rest.split_once('/')) {
             ("GET", None) if rest == "accounts" => {
                 let roles: Vec<Value> = ROLES.iter().map(|(_, id, label, note)| json!({"id": id, "label": label, "note": note})).collect();
-                let list: Vec<Value> = self.accounts.all().iter().map(Account::public).collect();
+                let list: Vec<Value> = self.accounts.all().iter().map(|a| self.shown(a)).collect();
                 Reply::json(200, &json!({"ok": true, "accounts": list, "roles": roles, "me": me.id}))
             }
-            ("GET", None) if rest == "actions" => Reply::json(200, &json!({"ok": true, "actions": self.audit.last(200)})),
+            ("GET", None) if rest == "actions" => {
+                let mut list = self.audit.last(200);
+                for a in &mut list {
+                    a["pc"] = json!(self.pc(a["from"].as_str().unwrap_or("")));
+                }
+                Reply::json(200, &json!({"ok": true, "actions": list}))
+            }
             ("GET", None) if rest == "places" => done(places::show(&self.core)),
             ("PUT", None) if rest == "places" => {
                 // 開けているあいだに、どこでも読み書きできる形へは戻さない
@@ -340,7 +472,7 @@ impl Site {
                     false => places::decide(&self.core, &sent),
                 };
                 let kept = made.as_ref().map_or(String::new(), |f| if f.is_empty() { "絞らない".into() } else { f.join("、") });
-                self.note(&me.name, "読み書きできる場所を決める", &kept, if made.is_ok() { 200 } else { 400 });
+                self.note(me, "読み書きできる場所を決める", &kept, if made.is_ok() { 200 } else { 400 });
                 done(made.and_then(|_| places::show(&self.core)))
             }
             ("GET", None) if rest == "handover" => done(handover::look(&self.core)),
@@ -348,7 +480,7 @@ impl Site {
                 let made = handover::bring(&self.core);
                 let n = |k: &str| made.as_ref().map_or(0, |v| v[k].as_array().map_or(0, Vec::len));
                 let what = format!("対象 追加 {}・置き換え {}", n("added"), n("replaced"));
-                self.note(&me.name, "デスクトップ版から持ってくる", &what, if made.is_ok() { 200 } else { 400 });
+                self.note(me, "デスクトップ版から持ってくる", &what, if made.is_ok() { 200 } else { 400 });
                 done(made)
             }
             ("GET", None) if rest == "network" => Reply::json(200, &self.reach(c)),
@@ -370,7 +502,7 @@ impl Site {
             // 足りない仕様書を入れる（?仕様書の番号）
             ("POST", None) if rest == "doc" => {
                 let made = datarelay_core::version::put_doc(&self.core, &c.query, body);
-                self.note(&me.name, "仕様書を登録する", made.as_deref().unwrap_or(&c.query), if made.is_ok() { 200 } else { 400 });
+                self.note(me, "仕様書を登録する", made.as_deref().unwrap_or(&c.query), if made.is_ok() { 200 } else { 400 });
                 done(made.map(|_| json!({"ok": true})))
             }
             ("GET", None) if rest == "update-releases" => done(self.releases.show(c.query == "again")),
@@ -378,7 +510,7 @@ impl Site {
             ("POST", None) if rest == "update-drop" => {
                 let known = if c.peer.here() { Ok(()) } else { self.releases.known(body) };
                 if let Err(why) = &known {
-                    self.note(&me.name, "新しい版の ZIP を渡す", why, 400);
+                    self.note(me, "新しい版の ZIP を渡す", why, 400);
                 }
                 done(known.and_then(|_| self.versions.dropped(body)))
             }
@@ -412,12 +544,12 @@ impl Site {
         // 許可を先に足す（あとにすると、Windows が別の確かめを出す）。会社で許可を済ませてあるときは、足さずに進める
         if open && sent["firewall"] == true {
             let made = firewall::allow(self.port, &self.network.ranges());
-            self.note(&me.name, "ファイアウォールの許可を足す", "", if made.is_ok() { 200 } else { 400 });
+            self.note(me, "ファイアウォールの許可を足す", "", if made.is_ok() { 200 } else { 400 });
             made?;
         }
         let made = self.network.set(open);
         let act = if open { "ほかの PC から開けるようにする" } else { "ほかの PC から開けないようにする" };
-        self.note(&me.name, act, "", if made.is_ok() { 200 } else { 400 });
+        self.note(me, act, "", if made.is_ok() { 200 } else { 400 });
         made.map(|_| self.reach(c))
     }
 
@@ -428,10 +560,10 @@ impl Site {
             return Err(ONLY_THERE.into());
         }
         let r = self.network.widen(at, on)?;
-        self.note(&me.name, if on { "通す番号の範囲を足す" } else { "通す番号の範囲をやめる" }, &r, 200);
+        self.note(me, if on { "通す番号の範囲を足す" } else { "通す番号の範囲をやめる" }, &r, 200);
         if on && firewall::look(self.port, &self.network.ranges()).1 {
             let made = firewall::allow(self.port, &self.network.ranges());
-            self.note(&me.name, "ファイアウォールの許可を広げる", "", if made.is_ok() { 200 } else { 400 });
+            self.note(me, "ファイアウォールの許可を広げる", "", if made.is_ok() { 200 } else { 400 });
             made.map_err(|e| format!("範囲は足しましたが、Windows の許可を広げられませんでした。{e}"))?;
         }
         Ok(self.reach(c))
@@ -445,7 +577,7 @@ impl Site {
         }
         let made = self.startup.set(on);
         let act = if on { "サインインしたとき、自動で起動するようにする" } else { "自動の起動をやめる" };
-        self.note(&me.name, act, "", if made.is_ok() { 200 } else { 400 });
+        self.note(me, act, "", if made.is_ok() { 200 } else { 400 });
         made.map(|_| self.reach(c))
     }
 
@@ -462,17 +594,15 @@ impl Site {
     fn change_version(&self, me: &Person, c: &Call, sent: &Value) -> Result<Value, String> {
         const NEW: &str = "新しい版へ替える";
         match (sent["release"].as_str(), sent["file"].as_str(), sent["version"].as_str()) {
-            (Some(v), None, None) => {
-                self.move_to(&me.name, NEW, || self.releases.bring(v).and_then(|zip| self.versions.take_released(v, &zip)))
-            }
-            (None, Some(zip), None) if c.peer.here() => self.move_to(&me.name, NEW, || self.versions.take_zip(std::path::Path::new(zip))),
+            (Some(v), None, None) => self.move_to(me, NEW, || self.releases.bring(v).and_then(|zip| self.versions.take_released(v, &zip))),
+            (None, Some(zip), None) if c.peer.here() => self.move_to(me, NEW, || self.versions.take_zip(std::path::Path::new(zip))),
             // ほかの PC からは、画面へ落とした物だけ。置いたあとで替わっていないかを、もう一度確かめる
-            (None, Some(zip), None) if std::path::Path::new(zip) == self.versions.drop_at() => self.move_to(&me.name, NEW, || {
+            (None, Some(zip), None) if std::path::Path::new(zip) == self.versions.drop_at() => self.move_to(me, NEW, || {
                 let zip = std::fs::read(zip).map_err(|_| "ZIP を、もう一度落としてください")?;
                 self.releases.known(&zip).and_then(|_| self.versions.take_zip(&self.versions.drop_at()))
             }),
             (None, Some(_), None) => Err(ONLY_THERE.into()),
-            (None, None, Some(v)) => self.move_to(&me.name, "前の版へ戻す", || self.versions.take_kept(v)),
+            (None, None, Some(v)) => self.move_to(me, "前の版へ戻す", || self.versions.take_kept(v)),
             _ => Err("送られた形が正しくありません".into()),
         }
         .map(|v| json!({"ok": true, "version": v}))
@@ -480,17 +610,33 @@ impl Site {
 
     /// サーバーの PC で起こされた、別のフォルダーの新しい版へ替える（窓が、確かめたあとで呼ぶ）。
     pub fn move_to_folder(&self, exe: &std::path::Path) -> Result<String, String> {
-        self.move_to("サーバー本体", "新しい版へ替える", || self.versions.take_folder(exe))
+        self.move_to(&self.at_server(), "新しい版へ替える", || self.versions.take_folder(exe))
     }
 
-    fn move_to(&self, who: &str, act: &str, take: impl FnOnce() -> Result<(String, std::path::PathBuf), String>) -> Result<String, String> {
+    /// サーバーの PC の前の人。
+    fn at_server(&self) -> Person {
+        Person {
+            id: None,
+            name: self.owner.clone(),
+            role: Role::Manage,
+            token: String::new(),
+            peer: Peer(std::net::Ipv4Addr::LOCALHOST.into()),
+        }
+    }
+
+    fn move_to(
+        &self,
+        me: &Person,
+        act: &str,
+        take: impl FnOnce() -> Result<(String, std::path::PathBuf), String>,
+    ) -> Result<String, String> {
         // 二重に押されても、広げている途中のフォルダーを取り合わない
         let _turn = self.changing.try_lock().map_err(|_| "いま、版を替えています。そのままお待ちください")?;
         self.idle()?;
         let made = take();
         // 試しているあいだに、実行が始まっていないか
         let made = made.and_then(|to| self.idle().map(|_| to)).and_then(|(v, exe)| self.versions.leave(&v, &exe).map(|_| v));
-        self.note(who, act, made.as_deref().unwrap_or(""), if made.is_ok() { 200 } else { 400 });
+        self.note(me, act, made.as_deref().unwrap_or(""), if made.is_ok() { 200 } else { 400 });
         let v = made?;
         self.core.log(&format!("SERVER_SWITCH to={v}"));
         (self.ask)(Wish::Leave);
@@ -515,7 +661,7 @@ impl Site {
         let made = |r: take::Ready| r.pack().map_err(|_| "ファイルをまとめられませんでした。サーバーの空きを確かめてください".to_string());
         let ready = Want::read(word).ok_or("対象を選んでください".to_string()).and_then(|w| take::ready(&self.core, &w)).and_then(made);
         let name = ready.as_ref().map_or("", |r| r.name.as_str());
-        self.note(&me.name, "ファイルを受け取る", name, if ready.is_ok() { 200 } else { 404 });
+        self.note(me, "ファイルを受け取る", name, if ready.is_ok() { 200 } else { 404 });
         ready.map_or_else(|why| respond(refuse(404, &why, true)), |r| r.send())
     }
 
@@ -582,7 +728,7 @@ impl Site {
         self.sessions.passed(&me.name);
         self.accounts.change(id, Change { password: Some(new.into()), ..Change::default() }, &self.core.stamp())?;
         self.sessions.end_all(id, Some(&me.token));
-        self.note(&me.name, "自分のパスワードを変える", "", 200);
+        self.note(me, "自分のパスワードを変える", "", 200);
         Ok(json!({"ok": true}))
     }
 
@@ -592,8 +738,8 @@ impl Site {
         let made = sent["password"].is_null().then(new_password);
         let password = made.as_deref().or(sent["password"].as_str()).unwrap_or("");
         let a = self.accounts.add(sent["name"].as_str().unwrap_or(""), role, password, &self.core.stamp())?;
-        self.note(&me.name, "利用者を追加", &format!("{}（{}）", a.name, a.role.label()), 200);
-        Ok(json!({"ok": true, "account": a.public(), "password": made}))
+        self.note(me, "利用者を追加", &format!("{}（{}）", a.name, a.role.label()), 200);
+        Ok(json!({"ok": true, "account": self.shown(&a), "password": made}))
     }
 
     fn change_account(&self, me: &Person, id: &str, sent: &Value) -> Result<Value, String> {
@@ -622,6 +768,11 @@ impl Site {
         if a.role != before.role {
             what.push(format!("役割 {} → {}", before.role.label(), a.role.label()));
         }
+        if before.waiting && a.active {
+            let who = if a.name == a.login { a.name.clone() } else { format!("{}（{}）", a.name, a.login) };
+            self.note(me, "申し込みを許可", &format!("{who}: {}", a.role.label()), 200);
+            return Ok(json!({"ok": true, "account": self.shown(&a)}));
+        }
         if a.active != before.active {
             what.push(if a.active { "使えるように戻す".into() } else { "止める".into() });
         }
@@ -629,9 +780,9 @@ impl Site {
             what.push("パスワードを付け直す".into());
         }
         if !what.is_empty() {
-            self.note(&me.name, "利用者を直す", &format!("{}: {}", a.name, what.join("・")), 200);
+            self.note(me, "利用者を直す", &format!("{}: {}", a.name, what.join("・")), 200);
         }
-        Ok(json!({"ok": true, "account": a.public(), "password": made}))
+        Ok(json!({"ok": true, "account": self.shown(&a), "password": made}))
     }
 
     fn remove_account(&self, me: &Person, id: &str) -> Result<Value, String> {
@@ -639,8 +790,11 @@ impl Site {
             return Err("自分を消すことはできません。ほかの管理する人か、サーバー本体で行ってください".into());
         }
         let a = self.accounts.remove(id)?;
-        self.sessions.end_all(id, None);
-        self.note(&me.name, "利用者を消す", &a.name, 200);
+        // 断られた人の印は残す（次に開いたときに、断られたと伝える）
+        if !a.waiting {
+            self.sessions.end_all(id, None);
+        }
+        self.note(me, if a.waiting { "申し込みを断る" } else { "利用者を消す" }, &a.name, 200);
         Ok(json!({"ok": true}))
     }
 }
@@ -678,6 +832,32 @@ fn target(path: &str, body: &[u8]) -> String {
     let ids: Vec<&str> = sent["job_ids"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     let more = if ids.len() > 20 { format!(" ほか {} 件", ids.len() - 20) } else { String::new() };
     [path.to_string(), ids.iter().take(20).copied().collect::<Vec<_>>().join(",") + &more].join(" ").trim_end().to_string()
+}
+
+/// サーバーの PC の中から、を表す番号
+const HERE: &str = "127.0.0.1";
+
+/// サーバーの PC で動かしている人の、Windows のログイン名。
+pub fn owner() -> String {
+    Some(paths::logon_name(&paths::real_env)).filter(|n| !n.is_empty()).unwrap_or_else(|| "サーバー本体".into())
+}
+
+fn cookie_of(cookie: Option<&str>, name: &str) -> Option<String> {
+    cookie?.split(';').filter_map(|kv| kv.trim().split_once('=')).find(|(k, _)| *k == name).map(|(_, v)| v.to_string())
+}
+
+/// 頁のフォームから届いた欄。
+struct Form(String);
+
+impl Form {
+    fn read(body: &[u8]) -> Form {
+        Form(String::from_utf8_lossy(body).replace('+', " "))
+    }
+
+    fn get(&self, k: &str) -> String {
+        let mut all = self.0.split('&').filter_map(|kv| kv.split_once('='));
+        all.find(|(n, _)| *n == k).map(|(_, v)| web::percent_decode(v)).unwrap_or_default()
+    }
 }
 
 fn text(h: &HeaderMap, name: header::HeaderName) -> Option<&str> {
@@ -723,24 +903,40 @@ pub async fn handle(State(site): State<Arc<Site>>, ConnectInfo(peer): ConnectInf
                 false,
             ));
         }
-        site.note("サーバー本体", "鍵で開く", "", 200);
-        return respond(site.enter(Who::Local));
+        site.note(&site.at_server(), "鍵で開く", "", 200);
+        return respond(site.enter(Who::Local, ""));
     }
     if (method.as_str(), path.as_str()) == ("POST", "/login") {
         let Ok(form) = axum::body::to_bytes(body, LOGIN_LIMIT).await else { return respond(refuse(413, TOO_LARGE, false)) };
         return aside(false, move || site.log_in(peer, &form)).await;
     }
-    let me = site.person(text(&parts.headers, header::COOKIE)).filter(|p| p.id.is_some() || peer.here());
+    if (method.as_str(), path.as_str()) == ("POST", "/join") {
+        let Ok(form) = axum::body::to_bytes(body, LOGIN_LIMIT).await else { return respond(refuse(413, TOO_LARGE, false)) };
+        return aside(false, move || site.join(peer, &form)).await;
+    }
+    let cookie = text(&parts.headers, header::COOKIE);
+    if (method.as_str(), path.as_str()) == ("POST", "/join/cancel") {
+        return respond(site.leave(peer, cookie));
+    }
+    if (method.as_str(), path.as_str()) == ("GET", "/first/name") {
+        return respond(site.first(peer, &parts.headers));
+    }
+    let me = site.person(cookie, peer).filter(|p| p.id.is_some() || peer.here());
     let Some(me) = me else {
         return respond(match api {
             true => web::dress(error_reply(401, "login", "ログインし直してください。"), "server"),
-            false => pages::login(401, "", "", site.accounts.all().is_empty()),
+            false if site.is_new(peer, cookie, &query) => site.to("/first/name"),
+            false => match site.waiting(cookie) {
+                Some(Some(a)) => pages::waiting(&a.name, &site.pc(&a.last_from)),
+                Some(None) => pages::login(401, "", "申し込みは、許可されませんでした。心当たりがなければ、管理する人に聞いてください。"),
+                None => pages::login(401, &web::percent_decode(&cookie_of(cookie, &site.name_cookie()).unwrap_or_default()), ""),
+            },
         });
     };
     if (method.as_str(), path.as_str()) == ("POST", "/logout") {
         site.sessions.end(&me.token);
-        site.note(&me.name, "ログアウト", "", 200);
-        return respond(site.to_top(""));
+        site.note(&me, "ログアウト", "", 200);
+        return respond(site.to_top("", vec![]));
     }
     if (method.as_str(), path.as_str()) == ("GET", "/api/server/take") {
         let given = tokio::task::spawn_blocking(move || site.take(&me, &query)).await;

@@ -19,13 +19,13 @@ impl Audit {
         Audit { file: home.join("logs").join("actions.jsonl"), turn: Mutex::new(()), max: MAX_BYTES }
     }
 
-    /// 書けたら true。
-    pub fn add(&self, at: &str, who: &str, act: &str, target: &str, status: u16) -> bool {
+    /// from は、どの PC（番号）から。空なら、サーバーの中のこと。書けたら true。
+    pub fn add(&self, at: &str, who: &str, from: &str, act: &str, target: &str, status: u16) -> bool {
         let _turn = self.turn.lock().unwrap_or_else(|e| e.into_inner());
         if std::fs::metadata(&self.file).is_ok_and(|m| m.len() > self.max) {
             let _ = std::fs::rename(&self.file, self.older());
         }
-        let line = json!({"at": at, "who": who, "act": act, "target": target, "status": status}).to_string() + "\n";
+        let line = json!({"at": at, "who": who, "from": from, "act": act, "target": target, "status": status}).to_string() + "\n";
         let write = || {
             std::fs::create_dir_all(self.file.parent()?).ok()?;
             std::fs::OpenOptions::new().create(true).append(true).open(&self.file).ok()?.write_all(line.as_bytes()).ok()
@@ -56,7 +56,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         let a = Audit { max: 200, ..Audit::new(&d) };
         for i in 0..6 {
-            assert!(a.add("t", "山田\n", "実行", &format!("j{i}"), 200));
+            assert!(a.add("t", "山田\n", "10.0.0.5", "実行", &format!("j{i}"), 200));
         }
         let got: Vec<_> = a.last(4).iter().map(|v| v["target"].as_str().unwrap().to_string()).collect();
         assert_eq!(got, ["j5", "j4", "j3", "j2"], "回したあとも、続けて読める");

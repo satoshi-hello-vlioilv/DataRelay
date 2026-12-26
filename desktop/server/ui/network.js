@@ -24,7 +24,7 @@ function again(){clearTimeout(wait);if(now.open)wait=setTimeout(()=>{if(!pane.is
 const base=host=>`http://${host}${now.port===80?'':':'+now.port}/`;
 const urls=()=>[now.name,...now.ips].filter(Boolean).map(base);
 const time=t=>t.slice(5,16).replace('-','/');
-const guide=()=>`DataRelay を、ブラウザーで開けます。\n${urls()[0]}${urls()[1]?`\n（VPN につないだ PC や、開けないときは ${urls()[1]}）`:''}\n\nお渡しした名前とパスワードで、ログインしてください。\n通信は暗号化していません。ほかで使っているパスワードは、使わないでください。`;
+const guide=()=>`DataRelay を、ブラウザーで開けます。\n${urls()[0]}${urls()[1]?`\n（VPN につないだ PC や、開けないときは ${urls()[1]}）`:''}\n\nはじめての PC では「利用を申し込む」が開きます。名前を確かめて、自分で決めたパスワードを入れてください。こちらで許可すると、使えるようになります。\n通信は暗号化していません。ほかで使っているパスワードは、使わないでください。`;
 const request=()=>`DataRelay のサーバー（${now.name||''}）を、社内のほかの PC から開けるようにしたいです。\nWindows のファイアウォールで、次の受信を許可してください。\n・プロトコル: TCP\n・ポート: ${now.port}\n・相手: 社内のネットワーク（VPN の PC を含みます）`;
 /* VPN の側へ頼む文。番号のアドレスでも開けないときは、VPN かプロキシが通していない */
 const vpnRequest=()=>`VPN につないだ PC から、社内の DataRelay のサーバー（${[now.name,now.ips[0]].filter(Boolean).join('、')}）をブラウザーで開けるようにしたいです。\n次の 2 つを確かめてください。\n・VPN の PC から ${now.ips[0]||now.name} の TCP ${now.port} 番への通信が通ること\n・ブラウザーのプロキシで、このアドレスを直接つなぐ相手（プロキシの対象外）にすること`;
@@ -76,13 +76,12 @@ function vpn(ip){
 const alone=(b,s,act='',icon='warn',kind='is-out')=>`<ul class="sv-places"><li class="${kind}">${ic(icon,22)}<div><b>${b}</b><small>${s}</small></div>${act}</li></ul>`;
 function draw(){
  let [kind,icon,head,text,go]=band(),[url,other]=urls(),narrow=!now.open&&!now.places&&places.outside;
- let lone=now.people?'':alone('利用者が、まだ登録されていません','ほかの PC から入るには、名前とパスワードが要ります','<button type="button" class="secondary" data-people>利用者を追加する</button>');
  pane.innerHTML=`<div class="sv-top"><h2>ほかの PC から開く</h2><p>社内のほかの PC のブラウザーから、DataRelay を使えるようにします</p></div>
  <div class="sv-mode ${kind}">${ic(icon,22)}<div><b>${head}</b><span>${text}</span>${narrow?.length?`<details class="sv-more"><summary>絞る ${narrow.length} か所を見る</summary><ul>${narrow.map(o=>`<li>${ic('dir',16)}${E(o.path)}</li>`).join('')}</ul></details>`:''}</div>${go}</div><p class="sv-bad" role="alert"></p>
- ${lone}${map()}${wake()}
+ ${map()}${wake()}
  ${now.turned_away?alone(`${E(now.turned_away.ip)} からの通信を断りました`,`社内の番号ではないため・${time(now.turned_away.at)}。VPN など、心当たりのある PC なら、通すようにできます${now.here?'':'（サーバーの PC の画面で）'}`,now.here?`<button type="button" class="secondary" data-let>${E(wide(now.turned_away.ip.replace(/\d+$/,'0/24')))} を通す</button>`:''):''}
  ${now.open&&!held()&&now.narrow?alone('Windows の許可に、VPN の PC がまだ入っていません','VPN の PC で開けないときは、広げてください。Windows の確認の画面が 1 回出るので、「はい」を選びます'+(now.here?'':'（サーバーの PC の画面で広げられます）'),now.here?'<button type="button" class="secondary" data-widen>VPN の PC も許可する</button>':''):''}
- ${now.open||url?`<div class="sv-part"><h3>利用者に伝えるアドレス</h3><small>${now.open?'ブラウザー（Edge・Chrome）に入れると開きます。「利用者」に登録した名前とパスワードで入ります':'開けるようにすると、このアドレスで使えます'}</small></div>
+ ${now.open||url?`<div class="sv-part"><h3>利用者に伝えるアドレス</h3><small>${now.open?'ブラウザー（Edge・Chrome）に入れると開きます。はじめての人は、開いた画面から利用を申し込み、あなたが「利用者」で許可すると使えます':'開けるようにすると、このアドレスで使えます'}</small></div>
  <div class="sv-url${now.open?'':' is-off'}"><div><b>${E(url||'')}</b>${other?`<small>VPN の PC や、開けない PC では <b>${E(other)}</b>${now.open?'<button type="button" class="sv-text" data-other>コピー</button>':''}</small>`:''}</div>${now.open?`<button type="button" class="secondary" data-guide>案内の文をコピー</button><button type="button"${weight('url')} data-url>アドレスをコピー</button>`:''}</div>`:''}${now.open?vpn(now.ips[0]&&base(now.ips[0])):''}
  <div class="sv-foot"><p class="sv-care">${ic('open',16)}<span><b>通信は、まだ暗号化していません。</b>社内だけで使い、ほかで使っているパスワードは使わないでください。</span></p>${now.open&&now.here?'<button type="button" class="sv-stop" data-shut>開けないようにする</button>':''}</div>`;
  let on=(k,f)=>{let b=pane.querySelector(`[data-${k}]`);if(b)b.onclick=()=>f(b)},copy=text=>async b=>{let t=b.textContent;b.textContent=await toClipboard(text())?'コピーしました':'コピーできませんでした';setTimeout(()=>{b.textContent=t},2000)};
@@ -90,7 +89,7 @@ function draw(){
  on('open',()=>open(now.firewall==='needed'));on('permit',()=>open(true));
  on('settings',()=>SV.ask('POST','network-settings').then(again,x=>{pane.querySelector('.sv-bad').textContent=x.message}));
  on('wake',b=>show(()=>SV.ask('PUT','startup',{on:!!b.dataset.wake})));
- on('places',to('places'));on('people',to('people'));
+ on('places',to('places'));
  on('url',copy(()=>url));on('other',copy(()=>other));on('guide',copy(guide));on('request',copy(request));
  on('shut',b=>SV.confirm(b.closest('.sv-foot'),'ほかの PC から開けないようにしますか','ほかの PC で使っている人は、すぐに使えなくなります。実行中の対象と自動実行は、そのまま続きます。','開けないようにする',()=>show(()=>SV.ask('PUT','network',{open:false}))));
  let v=pane.querySelector('.sv-vpn');
@@ -133,18 +132,17 @@ function guideBand(){
   // 開けるようにした・利用者を足したあとで一覧へ戻ると、帯も変わる
   $('.appbar nav [data-p="jobs"]').addEventListener('click',peek);
  }
- let fold=localStorage[FOLD]==='1',[url,other]=urls(),stop=now.failed||held(),need=!now.people;
+ let fold=localStorage[FOLD]==='1',[url,other]=urls(),stop=now.failed||held();
  z.hidden=fold;chip.hidden=!fold;
- if(fold){chip.lastChild.innerHTML='ほかの PC から開く '+(stop&&now.open?'<small class="is-bad">止まっています</small>':now.open&&!need?`<small>${E(url.replace(/^https?:\/\/|\/$/g,''))}</small>`:'<small>まだ開けません</small>');return}
- let step=(n,t,on,ok)=>`<li class="${ok?'is-done':on?'is-now':''}"><i>${ok?ic('ok',13):n}</i>${t}</li>`,steps=`<ol>${step(1,'開けるようにする',!now.open||stop,now.open&&!stop)}${step(2,'利用者を登録する',now.open&&!stop&&need,!need)}${step(3,'アドレスを伝える',now.open&&!stop&&!need,now.came)}</ol>`;
- let go=(cat,t,sub)=>`<button type="button"${sub?' class="secondary"':''} data-to="${cat}">${t}</button>`,ready=now.open&&!stop&&!need;
+ if(fold){chip.lastChild.innerHTML='ほかの PC から開く '+(stop&&now.open?'<small class="is-bad">止まっています</small>':now.open?`<small>${E(url.replace(/^https?:\/\/|\/$/g,''))}</small>`:'<small>まだ開けません</small>');return}
+ let step=(n,t,on,ok)=>`<li class="${ok?'is-done':on?'is-now':''}"><i>${ok?ic('ok',13):n}</i>${t}</li>`,steps=`<ol>${step(1,'開けるようにする',!now.open||stop,now.open&&!stop)}${step(2,'アドレスを伝える',false,now.came)}${step(3,'申し込みを許可する',false,now.people)}</ol>`;
+ let go=(cat,t,sub)=>`<button type="button"${sub?' class="secondary"':''} data-to="${cat}">${t}</button>`,ready=now.open&&!stop;
  z.className='sv-guide'+(now.open&&stop?' is-warn':'');
  z.innerHTML=`${ic(now.open&&stop?'warn':'many',22)}<div class="sv-guide-main">`+(ready
-  ?`<b>ほかの PC では、このアドレスをブラウザーで開きます</b><div class="sv-guide-url"><code>${E(url||'')}</code><button type="button" data-copy="url">アドレスをコピー</button><button type="button" class="secondary" data-copy="guide">案内の文をコピー</button></div><small>「利用者」に登録した名前とパスワードで入ります${other?`・VPN の PC や、開けない PC では <span>${E(other)}</span>`:''}</small>`
+  ?`<b>ほかの PC では、このアドレスをブラウザーで開きます</b><div class="sv-guide-url"><code>${E(url||'')}</code><button type="button" data-copy="url">アドレスをコピー</button><button type="button" class="secondary" data-copy="guide">案内の文をコピー</button></div><small>はじめての人は、開いた画面から利用を申し込みます。届くと、上の帯で知らせます${other?`・VPN の PC や、開けない PC では <span>${E(other)}</span>`:''}</small>`
   :now.open&&stop?`<b>まだ、ほかの PC から開けません</b><small>${now.failed?`サーバーが、番号（ポート ${now.port}）を使えていません`:now.firewall==='public'?'サーバーの PC のネットワークが「パブリック」（外出先用）になっています':'Windows の許可で止まっています'}</small>`
-  :now.open?`<b>あとは、利用者を登録すると、ほかの PC から使えます</b><small>アドレスは <code>${E(url||'')}</code> です。登録した名前とパスワードで入ります</small>`
   :`<b>いまは、この PC からだけ開けます</b><small>開けるようにすると、社内のほかの PC のブラウザーから <code>${E(url||'')}</code> で使えます</small>`)
-  +`</div>${ready?'':steps}${ready?'':now.open&&!stop?go('people','利用者を登録する'):go('network',stop?'直し方を見る':'開けるようにする')}<button type="button" class="sv-guide-x" aria-label="この案内を畳む" title="畳みます。下の「ほかの PC から開く」で、また出せます">×</button>`;
+  +`</div>${ready?'':steps}${ready?'':go('network',stop?'直し方を見る':'開けるようにする')}<button type="button" class="sv-guide-x" aria-label="この案内を畳む" title="畳みます。下の「ほかの PC から開く」で、また出せます">×</button>`;
  z.querySelector('.sv-guide-x').onclick=()=>{localStorage[FOLD]='1';guideBand()};
  z.querySelectorAll('[data-to]').forEach(b=>b.onclick=()=>{$('.appbar nav [data-p="paths"]').click();$(`#settings-nav [data-cat="${b.dataset.to}"]`).click()});
  z.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{let t=b.textContent;b.textContent=await toClipboard(b.dataset.copy==='url'?url:guide())?'コピーしました':'コピーできませんでした';setTimeout(()=>{b.textContent=t},2000)});
