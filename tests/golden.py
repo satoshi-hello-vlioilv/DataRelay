@@ -22,6 +22,8 @@ import golden_cmp  # noqa: E402
 
 ROOT=Path(__file__).resolve().parent.parent
 EXPECTED=ROOT/'tests'/'parity'/'expected'
+# Python を片づけたあとに Rust が足した表。答えは Python の形で録ったので、控えと突き合わせから外す（中身は、それぞれの試験で確かめる）
+ADDED_TABLES={'made_daily'}   # tests/test_data_map.py
 RECORD=os.environ.get('DATARELAY_GOLDEN')=='record'
 _STORES={}   # (置き場, 試験の名前) → {鍵: 答え}
 _DIRTY=set()
@@ -321,7 +323,7 @@ def file_sha(p):
    try:
     with contextlib.closing(sqlite3.connect(str(p))) as c:
      parts=[]
-     for typ,name,sql in c.execute("SELECT type,name,sql FROM sqlite_master ORDER BY name").fetchall():
+     for typ,name,sql in [r[:3] for r in c.execute("SELECT type,name,sql,tbl_name FROM sqlite_master ORDER BY name").fetchall() if r[3] not in ADDED_TABLES]:
       parts.append([typ,name,sql])
       if typ=='table':parts.append([[type(v).__name__,v.hex() if isinstance(v,bytes) else v] for r in c.execute('SELECT * FROM "'+name.replace('"','""')+'" ORDER BY rowid') for v in r])
      return hashlib.sha256(json.dumps(parts,ensure_ascii=False,default=str).encode('utf-8')).hexdigest()[:16]

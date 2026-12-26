@@ -62,6 +62,7 @@ def dump(side,root):
    out[label]={'壊れたまま':p.stat().st_size};continue
   d={}
   for name,sql in c.execute("SELECT name,sql FROM sqlite_master WHERE type IN ('table','index') AND name NOT LIKE 'sqlite_%' ORDER BY name"):
+   if name in golden.ADDED_TABLES:continue
    info=[list(r[1:]) for r in c.execute(f'PRAGMA table_info({name})')]
    cols=[r[1] for r in c.execute(f'PRAGMA table_info({name})')]
    rows=[]

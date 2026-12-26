@@ -22,6 +22,7 @@ mod cleanup;
 pub mod commands;
 pub mod config;
 mod cp932_diff;
+mod datamap;
 pub mod diag;
 mod diagworker;
 pub mod edits;
