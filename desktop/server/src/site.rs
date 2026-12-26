@@ -60,8 +60,15 @@ const LOGIN_LIMIT: usize = 8 * 1024;
 /// 終わりは、サーバー本体で開いている人の頼みだけを、この手前で受ける。
 const NOT_HERE: [&str; 4] = ["/api/pick-file", "/api/pick-folder", "/api/open-path", "/api/shutdown-app"];
 const ONLY_THERE: &str = "切り替えは、サーバーの PC の画面で行ってください";
-/// サーバーの PC の画面からだけ受け付ける操作。Navigator のパスワードを、暗号化していない通信に流さない。
-const ONLY_HERE: [(&str, &str); 1] = [("POST", "/api/login")];
+/// サーバーの PC の画面からだけ受け付ける操作と、断るときの文。
+/// Navigator のパスワードは、暗号化していない通信に流さない。DLL は、サーバーと同じ権限で動く物なので、離れた所からは選ばせない。
+const ONLY_HERE: [(&str, &str); 4] = [
+    ("/api/login", "この登録は、サーバーの PC の画面で行ってください（パスワードを、暗号化していない通信に流さないため）。"),
+    ("/api/navigator-api/select", DLL_HERE),
+    ("/api/navigator-api/search-roots", DLL_HERE),
+    ("/api/navigator-api/scan", DLL_HERE),
+];
+const DLL_HERE: &str = "Navigator API の DLL の場所は、サーバーの PC の画面で変えてください（サーバーと同じ権限で動く物のため）。";
 
 pub struct Site {
     pub program: PathBuf,
@@ -156,7 +163,9 @@ impl Site {
                 .unwrap_or_default()
         };
         let (name, password) = (field("name"), field("password"));
-        if let Err(left) = self.sessions.attempt(&name, Instant::now()) {
+        // 先に送り元で数える。断った分は、パスワードの計算も、記録もしない（足止めと、記録の押し流しを防ぐ）
+        let now = Instant::now();
+        if let Err(left) = self.sessions.attempt_from(peer.0, now).and_then(|_| self.sessions.attempt(&name, now)) {
             return pages::login(429, &name, &format!("続けて間違えたため、{left} 秒待ってからもう一度試してください。"), false);
         }
         let found = self.accounts.verify(&name, &password);
@@ -165,6 +174,7 @@ impl Site {
         match found {
             Some(a) => {
                 self.sessions.passed(&name);
+                self.sessions.passed_from(peer.0);
                 self.note(&known, "ログイン", &from, 200);
                 self.accounts.logged_in(&a.id, &self.core.stamp());
                 self.enter(Who::Account(a.id))
@@ -198,9 +208,9 @@ impl Site {
         if let Some(rest) = path.strip_prefix("/api/server/") {
             return web::dress(self.own(me, c, rest), "server");
         }
-        if !c.peer.here() && ONLY_HERE.contains(&(method, path)) {
-            let why = "この登録は、サーバーの PC の画面で行ってください（パスワードを、暗号化していない通信に流さないため）。";
-            return web::dress(error_reply(403, "only_here", why), "server");
+        let here_only = |why: &str| web::dress(error_reply(403, "only_here", why), "server");
+        if let Some((_, why)) = ONLY_HERE.iter().find(|(p, _)| !c.peer.here() && method == "POST" && *p == path) {
+            return here_only(why);
         }
         if (method, path) == ("POST", "/api/shutdown-app") && me.id.is_none() {
             (self.quit)(true);
@@ -233,6 +243,10 @@ impl Site {
                 Some(Stop::Moved(now)) => Some(web::dress(moved_on(now), "server")),
                 None => None,
             },
+            Some(_) if !c.peer.here() && (method, path) == ("PUT", "/api/config") => roles::beyond_far(&c.body, now).map(|s| match s {
+                Stop::Common(_) => here_only(DLL_HERE),
+                Stop::Moved(now) => web::dress(moved_on(now), "server"),
+            }),
             Some(_) => None,
         };
         let stop = stop.or_else(|| self.twice(method, path, &c.body).map(|why| web::dress(error_reply(409, "twice", &why), "server")));

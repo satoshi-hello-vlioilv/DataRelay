@@ -5,6 +5,7 @@
 
 use crate::guard::secret;
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -14,8 +15,10 @@ const IDLE: Duration = Duration::from_secs(12 * 3600);
 const LIFE: Duration = Duration::from_secs(7 * 24 * 3600);
 /// 続けて間違えてよい回数と、そのあと待たせる長さ
 const TRIES: u32 = 5;
+/// 同じ PC（番号）から、名前を替えながら続けて間違えてよい回数。大勢が 1 台を分け合っていても、ふだんは届かない数にする
+const TRIES_FROM: u32 = 20;
 const WAIT: Duration = Duration::from_secs(60);
-/// 間違いを覚えておく名前の数の上限（でたらめな名前を送り続けられても膨らまない）
+/// 間違いを覚えておく名前・番号の数の上限（でたらめな名前を送り続けられても膨らまない）
 const NAMES: usize = 1000;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,7 +38,34 @@ struct Open {
 #[derive(Default)]
 pub struct Sessions {
     open: Mutex<HashMap<String, Open>>,
-    missed: Mutex<HashMap<String, (u32, Instant)>>,
+    /// 名前ごとの間違い（1 人のパスワードを当てさせない）
+    missed: Mutex<Missed>,
+    /// 番号ごとの間違い（名前を替えながらの試し・大量に送りつけての足止めを止める）
+    missed_from: Mutex<Missed>,
+}
+
+/// 続けて間違えた回数と、最後に試した時刻。
+#[derive(Default)]
+struct Missed(HashMap<String, (u32, Instant)>);
+
+impl Missed {
+    /// 試した回数を数える。上限まで間違えていたら、待つ長さ（秒）を返して試させない。
+    fn attempt(&mut self, key: String, tries: u32, now: Instant) -> Result<(), u64> {
+        let map = &mut self.0;
+        map.retain(|_, (_, last)| now.saturating_duration_since(*last) < WAIT);
+        if let Some((_, last)) = map.get(&key).filter(|(n, _)| *n >= tries) {
+            return Err((WAIT - now.saturating_duration_since(*last)).as_secs().max(1));
+        }
+        if map.len() >= NAMES && !map.contains_key(&key) {
+            // いっぱいなら、間違いの少ない古い物から忘れる（たくさん間違えている物を、押し出させない）
+            if let Some(least) = map.iter().min_by_key(|(_, m)| **m).map(|(k, _)| k.clone()) {
+                map.remove(&least);
+            }
+        }
+        let m = map.entry(key).or_insert((0, now));
+        *m = (m.0 + 1, now);
+        Ok(())
+    }
 }
 
 impl Sessions {
@@ -68,25 +98,23 @@ impl Sessions {
     /// パスワードを確かめる前に、試した回数を数える。続けて間違えた名前なら、待つ長さ（秒）を返して試させない。
     /// 先に数えるのは、いちどに大量に送って、数え終わる前に試し切ることを防ぐため。合っていたら `passed` で消す。
     pub fn attempt(&self, name: &str, now: Instant) -> Result<(), u64> {
-        let mut missed = self.missed.lock().unwrap_or_else(|e| e.into_inner());
-        missed.retain(|_, (_, last)| now.saturating_duration_since(*last) < WAIT);
-        let name = key(name);
-        if let Some((_, last)) = missed.get(&name).filter(|(n, _)| *n >= TRIES) {
-            return Err((WAIT - now.saturating_duration_since(*last)).as_secs().max(1));
-        }
-        if missed.len() >= NAMES && !missed.contains_key(&name) {
-            // いっぱいなら、間違いの少ない古い名前から忘れる（たくさん間違えている名前を、押し出させない）
-            if let Some(least) = missed.iter().min_by_key(|(_, m)| **m).map(|(k, _)| k.clone()) {
-                missed.remove(&least);
-            }
-        }
-        let m = missed.entry(name).or_insert((0, now));
-        *m = (m.0 + 1, now);
-        Ok(())
+        self.missed.lock().unwrap_or_else(|e| e.into_inner()).attempt(key(name), TRIES, now)
     }
 
     pub fn passed(&self, name: &str) {
-        self.missed.lock().unwrap_or_else(|e| e.into_inner()).remove(&key(name));
+        self.missed.lock().unwrap_or_else(|e| e.into_inner()).0.remove(&key(name));
+    }
+
+    /// ログインの頁から届いた試しを、送り元の番号で数える。名前ごとの `attempt` より先に確かめる。
+    pub fn attempt_from(&self, from: IpAddr, now: Instant) -> Result<(), u64> {
+        self.missed_from.lock().unwrap_or_else(|e| e.into_inner()).attempt(from.to_string(), TRIES_FROM, now)
+    }
+
+    /// 合っていたので、その 1 回だけを数から外す（すべて消すと、自分のログインを挟みながら、ほかの人の分を試し続けられる）。
+    pub fn passed_from(&self, from: IpAddr) {
+        if let Some(m) = self.missed_from.lock().unwrap_or_else(|e| e.into_inner()).0.get_mut(&from.to_string()) {
+            m.0 = m.0.saturating_sub(1);
+        }
     }
 }
 
@@ -142,6 +170,24 @@ mod tests {
     }
 
     #[test]
+    fn trying_many_names_from_one_place_is_stopped() {
+        let (s, now) = (Sessions::default(), Instant::now());
+        let (bad, other): (IpAddr, IpAddr) = ("192.168.1.5".parse().unwrap(), "192.168.1.6".parse().unwrap());
+        for _ in 0..TRIES_FROM * 3 {
+            assert!(s.attempt_from(other, now).is_ok(), "合っていれば、何人続けて入ってもよい");
+            s.passed_from(other);
+        }
+        for i in 1..TRIES_FROM {
+            assert!(s.attempt_from(bad, now).is_ok(), "{i}");
+        }
+        assert!(s.attempt_from(bad, now).is_ok());
+        s.passed_from(bad);
+        assert!(s.attempt_from(bad, now).is_ok(), "自分のログインを挟んでも、減るのは 1 回だけ");
+        assert_eq!((s.attempt_from(bad, now), s.attempt_from(other, now)), (Err(60), Ok(())), "その番号だけを待たせる");
+        assert_eq!(s.attempt_from(bad, now + WAIT), Ok(()), "待てば、また試せる");
+    }
+
+    #[test]
     fn a_flood_of_names_does_not_hide_the_one_being_guessed() {
         let (s, now) = (Sessions::default(), Instant::now());
         for _ in 0..TRIES {
@@ -150,7 +196,7 @@ mod tests {
         for i in 0..NAMES * 2 {
             assert!(s.attempt(&format!("x{i}"), now).is_ok());
         }
-        assert!(s.missed.lock().unwrap().len() <= NAMES);
+        assert!(s.missed.lock().unwrap().0.len() <= NAMES);
         assert_eq!(s.attempt("yamada", now), Err(60));
     }
 }

@@ -188,10 +188,7 @@ pub fn beyond_edit(method: &str, path: &str, body: &[u8], now: impl FnOnce() -> 
     match (method, path) {
         ("PUT", "/api/config") => {
             let (now, sent) = (now(), sent());
-            match now["settings_revision"].as_i64() {
-                Some(rev) if sent.is_object() && sent["settings_revision"].as_i64() != Some(rev) => Some(Stop::Moved(rev)),
-                _ => changed_setting(&now, &sent).map(Stop::Common),
-            }
+            moved(&now, &sent).or_else(|| changed_setting(&now, &sent).map(Stop::Common))
         }
         ("POST", "/api/apply-path-suggestion") => {
             let item = sent()["item"].as_str().unwrap_or("").to_string();
@@ -199,6 +196,22 @@ pub fn beyond_edit(method: &str, path: &str, body: &[u8], now: impl FnOnce() -> 
         }
         _ => None,
     }
+}
+
+/// サーバーの PC の画面からだけ変えられる共通設定（Navigator API の DLL の場所と、探す範囲）。
+/// 読み込んだ DLL は、サーバーと同じ権限で動く。通信を暗号化しないあいだ、ログインの印を盗み見られても、ここへは届かないようにする。
+const HERE_KEYS: [&str; 3] = ["navigator_api_dll", "navigator_api_search_roots", "navigator_api_search_depth"];
+
+/// ほかの PC から送られた設定の保存が、サーバーの PC でしか変えられない所を変えようとしているか。
+pub fn beyond_far(body: &[u8], now: impl FnOnce() -> Value) -> Option<Stop> {
+    let (now, sent) = (now(), serde_json::from_slice::<Value>(body).unwrap_or(Value::Null));
+    moved(&now, &sent).or_else(|| HERE_KEYS.into_iter().find(|k| !same_value(&now[*k], &sent[*k])).map(|k| Stop::Common(k.into())))
+}
+
+/// 送られた設定が、いまの版から作った物でなければ、いまの版。
+fn moved(now: &Value, sent: &Value) -> Option<Stop> {
+    let rev = now["settings_revision"].as_i64()?;
+    (sent.is_object() && sent["settings_revision"].as_i64() != Some(rev)).then_some(Stop::Moved(rev))
 }
 
 /// 共通設定（置き場・DLL・控えの決まりなど）のうち、いまと違う最初の物。
@@ -257,6 +270,26 @@ mod tests {
         assert_eq!((need("GET", "/api/nothing"), need("PATCH", "/api/config")), (None, None), "表に無ければ、だれにも通さない");
         // 見る人が触れる物に、何かを変える操作が混ざっていない
         assert!(RULES.iter().all(|(_, p, role, act)| *role != VIEW || act.is_empty() || panic!("{p}")));
+    }
+
+    #[test]
+    fn the_dll_is_chosen_only_at_the_server() {
+        let now = json!({"navigator_api_dll": "C:\\a.dll", "navigator_api_search_roots": ["C:\\N"], "navigator_api_search_depth": 3,
+                         "settings": {"x": 1}, "settings_revision": 3});
+        let ask = |k: &str, v: Value| {
+            let mut sent = now.clone();
+            sent[k] = v;
+            beyond_far(sent.to_string().as_bytes(), || now.clone())
+        };
+        assert_eq!(ask("settings", json!({"x": 2})), None, "ほかの共通設定は、離れた所からも変えられる");
+        assert_eq!(ask("navigator_api_search_depth", json!(3.0)), None);
+        for (k, v) in
+            [("navigator_api_dll", json!("D:\\b.dll")), ("navigator_api_dll", json!(null)), ("navigator_api_search_roots", json!([]))]
+        {
+            assert_eq!(ask(k, v), Some(Stop::Common(k.into())));
+        }
+        assert_eq!(ask("settings_revision", json!(2)), Some(Stop::Moved(3)), "古い画面からの保存は、変えたのではなく古いだけ");
+        assert!(beyond_far(b"{", || now.clone()).is_some(), "読めない本文は通さない");
     }
 
     #[test]
