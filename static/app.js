@@ -870,9 +870,9 @@ function groupRows(a,above=()=>false){
 function groupChipsHtml(jobs){
  // この回で済んだ対象は数えない（判定の読み直しを待たずに、見出しの数を進み具合と合わせる）
  let n=countStates(jobs.filter(j=>rowLive[j.id]?.cls!=='is-done'||!j.enabled));
- return freshReady?Object.entries(JOB_STATE).filter(([k])=>k!=='ok'&&n[k]).map(([k,x])=>`<span class="grp-chip ${x.tone}">${x.word} ${n[k]}</span>`).join(''):'';
+ return freshReady?Object.entries(JOB_STATE).filter(([k])=>k!=='ok'&&n[k]).map(([k,x])=>`<span class="grp-chip ${x.tone}">${x.word} ${n[k]}${!jobView&&PINNED.includes(k)?'<small>上に表示</small>':''}</span>`).join(''):'';
 }
-const GI={down:'<path d="M6 9.5l6 6 6-6"/>',right:'<path d="M9.5 6l6 6-6 6"/>',play:'<path d="M8 5.5v13l10.5-6.5z"/>',more:'<circle cx="5.5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18.5" cy="12" r="1.4"/>',stop:'<rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/>',fold:'<path d="M7 14.5l5-5 5 5"/>'};
+const GI={down:'<path d="M6 9.5l6 6 6-6"/>',right:'<path d="M9.5 6l6 6-6 6"/>',more:'<circle cx="5.5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18.5" cy="12" r="1.4"/>',stop:'<rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/>',fold:'<path d="M7 14.5l5-5 5 5"/>'};
 const gsvg=(d,w=14)=>`<svg viewBox="0 0 24 24" width="${w}" height="${w}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 function groupHeadHtml(r,cols,reorder){
  let path=r.head,closed=groupIsClosed(path),all=groupJobs(path),leaf=groupLeaf(path),label=groupLabel(path),ncols=cols.length,
@@ -891,7 +891,7 @@ function groupHeadHtml(r,cols,reorder){
   // 畳んだときは、中の対象の名前を並べる（開かずに何が入っているか分かる）
   +(closed?closedNamesHtml(path,all):'<span class="grp-sp"></span>')
   +`<span class="grp-live" hidden></span>`
-  +`<button type="button" class="grp-run" title="「${E(label)}」の有効な対象をまとめて実行します（子のグループも）">${gsvg(GI.play)}グループを実行</button>`
+  +`<button type="button" class="grp-run" title="「${E(label)}」の有効な対象をまとめて実行します（子のグループも）">グループを実行</button>`
   +`<button type="button" class="grp-stop" hidden title="このグループの実行を止めます">${gsvg(GI.stop,12)}止める</button>`
   +`<button type="button" class="grp-more" aria-haspopup="menu" title="グループの操作" aria-label="グループの操作">${gsvg(GI.more,16)}</button>`
   +`</div></td></tr>`;

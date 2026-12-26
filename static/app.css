@@ -313,8 +313,6 @@ tr:has(.rowprogress.is-running) td{background:var(--n25)}tr:has(.rowprogress.is-
 /* V36: editor modal information architecture — basic / input / output hierarchy with color-coded section badges */
 .sectiontitle{display:flex;align-items:center;gap:8px}
 .sect-badge{flex:none;width:22px;height:22px;border-radius:var(--rad-m);display:grid;place-items:center;font-size:var(--f-2);font-weight:700;font-style:normal;letter-spacing:0;background:var(--n100);color:var(--a600)}
-.sect-input{border-bottom-color:var(--p200)}
-.sect-output{border-bottom-color:var(--g200)}
 .naming-sub{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap;margin:11px 2px 6px}
 .naming-sub b{font-size:var(--f-2);font-weight:700;color:var(--a700)}
 .naming-sub small{font-size:var(--f-1);color:var(--sub);line-height:1.4}
@@ -844,7 +842,7 @@ tr:has(.rowprogress.is-running) td{background:var(--n25)}tr:has(.rowprogress.is-
 .rowactions .edit,.rowactions .copy-one{background:transparent;color:var(--n700);border:1px solid transparent}
 .rowactions .edit::after{content:"›";margin-left:5px;color:var(--a600)}
 /* 流すボタンは、行・グループ・全件のどれも同じ三角 */
-:is(.run-one,#run-all:not(.run-busy,.run-prog))::before{content:"";display:inline-block;width:8px;height:10px;margin-right:6px;background:currentColor;clip-path:polygon(0 0,100% 50%,0 100%);vertical-align:-1px}#run-all::before{margin-right:0!important}
+:is(.run-one,.grp-run,#run-all:not(.run-busy,.run-prog))::before{content:"";display:inline-block;width:8px;height:10px;margin-right:6px;background:currentColor;clip-path:polygon(0 0,100% 50%,0 100%);vertical-align:-1px}:is(#run-all,.grp-run)::before{margin-right:0!important}
 .rowactions :is(.edit,.copy-one):hover{background:var(--n100);filter:none}
 .jobs-table tr[data-id]:is(:hover,.selected) .run-one,.rowactions .run-one:focus-visible{background:var(--act);color:var(--n0);border-color:var(--act)}
 .jobs-table tr[data-id] .run-one:hover{background:var(--a700);filter:none}
@@ -2697,7 +2695,7 @@ body:has(.autosave-state.is-saving) .autosave-mark{background:var(--a500);box-sh
 .sf-num em{font-style:normal}
 .sf-tog{display:inline-flex;align-items:center;gap:9px;cursor:pointer;font-size:var(--f-3);color:var(--n900)}
 .sf-tog input{position:absolute;opacity:0;pointer-events:none}
-.sf-tog i{position:relative;flex:none;width:36px;height:20px;border-radius:var(--rad-m);background:var(--n200);transition:background .15s}
+.sf-tog i{position:relative;flex:none;width:36px;height:20px;border-radius:99px;background:var(--n200);transition:background .15s}
 .sf-tog i::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--n0);box-shadow:0 1px 2px color-mix(in srgb,var(--n950) 20%,transparent);transition:left .15s}
 .sf-tog input:checked+i{background:var(--a500)}.sf-tog input:checked+i::after{left:18px}
 .sf-tog input:focus-visible+i{outline:2px solid var(--a400);outline-offset:2px}
@@ -2840,9 +2838,9 @@ body:has(.autosave-state.is-saving) .autosave-mark{background:var(--a500);box-sh
 .lg-tools button{height:30px;padding:0 12px;font-size:var(--f-2);white-space:nowrap}
 .lg-count{font-size:var(--f-2);color:var(--sub);white-space:nowrap}
 .lg-lines{flex:1;min-height:0;overflow:auto;padding:6px 0;background:var(--n900);color:var(--n150);font:12px/1.55 Consolas,"MS Gothic",monospace}
-/* 種類（ERROR など）は、ある行にだけ出す。無い行に空の列を置かない */
-.lg-ln{display:grid;grid-template-columns:86px auto minmax(0,1fr);gap:8px;padding:1px 12px;align-items:baseline}
-.lg-ln b:empty{display:none}.lg-ln b:empty+span{grid-column:2/-1}.lg-ln time{color:var(--a400)}.lg-ln b{font-weight:700}
+/* 種類（ERROR など）は、ある行にだけ、本文の上に出す。本文の頭は、どの行もそろう */
+.lg-ln{display:grid;grid-template-columns:86px minmax(0,1fr);gap:0 8px;padding:1px 12px;align-items:baseline}
+.lg-ln b:empty{display:none}.lg-ln>:is(b,span){grid-column:2}.lg-ln time{color:var(--a400)}.lg-ln b{font-weight:700}
 .lg-ln span{white-space:pre-wrap;overflow-wrap:anywhere}
 .lg-ln.is-error{background:var(--r800);color:var(--r150)}.lg-ln.is-error b{color:var(--r300)}
 .lg-ln.is-warning{background:var(--w800);color:var(--w100)}.lg-ln.is-warning b{color:var(--w200)}
@@ -3270,7 +3268,6 @@ main:has(#layouts.on,#joins.on,#mqueries.on)>.subnav{margin-bottom:0}
 .grp-live i b{display:block;height:100%;background:linear-gradient(90deg,var(--a400),var(--a500));transition:width .3s}
 .grp-live em{font-style:normal;color:var(--r600)}
 /* グループを実行: 行の「実行」（塗り）より静かに置き、触れると全件実行と同じ青緑になる。子のグループは枠だけ */
-.grp-run svg{fill:currentColor;stroke:none}
 .grp-run{height:30px;display:inline-flex;align-items:center;gap:6px;padding:0 13px;font-size:var(--f-2);white-space:nowrap;background:var(--n0);color:var(--a600);border:1px solid var(--n200)}
 .grp-run:hover{background:var(--a500);border-color:var(--a500);color:var(--n0);filter:none}
 .grp-run:disabled{opacity:.55}
@@ -3558,10 +3555,13 @@ body{grid-template-columns:188px minmax(0,1fr)}
 body>main{grid-column:2;width:auto;max-width:var(--shell-max);margin:0 var(--app-gutter);padding:0;align-self:stretch}
 body>footer{grid-column:2;grid-row:3;height:30px;padding:0 var(--app-gutter);display:flex;align-items:center;gap:8px;background:var(--page);border-top:1px solid var(--n150)}
 #jobs-head th{background:var(--page)}
-/* 有効・無効は、どちらも同じ形のつまみ。押すと切り替わることが、説明を読まなくても分かる。種類の札は灰 */
+/* 有効・無効は、どちらも同じ形のつまみ（共通設定・対象の編集のつまみと同じ色と形）。押すと切り替わることが、説明を読まなくても分かる。種類の札は灰 */
 .jobs-table .state{display:inline-flex;align-items:center;gap:5px;min-width:0;padding:3px 0;background:transparent;border-color:transparent;color:var(--n700);font-weight:600;white-space:nowrap}
-.jobs-table .state::before{content:"";flex:none;width:20px;height:12px;border-radius:99px;background:radial-gradient(circle at 14px 50%,var(--n0) 4px,transparent 4.5px) var(--g500)}
-.jobs-table .state.off{color:var(--n600)}.jobs-table .state.off::before{background:radial-gradient(circle at 6px 50%,var(--n0) 4px,transparent 4.5px) var(--n400)}
+.jobs-table .state::before,#m-enabled{flex:none;width:22px;height:13px;border-radius:99px;background:radial-gradient(circle at 15.5px 50%,var(--n0) 4.5px,transparent 5px) var(--a500)}
+.jobs-table .state::before{content:""}#m-enabled{appearance:none;width:30px!important;height:17px!important;min-width:0;padding:0;border:0;cursor:pointer;background:radial-gradient(circle at 21.5px 50%,var(--n0) 6.5px,transparent 7px) var(--a500)}
+.jobs-table .state.off{color:var(--n600)}.jobs-table .state.off::before{background:radial-gradient(circle at 6.5px 50%,var(--n0) 4.5px,transparent 5px) var(--n400)}
+#m-enabled:not(:checked){background:radial-gradient(circle at 8.5px 50%,var(--n0) 6.5px,transparent 7px) var(--n400)}
+.grp-chip small{font-size:var(--f-1);font-weight:400;color:var(--sub)}
 .jobs-table .state:hover{border-color:transparent;box-shadow:none;color:var(--a700)}
 .jobs-table .src-tag{background:var(--n100);color:var(--n700);font-weight:600}
 /* 押せない字（見出し・種類の札）は墨色。藍は、押せる物だけ */
