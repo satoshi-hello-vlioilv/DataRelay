@@ -340,8 +340,9 @@ fn check(app: &AppHandle, site: &crate::site::Site, to: PathBuf, visible: bool) 
     let hidden = until(&|| shown(false));
     show(app);
     let back = until(&|| shown(true));
-    w.iter().for_each(|w| _ = w.eval("document.querySelector('.sv-exit>button').click()"));
-    let tray = until(&|| shown(false));
+    // ボタンは、画面が起動したあとで描かれる
+    let press = || w.iter().for_each(|w| _ = w.eval("document.querySelector('.sv-exit>button')?.click()"));
+    let tray = until(&|| shown(false) || (press(), false).1);
     show(app);
     let told = json!({"opened": opened, "first": first, "hidden": hidden, "back": back, "tray": tray, "screen": screen});
     let _ = std::fs::write(to, told.to_string());
