@@ -157,13 +157,13 @@ class ServerTest(unittest.TestCase):
     c.settimeout(3)
     self.assertNotEqual(c.connect_ex((ip,self.s.port)),0,ip)
 
- def test_window_only_work_is_refused_in_words(self):
-  for p in ('pick-file','pick-folder','open-path','restart-app','stay-resident','app-cleanup','release/publish','release/set','defaults/apply','shortcut/make','users-root'):
-   s,b=self.s.json('POST','/api/'+p,{})
-   self.assertEqual((s,b['kind']),(501,'window_only'),p);self.assertIn('サーバー版',b['error'])
-  for p in ('release/brief','release/update','defaults/offer','shortcut'):self.assertEqual(self.s.json('GET','/api/'+p)[0],501,p)
+ def test_work_that_cannot_be_done_here_is_refused_in_words(self):
+  for p in ('pick-file','pick-folder','open-path'):
+   s,b=self.s.json('POST','/api/'+p,{});self.assertEqual((s,b['kind']),(501,'not_here'),p);self.assertTrue(b['error'],p)
+  for m,p in (('POST','release/publish'),('POST','defaults/apply'),('GET','shortcut'),('GET','users-root'),('POST','restart-app')):
+   self.assertEqual(self.s.json(m,'/api/'+p,*([{}] if m=='POST' else []))[0],404,'デスクトップ版だけの受け口は、もう無い: '+p)
   s,b=self.s.json('GET','/api/desktop-status')
-  self.assertEqual((s,b['shell'],b['place']),(200,'server','server'))
+  self.assertEqual((s,b['shell'],bool(b['exe'])),(200,'server',True))
 
  def test_only_the_server_itself_can_stop_it(self):
   """管理する人でも、ブラウザーからは終えられない。サーバー本体で開いた人（窓の前の人）は終えられる。"""

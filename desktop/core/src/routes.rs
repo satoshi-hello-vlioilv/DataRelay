@@ -4,18 +4,17 @@ use crate::fieldshape::Shape;
 use crate::http::{Ask, Reply};
 use crate::paths::{self, Bases};
 use crate::{
-    accdb, applog, cleanup, config, diag, edits, folderlist, folderquery, joinplan, joinrun, login, masters, mqueries, period, places,
-    post, poststeps, schedule, serve, textread, version, viewer, writer,
+    accdb, applog, config, diag, edits, folderlist, folderquery, joinplan, joinrun, login, masters, mqueries, period, places, post,
+    poststeps, schedule, serve, textread, version, viewer, writer,
 };
 use crate::{
-    bundle, defaults, defaultsapply, defaultswrite, favicon, inspectroutes, inspecttask, instance, mpreview, navidiag, postpreview,
-    releasepub, releaseset, releasestatus, releaseupdate, releasewatch, residency, restart, rnelayout, rnemaster, runsplit, shortcut,
-    splitbatch, splittrial, usersroot, validate, variantscount, variantsroutes,
+    bundle, favicon, inspectroutes, inspecttask, mpreview, navidiag, postpreview, residency, rnelayout, rnemaster, runsplit, splitbatch,
+    splittrial, validate, variantscount, variantsroutes,
 };
 use chrono::{Datelike, Local, NaiveDateTime};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 
 type Handler = fn(&Core, &Ask, &[String]) -> Reply;
 
@@ -23,12 +22,6 @@ type Handler = fn(&Core, &Ask, &[String]) -> Reply;
 /// 受け口の先頭の `.get` で落ちる（Flask の 500）。Rust は受け口の手前で、決めた失敗の答え（`Reply::body_not_dict`）を返す（段 6）。
 /// 表に足すのは、Python が同じ入力で 500 になると試験（tests/test_rust_nondict.py）で確かめた道だけ。
 pub const DICT_BODY_ROUTES: &[(&str, bool)] = &[
-    ("/api/app-cleanup", false),
-    ("/api/release/inspect", false),
-    ("/api/release/publish", false),
-    ("/api/release/set", false),
-    ("/api/release/dir", false),
-    ("/api/release/remove-version", false),
     ("/api/run-split-state", false),
     ("/api/split-trial-batch", true),
     ("/api/period-control-points", true),
@@ -40,8 +33,6 @@ pub const DICT_BODY_ROUTES: &[(&str, bool)] = &[
     ("/api/rne-master/clear-blocks", false),
     ("/api/rne-shape", true),
     ("/api/period-targets", true),
-    ("/api/defaults/apply", false),
-    ("/api/defaults/remove-items", false),
     ("/api/navigator-api/search-roots", false),
     ("/api/navigator-api/scan", false),
     ("/api/navigator-api/select", false),
@@ -77,7 +68,6 @@ pub const DICT_BODY_ROUTES: &[(&str, bool)] = &[
 /// 道は `DICT_BODY_ROUTES` にもあること（force の別を借りる）。表に足すのは、Python がその項目で必ず 500 になると、
 /// 受け口のソースを読み、試験（tests/test_rust_fieldshape.py）で確かめた項目だけ。項目は Python が読む順に並べ、読む前に答える枝が無い物に限る。
 pub const FIELD_SHAPE_ROUTES: &[(&str, &[(&str, Shape)])] = &[
-    ("/api/defaults/remove-items", &[("names", Shape::Iter)]),
     ("/api/navigator-api/search-roots", &[("roots", Shape::Iter)]),
     ("/api/navigator-api/scan", &[("roots", Shape::Iter)]),
     ("/api/log/delete-lines", &[("lines", Shape::SetOf)]),
@@ -101,16 +91,9 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/docs", version::get_docs),
     ("GET", "/api/docs/<doc_id>", version::get_doc),
     ("POST", "/api/path-convert", places::post_path_convert),
-    ("GET", "/api/users-root", places::get_users_root),
     ("GET", "/api/navigator-api-status", navidiag::get_status),
-    ("GET", "/api/release/restart-check", restart::get_check),
     ("GET", "/api/residency", residency::get_residency),
-    ("POST", "/api/app-cleanup", cleanup::post_cleanup),
-    ("GET", "/api/instance", instance::get_instance),
     ("GET", "/api/background-tasks", residency::get_background_tasks),
-    ("POST", "/api/release/inspect", releasepub::post_inspect),
-    ("POST", "/api/release/publish", releasepub::post_publish),
-    ("GET", "/api/release/progress", releasepub::get_progress),
     ("GET", "/favicon.ico", favicon::get_favicon),
     ("POST", "/api/run-split-state", runsplit::post_state),
     ("GET", "/api/split-trial/options", splittrial::get_options),
@@ -125,26 +108,7 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/variants/count", variantscount::post_variants_count),
     ("POST", "/api/rne-master", rnemaster::post_master),
     ("POST", "/api/rne-master/clear-blocks", rnemaster::post_clear_blocks),
-    ("GET", "/api/release/status", releasestatus::get_status),
-    ("POST", "/api/release/set", releaseset::post_set),
-    ("POST", "/api/release/dir", releaseset::post_dir),
-    ("GET", "/api/release/brief", releasewatch::get_brief),
-    ("POST", "/api/release/check", releasewatch::post_check),
-    ("GET", "/api/release/update", releaseupdate::get_update),
-    ("GET", "/api/release/titles", releaseupdate::get_titles),
-    ("POST", "/api/release/recommend", releaseupdate::post_recommend),
-    ("POST", "/api/release/remove-version", releaseset::post_remove),
-    ("GET", "/api/shortcut", shortcut::get_state),
-    ("POST", "/api/shortcut/make", shortcut::post_make),
-    ("POST", "/api/shortcut/decline", shortcut::post_decline),
-    ("GET", "/api/defaults", defaults::get_state),
-    ("GET", "/api/defaults/offer", defaults::get_offer),
-    ("POST", "/api/defaults/save", defaultswrite::post_save),
-    ("POST", "/api/defaults/apply", defaultsapply::post_apply),
-    ("POST", "/api/defaults/remove-items", defaultswrite::post_remove_items),
-    ("POST", "/api/defaults/delete", defaultswrite::post_delete),
     ("POST", "/api/rne-shape", rnelayout::post_shape),
-    ("POST", "/api/users-root", usersroot::post_set),
     ("POST", "/api/period-targets", rnelayout::post_period_targets),
     ("GET", "/api/navigator-api/requirement", navidiag::get_requirement),
     ("POST", "/api/navigator-api/search-roots", navidiag::post_search_roots),
@@ -256,8 +220,6 @@ pub struct Core {
     /// 分け方を試す状態（splitbatch.rs）
     pub(crate) splits: crate::splitbatch::State,
     me: OnceLock<std::sync::Weak<Core>>,
-    /// 配る版を読み直す係の状態（最後に読んだ結果・知らせた版。releasewatch.rs）
-    pub(crate) watch: Arc<Mutex<releasewatch::Watch>>,
 }
 
 /// 答えられなかった理由。

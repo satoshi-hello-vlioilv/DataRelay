@@ -10,12 +10,10 @@ import json,os,subprocess,sys,unittest
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import golden  # noqa: E402
-import test_rust_defaults as D  # noqa: E402
+from apptree import AppTree,ROOT,get  # noqa: E402
 from test_rust_config import full_cfg  # noqa: E402
 
-ROOT=D.U.ROOT
 sys.path[:0]=[str(ROOT/'lib')]
-get=D.get
 
 
 class Cp932Test(unittest.TestCase):
@@ -48,10 +46,7 @@ class Cp932Test(unittest.TestCase):
   self.assertEqual(bad[:10],[],f'{len(bad)} 文字が食い違う')
 
 
-class CapabilitiesParityTest(D.DefaultsParityTest):
- test_full_defaults=test_missing_and_broken_defaults=test_odd_shapes_go_to_python=test_unreachable_and_dev_tree=test_offer_in_installed_app=None
- test_offer_diff_buckets=test_restart_check_when_idle=None
-
+class CapabilitiesParityTest(AppTree):
  accdb_compared=True
 
  def mask(self,v,name,side):

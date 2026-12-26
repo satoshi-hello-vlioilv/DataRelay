@@ -1,10 +1,5 @@
-"""ユーザーごとのデータの置き場（GET・POST /api/users-root。desktop/core/src/usersroot.rs・段 R1）が、Python（lib/navi_web.py）と同じ結果になるか。
-
-書き込む（置き場の config\\install.json・ユーザーのフォルダーの写し）ので、リポジトリそのものではなく、試験ごとの小さなアプリの場所
-（app.py・lib・templates・config の写し）と配布の置き場を作り、config\\local.json でその置き場を指す。片方を Python、片方を Rust が受け持ち、
-同じ問い合わせを同じ順で流して、答えと、置き場に残った物（install.json の中身・写されたユーザーのフォルダー）を比べる。
-実行: python -m unittest tests.test_rust_usersroot -v
-"""
+"""小さなアプリの場所（app.py の目印・lib・templates・static・config の写し）と置き場を試験ごとに作り、同じ問い合わせを
+Python（写し取った答え。tests/golden.py）と Rust に流して比べる仕立て。試験は持たない。test_rust_accdb・test_rust_residency が継ぐ。"""
 import hashlib,json,os,re,shutil,subprocess,sys,time,unittest
 from pathlib import Path
 
@@ -16,18 +11,18 @@ from test_rust_paths import ref_python  # noqa: E402
 import golden  # noqa: E402
 import materials  # noqa: E402
 
-post,NOW,ASK,ROOT=W.post,W.NOW,W.ASK,test_rust_save.ROOT
+NOW,ASK,ROOT=W.NOW,W.ASK,test_rust_save.ROOT
 
 
 def get(path):return {'method':'GET','path':path,'body':''}
 
 
-class UsersRootParityTest(unittest.TestCase):
+class AppTree(unittest.TestCase):
  setUpClass=classmethod(test_rust_save.SaveParityTest.setUpClass.__func__)
  tearDownClass=classmethod(test_rust_save.SaveParityTest.tearDownClass.__func__)
  paths,twin=(getattr(test_rust_save.SaveParityTest,k) for k in ('paths','twin'))
 
- # --- 段 9e: Python 側の答え・置き場の残りを、写し取った答えで置き換える道具（この群の継ぎ先の試験すべてが借りる） ---
+ # --- 段 9e: Python 側の答えを、写し取った答えで置き換える道具 ---
  # 写しの置き場は、継いだ試験ファイルごと（tests/parity/expected/<試験ファイル名>.json.gz）。鍵は、Python の答えを決める頼みの全部:
  # 問い合わせの並び・環境変数（置き場の指し方・利用者名など）・Python が動く前の置き場の中身・設定の材料（cfg・sql・旗）・流す台本。
  # 材料の設定の写し（SQLite）は Python が作る（py_make）が、Python 側の答えは写しを読むので、Python 側の材料づくりは写しを使うときは省く（Rust 側は作る）。
@@ -129,7 +124,7 @@ class UsersRootParityTest(unittest.TestCase):
  def env(self,name):
   e=test_rust_save.SaveParityTest.env(self,name)
   me=getattr(self,'me','tester')
-  e.update(USERNAME=me,USER=me);e.pop('NAVI_DATA_ROOT',None)
+  e.update(USERNAME=me,USER=me,DATARELAY_RUNNER='rust');e.pop('NAVI_DATA_ROOT',None)
   if me=='tester':e['NAVI_DATA_ROOT']=str(self.t/name/'data')   # alice のときは環境で決めない（ユーザーごとのデータを使う形）
   return e
 
@@ -177,37 +172,6 @@ class UsersRootParityTest(unittest.TestCase):
   text=text.replace(name+side,'<S>')
   return json.loads(text)
 
- def tree(self,place):
-  """置き場に残った物（install.json の中身・ユーザーのフォルダーの名前と中身）。"""
-  out={}
-  for f in sorted(Path(place).rglob('*')):
-   if f.is_file():
-    out[f.relative_to(place).as_posix()]=json.loads(f.read_text(encoding='utf-8')) if f.name=='install.json' else f.read_text(encoding='utf-8')
-  return out
-
- def py_root(self,name,reqs,app,place):
-  """この試験の Python 側: 答えの並びと、置き場に残った物（印つき）。写しがあれば Python を起こさない（段 9l。鍵は問い合わせと、置き場の名前・利用者）。
-  この PC のホームの場所は、流す人で違うので <HOME> にして写す。"""
-  home=json.dumps(str(Path.home()))[1:-1]
-  out=lambda v:json.loads(json.dumps(v,ensure_ascii=False).replace(home,'<HOME>'));back=lambda v:json.loads(json.dumps(v,ensure_ascii=False).replace('<HOME>',home))
-  nest=lambda ps,f:[dict(p,body=json.dumps(f(json.loads(p['body'])),ensure_ascii=False)) if p['status']!=500 else {'status':500,'body':''} for p in ps]
-  inner=[dict(q,body=json.dumps(out(json.loads(q['body'])),ensure_ascii=False)) if q.get('body') else q for q in reqs]
-  def live():
-   ans=self.py(name,reqs,app);return {'ans':nest(ans,out),'tree':out(self.mask(self.tree(place),name[:-2],'py'))}
-  v=golden.answer(self.gmod(),'root',{'name':name,'reqs':inner,'me':getattr(self,'me','tester')},self.t,live,salt=ASK)
-  return nest(v['ans'],back),back(v['tree'])
-
- def run_both(self,reqs,name,extra_dirs=()):
-  for side in ('py','rs'):
-   (self.t/(name+side)).mkdir()
-  apps={s:self.app_tree(name+s) for s in ('py','rs')}
-  # Python は設定の DB が要る（受け口は設定を読む）。Rust も同じ写しを読む
-  base=name+'base';self.t.joinpath(base).mkdir(exist_ok=True)
-  for s in ('py','rs'):
-   self.py_make(name+s)
-  (py,left),rs=self.py_root(name+'py',reqs,*apps['py']),self.rust(name+'rs',reqs,apps['rs'][0])
-  return py,rs,apps,left
-
  def py_make(self,name,cfg=None,sql=()):
   """材料の設定の写し（基本の設定）。段 9f: 写し取った材料が使える Linux では、Python を起こさず標準の sqlite3 で置く（tests/materials.py）。"""
   def live(code,n,stdin,*args):
@@ -216,70 +180,24 @@ class UsersRootParityTest(unittest.TestCase):
    return json.loads(r.stdout.strip().splitlines()[-1]) if r.stdout.strip() else None
   materials.gold_py(self,MAKE,name,json.dumps({'cfg':cfg or full_cfg(''),'sql':list(sql)},ensure_ascii=False),(),True,live)
 
- def test_users_root(self):
-  new=lambda s:str(self.t/('urS'.replace('S','')+s)/'newusers')
-  reqs=[get('/api/users-root')]
-  # 新しい置き場の名前は、試験の側ごとの場所の下にする（本文へ書く値なので、側ごとに組み立てる）
-  def seq(side):
-   n=str(self.t/('ur'+side)/'newusers');file_=str(self.t/('ur'+side)/'app'/'app.py')
-   return [get('/api/users-root'),post('/api/users-root',{'value':n,'dry':True}),post('/api/users-root',{'value':'  '+n+'  ','dry':1}),
-           post('/api/users-root',{'dry':True}),post('/api/users-root',{'value':''}),post('/api/users-root',{'value':file_,'dry':True}),
-           post('/api/users-root',{'value':n}),get('/api/users-root'),post('/api/users-root',{'value':n}),
-           post('/api/users-root',{'value':''}),get('/api/users-root'),post('/api/users-root','null'),
-           post('/api/users-root',{'value':file_}),post('/api/users-root',{'value':str(Path.home()/'datarelay_users_probe'),'dry':True}),
-           post('/api/users-root',{'value':n,'dry':0}),post('/api/users-root',{'value':n,'dry':False}),get('/api/users-root'),post('/api/users-root',{'value':''})]
-  for side in ('py','rs'):(self.t/('ur'+side)).mkdir()
-  apps={s:self.app_tree('ur'+s) for s in ('py','rs')}
-  for s in ('py','rs'):self.py_make('ur'+s)
-  py,left=self.py_root('urpy',seq('py'),*apps['py']);rs=self.rust('urrs',seq('rs'),apps['rs'][0])
-  reqs=seq('py')
-  for i,(q,p,x) in enumerate(zip(reqs,py,rs)):
-   what=f'{i}: {q["method"]} {q["path"]} {q.get("body","")[:100]}'
-   self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {what}')
-   a,b=[(r['status'],json.loads(r['body'])) for r in (x,p)]
-   for r,side,v in ((x,'rs',a),(p,'py',b)):
-    if isinstance(v[1],dict) and isinstance(v[1].get('copied'),list):v[1]['copied']=sorted(v[1]['copied'])
-   self.assertEqual(self.mask(a,'ur','rs'),self.mask(b,'ur','py'),what)
-  self.assertEqual(self.mask(self.tree(apps['rs'][1]),'ur','rs'),left,'置き場に残った物が違う')
-  r=[json.loads(x['body']) for x in py]
-  # 見本が中身を持っていること
-  self.assertEqual((r[0]['ok'],r[0]['users'],r[0]['name'],r[0]['inUse']),(True,['alice','bob'],'tester',False));self.assertTrue(r[0]['mine'].endswith('tester'))
-  self.assertEqual((r[1]['dry'],r[1]['reachable'],r[1]['same']),(True,True,False));self.assertFalse(r[5]['reachable']);self.assertTrue(r[3]['same'],'値なし＝既定の置き場のまま')
-  self.assertEqual((r[6]['changed'],r[6]['copied'].__len__()),(True,2));self.assertEqual(r[8]['changed'],False,'同じ場所なら何もしない')
-  self.assertEqual((py[12]['status'],r[12]['ok']),(400,False),'届かない置き場は保存しない');self.assertTrue(r[13]['dry']);self.assertEqual(r[14]['changed'],True,'dry が偽なら実際に変える');self.assertEqual(r[15]['changed'],False)
-  self.assertEqual(r[7]['configured'].endswith('newusers'),True);self.assertEqual(r[10]['configured'],'','空にすると既定へ戻る')
-
- def test_in_use_and_restart(self):
-  """ユーザーごとのデータを使っている写し（環境で決めていない）は、置き場を変えると開き直しが要る（restart）。"""
-  self.me='alice'
+ def both(self,name,reqs,setup=None,installed=False,me='tester',cfg=None,expect_pass=(),local=True,git=False,sql=()):
+  for s in ('py','rs'):(self.t/(name+s)).mkdir()
+  apps={}
+  for s in ('py','rs'):
+   app,place=self.app_tree(name+s,installed=installed)
+   if not local:(app/'config'/'local.json').unlink()
+   if git:(app/'.git').mkdir()
+   if setup:setup(app,place,name+s)
+   apps[s]=(app,place)
+  self.me=me
   try:
-   (self.t/'uipy').mkdir();(self.t/'uirs').mkdir()
-   apps={s:self.app_tree('ui'+s,installed=True) for s in ('py','rs')}
-   for s in ('py','rs'):self.py_make('ui'+s)
-   seq=lambda side:[get('/api/users-root'),post('/api/users-root',{'value':str(self.t/('ui'+side)/'moved')})]
-   py,_=self.py_root('uipy',seq('py'),*apps['py']);rs=self.rust('uirs',seq('rs'),apps['rs'][0])
-   for i,(p,x) in enumerate(zip(py,rs)):
-    self.assertNotEqual(x['status'],0);self.assertEqual(self.mask((x['status'],json.loads(x['body'])),'ui','rs'),self.mask((p['status'],json.loads(p['body'])),'ui','py'),str(i))
-   r=[json.loads(x['body']) for x in py]
-   self.assertEqual((r[0]['inUse'],r[0]['source']),(True,'user'));self.assertTrue(r[1]['restart'])
+   self.gold_case(name,reqs,cfg=cfg,sql=list(sql),installed=installed,me=me,local=local,git=git)
+   for s in (('rs',) if self.gold_on() else ('py','rs')):self.py_make(name+s,cfg,sql)   # 材料の設定の写し。Python 側の答えを写しで読むときは、Python 側の分は要らない
+   pm=self.gold_answers(name,reqs,lambda:self.py(name+'py',reqs,apps['py'][0]));rs=self.rust(name+'rs',reqs,apps['rs'][0])
   finally:del self.me
-
- def test_python_only_bodies(self):
-  """並び・辞書の値は、Python の字の書き方が決まらないので、Rust は書かずに回す（置き場にも触らない）。"""
-  (self.t/'upy').mkdir();app,place=self.app_tree('up');self.py_make('up')
-  before=self.tree(place)
-  out=self.rust('up',[post('/api/users-root',{'value':['x']}),post('/api/users-root',{'value':{'a':1}}),post('/api/users-root',{'value':['x'],'dry':True})],app)
-  self.assertEqual([x['status'] for x in out],[0,0,0]);self.assertEqual(self.tree(place),before)
-
- def test_non_dict_body_is_a_decided_failure(self):
-  """段 6: 本文が辞書でない真の値（並び・字・数・真）は、Python が `.get` で落ちる（500）。Rust は回さず、決めた 500 の答えを返す。
-  試験は「決めた答え」で固定する（Python の Flask の HTML の頁とは文が違う）。偽の値（空の並び・0・null）は空の辞書として扱うので、ここには入れない。"""
-  qs=[post('/api/users-root',b) for b in ('[1]','"abc"','5','true')]
-  py,rs,apps,left=self.run_both(qs,'nd')
-  self.assertEqual([x['status'] for x in py],[500]*4,'前提: Python は辞書でない本文で落ちる（500）')
-  self.assertEqual([x['status'] for x in rs],[500]*4)
-  for x in rs:self.assertEqual(json.loads(x['body']),{'ok':False,'error':'問い合わせの本文が辞書ではありません'})
-  self.assertEqual(self.mask(self.tree(apps['rs'][1]),'nd','rs'),left,'置き場にも触らない（Python と同じく何も変えない）')
-
-if __name__=='__main__':
- unittest.main()
+  for i,(q,m,x) in enumerate(zip(reqs,pm,rs)):
+   what=f'{i}: {q["method"]} {q["path"]}'
+   if i in expect_pass:self.assertEqual(x['status'],0,what);continue
+   self.assertNotEqual(x['status'],0,f'Rust が答えなかった: {what}')
+   self.assertEqual(golden.rt(self.mask((x['status'],json.loads(x['body'])),name,'rs')),m['m'],what)
+  return [m['b'] for m in pm]
