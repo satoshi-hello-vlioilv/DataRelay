@@ -76,8 +76,8 @@ function draw(){
  if(!rows.length){box.innerHTML='<div class="dm-none"><h3>まだ、作ったデータがありません</h3><p>対象を実行すると、ここに種類・大きさ・頻度の地図ができます。</p><button type="button" class="secondary">対象ファイルを開く</button></div>';box.querySelector('button').onclick=()=>showPane('jobs');return}
  let grew=rows.filter(r=>r.grow>=GREW).sort((a,b)=>b.grow-a.grow),made=sum(rows,r=>r.made),guessed=rows.some(r=>r.guessed),now=rows.find(r=>r.id===pick)||rows.reduce((a,r)=>r.made>a.made?r:a);pick=now.id;
  let word=data.span>=days?`この ${PERIODS.find(p=>p[0]===days)[1]}に `:data.span>1?`${md(data.first)} からの ${data.span} 日に `:'今日は ',top=box.scrollTop;
- box.innerHTML=`<div class="dm-say"><p>${word}<b>${rows.filter(r=>r.runs).length} 件</b>の対象から <b>${guessed?'約 ':''}${big(made)}</b>（${count(sum(rows,r=>r.runs))} 回）を作り、いまの大きさは <b>${big(sum(rows,r=>r.size))}</b>（いちばん新しい物だけ）です</p>${grew.length?`<button type="button" class="dm-grew" title="${E(grew.map(r=>r.name).join('\n'))}">↑ 大きくなっている対象 ${grew.length} 件</button>`:''}${toggle('days',PERIODS,days)}</div>
- <div class="dm-row"><div class="dm-card"><div class="dm-hd">${KINDS.map((k,i)=>`<span class="dm-key"><i class="k${i}"></i><b>${k.name}</b>${k.formats.map(formatName).join('・')}<b>${big(sum(rows,r=>r.kinds[face][i]))}</b></span>`).join('')}<span class="dm-face"><small>四角の広さ</small>${toggle('face',FACES,face)}</span></div>
+ box.innerHTML=`<div class="dm-say"><p>${word}<b>${rows.filter(r=>r.runs).length} 件</b>の対象から <b>${guessed?'約 ':''}${big(made)}</b>（${count(sum(rows,r=>r.runs))} 回）を作り、いまの大きさは <b>${big(sum(rows,r=>r.size))}</b>（いちばん新しい物だけ）です</p>${grew.length?`<button type="button" class="dm-grew" title="${E(grew.map(r=>r.name).join('\n'))}">↑ 大きくなっている対象 ${grew.length} 件<span>見る ›</span></button>`:''}${toggle('days',PERIODS,days)}</div>
+ <div class="dm-row"><div class="dm-card"><div class="dm-hd">${KINDS.map((k,i)=>`<span class="dm-key" title="${face==='made'?'この期間に作った量':'いまの大きさ'}の合計つき"><i class="k${i}"></i><b>${k.name}</b>${k.formats.map(formatName).join('・')}<b>${big(sum(rows,r=>r.kinds[face][i]))}</b></span>`).join('')}<span class="dm-face"><small>四角の広さ</small>${toggle('face',FACES,face)}</span></div>
  <div class="dm-lanes"></div><div class="dm-hd dm-line"><h3>${data.days.length>60?'週':'日'}ごとに作った量</h3>${data.days.length>60?'':'<small class="dm-wk"><i></i>土日</small>'}${guessed?'<small>大きさの記録が無い回は、分かっている大きさで見積もっています</small>':''}</div><div class="dm-cols"></div>
  ${data.none.length?`<p class="dm-note"><span>まだ 1 度も作っていない対象 ${data.none.length} 件: ${E(data.none.slice(0,3).join('、'))}${data.none.length>3?`、ほか ${data.none.length-3} 件`:''}</span><button type="button" class="dm-jobs">対象ファイルで見る</button></p>`:''}</div>
  <aside class="dm-side">${detail(now)}${rank(rows)}</aside></div>`;
@@ -100,14 +100,14 @@ function fit(rows){
  let left=body.querySelector('.dm-card'),free=0,rowsNow=()=>[...at.querySelectorAll('.dm-it')].filter(b=>b.offsetLeft===b.parentNode.firstElementChild.offsetLeft).length;
  at.style.removeProperty('--air');at.innerHTML=lanes(rows,48);let least=rowsNow();   // 四角を大きくしたせいで、折り返しが増えないように
  for(let side of [140,126,112,98,84,72,60,48]){at.innerHTML=lanes(rows,side);free=room-left.offsetHeight;if(free>=chart&&rowsNow()<=least)break}
- let over=Math.max(0,free-8-chart*1.25);if(over)at.style.setProperty('--air',Math.min(18,over/2/at.children.length)+'px');
+ let over=Math.max(0,free-8-chart*1.25);if(over)at.style.setProperty('--air',Math.min(6,over/2/at.children.length)+'px');
  free=room-left.offsetHeight;columns(rows,Math.max(chart,Math.floor(free)-8))}
 /* 段ごとの四角。いちばん大きい物を決めた大きさにして、広さ（辺の 2 乗）を量に比べる */
 function lanes(rows,side){
  let max=Math.max(...rows.map(r=>r[face]),1);
  return LANES.map((l,i)=>{
   let mine=rows.filter(r=>r.lane===i).sort((a,b)=>b[face]-a[face]);if(!mine.length)return '';
-  return `<div class="dm-lane"><div><h4>${l.name}</h4><p>${mine.length} 件${l.min?`<br>作った量 ${mine.some(r=>r.guessed)?'約 ':''}${big(sum(mine,r=>r.made))}`:'<br>この期間は 0 回'}</p></div><div class="dm-shelf">${mine.map(r=>{
+  return `<div class="dm-lane"><div><h4>${l.name}</h4><p>${mine.length} 件${l.min?`<br>${face==='made'?`作った量 ${mine.some(r=>r.guessed)?'約 ':''}`:'いまの大きさ '}${big(sum(mine,r=>r[face]))}`:'<br>この期間は 0 回'}</p></div><div class="dm-shelf">${mine.map(r=>{
    let s=Math.max(6,Math.round(Math.sqrt(r[face]/max)*side)),val=face==='made'?(r.made?about(r)+big(r.made):'なし'):r.size?big(r.size):'ファイルなし';
    return `<button type="button" class="dm-it${r.id===pick?' on':''}" data-pick="${E(r.id)}" aria-pressed="${r.id===pick}" title="${E(`${r.name}\n${r.often}・いま ${big(r.size)}・作った量 ${r.made?about(r)+big(r.made):'なし'}`)}"><i style="width:${s}px;height:${s}px;border-radius:${Math.min(5,Math.round(s/7))}px;background:${fill(r.kinds[face],'to top')}"></i><span><b>${E(r.name)}</b><small>${val}・${E(kindsOf(r))}${r.grow>=GREW?`<em title="1 回の大きさが、${md(r.growFrom)} の ${r.grow.toFixed(1)} 倍">↑${r.grow.toFixed(1)} 倍</em>`:''}</small></span></button>`}).join('')}</div></div>`}).join('')}
 
