@@ -50,6 +50,26 @@
       await send({ ...before, settings_revision: after.settings_revision });
       await init();
     }
+    // 場所を選ぶ小窓: アドレスを打ち込んで決められる（2.262.0。並んでいる場所からしか選べず、Box の置き場などを指定できなかった）
+    {
+      const got = fetch('/api/pick-folder', json({ initial: '', what: '控えの置き場' })).then((x) => x.json());
+      for (let i = 0; i < 40 && !($('.fpk #fpk-at') || {}).value; i++) await sleep(100);
+      const press = async () => { $('.fpk .fpk-ok').click(); await sleep(50); };
+      $('#fpk-at').value = folder; $('#fpk-at').dispatchEvent(new Event('input', { bubbles: true }));
+      const label = $('.fpk .fpk-ok').textContent;
+      await press();
+      for (let i = 0; i < 40 && $('.fpk-ok') && $('.fpk-ok').textContent !== 'このフォルダーにする'; i++) await sleep(100);
+      await press();
+      const path = (await got).path;
+      ok('アドレスを打ち込んで、場所を決められる', label === 'この場所を開く' && path === folder, `${label} ${path}`);
+    }
+    // ほかの PC から開くアドレスの案内: 窓の最初の画面に出て、畳める（2.262.0）
+    {
+      const band = $('.sv-guide'), text = band ? band.textContent : '';
+      ($('.sv-guide-x') || { click() {} }).click();
+      const chip = $('#sv-guide-chip');
+      ok('ほかの PC から開くアドレスの案内が出て、畳める', /http:\/\/[^ ]+:\d+\//.test(text) && band.hidden && chip && !chip.hidden, text.slice(0, 90));
+    }
     // 集計表: D&D を使わず、カラムの札を押すだけで表ができる（2.1.3。Windows の窓では D&D が届かず組めなかった）
     document.querySelector('nav button[data-p="viewer"]').click();
     setViewerTable({ name: '自己診断', headers: ['工程', '作業者', '数量'], rows: [['研削', '佐藤', '3'], ['研削', '鈴木', '5'], ['検査', '佐藤', '2']] }, '');

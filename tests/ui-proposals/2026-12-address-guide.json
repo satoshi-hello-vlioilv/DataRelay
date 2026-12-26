@@ -1,0 +1,252 @@
+{
+ "topic": "社内のほかの PC から開くアドレスの案内（サーバーの PC の画面のどこに、どう出すか）",
+ "proposals": "2026-12-address-guide.js",
+ "sizes": [
+  "1728x1152",
+  "1536x864"
+ ],
+ "scenes": {
+  "shut": "まだ、ほかの PC から開けない",
+  "open": "開けるようにしてある"
+ },
+ "extra": "state・next は、加点とは別に付けた「状態が一目で分かる」「次にすることが分かる」（各 10 点。僅差のときに使う）",
+ "rounds": [
+  {
+   "n": 1,
+   "scores": {
+    "今": {
+     "order": 2,
+     "chunk": 4,
+     "hierarchy": 3,
+     "visual": 1,
+     "steps": 2,
+     "no_thinking": 1,
+     "intuitive": 3,
+     "beauty": 16,
+     "consistency": 17,
+     "deduct": -10,
+     "deducted": [
+      [
+       "状態も次にすることも画面から分からない（shut と open が同じ画面）",
+       -10
+      ]
+     ],
+     "total": 39,
+     "state": 0,
+     "next": 0,
+     "why": "ほかの PC もアドレスもどこにも出ておらず、場面の目的を果たす手がかりが無い"
+    },
+    "A": {
+     "order": 7,
+     "chunk": 6,
+     "hierarchy": 7,
+     "visual": 6,
+     "steps": 8,
+     "no_thinking": 8,
+     "intuitive": 8,
+     "beauty": 17,
+     "consistency": 17,
+     "deduct": -5,
+     "deducted": [
+      [
+       "shut の説明が「次／のアドレスで」と不自然に折り返す",
+       -5
+      ]
+     ],
+     "total": 79,
+     "state": 7,
+     "next": 8,
+     "why": "上の帯に常にアドレスとコピーが出て、小窓の主従も明快。shut は押すまで状態が読めず、登録が要ることにも触れない"
+    },
+    "B": {
+     "order": 6,
+     "chunk": 6,
+     "hierarchy": 4,
+     "visual": 5,
+     "steps": 9,
+     "no_thinking": 7,
+     "intuitive": 7,
+     "beauty": 16,
+     "consistency": 16,
+     "deduct": 0,
+     "deducted": [],
+     "total": 76,
+     "state": 7,
+     "next": 6,
+     "why": "常に見えて 1 回でコピーできるが、一番下の小さな字で気づきにくく、主な操作が目立たない。右クリックの案内が消え、IP とログインの説明も無い"
+    },
+    "C": {
+     "order": 7,
+     "chunk": 6,
+     "hierarchy": 7,
+     "visual": 7,
+     "steps": 9,
+     "no_thinking": 9,
+     "intuitive": 8,
+     "beauty": 15,
+     "consistency": 17,
+     "deduct": -5,
+     "deducted": [
+      [
+       "open でアドレスとコピーの間が空きすぎ（1536 で約 570px、1728 で約 760px）",
+       -5
+      ]
+     ],
+     "total": 80,
+     "state": 9,
+     "next": 9,
+     "why": "最初の画面の一番上で、状態・アドレス・次の操作が何も押さずに読める。ログインと代わりの IP の説明もある。表が約 72px 下がる"
+    },
+    "D": {
+     "order": 8,
+     "chunk": 7,
+     "hierarchy": 6,
+     "visual": 7,
+     "steps": 7,
+     "no_thinking": 9,
+     "intuitive": 8,
+     "beauty": 17,
+     "consistency": 16,
+     "deduct": -10,
+     "deducted": [
+      [
+       "手順 3 の IP の説明が不自然に折り返す",
+       -5
+      ],
+      [
+       "「ほかの PC で使う」と共通設定の「ほかの PC から開く」で言葉が違う",
+       -5
+      ]
+     ],
+     "total": 75,
+     "state": 8,
+     "next": 10,
+     "why": "番号・済みのチェック・今の手順の枠で次が最も分かる。窓を開くまで状態もアドレスも見えず、アドレスだけのコピーが無い"
+    },
+    "E": {
+     "order": 5,
+     "chunk": 6,
+     "hierarchy": 5,
+     "visual": 6,
+     "steps": 5,
+     "no_thinking": 5,
+     "intuitive": 7,
+     "beauty": 13,
+     "consistency": 15,
+     "deduct": 0,
+     "deducted": [],
+     "total": 67,
+     "state": 6,
+     "next": 6,
+     "why": "共通設定を開かないと見えず、赤い要対応に埋もれる。下の行との間が詰まり、アドレスの字も小さい"
+    },
+    "F": {
+     "order": 8,
+     "chunk": 7,
+     "hierarchy": 6,
+     "visual": 7,
+     "steps": 9,
+     "no_thinking": 8,
+     "intuitive": 6,
+     "beauty": 17,
+     "consistency": 15,
+     "deduct": -5,
+     "deducted": [
+      [
+       "shut は手順の帯、open は上の帯の札と場所も形も変わり、「開ける」と「開けるようにする」の言葉も揃わない",
+       -5
+      ]
+     ],
+     "total": 78,
+     "state": 7,
+     "next": 8,
+     "why": "shut は 3 つの手順が最初の画面で分かる。open は名札の無いアドレスだけになり、何のアドレスか伝わりにくい"
+    },
+    "G": {
+     "order": 4,
+     "chunk": 5,
+     "hierarchy": 5,
+     "visual": 4,
+     "steps": 4,
+     "no_thinking": 4,
+     "intuitive": 4,
+     "beauty": 14,
+     "consistency": 13,
+     "deduct": -10,
+     "deducted": [
+      [
+       "右クリックするまで、状態も次にすることも画面から分からない",
+       -10
+      ]
+     ],
+     "total": 47,
+     "state": 3,
+     "next": 4,
+     "why": "通知領域の右クリックに隠れ、詳しくない人はたどり着けない。近道としては良いが、主な入口には向かない"
+    }
+   }
+  }
+ ],
+ "chosen": "C",
+ "reason": "1 回目の 1 位（80 点。合格の下限 80 点）。2 位の A（79 点）・3 位の F（78 点）とは僅差で、「状態が一目で分かる」「次にすることが分かる」の合計も C が最も高い組（C 18・D 18・A 15・F 15）。D は総点が下限に届かない。",
+ "built": "C に、F と D の手順の番号を足した。コピーのボタンはアドレスの隣へ寄せ、名前を「アドレスをコピー」にした。読み終えたら × で畳め、道具の並びの「ほかの PC から開く」でまた開く。",
+ "after": {
+  "note": "作ったあと、同じ評価のエージェントが 2 度見た。1 度目は guide 84・version 74・picker 80。指摘（言葉の不揃い・1 文字だけの折り返し・日付の形・確認のボタンの名前・見つからない場所の言い方など）を直した後の点。version と picker は、いまある部品に足した形なので 7 案の比較はしていない",
+  "guide": {
+   "order": 8,
+   "chunk": 7,
+   "hierarchy": 7,
+   "visual": 7,
+   "steps": 9,
+   "no_thinking": 9,
+   "intuitive": 8,
+   "beauty": 17,
+   "consistency": 18,
+   "deduct": 0,
+   "deducted": [],
+   "total": 90,
+   "state": 9,
+   "next": 9,
+   "why": "状態を言い切る見出し、3 つの手順と済みのチェック、濃いボタン 1 つで、どの場面でも次にすることが読める。畳んだあともボタンにアドレスが残る。使える場面だけ帯が高く、1536 で表が下がる"
+  },
+  "version": {
+   "order": 7,
+   "chunk": 7,
+   "hierarchy": 6,
+   "visual": 7,
+   "steps": 9,
+   "no_thinking": 8,
+   "intuitive": 8,
+   "beauty": 17,
+   "consistency": 17,
+   "deduct": -5,
+   "deducted": [
+    [
+     "「サーバー」が語の途中で折り返し、行の頭が「ー」になる（採点のあと、行の頭に「ー」を置かない設定で直した）",
+     -5
+    ]
+   ],
+   "total": 81,
+   "state": 9,
+   "next": 9,
+   "why": "新しい版がある・最新・確かめられない、を色とアイコンと見出しで区別でき、替える操作も絞れている。更新履歴の長い文が画面の大半を占める"
+  },
+  "picker": {
+   "order": 7,
+   "chunk": 7,
+   "hierarchy": 7,
+   "visual": 7,
+   "steps": 8,
+   "no_thinking": 8,
+   "intuitive": 8,
+   "beauty": 17,
+   "consistency": 17,
+   "deduct": 0,
+   "deducted": [],
+   "total": 86,
+   "state": 9,
+   "next": 8,
+   "why": "よく使う場所・アドレスの欄・一覧・決めるボタンが整理され、選んでいる場所が下にいつも出る。無い場所を決めたとき、フォルダーが作られるのかは読み取れない"
+  }
+ }
+}

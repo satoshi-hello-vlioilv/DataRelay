@@ -14,6 +14,7 @@ use crate::guard::{same, Guard};
 use crate::network::{Network, Peer};
 use crate::pages;
 use crate::places;
+use crate::releases::Releases;
 use crate::roles::{self, Role, Stop, ROLES};
 use crate::session::{Sessions, Who};
 use crate::shell;
@@ -79,6 +80,8 @@ pub struct Site {
     pub network: Network,
     pub startup: Startup,
     pub versions: Versions,
+    /// 公開されている版
+    pub releases: Releases,
     /// サーバー本体で開くための鍵（起動のたびに変わる）
     pub key: String,
     pub accounts: Accounts,
@@ -361,8 +364,21 @@ impl Site {
             }
             ("POST", None) if rest == "update-page" && c.peer.here() => done(shell::show(update::PAGE).map(|_| json!({"ok": true}))),
             ("POST", None) if rest == "update-look" => done(self.look_at(c, &sent)),
-            ("POST", None) if rest == "update-drop" && c.peer.here() => done(self.versions.dropped(body)),
-            ("POST", None) if rest == "update-drop" => done(Err(ONLY_THERE.into())),
+            // 足りない仕様書を入れる（?仕様書の番号）
+            ("POST", None) if rest == "doc" => {
+                let made = datarelay_core::version::put_doc(&self.core, &c.query, body);
+                self.note(&me.name, "仕様書を登録する", made.as_deref().unwrap_or(&c.query), if made.is_ok() { 200 } else { 400 });
+                done(made.map(|_| json!({"ok": true})))
+            }
+            ("GET", None) if rest == "update-releases" => done(self.releases.show(c.query == "again")),
+            // ほかの PC から届いた物は、公開されている ZIP と同じと分かるまで、置きもしない
+            ("POST", None) if rest == "update-drop" => {
+                let known = if c.peer.here() { Ok(()) } else { self.releases.known(body) };
+                if let Err(why) = &known {
+                    self.note(&me.name, "新しい版の ZIP を渡す", why, 400);
+                }
+                done(known.and_then(|_| self.versions.dropped(body)))
+            }
             ("POST", None) if rest == "update" => done(self.change_version(me, c, &sent)),
             ("POST", None) if rest == "accounts" => done(self.add_account(me, &sent)),
             ("PUT", Some(("accounts", id))) => done(self.change_account(me, id, &sent)),
@@ -422,14 +438,22 @@ impl Site {
         self.versions.look(std::path::Path::new(sent["file"].as_str().ok_or("ZIP を選んでください")?))
     }
 
-    /// 新しい版へ替える（file）・前の版へ戻す（version）。試しに起こして動いた物へだけ替え、答えを返してからこのサーバーは終わる。
+    /// 新しい版へ替える（公開されている版 release・ZIP の場所 file）・前の版へ戻す（version）。
+    /// 試しに起こして動いた物へだけ替え、答えを返してからこのサーバーは終わる。
     fn change_version(&self, me: &Person, c: &Call, sent: &Value) -> Result<Value, String> {
-        if !c.peer.here() {
-            return Err(ONLY_THERE.into());
-        }
-        match (sent["file"].as_str(), sent["version"].as_str()) {
-            (Some(zip), None) => self.move_to(&me.name, "新しい版へ替える", || self.versions.take_zip(std::path::Path::new(zip))),
-            (None, Some(v)) => self.move_to(&me.name, "前の版へ戻す", || self.versions.take_kept(v)),
+        const NEW: &str = "新しい版へ替える";
+        match (sent["release"].as_str(), sent["file"].as_str(), sent["version"].as_str()) {
+            (Some(v), None, None) => {
+                self.move_to(&me.name, NEW, || self.releases.bring(v).and_then(|zip| self.versions.take_released(v, &zip)))
+            }
+            (None, Some(zip), None) if c.peer.here() => self.move_to(&me.name, NEW, || self.versions.take_zip(std::path::Path::new(zip))),
+            // ほかの PC からは、画面へ落とした物だけ。置いたあとで替わっていないかを、もう一度確かめる
+            (None, Some(zip), None) if std::path::Path::new(zip) == self.versions.drop_at() => self.move_to(&me.name, NEW, || {
+                let zip = std::fs::read(zip).map_err(|_| "ZIP を、もう一度落としてください")?;
+                self.releases.known(&zip).and_then(|_| self.versions.take_zip(&self.versions.drop_at()))
+            }),
+            (None, Some(_), None) => Err(ONLY_THERE.into()),
+            (None, None, Some(v)) => self.move_to(&me.name, "前の版へ戻す", || self.versions.take_kept(v)),
             _ => Err("送られた形が正しくありません".into()),
         }
         .map(|v| json!({"ok": true, "version": v}))

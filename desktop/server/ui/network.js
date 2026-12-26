@@ -1,6 +1,7 @@
 /* 共通設定の「ほかの PC から開く」: 社内のほかの PC のブラウザーから使えるようにする（network.rs）。
    上から、いまの状態と次にすること → どこまで届いているかの図 → 使う人に伝える URL の順に並べる。
    開けるまでに要ること（読み書きできる場所を決める・Windows の許可を足す）は、1 つのボタンでまとめて済ませる。
+   一覧の画面の上にも、同じ様子から「ほかの PC から開くアドレス」の帯を出す（guideBand）。畳むと、一覧の道具の並びの小さなボタンになる。
    PC を起動し直したあとも開けるか（startup.rs）は、図の先頭と、そのすぐ下の 1 行に出す。 */
 if(SV.manage)(() => {
 'use strict';
@@ -32,11 +33,11 @@ function band(){
  let need=!now.places,used=places.outside.length,go=(k,t)=>now.here?`<button type="button" data-${k}>${t}</button>`:'',far=now.here||asks()?'':'。切り替えは、サーバーの PC の画面で行ってください';
  if(now.failed)return ['is-bad','warn','開けるようにしてありますが、うまく始められませんでした',`いまは、サーバーの PC からだけ開けます。ほかのプログラムが、同じ番号（ポート ${now.port}）を使っているかもしれません<br>PC を起動し直してから、もう一度押してください`,go('open','もう一度、開けるようにする')];
  if(now.open&&now.came)return ['is-ok','many','社内のほかの PC から開けます',`最後に開かれた: ${time(now.came.at)}（${E(now.came.ip)}）${far}`,''];
- if(now.open&&!held())return ['','many','開けるようにしてあります。ほかの PC で確かめてください','サーバーを起動してから、まだ 1 台からも開かれていません。ほかの PC で下の URL を開くと、ここが「開けます」に変わります',''];
+ if(now.open&&!held())return ['','many','開けるようにしてあります。ほかの PC で確かめてください','サーバーを起動してから、まだ 1 台からも開かれていません。ほかの PC で下のアドレスを開くと、ここが「開けます」に変わります',''];
  if(now.open)return {
   needed:['is-open','warn','まだ、ほかの PC から開けません','Windows が、ほかの PC からの通信を止めています<br>押すと、Windows が 1 度だけ確かめるので、「はい」を選んでください',go('permit','Windows の許可を足す')],
   public:['is-open','warn','まだ、ほかの PC から開けません','サーバーの PC のネットワークが「パブリック」（外出先用）になっています<br>設定を開き、つながっているネットワークの「プロパティ」で「プライベート ネットワーク」を選ぶと、ここも変わります',go('settings','Windows の設定を開く')],
-  managed:['is-open','warn','まだ、1 台からも開かれていません','まず、ほかの PC で下の URL を開いてみてください<br>開けなければ、Windows の許可が会社の決まりで止められています。情報システムの担当に、許可を頼んでください',go('request','頼む文をコピー')],
+  managed:['is-open','warn','まだ、1 台からも開かれていません','まず、ほかの PC で下のアドレスを開いてみてください<br>開けなければ、Windows の許可が会社の決まりで止められています。情報システムの担当に、許可を頼んでください',go('request','頼む文をコピー')],
  }[now.firewall];
  let once=now.firewall==='needed'?'<br>押すと、Windows が 1 度だけ確かめるので、「はい」を選んでください':'';
  if(need&&!used)return ['','lock','いまは、サーバーの PC からだけ開けます','先に、対象が読み書きできる場所を決めてください',go('places','読み書きできる場所を決める')];
@@ -67,8 +68,8 @@ function draw(){
  <div class="sv-mode ${kind}">${ic(icon,22)}<div><b>${head}</b><span>${text}</span>${narrow?.length?`<details class="sv-more"><summary>絞る ${narrow.length} か所を見る</summary><ul>${narrow.map(o=>`<li>${ic('dir',16)}${E(o.path)}</li>`).join('')}</ul></details>`:''}</div>${go}</div><p class="sv-bad" role="alert"></p>
  ${lone}${map()}${wake()}
  ${now.turned_away?alone(`${E(now.turned_away.ip)} からの通信を断りました`,`社内の番号ではないため・${time(now.turned_away.at)}。社内の PC なら、この番号を開発の担当に伝えてください`):''}
- ${now.open?`<div class="sv-part"><h3>利用者に伝える URL</h3><small>「利用者」に登録した名前とパスワードで入ります</small></div>
- <div class="sv-url"><div><b>${E(url||'')}</b>${other?`<small>開けない PC では ${E(other)}<button type="button" class="sv-text" data-other>コピー</button></small>`:''}</div><button type="button" class="secondary" data-guide>案内の文をコピー</button><button type="button"${weight('url')} data-url>URL をコピー</button></div>`:''}
+ ${now.open||url?`<div class="sv-part"><h3>利用者に伝えるアドレス</h3><small>${now.open?'ブラウザー（Edge・Chrome）に入れると開きます。「利用者」に登録した名前とパスワードで入ります':'開けるようにすると、このアドレスで使えます'}</small></div>
+ <div class="sv-url${now.open?'':' is-off'}"><div><b>${E(url||'')}</b>${other?`<small>開けない PC では ${E(other)}${now.open?'<button type="button" class="sv-text" data-other>コピー</button>':''}</small>`:''}</div>${now.open?`<button type="button" class="secondary" data-guide>案内の文をコピー</button><button type="button"${weight('url')} data-url>アドレスをコピー</button>`:''}</div>`:''}
  <div class="sv-foot"><p class="sv-care">${ic('open',16)}<span><b>通信は、まだ暗号化していません。</b>社内だけで使い、ほかで使っているパスワードは使わないでください。</span></p>${now.open&&now.here?'<button type="button" class="sv-stop" data-shut>開けないようにする</button>':''}</div>`;
  let on=(k,f)=>{let b=pane.querySelector(`[data-${k}]`);if(b)b.onclick=()=>f(b)},copy=text=>async b=>{let t=b.textContent;b.textContent=await toClipboard(text())?'コピーしました':'コピーできませんでした';setTimeout(()=>{b.textContent=t},2000)};
  let to=cat=>()=>$(`#settings-nav [data-cat="${cat}"]`).click();
@@ -88,7 +89,38 @@ async function open(permit){
  });
  if(!done&&permit&&!now.open)SV.confirm(pane.querySelector('.sv-bad'),'Windows の許可を足さずに、開けるようにしますか','会社で許可を済ませてある PC なら、このまま使えます。そうでなければ、許可を足すまで、ほかの PC からは開けません。','許可を足さずに進む',()=>open(false));
 }
-SV.addPane('network','ほかの PC から開く','使えるようにする・URL',load,'actions');
+SV.addPane('network','ほかの PC から開く','使えるようにする・アドレス',load,'actions');
 // 開けてあるのに届かないときは、ほかの欄を見ているあいだも気づけるようにする
-SV.ask('GET','network').then(j=>{now=j;SV.flag('network',!!trouble())}).catch(()=>{});
+const peek=()=>SV.ask('GET','network').then(j=>{now=j;SV.flag('network',!!trouble());guideBand()}).catch(()=>{});
+peek();
+/* 一覧の画面の上の帯（サーバーの PC だけ。ほかの PC の人は、もうアドレスを知っている）。
+   状態を言い切り、次にすることを 1 つだけ濃いボタンにする。伝え終わったら × で畳め、道具の並びのボタンでまた開く */
+const FOLD='svGuideFold';
+function guideBand(){
+ if(SV.far)return;
+ let at=$('#jobs .jobbar'),z=$('#sv-guide'),chip=$('#sv-guide-chip');if(!at)return;
+ if(!z){
+  z=document.createElement('section');z.id='sv-guide';z.className='sv-guide';z.setAttribute('aria-label','ほかの PC から開く');at.before(z);
+  chip=document.createElement('button');chip.type='button';chip.id='sv-guide-chip';chip.className='tbtn sv-chip';chip.title='ほかの PC から開くアドレスを出します';chip.innerHTML=ic('many',16)+'<span>ほかの PC から開く</span>';
+  chip.onclick=()=>{delete localStorage[FOLD];peek()};
+  $('#jobs .jobbar .jb-sp').after(chip);
+  // 開けるようにした・利用者を足したあとで一覧へ戻ると、帯も変わる
+  $('.appbar nav [data-p="jobs"]').addEventListener('click',peek);
+ }
+ let fold=localStorage[FOLD]==='1',[url,other]=urls(),stop=now.failed||held(),need=!now.people;
+ z.hidden=fold;chip.hidden=!fold;
+ if(fold){chip.lastChild.innerHTML='ほかの PC から開く '+(stop&&now.open?'<small class="is-bad">止まっています</small>':now.open&&!need?`<small>${E(url.replace(/^https?:\/\/|\/$/g,''))}</small>`:'<small>まだ開けません</small>');return}
+ let step=(n,t,on,ok)=>`<li class="${ok?'is-done':on?'is-now':''}"><i>${ok?ic('ok',13):n}</i>${t}</li>`,steps=`<ol>${step(1,'開けるようにする',!now.open||stop,now.open&&!stop)}${step(2,'利用者を登録する',now.open&&!stop&&need,!need)}${step(3,'アドレスを伝える',now.open&&!stop&&!need,now.came)}</ol>`;
+ let go=(cat,t,sub)=>`<button type="button"${sub?' class="secondary"':''} data-to="${cat}">${t}</button>`,ready=now.open&&!stop&&!need;
+ z.className='sv-guide'+(now.open&&stop?' is-warn':'');
+ z.innerHTML=`${ic(now.open&&stop?'warn':'many',22)}<div class="sv-guide-main">`+(ready
+  ?`<b>ほかの PC では、このアドレスをブラウザーで開きます</b><div class="sv-guide-url"><code>${E(url||'')}</code><button type="button" data-copy="url">アドレスをコピー</button><button type="button" class="secondary" data-copy="guide">案内の文をコピー</button></div><small>「利用者」に登録した名前とパスワードで入ります${other?`・開けない PC では <span>${E(other)}</span>`:''}</small>`
+  :now.open&&stop?`<b>まだ、ほかの PC から開けません</b><small>${now.failed?`サーバーが、番号（ポート ${now.port}）を使えていません`:now.firewall==='public'?'サーバーの PC のネットワークが「パブリック」（外出先用）になっています':'Windows の許可で止まっています'}</small>`
+  :now.open?`<b>あとは、利用者を登録すると、ほかの PC から使えます</b><small>アドレスは <code>${E(url||'')}</code> です。登録した名前とパスワードで入ります</small>`
+  :`<b>いまは、この PC からだけ開けます</b><small>開けるようにすると、社内のほかの PC のブラウザーから <code>${E(url||'')}</code> で使えます</small>`)
+  +`</div>${ready?'':steps}${ready?'':now.open&&!stop?go('people','利用者を登録する'):go('network',stop?'直し方を見る':'開けるようにする')}<button type="button" class="sv-guide-x" aria-label="この案内を畳む" title="畳みます。下の「ほかの PC から開く」で、また出せます">×</button>`;
+ z.querySelector('.sv-guide-x').onclick=()=>{localStorage[FOLD]='1';guideBand()};
+ z.querySelectorAll('[data-to]').forEach(b=>b.onclick=()=>{$('.appbar nav [data-p="paths"]').click();$(`#settings-nav [data-cat="${b.dataset.to}"]`).click()});
+ z.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{let t=b.textContent;b.textContent=await toClipboard(b.dataset.copy==='url'?url:guide())?'コピーしました':'コピーできませんでした';setTimeout(()=>{b.textContent=t},2000)});
+}
 })();

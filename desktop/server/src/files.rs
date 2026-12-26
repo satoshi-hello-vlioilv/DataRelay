@@ -63,8 +63,9 @@ impl Want {
 #[cfg(windows)]
 fn unseen(m: &Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
-    const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
-    m.file_attributes() & HIDDEN_OR_SYSTEM != 0
+    // 「システム」だけの物は隠さない。アイコンを変えたフォルダー（Box などの同期フォルダー）に付くことがあり、エクスプローラーでも見える
+    const HIDDEN: u32 = 0x2;
+    m.file_attributes() & HIDDEN != 0
 }
 #[cfg(not(windows))]
 fn unseen(_: &Metadata) -> bool {
@@ -113,7 +114,14 @@ pub fn list(path: &Path, want: &Want, may: May) -> Result<Value, String> {
     for e in read.flatten() {
         let Ok(kind) = e.file_type() else { continue };
         // リンクは、指している先で見る
-        let Ok(m) = (if kind.is_symlink() { std::fs::metadata(e.path()) } else { e.metadata() }) else { continue };
+        let to = if kind.is_symlink() { std::fs::metadata(e.path()) } else { e.metadata() };
+        let Ok(m) = to else {
+            // 指している先を、いまは読めないフォルダー（つながっていない同期フォルダーなど）。在ることは見せ、開けない理由は開いたときに言う
+            if want.folders && kind.is_symlink() {
+                dirs.push(Item { name: e.file_name().to_string_lossy().into_owned(), size: 0, at: None });
+            }
+            continue;
+        };
         if unseen(&m) {
             continue;
         }
