@@ -56,20 +56,9 @@ const UI_CSS: &str = include_str!("../ui/server.css");
 /// ログインの前の人から受け取る大きさの上限
 const LOGIN_LIMIT: usize = 8 * 1024;
 
-/// 窓だけができる操作。サーバーでそのまま行うと、サーバーの画面にダイアログが出る・全員の画面が止まる。
-/// 選ぶ・開くの 3 つは、画面の部品（ui/files.js）が送る前に受け取るので、ふつうはここまで来ない。
-const WINDOW_ONLY: [&str; 7] = [
-    "/api/pick-file",
-    "/api/pick-folder",
-    "/api/open-path",
-    "/api/shutdown-app",
-    "/api/restart-app",
-    "/api/stay-resident",
-    "/api/app-cleanup",
-];
-/// デスクトップ版を各 PC へ配り、そこで使い始めるための仕組み（共通設定の「配布と更新」）。サーバーは写しを配って動く物ではないので、
-/// 画面に出さず（ui/server.css）、受け口も閉じる。「既定の設定」は、当てると全員の一覧が入れ替わるので、とくに通さない。
-const FOR_DESKTOPS: [&str; 4] = ["/api/release/", "/api/shortcut", "/api/defaults", "/api/users-root"];
+/// サーバーでそのまま行えない操作。はじめの 3 つ（選ぶ・開く）は、画面の部品（ui/files.js）が送る前に受け取るので、ふつうはここまで来ない。
+/// 終わりは、サーバー本体で開いている人の頼みだけを、この手前で受ける。
+const NOT_HERE: [&str; 4] = ["/api/pick-file", "/api/pick-folder", "/api/open-path", "/api/shutdown-app"];
 const ONLY_THERE: &str = "切り替えは、サーバーの PC の画面で行ってください";
 /// サーバーの PC の画面からだけ受け付ける操作。Navigator のパスワードを、暗号化していない通信に流さない。
 const ONLY_HERE: [(&str, &str); 1] = [("POST", "/api/login")];
@@ -217,8 +206,8 @@ impl Site {
             (self.quit)(true);
             return web::dress(Reply::json(200, &json!({"ok": true})), "server");
         }
-        if (method == "POST" && WINDOW_ONLY.contains(&path)) || FOR_DESKTOPS.iter().any(|p| path.starts_with(p)) {
-            return web::dress(error_reply(501, "window_only", "サーバー版では、この操作は使いません。"), "server");
+        if method == "POST" && NOT_HERE.contains(&path) {
+            return web::dress(error_reply(501, "not_here", "この操作は、ここからは使えません。"), "server");
         }
         if (method, path) == ("GET", "/api/desktop-status") {
             return web::dress(Reply::json(200, &self.info), "server");
@@ -696,10 +685,10 @@ pub async fn handle(State(site): State<Arc<Site>>, ConnectInfo(peer): ConnectInf
 
 const TOO_LARGE: &str = "送られた物が大きすぎるか、途中で切れました。";
 
-/// 名乗り。画面の「アプリ監視」が、窓の答え（desktop-status）と同じ形で読む。
+/// 名乗り。画面の「アプリ監視」が読む。
 pub fn info(version: &str, started: &str, program: &std::path::Path, exe: &std::path::Path) -> Value {
     json!({"pid": std::process::id(), "shell": "server", "shell_version": env!("CARGO_PKG_VERSION"), "version": version, "started": started,
-           "program": program, "exe": exe, "place": "server", "pointer": "", "updated_from": "", "release_note": "", "resident_reason": ""})
+           "program": program, "exe": exe})
 }
 
 #[cfg(test)]

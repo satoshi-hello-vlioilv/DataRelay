@@ -15,6 +15,14 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.259.0"
+date = "2026-12-26"
+title = "デスクトップ版だけの画面と受け口を片づけた"
+notes = [
+  "サーバー版では出していなかった、デスクトップ版だけの画面（配布と更新・起動アイコン・既定の設定・終わり方の選び方）と、その処理を消した。使い方は変わらない。",
+]
+
+[[release]]
 version = "2.258.0"
 date = "2026-12-26"
 title = "配るのをサーバー版だけにした（デスクトップ版は 2.257.0 が最後）"

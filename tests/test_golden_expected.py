@@ -22,11 +22,11 @@ NAMES='parity variantfile variantsperiod inspectrun periodrun splitpart axisnow 
 NAMES+='variantsplit rowaxis rowplan splitmerge splitdata splitmodel racers variantsrun finishvariants export extract mparse mops'.split()
 # 段 9d: 純関数・台本の答えを写しに置き換えた物（login・diagworker・accdb・inspect・log・paths は、材料を Python が作る部分を除く）
 NAMES+='navistatus mlex mlib casefold paths log inspect diagworker accdb login mdocument mdoceval'.split()
-# 段 9e: 置き場・配布・既定・起動アイコンの試験（HIER は tests/test_rust_usersroot.py の UsersRootParityTest を継ぐ群。Python の答えは gold_answers・gold_side を通して取る）と publish
-HIER='releasepub releaseset releasedir releasestatus releasewatch shortcut favicon residency defaults defaultswrite defaultsapply defaultstick exit'.split()
+# 段 9e: 小さなアプリの場所を作って比べる試験（HIER は tests/apptree.py の AppTree を継ぐ群。Python の答えは gold_answers を通して取る）と publish
+HIER='residency'.split()
 NAMES+=HIER+['publish']
 # 段 9f: 材料の設定の写し・Python の答え・Python が動いたあとの写しを、写し取った物から置く試験（GOLDPY は tests/test_rust_save.py の py を借りる群。クラスに gold_py=True がある）。
-# HIER の 13 本は、Rust 側の材料づくり（py_make）も写しから置く（tests/materials.py）
+# HIER は、Rust 側の材料づくり（py_make）も写しから置く（tests/materials.py）
 GOLDPY='axisblock post poststeps mpostpreview mqueries navidiag scheduler validate commands rnelayout variantspreview rnemaster runsplit splittrial'.split()
 # 段 9i: 読ませるファイルを一時フォルダーの下に置く画面の下読み（mpreview）
 GOLDPY+='mpreview'.split()
@@ -34,10 +34,10 @@ NAMES9I='navi localrun'.split()   # 段 9i: golden.answer を直に呼ぶ試験�
 NAMES9J='jobrun postrun'.split()   # 段 9j: 偽の DLL へつなぐ対象 1 件の実行（postrun は jobrun の run_one を借りるので、写しは試験ごとに持つ）
 # 段 9l: 残りの突き合わせ試験。GOLDPY9L は gold_py を使う物（1 つのファイルに、Python を使わない組も同居する）、NAMES9L は golden.answer を直に呼ぶ物
 GOLDPY9L='book diag fieldshape inspectroutes inspecttask join logedit masters mbundle mfolder navistatus_route nondict run runner save schedule serve splitbatch text viewer'.split()
-NAMES9L='naviscan settings_init splittrialrun usersroot variantscount'.split()
+NAMES9L='naviscan settings_init splittrialrun variantscount'.split()
 NAMES+=GOLDPY+NAMES9I+NAMES9J+GOLDPY9L+NAMES9L
 MATERIALS=ROOT/'tests'/'parity'/'materials'
-MATS=HIER+GOLDPY+GOLDPY9L+'accdb axisnow config jobrun login settings_init splitrun splittrialrun usersroot variantscount writes'.split()   # 後ろの並びは、答えは golden.answer で取り、材料だけを写しから置く物
+MATS=HIER+GOLDPY+GOLDPY9L+'accdb axisnow config jobrun login settings_init splitrun splittrialrun variantscount writes'.split()   # 後ろの並びは、答えは golden.answer で取り、材料だけを写しから置く物
 
 
 class ExpectedRecordingsTest(unittest.TestCase):
@@ -62,19 +62,15 @@ class ExpectedRecordingsTest(unittest.TestCase):
    self.assertIn('golden.answer(',src,n)
    self.assertIn('import golden',src,n)
 
- def test_hierarchy_tests_get_python_answers_only_through_the_gold_helpers(self):
-  """段 9e の継ぎ先の 13 本は、どれも UsersRootParityTest を継ぎ、Python 側の答え・置き場の残りを、基底の gold_answers・gold_side（golden.answer を呼ぶ）で取る。"""
+ def test_apptree_tests_get_python_answers_only_through_golden(self):
+  """段 9e の群は、どれも AppTree を継ぎ、Python 側の答えを、その gold_answers（golden.answer を呼ぶ）で取る。"""
   import importlib
-  base_src=(ROOT/'tests'/'test_rust_usersroot.py').read_text(encoding='utf-8')
-  self.assertIn('golden.answer(',base_src);self.assertIn('def gold_answers',base_src)
-  usersroot=importlib.import_module('test_rust_usersroot')
-  for n in HIER:
+  src=(ROOT/'tests'/'apptree.py').read_text(encoding='utf-8')
+  self.assertIn('golden.answer(',src);self.assertIn('pm=self.gold_answers(',src)
+  base=importlib.import_module('apptree').AppTree
+  for n in HIER+['accdb']:
    m=importlib.import_module(f'test_rust_{n}')
-   classes=[c for c in vars(m).values() if isinstance(c,type) and issubclass(c,unittest.TestCase) and c.__module__==m.__name__ and c.__name__.endswith('ParityTest')]
-   self.assertTrue([c for c in classes if issubclass(c,usersroot.UsersRootParityTest)],n)
-  # 比べる口（両方に流して比べる 3 つ）は、どれも Python 側を gold_answers で取る
-  for n in ('defaults','releasepub','shortcut'):
-   self.assertIn('gold_answers(',(ROOT/'tests'/f'test_rust_{n}.py').read_text(encoding='utf-8'),n)
+   self.assertTrue([c for c in vars(m).values() if isinstance(c,type) and issubclass(c,base) and c is not base],n)
 
  def test_goldpy_tests_get_python_only_through_the_save_helper(self):
   """段 9f の 14 本は、Python の答え・材料を、tests/test_rust_save.py の py（gold_py=True のとき tests/materials.py の gold_py を通る）だけで取る。"""
@@ -169,18 +165,6 @@ class ExpectedRecordingsTest(unittest.TestCase):
    w=golden.tok({'x':make(root,'\\',depth)},root);l=golden.tok({'x':make('/tmp/tmpab','/',depth)},'/tmp/tmpab')
    self.assertNotIn('RUNNER',json.dumps(w),depth)
    self.assertEqual(golden._canon_tails(w),l,depth)
-
- def test_local_export_gets_python_only_through_golden(self):
-  """段 9i: 持ち出しの JSON（local_export）を使う defaults 系 3 本は、Python の答えを `golden.answer` の道だけで取る（直に流す Python は live の中だけ）。"""
-  src=(ROOT/'tests'/'test_rust_defaults.py').read_text(encoding='utf-8')
-  body=src[src.index(' def local_export'):src.index(' def both(')]
-  self.assertIn("golden.answer(type(self).__module__,'export'",body)
-  live=body[body.index('def live():'):body.index('return golden.answer')]
-  self.assertIn('subprocess.run(',live)
-  self.assertNotIn('subprocess.run(',body.replace(live,''),'Python は live の中でだけ流す')
-  for n in ('defaultsapply','defaultstick'):
-   t=(ROOT/'tests'/f'test_rust_{n}.py').read_text(encoding='utf-8')
-   self.assertIn('self.local_export(',t,n);self.assertNotIn('EXPORT',t.replace('A.EXPORT',''),n)
 
  def test_materials_have_a_recording_for_each_test(self):
   have={p.name[:-len('.json.gz')] for p in MATERIALS.glob('*.json.gz')}
@@ -421,16 +405,6 @@ class GoldenToolTest(unittest.TestCase):
   for n in ('parity','splitpart','variantsperiod'):
    src=(ROOT/'tests'/f'test_rust_{n}.py').read_text(encoding='utf-8')
    self.assertIn('golden.now_env(',src,n);self.assertIn('golden.py_env(',src,n)
-
- def test_masks_for_the_recording_do_not_touch_windows_paths(self):
-  """写し用の印（/Users/ → /<Users>/）は Linux だけ。Windows の生の値（C:\\Users\\…）には掛けない（#251 の Windows CI で test_dry が割れた）。"""
-  import ntpath,test_rust_releasedir as RD
-  from pathlib import PureWindowsPath
-  win=str(PureWindowsPath('C:/Users/runneradmin/AppData/Local/Temp/tmpx/shared'))
-  for form in (json.dumps(win),json.dumps(win.replace('\\','/'))):
-   self.assertEqual(RD.mask_users(form,'win32'),form,'Windows では何も直さない')
-  self.assertIn('/<Users>/',RD.mask_users('"/t/Users/me"','linux'),'Linux の写しには /Users/ を残さない')
-  self.assertEqual(ntpath.normcase(win).count('\\users\\'),1)
 
 
 if __name__=='__main__':unittest.main()

@@ -1,24 +1,6 @@
-"""Windows の本物の部品（.lnk・資格情報マネージャー）を、アプリを通さずに読み書きする道具。Windows の CI だけが使う。
-Rust（desktop/core の shortcut.rs・vault.rs）が作った物を別の作りで読み、別の作りで書いた物を Rust が読めることを確かめる。"""
+"""Windows の本物の部品（資格情報マネージャー）を、アプリを通さずに読み書きする道具。Windows の CI だけが使う。
+Rust（desktop/core の vault.rs）が作った物を別の作りで読み、別の作りで書いた物を Rust が読めることを確かめる。"""
 import json
-
-
-class Shell:
- """.lnk を、文字を UTF-16 のまま渡す IShellLinkW・IPersistFile（pywin32）で作る・読む。WScript.Shell は日本語の名前を「?」に化けさせるので使わない。"""
- def __init__(self):
-  import pythoncom
-  from win32com.shell import shell
-  pythoncom.CoInitialize();self.pc,self.sh=pythoncom,shell   # COM は、使う糸ごとに初期化が要る
-
- def _link(self):
-  sc=self.pc.CoCreateInstance(self.sh.CLSID_ShellLink,None,self.pc.CLSCTX_INPROC_SERVER,self.sh.IID_IShellLink)
-  return sc,sc.QueryInterface(self.pc.IID_IPersistFile)
-
- def target(self,link):
-  sc,f=self._link();f.Load(str(link),0);return str(sc.GetPath(4)[0])   # 4 = SLGP_RAWPATH（書かれたままの道）
-
- def make(self,link,target,workdir):
-  sc,f=self._link();sc.SetPath(str(target));sc.SetWorkingDirectory(str(workdir));f.Save(str(link),0)
 
 
 class Vault:

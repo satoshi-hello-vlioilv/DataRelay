@@ -1,34 +1,27 @@
-"""GET /favicon.ico（desktop/core/src/favicon.rs・段 R10）が、Python（lib/navi_web.py の favicon）と同じ結果になるか。
-static\\favicon.ico → static\\favicon.svg → アプリの直下の favicon.ico の順に最初にある物を返し、どれも無ければ 404（空）。
-Python の答えを字として読む試験の道具なので、アイコンの中身は字にしてある。
+"""GET /favicon.ico（desktop/core/src/favicon.rs）が、static\\favicon.ico → static\\favicon.svg → アプリの直下の favicon.ico の順に、
+最初にある物を返すか。どれも無ければ 404（空）。
 実行: python -m unittest tests.test_rust_favicon -v
 """
-import os,sys,unittest
+import json,pathlib,subprocess,tempfile,unittest
 
-sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
-import test_rust_shortcut as SC  # noqa: E402
+from tests.test_rust_parity import core_exe
 
-get=SC.get
+FILES={'static/favicon.ico':'ICO','static/favicon.svg':'<svg/>','favicon.ico':'ROOT'}
 
 
-class FaviconParityTest(SC.ShortcutParityTest):
- test_state=test_state_without_icons_and_unavailable_kinds=test_make=test_retarget_only_some_places=test_make_names_and_errors=None
- test_no_exe_and_dev=test_decline_and_remake=test_odd_bodies_go_to_python=None
-
- def case(self,name,files):
-  def pre(shell,app,top):
-   for f in ('static/favicon.ico','static/favicon.svg','favicon.ico'):
-    p=app/f
-    if p.exists():p.unlink()
-   for f,body in files.items():
-    p=app/f;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(body,encoding='utf-8')
-  return self.duel(name,[get('/favicon.ico')],pre=pre)[0]
+class FaviconTest(unittest.TestCase):
+ def ask(self,names):
+  with tempfile.TemporaryDirectory() as t:
+   for n in names:
+    p=pathlib.Path(t)/n;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(FILES[n],encoding='utf-8')
+   r=subprocess.run([str(core_exe()),'answer','--base',t],input=json.dumps({'method':'GET','path':'/favicon.ico','query':'','body':''})+'\n',capture_output=True,text=True,encoding='utf-8',timeout=60)
+   self.assertEqual(r.returncode,0,r.stderr[-500:]);a=json.loads(r.stdout)
+   return a['status'],a['body']
 
  def test_order_of_candidates(self):
-  self.case('fa',{'static/favicon.ico':'ICO','static/favicon.svg':'<svg/>','favicon.ico':'ROOT'})
-  self.case('fb',{'static/favicon.svg':'<svg/>','favicon.ico':'ROOT'})
-  self.case('fc',{'favicon.ico':'ROOT'})
-  self.case('fd',{})
+  names=list(FILES)
+  for i,n in enumerate(names):self.assertEqual(self.ask(names[i:]),(200,FILES[n]))
+  self.assertEqual(self.ask([]),(404,''))
 
 
 if __name__=='__main__':

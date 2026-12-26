@@ -8,11 +8,8 @@
 //!                             {"sleep": 秒} の行は、その秒だけ待って {"status":0,…,"slept":true} を返す（流している実行を進める間を作る）。
 //!                             環境変数 DATARELAY_RUNNER=rust のときは、実行役を載せて裏の係（実行を流す・予定の巡回）も動かす
 //!                             （ワーカーは DATARELAY_WORKER の実行ファイル、無ければこの exe 自身。置き場は DATARELAY_WORKER_ROOT、無ければ --base）
-//!                             {"method":"TICK","path":"/defaults"} の行は、既定の設定の巡回（defaultsapply::tick）を 1 回流す（試験だけ）。
 //!   datarelay-core init-settings [--base <アプリの場所>]
 //!                           … 設定の手元の写しを使える形にそろえる（settings_init.rs）
-//!   datarelay-core shortcut-make <.lnk> <行き先> <作業フォルダー> / shortcut-target <.lnk>
-//!                           … （Windows だけ）本物の .lnk を作る・行き先を読む。別の作り（tests/winparts.py）との相互の読み書きの試験が使う
 //!   datarelay-core jikki-check [--base <アプリの場所>] [--root <結果の置き場>] [--exe <ワーカーの代役>]
 //!                           … 実機チェック（jikki.rs）。窓の通知領域の「実機チェック」と同じ物を窓なしで流す（試験が使う）。
 //!                             `--exe` は、ワーカーを動かす実行ファイルの差し替え（失敗する状況を作る試験の代役。無ければこの exe 自身）
@@ -36,22 +33,6 @@ fn main() -> ExitCode {
         Some("jikki-check") => jikki_check(),
         Some("--navi-worker") => {
             ExitCode::from(datarelay_core::inspectrun::worker_main(std::path::Path::new(&std::env::args().nth(2).unwrap_or_default())) as u8)
-        }
-        #[cfg(windows)]
-        Some("shortcut-make") => {
-            let a: Vec<String> = std::env::args().collect();
-            match datarelay_core::shortcut::probe_make(a[2].as_ref(), a[3].as_ref(), a[4].as_ref()) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => {
-                    eprintln!("{e}");
-                    ExitCode::FAILURE
-                }
-            }
-        }
-        #[cfg(windows)]
-        Some("shortcut-target") => {
-            println!("{}", datarelay_core::shortcut::probe_target(std::env::args().nth(2).unwrap_or_default().as_ref()));
-            ExitCode::SUCCESS
         }
         _ => {
             eprintln!("使い方: datarelay-core routes | answer | call");
@@ -150,14 +131,6 @@ fn answer() -> ExitCode {
             Some(t) => unb64(t),
             None => body.into_bytes(),
         };
-        // 試験だけ: 既定の設定の巡回（窓は起動の直後と配る版を読み直すたびに回す）を 1 回流す
-        if method == "TICK" && path == "/defaults" {
-            datarelay_core::defaultsapply::tick(&core);
-            if writeln!(out, "{}", json!({"status": 200, "headers": [], "body": "{}"})).and_then(|_| out.flush()).is_err() {
-                return ExitCode::FAILURE;
-            }
-            continue;
-        }
         let ask = Ask { method: &method, path: &path, query: &query, headers, body: &raw };
         let reply = match core.handle(&ask) {
             Some(r) => {

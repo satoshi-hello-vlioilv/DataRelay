@@ -59,32 +59,6 @@ pub fn index_page(file: &Path) -> Reply {
     }
 }
 
-/// 保存名（filename*=UTF-8''… を優先。Flask の send_file は日本語の名前をこの形で付ける）。attachment でなければ None。
-pub fn attachment_name(disp: &str) -> Option<String> {
-    let lower = disp.to_ascii_lowercase();
-    if !lower.trim_start().starts_with("attachment") {
-        return None;
-    }
-    let mut plain = None;
-    for part in disp.split(';').map(str::trim) {
-        if let Some(v) = part.strip_prefix("filename*=") {
-            let v = v.trim_matches('"');
-            let v = v.splitn(3, '\'').nth(2).unwrap_or(v);
-            return Some(percent_decode(v));
-        }
-        if let Some(v) = part.strip_prefix("filename=") {
-            plain = Some(v.trim_matches('"').to_string());
-        }
-    }
-    Some(plain.unwrap_or_else(|| "download".into()))
-}
-
-pub fn percent_encode(s: &str) -> String {
-    s.bytes()
-        .map(|b| if b.is_ascii_alphanumeric() || b"-_.~/:\\".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
-        .collect()
-}
-
 /// /static/ の下のファイル。アプリの static の外へは出ない（.. や絶対パスは断る）。
 pub fn static_file(root: &Path, rest: &str, query: &str) -> Reply {
     let decoded = percent_decode(rest);
@@ -186,14 +160,6 @@ mod tests {
             assert_eq!(status("GET", bad), Some(404), "{bad}");
         }
         std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn attachment_names() {
-        assert_eq!(attachment_name("attachment; filename=a.zip").as_deref(), Some("a.zip"));
-        assert_eq!(attachment_name("attachment; filename*=UTF-8''%E9%9B%86%E8%A8%88.xlsx").as_deref(), Some("集計.xlsx"));
-        assert_eq!(attachment_name("inline; filename=a.zip"), None, "表示用は保存しない");
-        assert_eq!(attachment_name("attachment").as_deref(), Some("download"));
     }
 
     #[test]

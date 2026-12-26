@@ -33,7 +33,6 @@ SHAPE={
 }
 # 道・項目・形。log は手元の置き場のログを書き換える道なので、落ちない値は Python では流さない（Rust が決めた答えにしないことだけ確かめる）。
 SPEC=[
- ('/api/defaults/remove-items','names','Iter',True),
  ('/api/navigator-api/search-roots','roots','Iter',True),
  ('/api/navigator-api/scan','roots','Iter',True),
  ('/api/log/delete-lines','lines','SetOf',False),

@@ -1,7 +1,7 @@
 """常駐を続ける理由（GET /api/residency）と、裏で走っているもの（GET /api/background-tasks）が、Python（app.residency_reason・
 lib/navi_web.py の background_tasks）と同じ答えか（desktop/core/src/residency.rs・2.149.0）。
 
-tests/test_rust_defaults.py と同じ仕立て（小さなアプリの場所を作り、同じ問い合わせを Python と Rust に流して比べる）。実行役は両方とも Rust の想定
+仕立ては tests/apptree.py（小さなアプリの場所を作り、同じ問い合わせを Python と Rust に流して比べる）。実行役は両方とも Rust の想定
 （DATARELAY_RUNNER=rust。Python は run_state.json を読む）。比べる場面: 何も無い・有効な予定がある・予定が全部無効・対象が無効・対象が 0 件。
 走っている・待っている・分け方を試している、は実行役の状態が要るので、Rust の単体試験（residency.rs）で確かめる。
 実行: python -m unittest tests.test_rust_residency -v
@@ -9,11 +9,9 @@ tests/test_rust_defaults.py と同じ仕立て（小さなアプリの場所を�
 import copy,os,sys,unittest
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
-import test_rust_defaults as D  # noqa: E402
-import test_rust_usersroot as U  # noqa: E402
+from apptree import AppTree,get  # noqa: E402
 from test_rust_config import full_cfg  # noqa: E402
 
-get=U.get
 BOTH=[get('/api/residency'),get('/api/background-tasks')]
 
 
@@ -21,11 +19,7 @@ def cfg_with(jobs):
  c=full_cfg('');c['jobs']=jobs;return c
 
 
-class ResidencyParityTest(D.DefaultsParityTest):
- # 継いだ試験は、この群では流さない
- for _n in [n for n in dir(D.DefaultsParityTest) if n.startswith('test_')]:locals()[_n]=None
- del _n
-
+class ResidencyParityTest(AppTree):
  def test_idle_with_a_schedule(self):
   r=self.both('rs1',BOTH,cfg=full_cfg(''))
   self.assertEqual(r[0]['reason'],'自動実行の予定あり');self.assertEqual(r[0]['status_text'],'自動実行の予定あり')

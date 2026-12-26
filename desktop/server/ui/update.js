@@ -15,7 +15,8 @@ const failed=()=>{let l=last(false);return l&&l.to!==now.version&&(!next()||next
 /* 自分で戻して離れた版は、もう勧めない（ZIP を選べば、また替えられる） */
 const left=()=>now.last?.ok&&now.last.to===now.version?now.last.from:'';
 const next=()=>picked||(now.found?.version===left()?null:now.found);
-const newer=v=>relCmp(v,now.version)>0;
+const parts=v=>String(v||'').split(/[.\-]/).map(x=>/^\d+$/.test(x)?Number(x):0);
+const newer=v=>{let a=parts(v),b=parts(now.version);for(let i=0;i<Math.max(a.length,b.length);i++){let d=(a[i]||0)-(b[i]||0);if(d)return d>0}return false};
 
 function band(){
  let bad=failed(),n=next(),done=last(true);

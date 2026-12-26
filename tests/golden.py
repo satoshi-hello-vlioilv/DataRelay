@@ -53,16 +53,14 @@ def recordings(*dirs):
 # 答えが OS で正しく違う試験。Linux の写しと、Windows の Python が答えた写し（<置き場>_nt）の両方を持ち、その OS の物と比べる。
 # 理由（どれも Windows の CI の実測）:
 #  diagworker・validate・naviscan・navidiag: 本物の DLL を読めるか・DLL の候補の並び（Windows は x64 が先）・VC ランタイムの有無
-#  releasestatus・releasedir: `C:\\dl\\x.zip` の名前取り・`a\\..` のように無いフォルダーを経由する道
 #  config: strftime・basename が、その OS の Python のまね
 #  mfiles: ファイルの属性・リンク・作った時刻・時差の意味
 #  jobrun・localrun: 公開先をフォルダーにして断ったときの動き
-#  exit・usersroot: ショートカットを作れるか・ホームの場所の示し方（%USERPROFILE%）
 #  rnemaster・splittrial・runsplit・axisblock・rnelayout・variantspreview・variantscount・inspectroutes: RNE の鍵が os.path.normcase（Windows は小文字）を通る
 #  残り: 場所の書き方（`\\` と `/`・ドライブ名・一時フォルダーの長さ）が、答えや頼みの鍵に入る
 OS_BOUND=frozenset('test_rust_'+x for x in (
- 'axisblock config diag diagworker exit inspectroutes inspecttask jobrun join localrun login mfiles mfolder mpostpreview mpreview navidiag naviscan '
- 'navistatus_route releasedir releasestatus rnelayout rnemaster runner runsplit splitbatch splittrial text usersroot validate variantscount variantspreview viewer').split())
+ 'axisblock config diag diagworker inspectroutes inspecttask jobrun join localrun login mfiles mfolder mpostpreview mpreview navidiag naviscan '
+ 'navistatus_route rnelayout rnemaster runner runsplit splitbatch splittrial text validate variantscount variantspreview viewer').split())
 
 
 def use_gold(mod,store=EXPECTED):

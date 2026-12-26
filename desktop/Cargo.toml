@@ -7,7 +7,7 @@ resolver = "2"
 members = ["core", "fakenavi", "server"]
 
 [workspace.package]
-version = "2.258.0"
+version = "2.259.0"
 edition = "2021"
 rust-version = "1.90"
 publish = false
