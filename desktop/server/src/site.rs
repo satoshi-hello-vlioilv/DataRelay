@@ -356,6 +356,9 @@ impl Site {
             ("POST", None) if rest == "network-settings" && c.peer.here() => {
                 done(shell::show("ms-settings:network-status").map(|_| json!({"ok": true})))
             }
+            // 通す番号の範囲（VPN など）を確かめる・足す・やめる
+            ("POST", None) if rest == "network-look" => done(self.network.look(sent["at"].as_str().unwrap_or(""))),
+            ("PUT", None) if rest == "network-range" => done(self.let_in(me, c, &sent)),
             ("PUT", None) if rest == "startup" => done(self.start_up(me, c, &sent)),
             ("GET", None) if rest == "update" => {
                 let mut now = self.versions.show();
@@ -408,7 +411,7 @@ impl Site {
         }
         // 許可を先に足す（あとにすると、Windows が別の確かめを出す）。会社で許可を済ませてあるときは、足さずに進める
         if open && sent["firewall"] == true {
-            let made = firewall::allow(self.port);
+            let made = firewall::allow(self.port, &self.network.ranges());
             self.note(&me.name, "ファイアウォールの許可を足す", "", if made.is_ok() { 200 } else { 400 });
             made?;
         }
@@ -416,6 +419,22 @@ impl Site {
         let act = if open { "ほかの PC から開けるようにする" } else { "ほかの PC から開けないようにする" };
         self.note(&me.name, act, "", if made.is_ok() { 200 } else { 400 });
         made.map(|_| self.reach(c))
+    }
+
+    /// 通す番号の範囲を足す・やめる。足したら、Windows の許可の範囲もそろえる（許可がまだ無ければ、ここでは足さない）。
+    fn let_in(&self, me: &Person, c: &Call, sent: &Value) -> Result<Value, String> {
+        let (at, on) = (sent["at"].as_str().unwrap_or(""), sent["on"].as_bool().ok_or("送られた形が正しくありません")?);
+        if !c.peer.here() {
+            return Err(ONLY_THERE.into());
+        }
+        let r = self.network.widen(at, on)?;
+        self.note(&me.name, if on { "通す番号の範囲を足す" } else { "通す番号の範囲をやめる" }, &r, 200);
+        if on && firewall::look(self.port, &self.network.ranges()).1 {
+            let made = firewall::allow(self.port, &self.network.ranges());
+            self.note(&me.name, "ファイアウォールの許可を広げる", "", if made.is_ok() { 200 } else { 400 });
+            made.map_err(|e| format!("範囲は足しましたが、Windows の許可を広げられませんでした。{e}"))?;
+        }
+        Ok(self.reach(c))
     }
 
     /// 自動で起動する・やめる。登録するのは、サーバーを動かしている Windows の利用者の物なので、サーバーの PC の画面からだけ。

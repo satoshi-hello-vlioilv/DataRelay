@@ -272,6 +272,26 @@ body:not([data-sv-role="view"]) .tk{margin-right:10px}   /* 「実行」と押�
 .sv-care{display:flex;align-items:center;gap:8px;flex:1;margin:0;font-size:var(--f-3);color:var(--w700)}
 .sv-care svg{flex:none;color:var(--w500)}
 .sv-url .sv-text{height:20px;margin-left:4px;font-size:var(--f-2)}
+.sv-url small b{display:inline;font-size:var(--f-3);color:var(--n800)}
+.sv-vpn{margin:8px 0 0;border:1px solid var(--n150);border-radius:var(--rad-l)}
+.sv-vpn summary{padding:11px 18px;border-radius:var(--rad-l);font-size:var(--f-3);font-weight:700;color:var(--a700);cursor:pointer}
+.sv-vpn ol{margin:0;padding:0 18px 6px;list-style:none;counter-reset:n}
+.sv-vpn ol>li{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:12px 0 12px 36px;position:relative;border-top:1px solid var(--n100);counter-increment:n}
+.sv-vpn ol>li::before{content:counter(n);position:absolute;left:0;top:14px;width:24px;height:24px;border-radius:50%;background:var(--n100);color:var(--n700);font-size:var(--f-2);font-weight:700;display:grid;place-items:center;line-height:1}
+.sv-vpn li>div{flex:1;min-width:300px}
+.sv-vpn li>div b{display:block;font-size:var(--f-3)}
+.sv-vpn small{font-size:var(--f-2);color:var(--n600)}
+.sv-vpn code{font:600 var(--f-4) Consolas,"Meiryo",monospace;color:var(--n800);user-select:text}
+.sv-vpn form{display:flex;gap:8px}
+.sv-vpn form input{width:200px;height:34px}
+.sv-vpn-say{flex-basis:100%;display:flex;align-items:center;gap:8px;margin:0;font-size:var(--f-3);color:var(--n800)}
+.sv-vpn-say:empty{display:none}
+.sv-vpn-say.is-ok{padding:9px 12px;border-radius:var(--rad-m);background:var(--g50);color:var(--ok)}
+.sv-vpn-say.is-warn{padding:9px 12px;border-radius:var(--rad-m);background:var(--w50);color:var(--w700)}
+.sv-vpn-say span{flex:1;color:var(--n700)}
+.sv-vpn-also{flex-basis:100%}
+.sv-vpn ul{display:grid;gap:4px;margin:4px 0 0;padding:0;list-style:none;font-size:var(--f-3)}
+.sv-vpn ul li{display:flex;align-items:center;gap:8px}
 .sv-shelf{margin:14px 0 4px;font-size:var(--f-3)}
 .sv-shelf summary{width:max-content;padding:4px 6px 4px 2px;border-radius:var(--rad-s);color:var(--a600);font-weight:700;cursor:pointer}
 .sv-shelf .sv-places{max-height:300px;overflow:auto;margin-top:8px}
