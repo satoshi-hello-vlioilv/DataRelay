@@ -6557,42 +6557,26 @@ bindMasterIO('join',{export:'jn-export',import:'jn-import',file:'jn-file',format
 /* ---- 落として取り込む ------------------------------------------------------
    受けているのはいまの画面。読取マスタを開いているなら読取マスタ、ファイル結合を
    開いているなら結合マスタ ―― どちらに入るのかを、落とす前に文字で出す。
-   「落としたら何かが起きた」を作らない。 */
-function dropKind(){
- if($('#layouts')?.classList.contains('on'))return 'layout';
- if($('#joins')?.classList.contains('on'))return 'join';
- return '';
-}
+   「落としたら何かが起きた」を作らない。
+   on: いま、この物を受けるか（落とす前なので、分かるのは種類だけ）。ほかの部品も、ここへ足す（update.js）。 */
+const masterDrop=(page,kind,name)=>({on:()=>$('#'+page)?.classList.contains('on'),title:`ここに落とすと${name}を取り込みます`,
+ note:'EXCEL（.xlsx）でも JSON でも受けます。同じ名前のものは置き換えます',take:f=>importMaster(kind,f)});
+const dropPlaces=[masterDrop('layouts','layout','読取マスタ'),masterDrop('joins','join','結合マスタ')];
+const dropPlace=e=>[...(e.dataTransfer?.types||[])].includes('Files')?dropPlaces.find(p=>p.on(e)):null;
 let dropDepth=0;
-function showVeil(on){
- let v=$('#drop-veil');if(!v)return;
- v.hidden=!on;
- if(!on)return;
- let k=dropKind();
- $('#drop-title').textContent=k==='layout'?'ここに落とすと読取マスタを取り込みます'
-                                          :'ここに落とすと結合マスタを取り込みます';
- $('#drop-note').textContent='EXCEL（.xlsx）でも JSON でも受けます。同じ名前のものは置き換えます';
+function showVeil(place){
+ let v=$('#drop-veil');v.hidden=!place;if(!place)return;
+ $('#drop-title').textContent=place.title;$('#drop-note').textContent=place.note;
 }
 // dragenter/leave は子要素をまたぐたびに飛んでくる。数えておかないと、
 // 中の要素の上を通っただけで案内が消える。
-window.addEventListener('dragenter',e=>{
- if(!dropKind()||![...(e.dataTransfer?.types||[])].includes('Files'))return;
- e.preventDefault();dropDepth++;showVeil(true);
-});
-window.addEventListener('dragover',e=>{if(dropKind()&&$('#drop-veil')&&!$('#drop-veil').hidden)e.preventDefault()});
-window.addEventListener('dragleave',e=>{
- if(!dropKind())return;
- dropDepth=Math.max(0,dropDepth-1);
- if(!dropDepth)showVeil(false);
-});
+window.addEventListener('dragenter',e=>{let p=dropPlace(e);if(p){e.preventDefault();dropDepth++;showVeil(p)}});
+window.addEventListener('dragover',e=>{if(!$('#drop-veil').hidden)e.preventDefault()});
+window.addEventListener('dragleave',e=>{if(dropPlace(e)&&!(dropDepth=Math.max(0,dropDepth-1)))showVeil(null)});
 window.addEventListener('drop',async e=>{
- let k=dropKind();
- dropDepth=0;showVeil(false);
- if(!k)return;
- let f=e.dataTransfer?.files?.[0];
- if(!f)return;
- e.preventDefault();
- await importMaster(k,f);
+ let p=dropPlace(e),f=e.dataTransfer?.files?.[0];
+ dropDepth=0;showVeil(null);
+ if(p&&f){e.preventDefault();await p.take(f)}
 });
 // 落とし先の無い所へファイルを落としたとき、WebView がそのファイルを開きに行かないようにする
 // （窓は D&D を画面へ渡しているので、何もしないと既定の動きでファイルへ移ろうとする）。

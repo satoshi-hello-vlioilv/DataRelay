@@ -1,11 +1,12 @@
 //! 新しい版へ替える・前の版へ戻す（/api/server/update）。サーバーの PC の画面からだけ。
 //!
-//!   1. 配る ZIP（DataRelayServer_v版.zip）を、置き場の app\版 へ広げる。広げた exe は、対象からは書き換えられない（置き場は守られている）
+//!   1. 配る ZIP（DataRelay_v版.zip。画面へ落とした物は受け取って置く）を、置き場の app\版 へ広げる。広げた exe は、対象からは書き換えられない（置き場は守られている）
 //!   2. 広げた版を、空の置き場で試しに起こす。答えなければ、ここでやめる（いまの版は動いたまま）
 //!   3. いまの exe を「つなぎ役」（--switch）としてもう 1 つ起こし、自分は終わる
 //!   4. つなぎ役は、前の版が終わるのを待ち、設定の写しを backup へ取り、新しい版を起こす。答えなければ、前の版を起こし直す
 //!
 //! 戻すときも、2 から先は同じ。起こしたことのある版は versions.json に残し、exe が残っている物だけを、戻せる版として見せる。
+//! 利用者が、いつものフォルダーへ上書きする・新しい版の exe を直に起こす替え方も使える（moved_on・offered・take_folder）。
 //! 設定は、戻しても今のまま使う（戻すたびに、そのあいだの変更が消えないように）。写しは、壊れたときのために残す。
 
 use datarelay_core::{paths, program, version};
@@ -16,12 +17,19 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
-pub const EXE: &str = if cfg!(windows) { "DataRelayServer.exe" } else { "DataRelayServer" };
+pub const EXE: &str = if cfg!(windows) { "DataRelay.exe" } else { "DataRelay" };
+/// 2.260.0 までの exe とフォルダーの名前。その版の ZIP へ戻すときに要る
+const OLD_EXE: &str = if cfg!(windows) { "DataRelayServer.exe" } else { "DataRelayServer" };
+const OLD_PREFIX: &str = "DataRelayServer/";
+/// デスクトップ版の ZIP にだけ入っている物（2.257.0 までは、同じ名前の ZIP で配っていた）
+const DESKTOP_ONLY: &str = "DataRelay/install_local.cmd";
+/// 画面へ落とした ZIP を置く名前
+const DROPPED: &str = "dropped.zip";
 /// 新しい版を落とすページ
 pub const PAGE: &str = "https://github.com/satoshi-hello-vlioilv/DataRelay/releases/latest";
 /// つなぎ役に渡す、切り替えの用意
 const PLAN: &str = "switch.json";
-const PREFIX: &str = "DataRelayServer/";
+const PREFIX: &str = "DataRelay/";
 /// 広げた大きさと数の上限（壊れた・作りものの ZIP で、置き場を埋めない）
 const MAX_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_FILES: usize = 5000;
@@ -69,14 +77,20 @@ pub struct Versions {
 
 /// ZIP の中身のあらまし。
 struct Pack {
+    /// ZIP の中のいちばん上のフォルダーと、exe の名前
+    prefix: &'static str,
+    exe: &'static str,
     version: String,
     title: String,
-    notes: Vec<Value>,
 }
 
 impl Versions {
     pub fn new(home: PathBuf, version: String, title: String, exe: PathBuf, port: u16, args: Vec<String>) -> Self {
         Versions { home, version, title, exe, port, args }
+    }
+
+    pub fn current(&self) -> &str {
+        &self.version
     }
 
     fn app(&self) -> PathBuf {
@@ -85,6 +99,7 @@ impl Versions {
 
     /// 起こした記録を残す。同じ exe は 1 行にまとめる。
     pub fn started(&self) {
+        let _ = std::fs::remove_file(self.home.join(DROPPED));
         let now = stamp("%Y-%m-%d %H:%M:%S");
         let mut all = self.all();
         // 先頭が、この前まで動いていた版
@@ -131,9 +146,9 @@ impl Versions {
     /// ダウンロードのフォルダーの、いまより新しい版の ZIP のうち、いちばん新しい物。
     fn found(&self) -> Value {
         let Some(dir) = paths::home_dir().map(|h| Path::new(&h).join("Downloads")) else { return Value::Null };
-        // 同じ名前で 2 度落とすと「DataRelayServer_v1.2.3 (1).zip」になる
+        // 同じ名前で 2 度落とすと「DataRelay_v1.2.3 (1).zip」になる
         let named = |p: &Path| {
-            let name = p.file_name()?.to_str()?.strip_prefix("DataRelayServer_v")?.strip_suffix(".zip")?;
+            let name = p.file_name()?.to_str()?.strip_prefix("DataRelay_v")?.strip_suffix(".zip")?;
             Some(name.split(' ').next()?.to_string()).filter(|v| paths::safe_version(v))
         };
         let zips = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path());
@@ -142,13 +157,18 @@ impl Versions {
         all.iter().rev().take_while(|(v, _)| *v > order(&self.version)).find_map(|(_, p)| self.look(p).ok()).unwrap_or(Value::Null)
     }
 
-    /// 選んだ ZIP の版と、いまの版から変わること。
+    /// 画面へ落とした ZIP を置き、版と題を返す。
+    pub fn dropped(&self, zip: &[u8]) -> Made<Value> {
+        let at = self.home.join(DROPPED);
+        std::fs::write(&at, zip).map_err(|e| format!("ZIP を受け取れませんでした: {e}"))?;
+        self.look(&at).inspect_err(|_| _ = std::fs::remove_file(&at))
+    }
+
+    /// 選んだ ZIP の版と題。
     pub fn look(&self, zip: &Path) -> Made<Value> {
         let p = read_pack(zip)?;
         let newer = order(&p.version).cmp(&order(&self.version)) as i8;
-        let since = order(&self.version);
-        let notes: Vec<&Value> = p.notes.iter().filter(|n| order(n["version"].as_str().unwrap_or("")) > since).take(30).collect();
-        Ok(json!({"ok": true, "file": zip, "version": p.version, "title": p.title, "newer": newer, "notes": notes}))
+        Ok(json!({"ok": true, "file": zip, "version": p.version, "title": p.title, "newer": newer}))
     }
 
     /// ZIP の版へ替える用意をする。返した物を `leave` に渡すと、つなぎ役が起きる。
@@ -161,11 +181,38 @@ impl Versions {
         if self.exe.starts_with(&to) {
             return Err("いま動いている版のフォルダーには、書き込めません".into());
         }
-        let made = unpack(zip, &to).and_then(|_| self.tried(&to.join(EXE), &p.version));
-        if made.is_err() {
-            let _ = std::fs::remove_dir_all(&to);
+        self.placed(&to, &p.version, p.exe, || unpack(zip, &to, &p))
+    }
+
+    /// 起こされた別の exe が、いまより新しい版のアプリのフォルダーにあれば、その版。
+    pub fn offered(&self, exe: &Path) -> Option<String> {
+        let dir = exe.parent().filter(|d| program::is_program(d))?;
+        version::of_program(dir).filter(|v| exe.is_file() && paths::safe_version(v) && order(v) > order(&self.version))
+    }
+
+    /// 起こされた新しい版（offered）へ替える用意をする。元のフォルダーは消されうるので、置き場へ写した物を使う。
+    pub fn take_folder(&self, exe: &Path) -> Made<(String, PathBuf)> {
+        let version = self.offered(exe).ok_or("新しい版のフォルダーが見つかりません")?;
+        let (from, name) = (exe.parent().unwrap_or(exe), exe.file_name().and_then(|n| n.to_str()).unwrap_or(EXE));
+        let to = self.app().join(&version);
+        if from == to {
+            return self.tried(exe, &version).map(|exe| (version, exe)); // もう置き場にある版
         }
-        made.map(|exe| (p.version, exe))
+        self.placed(&to, &version, name, || {
+            if to.exists() {
+                std::fs::remove_dir_all(&to).map_err(|e| format!("前に広げた物を消せません: {e}"))?;
+            }
+            copy(from, &to).map_err(|e| format!("新しい版を写せませんでした: {e}"))
+        })
+    }
+
+    /// to へ置いて（put）、試しに起こす。どちらかがだめなら、置いた物を片づける。
+    fn placed(&self, to: &Path, version: &str, exe: &str, put: impl FnOnce() -> Made<()>) -> Made<(String, PathBuf)> {
+        let made = put().and_then(|_| self.tried(&to.join(exe), version));
+        if made.is_err() {
+            let _ = std::fs::remove_dir_all(to);
+        }
+        made.map(|exe| (version.to_string(), exe))
     }
 
     /// 前に使った版へ戻す用意をする。
@@ -225,22 +272,26 @@ pub fn clean(exe: &Path) -> Command {
 }
 
 fn read_pack(zip: &Path) -> Made<Pack> {
-    let bad = |_| "DataRelay サーバー版の ZIP ではありません（DataRelayServer_v….zip を選んでください）".to_string();
+    let bad = |_| "DataRelay の ZIP ではありません（DataRelay_v….zip を選んでください）".to_string();
     let mut z = open(zip)?;
+    if z.index_for_name(DESKTOP_ONLY).is_some() {
+        return Err("これはデスクトップ版（2.257.0 まで）の ZIP です。2.261.0 より新しい DataRelay_v….zip を選んでください".into());
+    }
+    let shapes = [(PREFIX, EXE), (OLD_PREFIX, OLD_EXE)];
+    let (prefix, exe) = shapes.into_iter().find(|(p, e)| z.index_for_name(&format!("{p}{e}")).is_some()).ok_or_else(|| bad(()))?;
     let mut text = |name: &str| -> Made<String> {
-        let mut f = z.by_name(&format!("{PREFIX}{name}")).map_err(|_| bad(()))?;
+        let mut f = z.by_name(&format!("{prefix}{name}")).map_err(|_| bad(()))?;
         let mut s = String::new();
         f.by_ref().take(32 * 1024 * 1024).read_to_string(&mut s).map_err(|_| bad(()))?;
         Ok(s)
     };
-    let found = version::version_in(&text("lib/navi_version.py")?);
-    let notes = version::releases_in(&text("lib/changelog.toml")?);
-    if !paths::safe_version(&found) || z.by_name(&format!("{PREFIX}{EXE}")).is_err() {
+    // 配る ZIP に入っている、版の目印だけを読む（更新履歴は exe の中にあり、ZIP には入れていない。tests/test_server.py が、配る形の ZIP で確かめる）
+    let mark = text("lib/navi_version.py")?;
+    let found = version::version_in(&mark);
+    if !paths::safe_version(&found) {
         return Err(bad(()));
     }
-    let short = |n: &Value| json!({"version": n["version"], "title": n["title"]});
-    let title = notes.first().and_then(|n| n["title"].as_str()).unwrap_or("").to_string();
-    Ok(Pack { version: found, title, notes: notes.iter().map(short).collect() })
+    Ok(Pack { prefix, exe, version: found, title: version::title_in(&mark) })
 }
 
 fn open(zip: &Path) -> Made<zip::ZipArchive<std::fs::File>> {
@@ -248,8 +299,8 @@ fn open(zip: &Path) -> Made<zip::ZipArchive<std::fs::File>> {
     zip::ZipArchive::new(f).map_err(|_| "ZIP が壊れているか、落とし終わっていません。もう一度落としてください".into())
 }
 
-/// DataRelayServer/ の下を to へ広げる。外へ出る名前・大きすぎる物は断る。
-fn unpack(zip: &Path, to: &Path) -> Made<()> {
+/// いちばん上のフォルダーの下を to へ広げる。外へ出る名前・大きすぎる物は断る。
+fn unpack(zip: &Path, to: &Path, pack: &Pack) -> Made<()> {
     let no = |e: std::io::Error| format!("ZIP を広げられませんでした: {e}");
     let mut z = open(zip)?;
     if z.len() > MAX_FILES {
@@ -262,7 +313,9 @@ fn unpack(zip: &Path, to: &Path) -> Made<()> {
     for i in 0..z.len() {
         let mut f = z.by_index(i).map_err(|_| "ZIP が壊れています。もう一度落としてください")?;
         let name = f.enclosed_name().ok_or("ZIP の中に、外を指す名前があります")?;
-        let Ok(rest) = name.strip_prefix(PREFIX) else { return Err("ZIP の中に、知らないフォルダーがあります".into()) };
+        let Ok(rest) = name.strip_prefix(pack.prefix) else {
+            return Err("ZIP の中に、知らないフォルダーがあります".into());
+        };
         let at = to.join(rest);
         if f.is_dir() {
             std::fs::create_dir_all(&at).map_err(no)?;
@@ -276,18 +329,23 @@ fn unpack(zip: &Path, to: &Path) -> Made<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(to.join(EXE), std::fs::Permissions::from_mode(0o755)).map_err(no)?;
+        std::fs::set_permissions(to.join(pack.exe), std::fs::Permissions::from_mode(0o755)).map_err(no)?;
     }
     Ok(())
 }
 
 /// 画面から新しい版へ替えたあとで、前からの場所にある古い exe が起こされたら、替えた先の exe を返す（いつの間にか前の版に戻らないように）。
-/// もっと新しい版が別の所で起こされたとき・前の版へ戻してあるときは、起こされた物をそのまま使う。
+/// もっと新しい版が別の所で起こされたとき・前の版へ戻してあるとき・上書きして版を替えたフォルダーなら、起こされた物をそのまま使う。
 pub fn moved_on(home: &Path, exe: &Path) -> Option<PathBuf> {
     let mine = version::of_program(&program::find_program_from(exe)?)?;
     let last = read(&home.join("update.json"));
     let to = last["to"].as_str().filter(|to| last["ok"] == true && order(to) > order(&mine))?;
     let all = read(&home.join("versions.json"));
+    // 前の版を上書きして戻したフォルダー: 前にここから起こした版と違う・いちばん最後に使ったのがここ
+    let here = all.as_array()?.iter().position(|v| v["exe"] == json!(exe));
+    if here.is_some_and(|i| i == 0 || all[i]["version"] != json!(mine)) {
+        return None;
+    }
     let found = all.as_array()?.iter().find(|v| v["version"] == to)?["exe"].as_str().map(PathBuf::from)?;
     (found.is_file() && found != exe).then_some(found)
 }
@@ -325,20 +383,22 @@ fn answers(child: &mut Child, port: u16, settle: Duration) -> Made<()> {
     Err(format!("起動してから {} 秒待っても、答えが返りませんでした", ANSWER.as_secs()))
 }
 
+/// フォルダーの中身を写す（ほかを指すリンクは写さない）。
+fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        match e.file_type()? {
+            t if t.is_dir() => copy(&e.path(), &to.join(e.file_name()))?,
+            t if t.is_file() => _ = std::fs::copy(e.path(), to.join(e.file_name()))?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// 設定の写し（利用者・つなぎ方・場所と、対象や予定）を取る。古い写しは KEEP 個まで残す。
 fn back_up(home: &Path, from: &str) -> std::io::Result<()> {
-    fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
-        std::fs::create_dir_all(to)?;
-        for e in std::fs::read_dir(from)? {
-            let e = e?;
-            match e.file_type()? {
-                t if t.is_dir() => copy(&e.path(), &to.join(e.file_name()))?,
-                t if t.is_file() => _ = std::fs::copy(e.path(), to.join(e.file_name()))?,
-                _ => {}
-            }
-        }
-        Ok(())
-    }
     let all = home.join("backup");
     let to = all.join(format!("{}_v{from}", stamp("%Y%m%d-%H%M%S")));
     std::fs::create_dir_all(&to)?;
@@ -441,6 +501,35 @@ mod tests {
     }
 
     #[test]
+    fn an_overwritten_folder_is_used_as_it_is() {
+        let d = dir("over");
+        let app = |name: &str, v: &str| {
+            let at = d.join(name);
+            for (f, t) in
+                [("lib/navi_version.py", format!("APP_VERSION='{v}'")), ("templates/index.html", String::new()), (EXE, String::new())]
+            {
+                std::fs::create_dir_all(at.join(f).parent().unwrap()).unwrap();
+                std::fs::write(at.join(f), t).unwrap();
+            }
+            at.join(EXE)
+        };
+        let (mine, new) = (app("いつもの", "1.1.0"), app("app", "1.2.0"));
+        let row = |v: &str, exe: &Path| json!({"version": v, "exe": exe});
+        let started = |rows: Value| write(&d.join("versions.json"), &rows).unwrap();
+        write(&d.join("update.json"), &json!({"ok": true, "to": "1.2.0"})).unwrap();
+        started(json!([row("1.2.0", &new), row("1.1.0", &mine)]));
+        assert_eq!(moved_on(&d, &mine), Some(new.clone()), "画面から替えたあとの、いつもの場所の古い exe");
+        started(json!([row("1.2.0", &new), row("1.3.0", &mine)]));
+        assert_eq!(moved_on(&d, &mine), None, "前の版を上書きして戻した");
+        started(json!([row("1.1.0", &mine), row("1.2.0", &new)]));
+        assert_eq!(moved_on(&d, &mine), None, "戻したあとは、続けてそこから使う");
+
+        let v = Versions::new(d.clone(), "1.1.0".into(), String::new(), mine.clone(), 1, vec![]);
+        assert_eq!((v.offered(&new).as_deref(), v.offered(&mine), v.offered(Path::new("DataRelay"))), (Some("1.2.0"), None, None));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
     fn versions_are_ordered_as_numbers() {
         assert!(order("2.100.0") > order("2.99.1") && order("2.256.0") > order("2.255.9") && order("2.1.0") == order("2.1.0"));
     }
@@ -449,22 +538,25 @@ mod tests {
     fn only_a_server_pack_is_read_and_nothing_leaves_the_folder() {
         let d = dir("zip");
         let (exe, z) = (format!("{PREFIX}{EXE}"), d.join("a.zip"));
-        let good = [
-            (exe.as_str(), "x"),
-            ("DataRelayServer/lib/navi_version.py", "APP_VERSION='9.9.9'"),
-            ("DataRelayServer/lib/changelog.toml", "[[release]]\nversion='9.9.9'\ntitle='題'\n"),
-        ];
+        let good = [(exe.as_str(), "x"), ("DataRelay/lib/navi_version.py", "APP_VERSION='9.9.9'; APP_VERSION_TITLE='題'")];
         zip(&z, &good);
         let p = read_pack(&z).unwrap();
-        assert_eq!((p.version.as_str(), p.title.as_str(), p.notes.len()), ("9.9.9", "題", 1));
-        unpack(&z, &d.join("to")).unwrap();
+        assert_eq!((p.version.as_str(), p.title.as_str()), ("9.9.9", "題"));
+        unpack(&z, &d.join("to"), &p).unwrap();
         assert!(d.join("to").join(EXE).is_file() && d.join("to/lib/navi_version.py").is_file());
 
         zip(&z, &good[1..]);
         assert!(read_pack(&z).is_err(), "exe が無い");
-        for bad in ["DataRelayServer/../../evil", "evil"] {
+        zip(&z, &[&good[..], &[(DESKTOP_ONLY, "x")]].concat());
+        assert!(read_pack(&z).err().unwrap().contains("デスクトップ版"), "同じ名前の、デスクトップ版の ZIP");
+        let (old, lib) = (format!("{OLD_PREFIX}{OLD_EXE}"), format!("{OLD_PREFIX}lib/navi_version.py"));
+        zip(&z, &[(&old, "x"), (&lib, "APP_VERSION='2.260.0'")]);
+        let was = read_pack(&z).unwrap();
+        unpack(&z, &d.join("old"), &was).unwrap();
+        assert!(was.version == "2.260.0" && d.join("old").join(OLD_EXE).is_file(), "2.260.0 までの名前の ZIP も読める");
+        for bad in ["DataRelay/../../evil", "evil"] {
             zip(&z, &[(bad, "x")]);
-            assert!(unpack(&z, &d.join("in/to")).is_err(), "{bad}");
+            assert!(unpack(&z, &d.join("in/to"), &p).is_err(), "{bad}");
         }
         assert!(!d.join("evil").exists() && !d.join("in").join("evil").exists());
         std::fs::write(&z, "zip ではない").unwrap();

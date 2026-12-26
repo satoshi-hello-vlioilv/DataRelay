@@ -1,4 +1,4 @@
-"""配る zip（Release の DataRelayServer_v（版）.zip）が、展開すればそのまま動く中身になっているか。版の数字が揃っているか。
+"""配る zip（Release の DataRelay_v（版）.zip）が、展開すればそのまま動く中身になっているか。版の数字が揃っているか。
 
 zip は .github/scripts/release.py が git archive で作る（いまのコミットの中身）。入れないものは .gitattributes だけで決まる。
 GitHub の「Download ZIP」（git archive そのもの）には、作れるだけのソースが入っているかも確かめる。
@@ -12,7 +12,7 @@ ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'lib'))
 import navi_version
 
-NEEDED=['DataRelayServer.exe','はじめにお読みください.txt','lib/navi_version.py','static/app.js','static/viewer-model.js','static/config-merge.js','templates/index.html',
+NEEDED=['DataRelay.exe','はじめにお読みください.txt','lib/navi_version.py','static/app.js','static/viewer-model.js','static/config-merge.js','templates/index.html',
         'config/app_settings.template.sqlite3','assets/empty.accdb']
 # 窓と中身のソース。GitHub の「Download ZIP」には入れ、配る zip には入れない（.gitattributes の release-ignore）
 SOURCE=['desktop/'+x for x in ('Cargo.toml','Cargo.lock','core/Cargo.toml','core/src/lib.rs','server/Cargo.toml','server/build.rs','server/tauri.conf.json','server/src/main.rs')]+['lib/changelog.toml']
@@ -23,12 +23,12 @@ class PackageTest(unittest.TestCase):
  def setUpClass(cls):
   if not (ROOT/'.git').exists():raise unittest.SkipTest('git の作業場所でないので zip を作れない')
   cls.tmp=tempfile.TemporaryDirectory();d=Path(cls.tmp.name)
-  (d/'DataRelayServer.exe').write_bytes(b'MZ-server')
-  out=subprocess.run([sys.executable,str(ROOT/'.github'/'scripts'/'release.py'),'package','--exe',str(d/'DataRelayServer.exe'),'--out',str(d/'out')],
+  (d/'DataRelay.exe').write_bytes(b'MZ-server')
+  out=subprocess.run([sys.executable,str(ROOT/'.github'/'scripts'/'release.py'),'package','--exe',str(d/'DataRelay.exe'),'--out',str(d/'out')],
                      capture_output=True,text=True,encoding='utf-8',timeout=120)
   if out.returncode:raise AssertionError(out.stderr)
   cls.stdout=out.stdout;cls.made=sorted(p.name for p in (d/'out').iterdir())
-  cls.zpath=d/'out'/f'DataRelayServer_v{navi_version.APP_VERSION}.zip'
+  cls.zpath=d/'out'/f'DataRelay_v{navi_version.APP_VERSION}.zip'
   with zipfile.ZipFile(cls.zpath) as zf:cls.files={n:zf.read(n) for n in zf.namelist() if not n.endswith('/')}
   cls.notes=(d/'out'/'notes.md').read_text(encoding='utf-8')
   cls.flow=(ROOT/'.github'/'workflows'/'desktop.yml').read_text(encoding='utf-8')
@@ -37,12 +37,12 @@ class PackageTest(unittest.TestCase):
  def tearDownClass(cls):cls.tmp.cleanup()
 
  def test_only_what_it_needs_is_in_one_folder(self):
-  self.assertTrue(all(n.startswith('DataRelayServer/') for n in self.files),'展開すると DataRelayServer フォルダーが 1 つできる')
-  got={n.removeprefix('DataRelayServer/') for n in self.files};self.assertEqual([x for x in NEEDED if x not in got],[])
+  self.assertTrue(all(n.startswith('DataRelay/') for n in self.files),'展開すると DataRelay フォルダーが 1 つできる')
+  got={n.removeprefix('DataRelay/') for n in self.files};self.assertEqual([x for x in NEEDED if x not in got],[])
   self.assertEqual({n.split('/')[0] for n in got},{x.split('/')[0] for x in NEEDED},'ソース・試験・計画書は入らない')
   self.assertEqual([n for n in got if n.endswith('.py')],['lib/navi_version.py'],'Python は配らない（版の目印だけ）')
-  self.assertNotIn('lib/changelog.toml',got);self.assertEqual(self.files['DataRelayServer/DataRelayServer.exe'],b'MZ-server')
-  text=self.files['DataRelayServer/はじめにお読みください.txt']
+  self.assertNotIn('lib/changelog.toml',got);self.assertEqual(self.files['DataRelay/DataRelay.exe'],b'MZ-server')
+  text=self.files['DataRelay/はじめにお読みください.txt']
   self.assertTrue(text.startswith(b'\xef\xbb\xbf'));self.assertEqual(text.count(b'\n'),text.count(b'\r\n'),'メモ帳で崩れない改行')
 
  def test_no_dll_of_others_is_shipped(self):
@@ -54,12 +54,12 @@ class PackageTest(unittest.TestCase):
   """zip の名前には版が必ず入る。もう配った版（2.256.0〜）は、この名前・中のフォルダー・exe の名前を探して自分を替えるので、変えない。"""
   self.assertEqual(self.made,[self.zpath.name,'notes.md']);self.assertIn(f'zip={self.zpath.name}',self.stdout.splitlines())
   self.assertIn(f'version={navi_version.APP_VERSION}',self.stdout.splitlines()[-1]);self.assertIn(f'`{self.zpath.name}`',self.notes)
-  self.assertIn('gh release create "$TAG" "out/$ZIP" \\',self.flow);self.assertNotIn('DataRelayServer.zip',self.flow)
+  self.assertIn('gh release create "$TAG" "out/$ZIP" \\',self.flow);self.assertNotIn('DataRelay.zip',self.flow)
 
  def test_the_server_survives_a_broken_request(self):
   """落ちた問い合わせだけを止められる設定（巻き戻す＝既定）で作り、作った物を試して、その物を配る。"""
   cargo=tomllib.loads((ROOT/'desktop'/'Cargo.toml').read_text(encoding='utf-8'));self.assertEqual(cargo['profile']['release'].get('panic','unwind'),'unwind')
-  self.assertIn('path: desktop/target/release/DataRelayServer.exe',self.flow)
+  self.assertIn('path: desktop/target/release/DataRelay.exe',self.flow)
   self.assertLess(self.flow.index('cargo build --release --locked'),self.flow.index('unittest discover'))
 
  def test_notes(self):

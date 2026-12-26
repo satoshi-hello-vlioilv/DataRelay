@@ -36,20 +36,41 @@ function lost(){
 
 /* ---- 右上: いま使っている人 */
 function meMenu(me){
+ if(me.local&&me.window)return exitButton();   // 窓の前の人は、いつもサーバー本体。名前は出さず、窓のしまい方を出す
  let box=document.createElement('div');box.className='sv-me';
  box.innerHTML=`<button type="button" class="ctl" aria-haspopup="menu" aria-expanded="false">${avatar(me.name)}<span>${E(me.name)}</span>▾</button>
-  <div class="sv-menu" role="menu" hidden><p>${E(me.name)}<small>${E(me.role_label)}</small></p>${me.local?'':'<button type="button" role="menuitem" data-do="password">パスワードを変える</button>'}${me.local&&me.window?'<button type="button" role="menuitem" data-do="quit">サーバーを終える</button>':'<button type="button" role="menuitem" data-do="logout">ログアウト</button>'}</div>`;
- let [btn,menu]=box.children,open=on=>{menu.hidden=!on;btn.setAttribute('aria-expanded',String(on));if(on)menu.querySelector('button').focus()};
- btn.onclick=()=>open(menu.hidden);
- document.addEventListener('click',e=>{if(!box.contains(e.target))open(false)});
- box.onkeydown=e=>{if(e.key==='Escape'&&!menu.hidden){open(false);btn.focus()}};
+  <div class="sv-menu" role="menu" hidden><p>${E(me.name)}<small>${E(me.role_label)}</small></p>${me.local?'':'<button type="button" role="menuitem" data-do="password">パスワードを変える</button>'}<button type="button" role="menuitem" data-do="logout">ログアウト</button></div>`;
+ let [btn,menu]=box.children,open=dropDown(box,btn,menu);
  menu.onclick=async e=>{
   let to=e.target.closest('[data-do]')?.dataset.do;if(!to)return;open(false);
   if(to==='password')return passwordDialog();
-  if(to==='quit')return plainFetch('/api/shutdown-app',{method:'POST'});   // 確かめるのは窓（window.rs の quit）
   await plainFetch('/logout',{method:'POST'});location.href='/';
  };
  $('.appbar-tools').append(box);
+}
+/* ---- 右上（サーバーの PC の窓だけ）: 窓をしまう・終える。▾ で選んだ方が、次からボタンの動きになる。
+   はじめは「タスクトレイへ」。終えると、ほかの PC の人も使えなくなるため */
+const EXIT={
+ tray:['タスクトレイへ','タスクトレイに入れる','窓を画面右下の通知領域にしまいます。サーバーは動き続け、自動実行も、ほかの PC からの利用もそのままです','M12 4v9M8 9.5l4 4 4-4M4 16v3.5h16V16',()=>ask('POST','hide').catch(x=>toast(x.message))],
+ quit:['終了','終了する','サーバーを終えます。ほかの PC からも使えなくなり、自動実行も止まります（このあと確かめます）','M12 3.5v8M6.8 6.3a7.5 7.5 0 1 0 10.4 0',()=>plainFetch('/api/shutdown-app',{method:'POST'})]};   // 確かめるのは窓（window.rs の quit）
+function exitButton(){
+ let box=document.createElement('div'),mode=localStorage.svExit==='quit'?'quit':'tray';box.className='sv-exit';
+ let svg=(d,s)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+ box.innerHTML=`<button type="button" class="ctl"></button><button type="button" class="ctl" aria-haspopup="menu" aria-expanded="false" title="しまう・終えるを選びます" aria-label="しまう・終えるを選ぶ">${svg('M6 9.5l6 6 6-6',12)}</button>
+  <div class="sv-menu" role="menu" hidden>${Object.entries(EXIT).map(([k,[,name,note]])=>`<button type="button" role="menuitemradio" data-do="${k}"><b>${name}</b><small>${note}</small></button>`).join('')}</div>`;
+ let [go,more,menu]=box.children;
+ let paint=()=>{go.innerHTML=svg(EXIT[mode][3],15)+`<span>${EXIT[mode][0]}</span>`;go.title=EXIT[mode][2];menu.querySelectorAll('button').forEach(b=>b.setAttribute('aria-checked',String(b.dataset.do===mode)))};
+ dropDown(box,more,menu);paint();go.onclick=()=>EXIT[mode][4]();
+ menu.onclick=e=>{let b=e.target.closest('[data-do]');if(!b)return;mode=localStorage.svExit=b.dataset.do;paint();menu.hidden=true;more.setAttribute('aria-expanded','false');EXIT[mode][4]()};
+ $('.appbar-tools').append(box);
+}
+/* 押すと開き、外を押すか Esc で閉じる */
+function dropDown(box,btn,menu){
+ let open=on=>{menu.hidden=!on;btn.setAttribute('aria-expanded',String(on));if(on)menu.querySelector('button').focus()};
+ btn.onclick=()=>open(menu.hidden);
+ document.addEventListener('click',e=>{if(!box.contains(e.target))open(false)});
+ box.onkeydown=e=>{if(e.key==='Escape'&&!menu.hidden){open(false);btn.focus()}};
+ return open;
 }
 function passwordDialog(){
  let d=document.createElement('dialog');d.className='sv-dialog';

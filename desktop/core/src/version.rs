@@ -34,15 +34,6 @@ fn to_json(v: toml::Value) -> Value {
     }
 }
 
-/// 別の版の更新履歴（配る zip の lib/changelog.toml）の [[release]]。読めなければ空。
-pub fn releases_in(text: &str) -> Vec<Value> {
-    let Ok(mut t) = text.parse::<toml::Table>() else { return Vec::new() };
-    match t.remove("release").map(to_json) {
-        Some(Value::Array(a)) => a,
-        _ => Vec::new(),
-    }
-}
-
 pub fn changelog() -> &'static [Value] {
     data().get("release").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
 }
@@ -60,6 +51,12 @@ pub fn version() -> &'static str {
 pub fn version_in(text: &str) -> String {
     let re = fancy_regex::Regex::new(r#"(?m)^APP_VERSION\s*=\s*['"]([0-9][0-9A-Za-z.\-]*)['"]"#).ok();
     re.and_then(|r| r.captures(text).ok().flatten()).and_then(|c| c.get(1)).map(|m| m.as_str().to_string()).unwrap_or_default()
+}
+
+/// lib/navi_version.py の中の、版の題。読めなければ空。
+pub fn title_in(text: &str) -> String {
+    let re = fancy_regex::Regex::new(r#"(?m)^APP_VERSION\s*=.*?APP_VERSION_TITLE\s*=\s*(['"])(.*?)\1"#).ok();
+    re.and_then(|r| r.captures(text).ok().flatten()).and_then(|c| c.get(2)).map(|m| m.as_str().to_string()).unwrap_or_default()
 }
 
 /// アプリのフォルダーの版（lib/navi_version.py）。
@@ -164,6 +161,8 @@ mod tests {
         assert_eq!(version_in("# c\nAPP_VERSION = \"1.0-rc1\"\n"), "1.0-rc1");
         assert_eq!(version_in("  APP_VERSION='1.0'"), "", "行の先頭から");
         assert_eq!(version_in("APP_VERSION='abc'"), "");
+        assert_eq!(title_in("# c\nAPP_VERSION='1.0'; APP_VERSION_TITLE='題「a」'; APP_RELEASED_AT='x'\n"), "題「a」");
+        assert_eq!(title_in("APP_VERSION='1.0'\n"), "");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-"""サーバー版（desktop/server。DataRelayServer）を本物のまま起こし、HTTP で確かめる。
+"""サーバー版（desktop/server。DataRelay）を本物のまま起こし、HTTP で確かめる。
 
 - 開けるのは、ログインした利用者と、サーバー本体で鍵つきの URL から開いた人だけ（宛先の名前・送り元も確かめる）
 - できることは役割で決まる。変える・止めると、次の問い合わせから効く。だれが何をしたかが残る
@@ -14,10 +14,10 @@
 - 新しい版へ替え、前の版へ戻せる。動かない版へは替えず、替えたあとで動かなければ、前の版が起きる
 実行: python -m unittest tests.test_server -v
 """
-import http.client,io,ipaddress,json,os,pathlib,re,shutil,signal,socket,subprocess,sys,tempfile,threading,time,unittest,urllib.parse,zipfile
+import contextlib,http.client,io,ipaddress,json,os,pathlib,re,shlex,shutil,signal,socket,subprocess,sys,tempfile,threading,time,unittest,urllib.parse,zipfile
 
 ROOT=pathlib.Path(__file__).resolve().parent.parent
-NAME='DataRelayServer'+('.exe' if os.name=='nt' else '')
+NAME='DataRelay'+('.exe' if os.name=='nt' else '')
 
 
 def server_exe():
@@ -381,10 +381,10 @@ class ServerLifeTest(unittest.TestCase):
  def test_the_zip_runs_by_itself(self):
   sys.path.insert(0,str(ROOT/'.github'/'scripts'));import release
   with Place() as t:
-   t=pathlib.Path(t);exe=t/'DataRelayServer.exe';shutil.copy(server_exe(),exe)
+   t=pathlib.Path(t);exe=t/'DataRelay.exe';shutil.copy(server_exe(),exe)
    v,_=release.package(exe,t/'out')
    with zipfile.ZipFile(t/'out'/release.zip_name(v)) as z:z.extractall(t/'app')
-   exe=t/'app'/'DataRelayServer'/'DataRelayServer.exe';exe.chmod(0o755)
+   exe=t/'app'/'DataRelay'/'DataRelay.exe';exe.chmod(0o755)
    s=Server(t/'home',exe=exe)
    try:
     for p in ('/','/static/app.js','/server/ui.js','/api/config','/api/status','/api/docs'):self.assertEqual(s.ask('GET',p)[0],200,p)
@@ -393,7 +393,7 @@ class ServerLifeTest(unittest.TestCase):
 
 
 class WindowTest(unittest.TestCase):
- """窓（本物の WebView）で起こす。閉じても隠れるだけで動き続け、「サーバーを終える」で終わる。"""
+ """窓（本物の WebView）で起こす。閉じても隠れるだけで動き続け、「タスクトレイへ」でも隠れる。「終了」で終わる。"""
  WRAP=[] if os.name=='nt' else ['dbus-run-session','--','xvfb-run','-a']
 
  def test_closing_hides_and_quitting_ends(self):
@@ -402,7 +402,7 @@ class WindowTest(unittest.TestCase):
    p=subprocess.run([*self.WRAP,str(server_exe()),'--port',str(free_port()),'--home',str(home),'--program',str(ROOT)],
     env={**os.environ,'DATARELAY_SERVER_SELFTEST':str(got)},stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=170)
    self.assertTrue(got.is_file(),p.stdout.decode('utf-8','replace'))
-   self.assertEqual(json.loads(got.read_text(encoding='utf-8')),{'opened':True,'first':True,'hidden':True,'back':True,'screen':None})
+   self.assertEqual(json.loads(got.read_text(encoding='utf-8')),{'opened':True,'first':True,'hidden':True,'back':True,'tray':True,'screen':None})
    self.assertEqual(p.returncode,0)
    log=(home/'logs'/'app.log').read_text(encoding='utf-8');self.assertIn('window=true',log);self.assertIn('SERVER_STOP',log)
    self.assertTrue((home/'webview').is_dir(),'窓の作業用のファイルも、置き場の中に置く（片づけるのが 1 か所で済む）')
@@ -489,7 +489,7 @@ class StartupTest(unittest.TestCase):
   p=subprocess.run([*WindowTest.WRAP,str(server_exe()),'--tray','--port',str(port),'--home',str(self.home),'--program',str(ROOT)],
    env={**self.run_.env,'DATARELAY_SERVER_SELFTEST':str(got)},stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=170)
   self.assertTrue(got.is_file(),p.stdout.decode('utf-8','replace'))
-  self.assertEqual(json.loads(got.read_text(encoding='utf-8')),{'opened':True,'first':True,'hidden':True,'back':True,'screen':None})
+  self.assertEqual(json.loads(got.read_text(encoding='utf-8')),{'opened':True,'first':True,'hidden':True,'back':True,'tray':True,'screen':None})
   self.points_here(end)
   self.assertIn('SERVER_STARTUP_MOVED',(self.home/'logs'/'app.log').read_text(encoding='utf-8'))
 
@@ -663,17 +663,17 @@ class UpdateTest(unittest.TestCase):
  def app(self,version,to,exe=None):
   """版だけを書き換えたアプリのフォルダー。exe を渡すと、その中身を exe にする。"""
   for d in ('lib','static','templates','config','assets'):shutil.copytree(ROOT/d,to/d,ignore=shutil.ignore_patterns('__pycache__'))
-  f=to/'lib'/'navi_version.py';f.write_text(re.sub(r"(?m)^APP_VERSION='[^']*'",f"APP_VERSION='{version}'",f.read_text('utf-8')),'utf-8')
-  (to/'lib'/'changelog.toml').write_text(f"[[release]]\nversion='{version}'\ndate='2026-01-01'\ntitle='{version} の題'\nnotes=[]\n",'utf-8')
+  f=to/'lib'/'navi_version.py';f.write_text(re.sub(r"(?m)^APP_VERSION='[^']*'; APP_VERSION_TITLE='[^']*'",f"APP_VERSION='{version}'; APP_VERSION_TITLE='{version} の題'",f.read_text('utf-8')),'utf-8')
+  (to/'lib'/'changelog.toml').unlink()   # 配る ZIP には入れていない（.gitattributes の release-ignore）
   if exe is None:shutil.copy2(server_exe(),to/NAME)
   else:(to/NAME).write_bytes(exe);(to/NAME).chmod(0o755)
   return to/NAME
 
- def zip(self,version,exe=None,name=None):
-  src=self.top/f'作る{version}';self.app(version,src,exe);out=self.down/(name or f'DataRelayServer_v{version}.zip')
-  with zipfile.ZipFile(out,'w') as z:
+ def zip(self,version,exe=None,name=None,method=zipfile.ZIP_STORED):
+  src=self.top/f'作る{version}';self.app(version,src,exe);out=self.down/(name or f'DataRelay_v{version}.zip')
+  with zipfile.ZipFile(out,'w',method,compresslevel=1) as z:
    for f in src.rglob('*'):
-    if f.is_file():z.write(f,f'DataRelayServer/{f.relative_to(src).as_posix()}')
+    if f.is_file():z.write(f,f'DataRelay/{f.relative_to(src).as_posix()}')
   shutil.rmtree(src);return str(out)
 
  def running(self):
@@ -714,7 +714,7 @@ class UpdateTest(unittest.TestCase):
 
  def test_change_and_go_back(self):
   look=lambda:self.s.json('GET','/api/server/update')[1]
-  self.zip('0.9.0');new=self.zip('1.10.0',name='DataRelayServer_v1.10.0 (1).zip');self.zip('1.9.0')
+  self.zip('0.9.0');new=self.zip('1.10.0',name='DataRelay_v1.10.0 (1).zip');self.zip('1.9.0')
   b=look();self.assertEqual((b['version'],b['here'],b['kept'],b['last'],b['found']['version'],b['found']['newer'],b['found']['title']),('1.0.0',True,[],None,'1.10.0',1,'1.10.0 の題'))
   r=self.change(file=b['found']['file']);self.assertEqual((r['from'],r['to'],r['ok']),('1.0.0','1.10.0',True),r)
   b=look();self.assertEqual((b['version'],[k['version'] for k in b['kept']],b['found']),('1.10.0',['1.0.0'],None));self.assertTrue(b['kept'][0]['until'],'いつまで使った版か')
@@ -723,27 +723,63 @@ class UpdateTest(unittest.TestCase):
   r=self.change(version='1.0.0');self.assertEqual((r['to'],r['ok'],look()['version'],[k['version'] for k in look()['kept']]),('1.0.0',True,'1.0.0',['1.10.0']),r)
   acts=[a['act'] for a in self.s.json('GET','/api/server/actions')[1]['actions']];self.assertIn('新しい版へ替える',acts);self.assertIn('前の版へ戻す',acts)
 
+ @unittest.skipUnless((ROOT/'.git').exists(),'git の作業場所でないので zip を作れない')
+ def test_the_zip_we_really_ship_is_accepted(self):
+  """Release に置く形のまま（release.py が作る ZIP）で、版を替えられる。試験だけに在るファイルを頼りにしない。"""
+  out=self.top/'配る';done=subprocess.run([sys.executable,str(ROOT/'.github'/'scripts'/'release.py'),'package','--exe',str(server_exe()),'--out',str(out)],capture_output=True,text=True,encoding='utf-8')
+  self.assertEqual(done.returncode,0,done.stderr);z=next(out.glob('*.zip'));sys.path.insert(0,str(ROOT/'lib'));import navi_version
+  s,b=self.s.json('POST','/api/server/update-look',{'file':str(z)});self.assertEqual((s,b['version'],b['title']),(200,navi_version.APP_VERSION,navi_version.APP_VERSION_TITLE),b)
+  r=self.change(file=str(z));self.assertEqual((r['ok'],r['to']),(True,navi_version.APP_VERSION),r)
+
  def test_the_window_is_handed_over(self):
   """窓を出しているときも、新しい版の窓が続きをする（前の窓が残っていて、2 つめの起動として引っ込むことが無い）。"""
-  self.s.stop();exe=self.top/'はじめ'/NAME;done=self.top/'終わり';args=[str(exe),'--port',str(self.s.port),'--home',str(self.home)]
+  with self.windowed() as again:
+   r=self.change(file=self.zip('1.10.0'));self.assertTrue(r['ok'],r)
+   me=self.s.json('GET','/api/server/me')[1];self.assertEqual((self.s.json('GET','/api/server/update')[1]['version'],me['window']),('1.10.0',True))
+   log=(self.home/'logs'/'app.log').read_text('utf-8');self.assertIn('SERVER_SWITCH to=1.10.0',log);self.assertIn('version=1.10.0 window=true',log)
+   # いつもの場所にある古い exe を起こしても、替えた先の版で始まる
+   old=self.running()['pid'];self.kill(old);self.stopped();again(self.top/'はじめ'/NAME);end=time.monotonic()+60
+   while self.running().get('pid')==old:self.assertLess(time.monotonic(),end,'起きない');time.sleep(.2)
+   self.assertEqual(self.running()['version'],'1.10.0')
+
+ def test_starting_a_newer_folder_takes_over(self):
+  """終えないまま、別の場所に展開した新しい版の exe を起こしても、替えられる（元のフォルダーは、あとで消してもよい）。古い版の exe では替わらない。"""
+  wait=self.top/'待つ.js';wait.write_text('0','utf-8')
+  with self.windowed(DATARELAY_SERVER_SELFTEST=str(self.top/'got.json'),DATARELAY_SERVER_SELFTEST_SCRIPT=str(wait)) as again:
+   again(self.app('0.9.0',self.top/'古い'));time.sleep(3);self.assertEqual(self.running()['version'],'1.0.0')
+   new=self.top/'展開した所';again(self.app('1.10.0',new));end=time.monotonic()+100
+   while self.running()['version']!='1.10.0':self.assertLess(time.monotonic(),end,'替わらない');time.sleep(.2)
+   self.assertTrue(pathlib.Path(self.running()['exe']).is_relative_to(self.home/'app'),self.running());self.assertTrue((new/NAME).is_file())
+
+ @contextlib.contextmanager
+ def windowed(self,**env):
+  """窓を出して起こし、管理する人で入る。→ 同じ画面の中で、別の exe を起こす手"""
+  self.s.stop();done=self.top/'終わり';env={**self.env,**env};call=lambda exe:[str(exe),'--port',str(self.s.port),'--home',str(self.home)];args=call(self.top/'はじめ'/NAME)
   # Linux では、前の窓が終わっても、画面（Xvfb）と通知の道（D-Bus）を残しておく
-  if os.name!='nt':args=['dbus-run-session','--','xvfb-run','-a','sh','-c','"$@" & while [ ! -e "$0" ]; do [ -e "$0-2" ] && { rm "$0-2"; "$@" & }; sleep .2; done',str(done),*args]
-  p=subprocess.Popen(args,env=self.env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+  if os.name!='nt':args=['dbus-run-session','--','xvfb-run','-a','sh','-c','"$@" & while [ ! -e "$0" ]; do [ -e "$0-2" ] && { mv "$0-2" "$0-3"; sh "$0-3" & }; sleep .2; done',str(done),*args]
+  def again(exe):
+   if os.name=='nt':subprocess.Popen(call(exe),env=env);return
+   (self.top/'次').write_text(shlex.join(call(exe)),'utf-8');(self.top/'次').rename(f'{done}-2')
+  p=subprocess.Popen(args,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
   try:
    end=time.monotonic()+60
    while True:
     try:self.s.cookie=self.s.login('管理','password-1')[1];break
     except OSError:self.assertLess(time.monotonic(),end,'窓の版が起きない');time.sleep(.3)
-   r=self.change(file=self.zip('1.10.0'));self.assertTrue(r['ok'],r)
-   me=self.s.json('GET','/api/server/me')[1];self.assertEqual((self.s.json('GET','/api/server/update')[1]['version'],me['window']),('1.10.0',True))
-   log=(self.home/'logs'/'app.log').read_text('utf-8');self.assertIn('SERVER_SWITCH to=1.10.0',log);self.assertIn('version=1.10.0 window=true',log)
-   # いつもの場所にある古い exe を起こしても、替えた先の版で始まる
-   old=self.running()['pid'];self.kill(old);self.stopped()
-   subprocess.Popen(args) if os.name=='nt' else pathlib.Path(f'{done}-2').touch();end=time.monotonic()+60
-   while self.running().get('pid')==old:self.assertLess(time.monotonic(),end,'起きない');time.sleep(.2)
-   self.assertEqual(self.running()['version'],'1.10.0')
+   yield again
   finally:
    os.name=='nt' or (self.kill(self.running().get('pid')),done.touch());p.wait(30)
+
+ def test_a_dropped_zip_is_read_and_used(self):
+  """画面へ落とした ZIP。受け取っただけでは替わらない。"""
+  drop=lambda b,**k:(lambda s,_,b:(s,json.loads(b)))(*self.s.ask('POST','/api/server/update-drop',b,**k))
+  exe=self.top/'小さい';shutil.copy2(server_exe(),exe)
+  if os.name!='nt':subprocess.run(['strip',str(exe)],check=True)   # 試験の exe は大きく、受け取れる大きさ（64 MB。配る ZIP は 15 MB ほど）を超える
+  new=pathlib.Path(self.zip('1.10.0',exe=exe.read_bytes(),method=zipfile.ZIP_DEFLATED));raw=new.read_bytes();new.unlink();s,b=drop(raw);self.assertEqual((s,b['version'],b['newer']),(200,'1.10.0',1),b)
+  self.assertEqual(self.s.json('GET','/api/server/update')[1]['version'],'1.0.0')
+  s,no=drop(b'x'*2000);self.assertEqual((s,'ZIP' in no['error'],pathlib.Path(b['file']).exists()),(400,True,False),no)
+  edit=self.s.login('編集','password-1')[1];self.assertEqual(drop(raw,cookie=edit)[0],403)
+  r=self.change(file=drop(raw)[1]['file']);self.assertEqual((r['to'],r['ok']),('1.10.0',True),r);self.assertFalse(pathlib.Path(b['file']).exists(),'替わったら、受け取った物は片づける')
 
  def test_nothing_changes_while_a_job_runs(self):
   """途中の実行を、版を替えるために止めない。"""

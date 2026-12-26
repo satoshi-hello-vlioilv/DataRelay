@@ -8,6 +8,7 @@
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
+/// 登録の名前。2.260.0 までに登録した物を、そのまま使い続けるため変えない
 const NAME: &str = "DataRelayServer";
 
 /// 登録するコマンドの 1 行。
@@ -164,9 +165,9 @@ mod tests {
 
     #[test]
     fn the_line_names_the_program_and_comes_back() {
-        let exe = Path::new("C:\\アプリ 置き場\\DataRelayServer.exe");
+        let exe = Path::new("C:\\アプリ 置き場\\DataRelay.exe");
         let l = line(exe, None, None);
-        assert_eq!(l, "\"C:\\アプリ 置き場\\DataRelayServer.exe\" --tray");
+        assert_eq!(l, "\"C:\\アプリ 置き場\\DataRelay.exe\" --tray");
         assert_eq!(parts(&l), Some((exe.into(), " --tray")));
         assert!(line(exe, Some(Path::new("D:\\h h")), Some(8080)).ends_with("--tray --home \"D:\\h h\" --port 8080"));
         assert_eq!((parts("C:\\a.exe --tray"), parts("")), (None, None));

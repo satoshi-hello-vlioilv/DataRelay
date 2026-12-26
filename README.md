@@ -2,7 +2,7 @@
 
 FUJITSU Interstage Navigator（SymfoNavi）などからデータを取り出し、**SQLite3 / CSV / TXT / EXCEL / ACCESS** のファイルとして、決まった場所へ決まった時刻に置き続ける Windows 用アプリです。
 
-1 台の PC（サーバーの PC）で動かし、ほかの PC はブラウザーで開いて、みんなで 1 つの一覧を使います。サーバーの PC では、`DataRelayServer.exe` をダブルクリックすると窓で開きます。
+1 台の PC（サーバーの PC）で動かし、ほかの PC はブラウザーで開いて、みんなで 1 つの一覧を使います。サーバーの PC では、`DataRelay.exe` をダブルクリックすると窓で開きます。
 
 ## できること
 
@@ -93,8 +93,8 @@ RNE 以外の入力だけを使うなら、Navigator への接続は要りませ
 
 ### 1. 起動する
 
-1. [Releases](https://github.com/satoshi-hello-vlioilv/DataRelay/releases/latest) から `DataRelayServer_v（版）.zip` を落とし、サーバーにする PC の中（共有フォルダーではない所）に展開します。
-2. `DataRelayServer.exe` を**ダブルクリック**します。
+1. [Releases](https://github.com/satoshi-hello-vlioilv/DataRelay/releases/latest) から `DataRelay_v（版）.zip` を落とし、サーバーにする PC の中（共有フォルダーではない所）に展開します。
+2. `DataRelay.exe` を**ダブルクリック**します。
 
 - 窓を閉じても、サーバーは動き続けます。通知領域のアイコンに残ります。
 - くわしい使い方は、ZIP の中の「はじめにお読みください.txt」にあります。
@@ -152,10 +152,10 @@ RNE 以外の入力だけを使うなら、Navigator への接続は要りませ
 
 ## 作る人・確かめる人へ
 
-`DataRelayServer.exe` は、`desktop/`（Rust。窓は Tauri）から作ります。このソースは GitHub の「Code → Download ZIP」に入ります。配る一式（Release の `DataRelayServer_v（版）.zip`）には、ソースも、確かめる側のフォルダー（`tests/`・`samples/`・`migration/`）も入りません。
+`DataRelay.exe` は、`desktop/`（Rust。窓は Tauri）から作ります。このソースは GitHub の「Code → Download ZIP」に入ります。配る一式（Release の `DataRelay_v（版）.zip`）には、ソースも、確かめる側のフォルダー（`tests/`・`samples/`・`migration/`）も入りません。
 
 ```
-cd desktop && cargo build --release      # DataRelayServer.exe を作る
+cd desktop && cargo build --release      # DataRelay.exe を作る
 python -m unittest discover -s tests -t .  # 試験
 ```
 

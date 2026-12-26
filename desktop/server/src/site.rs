@@ -21,6 +21,7 @@ use crate::startup::Startup;
 use crate::take::{self, Want};
 use crate::update::{self, Versions};
 use crate::words;
+use crate::Wish;
 use axum::body::Body;
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{header, HeaderMap, Response};
@@ -86,7 +87,7 @@ pub struct Site {
     /// 窓を出しているか。出しているなら、サーバー本体で開いている人は、窓の前の人だけ（鍵つきの URL を、ほかに出さない）
     pub window: bool,
     /// サーバーを終える（窓なら、確かめてから）。頼めるのは、サーバー本体で開いている人だけ
-    pub quit: crate::Quit,
+    pub ask: crate::Window,
     /// 版を替えている途中か
     pub changing: std::sync::Mutex<()>,
     /// サーバー本体として、画面が開いた（自己診断が待つ）
@@ -213,7 +214,7 @@ impl Site {
             return here_only(why);
         }
         if (method, path) == ("POST", "/api/shutdown-app") && me.id.is_none() {
-            (self.quit)(true);
+            (self.ask)(Wish::Quit);
             return web::dress(Reply::json(200, &json!({"ok": true})), "server");
         }
         if method == "POST" && NOT_HERE.contains(&path) {
@@ -300,6 +301,11 @@ impl Site {
                     &json!({"ok": true, "name": me.name, "role": me.role.id(), "role_label": me.role.label(), "local": me.id.is_none(), "far": !c.peer.here(), "window": self.window, "can": can}),
                 );
             }
+            // 窓を通知領域へ隠す（右上の「タスクトレイへ」）。サーバーは動き続ける
+            ("POST", "hide") if me.id.is_none() && self.window => {
+                (self.ask)(Wish::Hide);
+                return Reply::json(200, &json!({"ok": true}));
+            }
             ("POST", "password") => return done(self.own_password(me, &sent)),
             ("GET", "outputs") => return done(take::list(&self.core)),
             // 受け取る前の用意（手元へ写す）。受け取れないときの理由を、画面で伝えられるように、受け取り（GET）と分ける
@@ -355,6 +361,8 @@ impl Site {
             }
             ("POST", None) if rest == "update-page" && c.peer.here() => done(shell::show(update::PAGE).map(|_| json!({"ok": true}))),
             ("POST", None) if rest == "update-look" => done(self.look_at(c, &sent)),
+            ("POST", None) if rest == "update-drop" && c.peer.here() => done(self.versions.dropped(body)),
+            ("POST", None) if rest == "update-drop" => done(Err(ONLY_THERE.into())),
             ("POST", None) if rest == "update" => done(self.change_version(me, c, &sent)),
             ("POST", None) if rest == "accounts" => done(self.add_account(me, &sent)),
             ("PUT", Some(("accounts", id))) => done(self.change_account(me, id, &sent)),
@@ -419,21 +427,31 @@ impl Site {
         if !c.peer.here() {
             return Err(ONLY_THERE.into());
         }
+        match (sent["file"].as_str(), sent["version"].as_str()) {
+            (Some(zip), None) => self.move_to(&me.name, "新しい版へ替える", || self.versions.take_zip(std::path::Path::new(zip))),
+            (None, Some(v)) => self.move_to(&me.name, "前の版へ戻す", || self.versions.take_kept(v)),
+            _ => Err("送られた形が正しくありません".into()),
+        }
+        .map(|v| json!({"ok": true, "version": v}))
+    }
+
+    /// サーバーの PC で起こされた、別のフォルダーの新しい版へ替える（窓が、確かめたあとで呼ぶ）。
+    pub fn move_to_folder(&self, exe: &std::path::Path) -> Result<String, String> {
+        self.move_to("サーバー本体", "新しい版へ替える", || self.versions.take_folder(exe))
+    }
+
+    fn move_to(&self, who: &str, act: &str, take: impl FnOnce() -> Result<(String, std::path::PathBuf), String>) -> Result<String, String> {
         // 二重に押されても、広げている途中のフォルダーを取り合わない
         let _turn = self.changing.try_lock().map_err(|_| "いま、版を替えています。そのままお待ちください")?;
         self.idle()?;
-        let (act, made) = match (sent["file"].as_str(), sent["version"].as_str()) {
-            (Some(zip), None) => ("新しい版へ替える", self.versions.take_zip(std::path::Path::new(zip))),
-            (None, Some(v)) => ("前の版へ戻す", self.versions.take_kept(v)),
-            _ => return Err("送られた形が正しくありません".into()),
-        };
+        let made = take();
         // 試しているあいだに、実行が始まっていないか
         let made = made.and_then(|to| self.idle().map(|_| to)).and_then(|(v, exe)| self.versions.leave(&v, &exe).map(|_| v));
-        self.note(&me.name, act, made.as_deref().unwrap_or(""), if made.is_ok() { 200 } else { 400 });
+        self.note(who, act, made.as_deref().unwrap_or(""), if made.is_ok() { 200 } else { 400 });
         let v = made?;
         self.core.log(&format!("SERVER_SWITCH to={v}"));
-        (self.quit)(false);
-        Ok(json!({"ok": true, "version": v}))
+        (self.ask)(Wish::Leave);
+        Ok(v)
     }
 
     /// 実行中の対象が無いか（版を替えると、途中の実行が止まってしまう）。
