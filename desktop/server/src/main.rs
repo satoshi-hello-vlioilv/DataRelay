@@ -17,12 +17,14 @@
 mod accounts;
 mod audit;
 mod crash;
+mod fetch;
 mod files;
 mod firewall;
 mod guard;
 mod network;
 mod pages;
 mod places;
+mod releases;
 mod roles;
 mod session;
 mod shell;
@@ -216,6 +218,7 @@ impl Server {
             network,
             startup,
             versions,
+            releases: Default::default(),
             key: guard::secret(),
             accounts,
             sessions: session::Sessions::default(),

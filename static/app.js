@@ -2619,26 +2619,43 @@ function mdRender(src){
  }
  return {html:out.join(''),toc};
 }
-let docsLoaded=false,docCurrent='';
+let docsLoaded=false,docCurrent='',docList=[];
+/* 足りない仕様書: その場で入れてもらう。入れた物は設定の置き場に残り、版を替えても消えない（version.rs の put_doc） */
+const docMissing=()=>docList.find(x=>x.id===docCurrent&&!x.available);
+const docCanPut=()=>!document.body.dataset.svRole||document.body.dataset.svRole==='manage';
+function drawMissingDoc(x){
+ $('#doc-head').innerHTML=`<h3>${E(x.title)}</h3><p class="doc-source">${E(x.source)}</p>`;$('#doc-toc').innerHTML='';$('.doc-toc-label').hidden=true;
+ $('#doc-body').innerHTML=`<div class="doc-drop"><b>この仕様書のファイルが、まだ入っていません</b>${docCanPut()?`<p>お手元の <code>${E(x.file)}</code> を、ここへドラッグ&ドロップしてください<br>Markdown（.md）か .txt なら、名前は違っていてもかまいません</p><button type="button">ファイルを選ぶ</button><input type="file" accept=".md,.markdown,.txt" hidden><small>1 度入れれば、版を替えても残ります</small>`:'<p>入れられるのは「管理する人」です。サーバーを管理している人に頼んでください</p>'}<p class="ri-ng" role="alert"></p></div>`;
+ let i=$('#doc-body input');if(i){$('#doc-body button').onclick=()=>i.click();i.onchange=()=>i.files[0]&&putDoc(i.files[0])}
+}
+async function putDoc(f){
+ let x=docMissing(),bad=$('#doc-body .ri-ng');if(!x)return;
+ if(!/\.(md|markdown|txt)$/i.test(f.name)){bad.textContent=`「${f.name}」は使えません。Markdown（.md）か .txt のファイルを入れてください`;return}
+ let r=await fetch('/api/server/doc?'+encodeURIComponent(x.id),{method:'POST',headers:{'Content-Type':'text/markdown'},body:f}).catch(()=>null),d=await r?.json().catch(()=>({}));
+ if(!r?.ok){bad.textContent=d?.error||'入れられませんでした。もう一度試してください';return}
+ docCurrent='';await loadDocs(true);toast(`「${x.title}」を入れました`);
+}
 async function loadDocs(force){
  let box=$('#doc-list');if(!box)return;
  if(docsLoaded&&!force)return;
  try{
   let d=await fetch('/api/docs').then(r=>r.json());
   docsLoaded=true;
-  box.innerHTML=(d.docs||[]).map(x=>`<button type="button" class="doc-item" data-doc="${E(x.id)}"${x.available?'':' disabled'}>`
+  box.innerHTML=(d.docs||[]).map(x=>`<button type="button" class="doc-item" data-doc="${E(x.id)}">`
    +`<b>${E(x.title)}</b><small>${E(x.summary)}</small>`
-   +`<em>${x.available?`${Math.round(x.bytes/1024).toLocaleString()} KB · ${E(x.updated_at)}`:'配布物に見つかりません'}</em></button>`).join('')
+   +`<em>${x.available?`${Math.round(x.bytes/1024).toLocaleString()} KB · ${E(x.updated_at)}`:'まだ入っていません'}</em></button>`).join('')
    ||'<p class="hint">登録されている仕様書がありません。</p>';
+  docList=d.docs||[];
   box.querySelectorAll('.doc-item').forEach(b=>b.onclick=()=>openDoc(b.dataset.doc));
-  let first=box.querySelector('.doc-item:not([disabled])');
-  if(first&&!docCurrent)openDoc(first.dataset.doc);
+  let first=docList.find(x=>x.available)||docList[0];
+  if(first&&!docCurrent)openDoc(first.id);
  }catch{box.innerHTML='<p class="hint">仕様書の一覧を取得できませんでした。</p>'}
 }
 async function openDoc(id){
  let head=$('#doc-head'),body=$('#doc-body'),toc=$('#doc-toc');if(!body)return;
  docCurrent=id;
  $$('#doc-list .doc-item').forEach(b=>b.classList.toggle('on',b.dataset.doc===id));
+ let lack=docMissing();if(lack)return drawMissingDoc(lack);
  body.innerHTML='<p class="hint">読み込み中...</p>';
  try{
   let d=await fetch('/api/docs/'+encodeURIComponent(id)).then(r=>r.json());
@@ -2657,7 +2674,7 @@ async function openDoc(id){
 
 /* 更新履歴は【見出し】と空行で区切って書いてある。そこを本文と同じ点の列で出すと、
    どこが1つの話題なのか読み取れない。見出し・箇条書き・版の3層に分けて組み直す。 */
-function changelogSections(notes){let secs=[],cur=null;(notes||[]).forEach(n=>{let t=String(n||'').trim();if(!t){cur=null;return}let m=t.match(/^【([^】]+)】([\s\S]*)$/);if(m){cur={head:m[1],items:[]};secs.push(cur);if(m[2].trim())cur.items.push(m[2].trim());return}if(!cur){cur={head:'',items:[]};secs.push(cur)}cur.items.push(t)});return secs}
+function changelogSections(notes){let secs=[],cur=null;(notes||[]).forEach(n=>{let t=String(n||'').trim();if(!t){cur=null;return}let m=t.match(/^【([^】]+)】([\s\S]*)$/);if(m){if(cur?.head!==m[1]){cur={head:m[1],items:[]};secs.push(cur)}if(m[2].trim())cur.items.push(m[2].trim());return}if(!cur){cur={head:'',items:[]};secs.push(cur)}cur.items.push(t)});return secs}
 const CL_TAGS=['b','code'];
 function clText(v){
  let t=E(String(v??''));
@@ -6561,7 +6578,8 @@ bindMasterIO('join',{export:'jn-export',import:'jn-import',file:'jn-file',format
    on: いま、この物を受けるか（落とす前なので、分かるのは種類だけ）。ほかの部品も、ここへ足す（update.js）。 */
 const masterDrop=(page,kind,name)=>({on:()=>$('#'+page)?.classList.contains('on'),title:`ここに落とすと${name}を取り込みます`,
  note:'EXCEL（.xlsx）でも JSON でも受けます。同じ名前のものは置き換えます',take:f=>importMaster(kind,f)});
-const dropPlaces=[masterDrop('layouts','layout','読取マスタ'),masterDrop('joins','join','結合マスタ')];
+const docDrop={on:()=>!!$('#doc-body')?.offsetParent&&!!docMissing()&&docCanPut(),title:'ここに落とすと、この仕様書を入れます',note:'Markdown（.md）か .txt のファイル',take:putDoc};
+const dropPlaces=[docDrop,masterDrop('layouts','layout','読取マスタ'),masterDrop('joins','join','結合マスタ')];
 const dropPlace=e=>[...(e.dataTransfer?.types||[])].includes('Files')?dropPlaces.find(p=>p.on(e)):null;
 let dropDepth=0;
 function showVeil(place){

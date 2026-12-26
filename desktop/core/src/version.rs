@@ -89,17 +89,36 @@ pub fn docs() -> &'static [Value] {
     data().get("doc").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
 }
 
-/// 仕様書の置き場（app.docs_dir）。Windows では Config と config は同じ場所。Linux での確かめのときだけ綴りが分かれるので両方見る。
-fn docs_dir(core: &Core) -> Option<String> {
-    let conf = core.config_dir()?;
+/// 仕様書のある所。同梱の物（アプリの config/docs）と、画面から登録した物（設定の置き場の Config/docs）の、在る方を使う。
+/// 置き場のフォルダーだけが在って中身が無いこともあるので、ファイルごとに見る。どちらにも無ければ、登録したときに置く所。
+fn doc_path(core: &Core, file: &str) -> Option<String> {
+    let conf = paths::join(&core.config_dir()?, "docs");
     let prog = core.program_root()?.to_string_lossy().into_owned();
-    let first = paths::join(&conf, "docs");
-    for d in [first.clone(), paths::join(&paths::join(&prog, "config"), "docs")] {
-        if Path::new(&d).is_dir() {
-            return Some(d);
-        }
+    let all = [&conf, &paths::join(&paths::join(&prog, "config"), "docs")].map(|d| paths::join(d, file));
+    all.iter().find(|p| Path::new(p).is_file()).or(all.first()).cloned()
+}
+
+/// 足りない仕様書を、設定の置き場へ入れる（アプリのフォルダーに入れると、版を替えたときに無くなるため）。
+pub fn put_doc(core: &Core, id: &str, body: &[u8]) -> Result<String, String> {
+    let doc = docs().iter().find(|d| d["id"] == *id).ok_or("登録できる仕様書ではありません")?;
+    let words = match std::str::from_utf8(body) {
+        Ok(t) => Some(t.to_string()),
+        Err(_) => crate::navi::cp932_decode_strict(body),
+    };
+    let words = words.map(|t| t.trim_start_matches('\u{feff}').to_string()).filter(|t| !t.contains('\0'));
+    let words = words.ok_or("文章として読めません。Markdown（.md）のファイルを渡してください")?;
+    if words.trim().is_empty() {
+        return Err("中身が空です".into());
     }
-    Some(first)
+    let to = paths::join(&paths::join(&core.config_dir().ok_or("設定の置き場が分かりません")?, "docs"), &text(doc, "file"));
+    let to = Path::new(&to);
+    let part = to.with_extension("part");
+    let made = to
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|_| std::fs::write(&part, words))
+        .and_then(|_| std::fs::rename(&part, to));
+    made.map(|_| text(doc, "title")).map_err(|e| format!("保存できませんでした: {e}"))
 }
 
 /// ファイルの時刻を PC の時刻帯で（Python の datetime.fromtimestamp(...).strftime(fmt)）。
@@ -113,11 +132,10 @@ fn text(d: &Value, k: &str) -> String {
 
 /// GET /api/docs … 同梱の仕様書の一覧（置き場・大きさ・更新日時）。
 pub(crate) fn get_docs(core: &Core, _: &Ask, _: &[String]) -> Reply {
-    let Some(dir) = docs_dir(core) else { return Reply::error(500, "アプリの場所が分かりません") };
     let out: Vec<Value> = docs()
         .iter()
         .map(|d| {
-            let path = paths::join(&dir, &text(d, "file"));
+            let path = doc_path(core, &text(d, "file")).unwrap_or_default();
             let st = std::fs::metadata(&path).ok();
             json!({
                 "id": text(d, "id"), "title": text(d, "title"), "summary": text(d, "summary"), "source": text(d, "source"),
@@ -136,8 +154,7 @@ pub(crate) fn get_doc(core: &Core, _: &Ask, params: &[String]) -> Reply {
     let Some(d) = docs().iter().find(|d| d.get("id").and_then(Value::as_str) == Some(id)) else {
         return Reply::error(404, "登録されていない仕様書です");
     };
-    let Some(dir) = docs_dir(core) else { return Reply::error(500, "アプリの場所が分かりません") };
-    let path = paths::join(&dir, &text(d, "file"));
+    let Some(path) = doc_path(core, &text(d, "file")) else { return Reply::error(500, "アプリの場所が分かりません") };
     if !Path::new(&path).is_file() {
         return Reply::error(404, &format!("{path} が見つかりません。配布物に含まれているか確認してください。"));
     }

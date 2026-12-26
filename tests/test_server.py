@@ -11,10 +11,10 @@
 - 初めての置き場では、自動実行を止めた状態で始まる（デスクトップ版と二重に走らない）
 - 配る zip を展開したフォルダーだけで動く
 - 同じ PC のデスクトップ版から、登録内容と自動実行を移せる。同じ予定は、両方では動かない
-- 新しい版へ替え、前の版へ戻せる。動かない版へは替えず、替えたあとで動かなければ、前の版が起きる
+- 新しい版へ替え、前の版へ戻せる。ほかの PC からは、公開されている版だけ。動かない版へは替えず、替えたあとで動かなければ、前の版が起きる
 実行: python -m unittest tests.test_server -v
 """
-import contextlib,http.client,io,ipaddress,json,os,pathlib,re,shlex,shutil,signal,socket,subprocess,sys,tempfile,threading,time,unittest,urllib.parse,zipfile
+import contextlib,hashlib,http.client,http.server,io,ipaddress,json,os,pathlib,re,shlex,shutil,signal,socket,subprocess,sys,tempfile,threading,time,unittest,urllib.parse,zipfile
 
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 NAME='DataRelay'+('.exe' if os.name=='nt' else '')
@@ -612,7 +612,7 @@ class NetworkTest(unittest.TestCase):
   st,b=self.s.json('PUT','/api/config',{**was,'navigator_api_dll':'C:\\x\\SymNaviA.dll'},**far);self.assertEqual(st,409,'古い画面からの保存は、いつもの「先に変わっていた」で返す')
   now=self.s.json('GET','/api/config')[1];self.assertEqual((now.get('navigator_api_dll'),now['text_folder']),(was.get('navigator_api_dll'),'.\\text2'))
   self.assertEqual(self.s.json('PUT','/api/server/startup',{'on':True},**far)[0],400,'自動の起動は、離れた所から変えられない')
-  for path in ('update','update-look'):self.assertEqual(self.s.json('POST','/api/server/'+path,{'file':'x.zip'},**far)[0],400,'版は、離れた所から替えられない')
+  for path in ('update','update-look'):self.assertEqual(self.s.json('POST','/api/server/'+path,{'file':'x.zip'},**far)[0],400,'サーバーの中のファイルは、離れた所から版として選べない')
   self.assertEqual(self.s.json('POST','/api/server/network-settings',{},**far)[0],404,'サーバーの PC の Windows の設定は、離れた所から開けない')
   self.assertEqual(self.s.json('GET','/api/server/network',**far)[1]['open'],True)
   self.assertEqual(self.s.ask('GET','/',cookie=boss,at=self.far,host=f'evil.example:{self.s.port}')[0],421)
@@ -651,12 +651,32 @@ class NetworkTest(unittest.TestCase):
    finally:s.stop()
 
 
+class Shelf:
+ """手元の GitHub の代わり: 公開されている版の一覧と、その ZIP を答える。"""
+ def __init__(self):
+  self.zips={};self.asked=[];me=self
+  class H(http.server.BaseHTTPRequestHandler):
+   def do_GET(self):
+    me.asked.append(self.path);got=me.zips.get(self.path.rsplit('/',1)[-1]);b=json.dumps(me.list()).encode() if self.path=='/releases' else got and got[0]
+    self.send_response(200 if b else 404);self.send_header('Content-Length',str(len(b or b'')));self.end_headers();self.wfile.write(b or b'')
+   def log_message(self,*_):pass
+  self.web=http.server.ThreadingHTTPServer(('127.0.0.1',0),H);self.url=f'http://127.0.0.1:{self.web.server_port}/releases';threading.Thread(target=self.web.serve_forever,daemon=True).start()
+ def put(self,version,data,said=None):
+  """said … 一覧に書く指紋（渡さなければ、本当の物）。名前は、2.260.0 までの物（DataRelay_v….zip は、2.261.0 からの版だけを見る）"""
+  self.zips[f'DataRelayServer_v{version}.zip']=(data,said or hashlib.sha256(data).hexdigest())
+ def list(self):
+  return [{'tag_name':'v'+n[17:-4],'draft':False,'prerelease':False,'published_at':'2026-12-26T00:00:00Z','body':f'## {n[17:-4]} {n[17:-4]} の題\n',
+   'assets':[{'name':n,'size':len(b),'digest':'sha256:'+d,'browser_download_url':self.url.replace('/releases','/'+n)}]} for n,(b,d) in self.zips.items()]
+ def close(self):self.web.shutdown();self.web.server_close()
+
+
 class UpdateTest(unittest.TestCase):
  """新しい版へ替える・前の版へ戻す。本物の exe を、版だけを書き換えたフォルダーに入れて試す。"""
  def setUp(self):
+  self.shelf=Shelf();self.addCleanup(self.shelf.close)
   t=Place();self.addCleanup(t.cleanup);self.top=pathlib.Path(t.name);self.home=self.top/'置き 場'
   self.down=self.top/'user'/'Downloads';self.down.mkdir(parents=True);self.addCleanup(self.end)
-  self.env={**os.environ,'HOME':str(self.down.parent),'USERPROFILE':str(self.down.parent)}
+  self.env={**os.environ,'HOME':str(self.down.parent),'USERPROFILE':str(self.down.parent),'DATARELAY_RELEASES':self.shelf.url}
   self.s=Server(self.home,exe=self.app('1.0.0',self.top/'はじめ'),env=self.env)
   self.s.person('管理','manage');self.s.person('編集','edit')
 
@@ -704,8 +724,12 @@ class UpdateTest(unittest.TestCase):
 
  def change(self,**what):
   """替えるよう頼み、切り替えが終わる（結果が書かれる）まで待って、管理する人で入り直す。→ 結果"""
+  return self.change_from({},**what)
+
+ def change_from(self,who,**what):
+  """who … だれが・どこから（cookie・at）"""
   last=self.home/'update.json';last.unlink(missing_ok=True)
-  st,b=self.s.json('POST','/api/server/update',what);self.assertEqual(st,200,b);self.s.p.wait(60)
+  st,b=self.s.json('POST','/api/server/update',what,**who);self.assertEqual(st,200,b);self.s.p.wait(60)
   end=time.monotonic()+100
   while not (last.is_file() and not (self.home/'switch.json').exists()):
    self.assertLess(time.monotonic(),end,'切り替えが終わらない');time.sleep(.2)
@@ -770,12 +794,45 @@ class UpdateTest(unittest.TestCase):
   finally:
    os.name=='nt' or (self.kill(self.running().get('pid')),done.touch());p.wait(30)
 
+ def small(self,version):
+  """配る ZIP と同じくらいの大きさの ZIP の中身。試験の exe は大きく、受け取れる大きさ（64 MB。配る ZIP は 15 MB ほど）を超える。"""
+  exe=self.top/'小さい'
+  if not exe.exists():
+   shutil.copy2(server_exe(),exe)
+   if os.name!='nt':subprocess.run(['strip',str(exe)],check=True)
+  z=pathlib.Path(self.zip(version,exe=exe.read_bytes(),method=zipfile.ZIP_DEFLATED));raw=z.read_bytes();z.unlink();return raw
+
+ def test_a_released_version_is_brought_from_another_pc(self):
+  """ほかの PC のブラウザーから、公開されている版へ替える・戻す。公開されていない物は、どの道でも動かさない。"""
+  far=next((ip for ip in my_addresses() if ipaddress.ip_address(ip).is_private and not ip.startswith(('192.0.2.','169.254.'))),None)
+  if not far:self.skipTest('この PC に、社内で使う番号（プライベート アドレス）が無い')
+  self.assertEqual(self.s.json('PUT','/api/server/places',{'folders':[str(self.top)]})[0],200);self.assertEqual(self.s.json('PUT','/api/server/network',{'open':True})[0],200)
+  raw=self.small('1.10.0');self.shelf.put('1.10.0',raw);self.shelf.put('1.9.0',b'nakami'*99);self.shelf.put('1.11.0',raw,'0'*64);self.shelf.put('1.12.0',raw)
+  boss=dict(cookie=self.s.login('管理','password-1',at=far)[1],at=far);edit=dict(cookie=self.s.login('編集','password-1',at=far)[1],at=far)
+  s,b=self.s.json('GET','/api/server/update-releases',**boss);self.assertEqual((s,[r['version'] for r in b['releases']],b['releases'][0]['title']),(200,['1.12.0','1.11.0','1.10.0','1.9.0'],'1.12.0 の題'),b)
+  self.s.json('GET','/api/server/update-releases',**boss);self.assertEqual(self.shelf.asked,['/releases'],'開くたびに、外へは聞かない')
+  self.assertEqual([self.s.json(m,'/api/server/'+p,c,**edit)[0] for m,p,c in (('GET','update-releases',None),('POST','update',{'release':'1.10.0'}),('POST','doc?navigator-api',{}))],[403]*3,'管理する人だけ')
+  ask=lambda c:self.s.json('POST','/api/server/update',c,**boss)
+  for want,why in ((dict(release='1.11.0'),'同じになりませんでした'),(dict(release='1.12.0'),'選んだ版'),(dict(release='1.9.0'),'ZIP'),(dict(release='3.0.0'),'公開されていません'),(dict(file='x.zip'),'サーバーの PC')):
+   s,b=ask(want);self.assertEqual((s,why in b['error']),(400,True),(want,b))
+  drop=lambda z,**k:(lambda s,_,b:(s,json.loads(b)))(*self.s.ask('POST','/api/server/update-drop',z,**k));kept=self.home/'dropped.zip'
+  s,b=drop(raw+b'x',**boss);self.assertEqual((s,'公開されている ZIP と中身が違う' in b['error'],kept.exists()),(400,True,False),b)
+  s,b=drop(raw,**boss);self.assertEqual((s,b['version'],b['newer']),(200,'1.10.0',1),b)
+  kept.write_bytes(raw+b'x');s,no=ask({'file':b['file']});self.assertEqual((s,'中身が違う' in no['error']),(400,True),no)
+  self.assertEqual(self.s.json('GET','/api/server/update',**boss)[1]['version'],'1.0.0','断ったあとも、いまの版のまま')
+  # 仕様書: 同梱の物が無ければ入れられ、版を替えても残る
+  for d in self.top.rglob('Navigator_API.md'):d.unlink()
+  doc=lambda:self.s.json('GET','/api/docs')[1]['docs'][0]['available'];self.assertFalse(doc())
+  put=lambda i,z:(lambda s,_,b:(s,json.loads(b)))(*self.s.ask('POST','/api/server/doc?'+i,z,**boss))
+  self.assertEqual([put('navigator-api',b'')[0],put('navigator-api',b'\0\xff\xfe')[0],put('../x',b'# x')[0]],[400]*3);self.assertEqual(put('navigator-api','# 見出し\r\n'.encode('cp932'))[0],200);self.assertTrue(doc())
+  self.change_from(boss,release='1.10.0');b=self.s.json('GET','/api/server/update')[1];self.assertEqual((b['version'],[k['version'] for k in b['kept']]),('1.10.0',['1.0.0']))
+  self.assertEqual(self.s.json('GET','/api/docs/navigator-api')[1]['text'],'# 見出し\n');self.assertFalse(kept.exists())
+  boss=dict(cookie=self.s.login('管理','password-1',at=far)[1],at=far);self.change_from(boss,version='1.0.0');self.assertEqual(self.s.json('GET','/api/server/update')[1]['version'],'1.0.0')
+
  def test_a_dropped_zip_is_read_and_used(self):
   """画面へ落とした ZIP。受け取っただけでは替わらない。"""
   drop=lambda b,**k:(lambda s,_,b:(s,json.loads(b)))(*self.s.ask('POST','/api/server/update-drop',b,**k))
-  exe=self.top/'小さい';shutil.copy2(server_exe(),exe)
-  if os.name!='nt':subprocess.run(['strip',str(exe)],check=True)   # 試験の exe は大きく、受け取れる大きさ（64 MB。配る ZIP は 15 MB ほど）を超える
-  new=pathlib.Path(self.zip('1.10.0',exe=exe.read_bytes(),method=zipfile.ZIP_DEFLATED));raw=new.read_bytes();new.unlink();s,b=drop(raw);self.assertEqual((s,b['version'],b['newer']),(200,'1.10.0',1),b)
+  raw=self.small('1.10.0');s,b=drop(raw);self.assertEqual((s,b['version'],b['newer']),(200,'1.10.0',1),b)
   self.assertEqual(self.s.json('GET','/api/server/update')[1]['version'],'1.0.0')
   s,no=drop(b'x'*2000);self.assertEqual((s,'ZIP' in no['error'],pathlib.Path(b['file']).exists()),(400,True,False),no)
   edit=self.s.login('編集','password-1')[1];self.assertEqual(drop(raw,cookie=edit)[0],403)

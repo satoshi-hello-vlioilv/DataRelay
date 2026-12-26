@@ -1,6 +1,7 @@
-//! 新しい版へ替える・前の版へ戻す（/api/server/update）。サーバーの PC の画面からだけ。
+//! 新しい版へ替える・前の版へ戻す（/api/server/update）。
+//! ほかの PC のブラウザーから替えられるのは、公開されている版（releases.rs）と、このサーバーで動かしたことのある版だけ。
 //!
-//!   1. 配る ZIP（DataRelay_v版.zip。画面へ落とした物は受け取って置く）を、置き場の app\版 へ広げる。広げた exe は、対象からは書き換えられない（置き場は守られている）
+//!   1. 配る ZIP（DataRelay_v版.zip。サーバーが落とす・画面へ落とす・サーバーの中で選ぶ）を、置き場の app\版 へ広げる。広げた exe は、対象からは書き換えられない（置き場は守られている）
 //!   2. 広げた版を、空の置き場で試しに起こす。答えなければ、ここでやめる（いまの版は動いたまま）
 //!   3. いまの exe を「つなぎ役」（--switch）としてもう 1 つ起こし、自分は終わる
 //!   4. つなぎ役は、前の版が終わるのを待ち、設定の写しを backup へ取り、新しい版を起こす。答えなければ、前の版を起こし直す
@@ -60,7 +61,7 @@ fn read(path: &Path) -> Value {
 }
 
 /// 版の新しい順に並べるための形。
-fn order(v: &str) -> Vec<u64> {
+pub fn order(v: &str) -> Vec<u64> {
     v.split(['.', '-']).map(|n| n.parse().unwrap_or(0)).collect()
 }
 
@@ -159,9 +160,27 @@ impl Versions {
 
     /// 画面へ落とした ZIP を置き、版と題を返す。
     pub fn dropped(&self, zip: &[u8]) -> Made<Value> {
-        let at = self.home.join(DROPPED);
+        let at = self.drop_at();
         std::fs::write(&at, zip).map_err(|e| format!("ZIP を受け取れませんでした: {e}"))?;
         self.look(&at).inspect_err(|_| _ = std::fs::remove_file(&at))
+    }
+
+    /// 画面へ落とした ZIP を置く所。
+    pub fn drop_at(&self) -> PathBuf {
+        self.home.join(DROPPED)
+    }
+
+    /// 公開されている版の ZIP（中身は確かめてある）へ替える用意をする。
+    pub fn take_released(&self, version: &str, zip: &[u8]) -> Made<(String, PathBuf)> {
+        let at = self.drop_at();
+        std::fs::write(&at, zip).map_err(|e| format!("ZIP を置けませんでした: {e}"))?;
+        let made = match read_pack(&at) {
+            Ok(p) if p.version == version => self.take_zip(&at),
+            Ok(p) => Err(format!("ZIP の中の版（{}）が、選んだ版（{version}）と違います", p.version)),
+            Err(e) => Err(e),
+        };
+        let _ = std::fs::remove_file(&at);
+        made
     }
 
     /// 選んだ ZIP の版と題。
@@ -276,6 +295,10 @@ fn read_pack(zip: &Path) -> Made<Pack> {
     let mut z = open(zip)?;
     if z.index_for_name(DESKTOP_ONLY).is_some() {
         return Err("これはデスクトップ版（2.257.0 まで）の ZIP です。2.261.0 より新しい DataRelay_v….zip を選んでください".into());
+    }
+    // GitHub が自動で並べる「Source code (zip)」。名前が似ているので、取り違えたと分かるように言う
+    if z.file_names().any(|n| n.ends_with("/desktop/Cargo.toml")) {
+        return Err("これはプログラムの元（Source code）の ZIP です。DataRelay_v….zip を選んでください".into());
     }
     let shapes = [(PREFIX, EXE), (OLD_PREFIX, OLD_EXE)];
     let (prefix, exe) = shapes.into_iter().find(|(p, e)| z.index_for_name(&format!("{p}{e}")).is_some()).ok_or_else(|| bad(()))?;
@@ -549,6 +572,8 @@ mod tests {
         assert!(read_pack(&z).is_err(), "exe が無い");
         zip(&z, &[&good[..], &[(DESKTOP_ONLY, "x")]].concat());
         assert!(read_pack(&z).err().unwrap().contains("デスクトップ版"), "同じ名前の、デスクトップ版の ZIP");
+        zip(&z, &[("DataRelay-9.9.9/desktop/Cargo.toml", "x")]);
+        assert!(read_pack(&z).err().unwrap().contains("Source code"));
         let (old, lib) = (format!("{OLD_PREFIX}{OLD_EXE}"), format!("{OLD_PREFIX}lib/navi_version.py"));
         zip(&z, &[(&old, "x"), (&lib, "APP_VERSION='2.260.0'")]);
         let was = read_pack(&z).unwrap();
