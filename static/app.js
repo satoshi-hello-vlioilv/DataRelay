@@ -58,7 +58,7 @@ function showPane(p){
  document.body.dataset.pane=p;closeJobPops();
  let inMasters=MASTER_TABS.includes(p);
  // 上のタブは「いま何の話をしているか」を指す。下の段に居るあいだは共通設定を点けたまま。
- document.querySelector(`nav button[data-p="${inMasters?'paths':p}"]`)?.classList.add('on');
+ let tab=document.querySelector(`nav button[data-p="${inMasters?'paths':p}"]`);tab?.classList.add('on');if(tab)$('#page-name').textContent=tab.textContent;
  let sub=$('#subnav');
  if(sub){sub.hidden=!inMasters;if(inMasters)sub.querySelector(`button[data-p="${p}"]`)?.classList.add('on')}
  if(p==='logs')loadLog();
@@ -231,7 +231,7 @@ const JOB_STATE={
  held:{word:'未反映',tone:'ng',hint:'実行はできたが、共有先のファイルへ差し替えられていない'},
  stale:{word:'古い',tone:'warn',hint:'予定より遅れている、またはしばらく実行していない'},
  never:{word:'未実行',tone:'new',hint:'まだ1度も実行していない'},
- ok:{word:'正常',tone:'ok',hint:'前回の実行が成功し、データも新しい'},
+ ok:{word:'成功',tone:'ok',hint:'前回の実行が成功し、データも新しい'},
  off:{word:'無効',tone:'off',hint:'自動でも「全件実行」でも動かさない'}};
 const PINNED=['failed','held'];      // グループがあっても、いちばん上へ集める状態（人が直さないと進まない）
 let jobView='',freshReady=false;     // jobView: 件数の切り替えで見ている状態（空はすべて）
@@ -594,7 +594,7 @@ const COLUMNS=[
   optUI:[{name:'sub',label:'形式も出す',toggle:true},
          {name:'place',label:'出力先の見せ方',
           choices:[['smart','同じ場所は「共通」と省略'],['full','いつも場所を出す'],['tail','いちばん下のフォルダー名だけ'],['none','出さない']]}]},
- {key:'progress',name:'進捗・次回実行',w:270,cls:'c-progress',
+ {key:'progress',name:'進捗・次回実行',w:258,cls:'c-progress',
   why:'いつのデータか、次はいつ動くか。実行中はここが進捗になります',
   opts:{metrics:true},optUI:[{name:'metrics',label:'前回の実績も出す（所要・件数・速度）',toggle:true}]},
  {key:'action',name:'操作',cls:'c-action',why:'行から直接押せるボタン',
@@ -625,9 +625,9 @@ function setColOpt(key,name,value){
 /* 列の幅（2.12.0）: 決めた幅を下限にし、表の幅の余りを、文字が長くなりやすい列（名前・入力・出力ファイル）へ割合で配る。
    隠した列のぶんは下限にも入れない（固定のまま残すと、列を減らしたのに横スクロールが残る） */
 const COL_GROW={name:3,source:4,file:4};
-// 操作の列は、出すボタンの数だけの幅（ボタン1つ 54px）。rowMore は、サーバー版が足すボタンと、並べ替えられる人か（desktop/server/ui/take.js）
+// 操作の列は、出すボタンの数だけの幅（ボタン1つ 60px。印と間を含む）。rowMore は、サーバー版が足すボタンと、並べ替えられる人か（desktop/server/ui/take.js）
 let rowMore={width:0,html:()=>'',reorder:true};
-const colBase=k=>k==='action'?24+rowMore.width+54*Math.max(2,(colOpt('action','buttons')||[]).length):colDef(k).w;
+const colBase=k=>k==='action'?24+rowMore.width+60*Math.max(2,(colOpt('action','buttons')||[]).length):colDef(k).w;
 function colMinWidth(cols){return cols.reduce((a,k)=>a+colBase(k),0)}
 function textWidth(t,font){let c=textWidth.c||(textWidth.c=document.createElement('canvas').getContext('2d'));c.font=font;return Math.ceil(c.measureText(t).width)}
 function colWidths(cols){
@@ -870,9 +870,9 @@ function groupRows(a,above=()=>false){
 function groupChipsHtml(jobs){
  // この回で済んだ対象は数えない（判定の読み直しを待たずに、見出しの数を進み具合と合わせる）
  let n=countStates(jobs.filter(j=>rowLive[j.id]?.cls!=='is-done'||!j.enabled));
- return freshReady?Object.entries(JOB_STATE).filter(([k])=>k!=='ok'&&n[k]).map(([k,x])=>`<span class="grp-chip ${x.tone}">${x.word} ${n[k]}</span>`).join(''):'';
+ return freshReady?Object.entries(JOB_STATE).filter(([k])=>k!=='ok'&&n[k]).map(([k,x])=>`<span class="grp-chip ${x.tone}">${x.word} ${n[k]}${!jobView&&PINNED.includes(k)?'<small>上に表示</small>':''}</span>`).join(''):'';
 }
-const GI={down:'<path d="M6 9.5l6 6 6-6"/>',right:'<path d="M9.5 6l6 6-6 6"/>',play:'<path d="M8 5.5v13l10.5-6.5z"/>',more:'<circle cx="5.5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18.5" cy="12" r="1.4"/>',stop:'<rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/>',fold:'<path d="M7 14.5l5-5 5 5"/>'};
+const GI={down:'<path d="M6 9.5l6 6 6-6"/>',right:'<path d="M9.5 6l6 6-6 6"/>',more:'<circle cx="5.5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18.5" cy="12" r="1.4"/>',stop:'<rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/>',fold:'<path d="M7 14.5l5-5 5 5"/>'};
 const gsvg=(d,w=14)=>`<svg viewBox="0 0 24 24" width="${w}" height="${w}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 function groupHeadHtml(r,cols,reorder){
  let path=r.head,closed=groupIsClosed(path),all=groupJobs(path),leaf=groupLeaf(path),label=groupLabel(path),ncols=cols.length,
@@ -891,7 +891,7 @@ function groupHeadHtml(r,cols,reorder){
   // 畳んだときは、中の対象の名前を並べる（開かずに何が入っているか分かる）
   +(closed?closedNamesHtml(path,all):'<span class="grp-sp"></span>')
   +`<span class="grp-live" hidden></span>`
-  +`<button type="button" class="grp-run" title="「${E(label)}」の有効な対象をまとめて実行します（子のグループも）">${gsvg(GI.play)}グループを実行</button>`
+  +`<button type="button" class="grp-run" title="「${E(label)}」の有効な対象をまとめて実行します（子のグループも）">グループを実行</button>`
   +`<button type="button" class="grp-stop" hidden title="このグループの実行を止めます">${gsvg(GI.stop,12)}止める</button>`
   +`<button type="button" class="grp-more" aria-haspopup="menu" title="グループの操作" aria-label="グループの操作">${gsvg(GI.more,16)}</button>`
   +`</div></td></tr>`;
@@ -2179,10 +2179,15 @@ function paintLanes(box,lanes){
 function laneColumns(n){return n<=4?n:n<=12?4:6}function updateProgress(s){if(activeRunId&&s.run_id!==activeRunId)return;let isParallel=(s.execution_mode==='parallel');$('#progress-dialog .progress-modal').classList.toggle('serial-mode',!isParallel);$('#progress-dialog .progress-modal').classList.toggle('parallel-mode',isParallel);let overall=s.total_jobs?Math.round(((Math.max(0,s.current_index-1)+(s.step_percent||0)/100)/s.total_jobs)*100):(s.step_percent||0);if(s.step==='complete'||s.step==='error')overall=100;$('#p-title').textContent=s.step_label||'処理中';$('#p-count').textContent=`全体 ${s.completed_jobs||0} / ${s.total_jobs||0}`;$('#p-percent').textContent=overall+'%';$('#p-bar').style.width=overall+'%';$('#p-job').textContent=s.current_job_name||'準備中';let j=cfg?.jobs?.find(x=>x.id===s.current_job_id),fmt=s.output_format||j?.output_format,file=s.output_file||j?.output_file,target=s.output_target||(j?`${j.output_folder||cfg.default_output_folder}\\${file}`:'');$('#p-output').textContent=fmt?`${formatName(fmt)} → ${target}`:'';let liveElapsed=s.started_at?Math.max(Number(s.elapsed_seconds)||0,Math.floor((Date.now()-new Date(s.started_at).getTime())/1000)):(s.elapsed_seconds||0);$('#p-elapsed').textContent='経過時間 '+liveTime(liveElapsed);$('#p-activity span').textContent=[s.activity_detail,s.activity_value].filter(Boolean).join(' / ')||'処理を継続しています';$('#p-engine').textContent=`Navigator API 並列 ${s.requested_lines||1}ライン`+' / '+(s.running?'処理中':'終了');let box=document.querySelector('#p-parallel-lines');if(!box){box=document.createElement('div');box.id='p-parallel-lines';box.className='parallel-lines fixed-lanes';document.querySelector('.current-box')?.after(box)}let pls=(s.parallel_lines||[]).slice().sort((a,b)=>Number(String(a.line).match(/\d+/)?.[0]||0)-Number(String(b.line).match(/\d+/)?.[0]||0));let total=Number(s.queue_total||0),waiting=Number(s.queue_waiting||0),active=Number(s.queue_active||0),completed=Number(s.queue_completed||0),lineCount=Number(s.parallel_max_lines||pls.length||0),parallel=(s.execution_mode==='parallel'&&s.run_id===activeRunId);if(lineCount)box.style.setProperty('--lane-cols',laneColumns(lineCount));let queue=$('#queue-summary');if(queue){queue.hidden=!parallel;
  /* 数値だけでは全体のどこまで進んだか掴みにくいため、実行キュー一覧の帯へデータバーを併記する。 */
  let stopped=(s.queue_stopped_ids||[]).length,qPct=overallShare(s,total,completed+stopped,active).pct;
- queue.innerHTML=parallel?`<div><small>予約総数</small><strong>${total}</strong></div><div class="queue-arrow">→</div><div class="q-active"><small>実行中</small><strong>${active}</strong><span>${lineCount}ライン</span></div><div class="q-wait"><small>待機</small><strong>${waiting}</strong></div><div class="q-done"><small>完了</small><strong>${completed}</strong>${stopped?`<span>止めた ${stopped}</span>`:''}</div><div class="q-overall" title="完了 ${completed} / 実行中 ${active} / 待機 ${waiting} / 全体 ${total}"><small>実行キュー全体 ${completed} / ${total} 完了${active?`（実行中 ${active}）`:''}</small><b>${qPct}%</b><div class="q-overall-track"><i style="width:${qPct}%"></i></div></div>`:'';}document.querySelector('.current-box')?.classList.toggle('parallel-hidden',parallel);$('#p-steps')?.classList.toggle('parallel-hidden',parallel);box.hidden=!parallel;$('#progress-dialog .overall').hidden=parallel;if(parallel){let byLine=new Map(pls.map(x=>[x.line,x]));let stable=[];for(let n=1;n<=lineCount;n++)stable.push(byLine.get(`ライン ${n}`)||{line:`ライン ${n}`,job:'',state:'待機',percent:0,detail:'次の予約を待機',elapsed:0});let slow=paintLanes(box,stable);$('#p-slow').hidden=!slow.length;$('#p-slow-names').textContent=slow.map(n=>`「${n}」`).join('');}else{box.innerHTML='';$('#p-slow').hidden=true}let current=stepOrder.indexOf(s.step);$$('#p-steps li').forEach(li=>{let i=stepOrder.indexOf(li.dataset.step);li.className=s.step==='error'&&i===Math.max(0,current)?'error':i<current?'done':i===current?'active':''});let failed=s.step==='error',cancelled=s.step==='cancelled',done=s.step==='complete'||cancelled;$('#p-state').textContent=failed?'失敗':cancelled?'中断済み':done?'完了':'実行中';$('#p-state').classList.toggle('running',!failed&&!done);$('#p-activity i').style.display=(failed||done)?'none':'block';$('#p-state').style.background=failed?'#fff0ee':cancelled?'#f3eee0':done?'#e5f5ef':'#e6f4f6';renderRunResults(s.job_results||[]);$('#p-error').hidden=!failed;if(failed){let errs=s.job_errors||[];$('#p-error').innerHTML=errs.length?`<div class="perr-head">失敗した対象 ${errs.length}件</div>`+errs.map(x=>`<div class="perr-item"><b>${E(x.job||'対象')}</b><span>${E(x.error||'')}</span></div>`).join('')+`<div class="perr-foot">詳しい経過は「ログ・診断」で確認できます。</div>`:E(s.error_detail||s.last_result||'処理を完了できませんでした')}else $('#p-error').textContent='';$('#p-stop').hidden=!s.running;$('#p-background').hidden=failed||done;$('#p-close').hidden=!(failed||done);/* 終わっても進捗の窓は開かない（1.99.0）。成否は一覧の各行と上の状態に出ているので、毎回窓で遮らない。見たいときは上の状態を押す */}$('#p-background').onclick=()=>{$('#progress-dialog').close();toast('上部の処理インジケータから進捗を再表示できます')};$('#p-close').onclick=()=>{$('#progress-dialog').close();resetProgressView()};/* 実行中でなくても開けるようにする。終わった実行の結果を見る手段がこれしかない。 */
+ queue.innerHTML=parallel?`<div><small>予約総数</small><strong>${total}</strong></div><div class="queue-arrow">→</div><div class="q-active"><small>実行中</small><strong>${active}</strong><span>${lineCount}ライン</span></div><div class="q-wait"><small>待機</small><strong>${waiting}</strong></div><div class="q-done"><small>完了</small><strong>${completed}</strong>${stopped?`<span>止めた ${stopped}</span>`:''}</div><div class="q-overall" title="完了 ${completed} / 実行中 ${active} / 待機 ${waiting} / 全体 ${total}"><small>実行キュー全体 ${completed} / ${total} 完了${active?`（実行中 ${active}）`:''}</small><b>${qPct}%</b><div class="q-overall-track"><i style="width:${qPct}%"></i></div></div>`:'';}document.querySelector('.current-box')?.classList.toggle('parallel-hidden',parallel);$('#p-steps')?.classList.toggle('parallel-hidden',parallel);box.hidden=!parallel;$('#progress-dialog .overall').hidden=parallel;if(parallel){let byLine=new Map(pls.map(x=>[x.line,x]));let stable=[];for(let n=1;n<=lineCount;n++)stable.push(byLine.get(`ライン ${n}`)||{line:`ライン ${n}`,job:'',state:'待機',percent:0,detail:'次の予約を待機',elapsed:0});let slow=paintLanes(box,stable);$('#p-slow').hidden=!slow.length;$('#p-slow-names').textContent=slow.map(n=>`「${n}」`).join('');}else{box.innerHTML='';$('#p-slow').hidden=true}let current=stepOrder.indexOf(s.step);$$('#p-steps li').forEach(li=>{let i=stepOrder.indexOf(li.dataset.step);li.className=s.step==='error'&&i===Math.max(0,current)?'error':i<current?'done':i===current?'active':''});let failed=s.step==='error',cancelled=s.step==='cancelled',done=s.step==='complete'||cancelled;$('#p-state').textContent=failed?'失敗':cancelled?'中断済み':done?'完了':'実行中';$('#p-state').classList.toggle('running',!failed&&!done);$('#p-activity i').style.display=(failed||done)?'none':'block';$('#p-state').style.background=failed?'var(--r50)':cancelled?'var(--w100)':done?'var(--g50)':'var(--a50)';renderRunResults(s.job_results||[]);$('#p-error').hidden=!failed;if(failed){let errs=s.job_errors||[];$('#p-error').innerHTML=errs.length?`<div class="perr-head">失敗した対象 ${errs.length}件</div>`+errs.map(x=>`<div class="perr-item"><b>${E(x.job||'対象')}</b><span>${E(x.error||'')}</span></div>`).join('')+`<div class="perr-foot">詳しい経過は「ログ・診断」で確認できます。</div>`:E(s.error_detail||s.last_result||'処理を完了できませんでした')}else $('#p-error').textContent='';$('#p-stop').hidden=!s.running;$('#p-background').hidden=failed||done;$('#p-close').hidden=!(failed||done);/* 終わっても進捗の窓は開かない（1.99.0）。成否は一覧の各行と上の状態に出ているので、毎回窓で遮らない。見たいときは上の状態を押す */}$('#p-background').onclick=()=>{$('#progress-dialog').close();toast('上部の処理インジケータから進捗を再表示できます')};$('#p-close').onclick=()=>{$('#progress-dialog').close();resetProgressView()};/* 実行中でなくても開けるようにする。終わった実行の結果を見る手段がこれしかない。 */
 async function openProgressModal(){try{let s=await fetch('/api/status',{cache:'no-store'}).then(r=>r.json());if(s.run_id){activeRunId=s.run_id;activeExecutionMode=s.execution_mode||'serial';updateProgress(s);showProgress()}}catch{toast('進捗情報を取得できませんでした')}}$('.runtime').onclick=openProgressModal;/* 右上の実行状態の札。押した直後（runPend）は、実際の状態が見えるまで「開始中」と出す。最終完了の時刻は「前回 12/18 03:05」の形（2026-12-18T03:05:31 のまま出していた）。 */
 function lastDoneLabel(t){let m=String(t||'').match(/^\d{4}-(\d\d)-(\d\d)[T ](\d\d:\d\d)/);return m?`前回 ${Number(m[1])}/${Number(m[2])} ${m[3]}`:(t||'')}
-function paintRuntimeChip(s){let go=!s.running&&runPendOn();$('#st').textContent=s.running?'処理中':go?'開始中':s.step==='cancelled'?'中断済み':'待機中';$('#sub').textContent=s.running?s.step_label:go?'実行を始めています':(schedPause&&schedPause.paused?'手動の実行だけ':(lastDoneLabel(s.last_finished_at)||'実行待ち'));$('#dot').style.background=s.running||go?'#f0b429':'#94a9b5';$('.runtime').classList.toggle('processing',s.running)}
+/* 次に自動で動く物。待っているあいだ、どの画面でも上の帯に出す（一覧を探させない） */
+function nextUpHtml(){
+ let up=(cfg?.jobs||[]).filter(j=>j.enabled!==false&&freshInfo[j.id]?.next_run).sort((a,b)=>new Date(freshInfo[a.id].next_run)-new Date(freshInfo[b.id].next_run))[0];
+ return up?`次は <b>${E(nextRunLabel(freshInfo[up.id].next_run))}</b> ${E(up.name)}`:'';
+}
+function paintRuntimeChip(s){let go=!s.running&&runPendOn();$('#st').textContent=s.running?'処理中':go?'開始中':s.step==='cancelled'?'中断済み':'待機中';let last=lastDoneLabel(s.last_finished_at);$('#sub').innerHTML=s.running?E(s.step_label):go?'実行を始めています':schedPause&&schedPause.paused?'手動の実行だけ':nextUpHtml()||E(last)||'実行待ち';$('.runtime').title=`実行中の進捗を表示します${last?`（${last}）`:''}`;$('#dot').style.background=s.running||go?'var(--w400)':'var(--n300)';$('.runtime').classList.toggle('processing',s.running)}
 async function poll(){let g=gateSend('status');try{let s=await fetch('/api/status',{cache:'no-store'}).then(r=>r.json());statusFailCount=0;hideServerLost();if(!gateAdmit(g))return;latestStatus=s;lastRunning=s.running;runPendSeen(s);/* activeRunId を空のときにしか入れ替えていなかったため、1回目の実行が終わっても
     その run_id を握ったままになり、2回目以降は進捗が1回目の最終状態で止まっていた。
     新しい実行を見たら必ず張り替える。 */
@@ -2391,7 +2396,7 @@ function buildLogRuns(entries){
 function logSeconds(a,b){let t=s=>s?Date.parse(s.replace(' ','T')):NaN,d=(t(b)-t(a))/1000;return Number.isFinite(d)&&d>=0?Math.round(d):null}
 /* 実行の名前（左の一覧と見出し）。1件なら対象の名前、値ごとなら値の数、何件もなら件数と頭の2件 */
 function logRunTitle(r){
- if(r.kind==='other')return r.settings?`起動・設定の保存など（設定の保存 ${r.settings}回）`:'起動・設定の保存など';
+ if(r.kind==='other')return r.settings?`設定の保存 ${r.settings}回 ほか`:'起動などの記録';
  let names=r.jobs.length?r.jobs.map(j=>j.name):r.targets||[];   // 始まる前に止まった実行は、流すはずだった対象
  if(names.length===1)return names[0]+(r.variants?`（値ごと ${r.variants}）`:'');
  if(!names.length)return `${r.jobCount||'?'}件`;
@@ -2590,16 +2595,16 @@ function mdRender(src){
    out.push(`<blockquote class="md-quote">${body.map(x=>mdInline(x)).join('<br>')}</blockquote>`);
    continue;
   }
-  // 箇条書き（2スペースごとの入れ子まで）
+  // 箇条書き（2スペースごとの入れ子まで）。1 つ目の項目が字下げされていれば、そこを一番外の段とみなす
   if(/^\s*([-*+]|\d+\.)\s+/.test(ln)){
-   let ordered=/^\s*\d+\./.test(ln),stack=[[]],depth=[0];
+   let ordered=/^\s*\d+\./.test(ln),stack=[[]],depth=[Math.floor(ln.match(/^\s*/)[0].length/2)];
    while(i<lines.length&&/^\s*([-*+]|\d+\.)\s+/.test(lines[i])){
     let m=lines[i].match(/^(\s*)([-*+]|\d+\.)\s+(.*)$/),ind=Math.floor(m[1].length/2),txt=m[3];
     // チェックリストは印を先に外し、本文を組み立ててから戻す（先に混ぜるとエスケープされる）
     let box=txt.match(/^\[([ xX])\]\s*/);
     if(box)txt=txt.slice(box[0].length);
     while(ind>depth[depth.length-1]){stack.push([]);depth.push(ind)}
-    while(ind<depth[depth.length-1]){let done=stack.pop();depth.pop();
+    while(stack.length>1&&ind<depth[depth.length-1]){let done=stack.pop();depth.pop();
      let up=stack[stack.length-1];up[up.length-1]=up[up.length-1].replace(/<\/li>$/,flushList(done,false)+'</li>')}
     stack[stack.length-1].push(`<li${box?' class="md-task"':''}>`
      +(box?`<i class="md-check${/[xX]/.test(box[1])?' on':''}"></i>`:'')+mdInline(txt)+`</li>`);
@@ -3163,7 +3168,7 @@ function renderCalendar(){
  let filt=x=>calJobFilter==='all'||x.job_id===calJobFilter;
  let sched=(calData.scheduled||[]).filter(filt),exec=(calData.executed||[]).filter(filt),intervals=(calData.interval||[]);
  let intFilt=intervals.map(d=>({date:d.date,items:(d.items||[]).filter(it=>calJobFilter==='all'||it.job_id===calJobFilter)})).filter(d=>d.items.length);
- if($('#cal-summary')){let okN=exec.filter(x=>x.status==='ok').length,ngN=exec.filter(x=>x.status==='failed').length;let offN=sched.filter(x=>calPaused(x.date,x.time)).length;$('#cal-summary').innerHTML=`この月: 予定 <b>${sched.length}</b>件${offN?`（うち <b class="cal-off">${offN}</b>件は止めている）`:''} / 定期(間隔) <b>${intFilt.length?'あり':'なし'}</b> / 実績 完了 <b>${okN}</b>・失敗 <b>${ngN}</b>`}
+ if($('#cal-summary')){let okN=exec.filter(x=>x.status==='ok').length,ngN=exec.filter(x=>x.status==='failed').length;let offN=sched.filter(x=>calPaused(x.date,x.time)).length;$('#cal-summary').innerHTML=`この月: 予定 <b>${sched.length}</b>件${offN?`（うち <b class="cal-off">${offN}</b>件は止めている）`:''} / 定期(間隔) <b>${intFilt.length?'あり':'なし'}</b> / 実績 成功 <b>${okN}</b>・失敗 <b${ngN?' class="ng"':''}>${ngN}</b>`}
  let byS={},byE={},byI={};
  sched.forEach(x=>{(byS[x.date]=byS[x.date]||[]).push(x)});
  exec.forEach(x=>{(byE[x.date]=byE[x.date]||[]).push(x)});
@@ -3206,7 +3211,7 @@ function openCalDay(iso){
  html+=`</div><div class="calday-sec"><div class="calday-sechead"><h3>実績 (${exec.length})</h3>${exec.length?`<button type="button" class="secondary danger-lite ci-clear-day" data-date="${iso}">この日の実績を全削除</button>`:''}</div>`;
  if(exec.length){
   html+='<div class="calday-list">';
-  exec.sort((a,b)=>a.time.localeCompare(b.time)).forEach(x=>{let st=x.status==='ok'?'完了':x.status==='failed'?'失敗':x.status==='cancelled'?'中断':x.status;html+=`<div class="calday-item exec ${calStatusClass(x.status)}"><span class="ci-time">${E(x.time)}</span><div class="ci-main"><b>${E(x.job_name)}</b><small>${E(st)} / ${x.trigger==='schedule'?'定期':'即実行'}${x.rows!=null?` / ${x.rows}行×${x.cols}列`:''}</small></div>${x.id!=null?`<button class="secondary danger-lite ci-del" data-id="${E(x.id)}" title="この実施記録を削除します">削除</button>`:''}</div>`});
+  exec.sort((a,b)=>a.time.localeCompare(b.time)).forEach(x=>{let st=x.status==='ok'?'成功':x.status==='failed'?'失敗':x.status==='cancelled'?'中断':x.status;html+=`<div class="calday-item exec ${calStatusClass(x.status)}"><span class="ci-time">${E(x.time)}</span><div class="ci-main"><b>${E(x.job_name)}</b><small>${E(st)} / ${x.trigger==='schedule'?'定期':'即実行'}${x.rows!=null?` / ${x.rows}行×${x.cols}列`:''}</small></div>${x.id!=null?`<button class="secondary danger-lite ci-del" data-id="${E(x.id)}" title="この実施記録を削除します">削除</button>`:''}</div>`});
   html+='</div>';
  }else html+='<p class="calday-empty">この日の実績はありません。</p>';
  html+='</div>';
@@ -7372,7 +7377,7 @@ function mqRepRender(){
   let srcOf=j=>{let g=st.groups.map(x=>x[j]).filter(Boolean);return g.length?`← ${g[0]}${g.length>1?` … ${g[g.length-1]}`:''}`:''};
   let grid=`<div class="mrp-names">${st.names.map((n,j)=>{let why=mqRepBad(j);return `<div class="mrp-nm"><input data-n="${j}" value="${E(n)}" maxlength="120" class="${why?'bad':''}" aria-label="${E(srcOf(j))} のまとめた名前"><small title="${E(srcOf(j))}">${why?`<b>${E(why)}</b>`:E(srcOf(j))}</small></div>`}).join('')}</div>`;
   let ib=mqRepBad(-1);
-  let opts=`<div class="mrp-opts"><label>番号の列の名前<input type="text" data-n="-1" value="${E(st.index)}" maxlength="120" class="${ib?'bad':''}"></label>${ib?`<small><b style="color:#a12d1a">${E(ib)}</b></small>`:''}<label><input type="checkbox" id="mrp-drop"${st.drop_empty?' checked':''}>値がすべて空の回は行にしない</label><small>（${N}回分の枠のうち、使っていない回）</small></div>`;
+  let opts=`<div class="mrp-opts"><label>番号の列の名前<input type="text" data-n="-1" value="${E(st.index)}" maxlength="120" class="${ib?'bad':''}"></label>${ib?`<small><b style="color:var(--r600)">${E(ib)}</b></small>`:''}<label><input type="checkbox" id="mrp-drop"${st.drop_empty?' checked':''}>値がすべて空の回は行にしない</label><small>（${N}回分の枠のうち、使っていない回）</small></div>`;
   names=`<div class="mrp-card"><div class="mrp-cap">まとめた列 <small>番号を除いた名前 · 番号の列「${E(st.index)}」 · ${st.drop_empty?'値がすべて空の回は行にしない':'空の回も行にする'}</small><span class="mrp-sp"></span>${edit?'':'<button type="button" class="secondary" id="mrp-edit">名前を直す</button>'}</div>
    ${edit?grid+opts:`<div class="mrp-chips">${st.names.map(n=>`<span title="${E(n)}">${E(n)}</span>`).join('')}</div>`}</div>`;
  }

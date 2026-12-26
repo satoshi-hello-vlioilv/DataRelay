@@ -157,6 +157,24 @@
       `${fdFirst} / ${fdAll.slice(0, 4).join(',')}（${fdAll.length}行） / ${fdFiles.join(',')} / ${fdJob.output_file}・${fdJob.name}・${fdJob.table} ${folderPeek && folderPeek.error || ''}`);
     document.querySelector('nav button[data-p="jobs"]').click();
 
+    // 画面の器（2.263.0）: 左の列で画面を選ぶと、上の帯の名前も替わる。待っているあいだは、次に自動で動く物を帯に出す
+    const pageName = () => $('#page-name').textContent.trim();
+    document.querySelector('nav button[data-p="calendar"]').click();
+    const nameCal = pageName();
+    document.querySelector('nav button[data-p="jobs"]').click();
+    const railBox = document.querySelector('.appbar nav').getBoundingClientRect(), mainBox = document.querySelector('main').getBoundingClientRect();
+    const keepCfg = cfg, keepFresh = freshInfo, at = new Date(Date.now() + 3600e3).toISOString();
+    cfg = { ...keepCfg, jobs: [{ id: 'later', name: '後の対象' }, { id: 'soon', name: '次の対象' }, { id: 'off', name: '止めた対象', enabled: false }] };
+    freshInfo = { later: { next_run: new Date(Date.now() + 7200e3).toISOString() }, soon: { next_run: at }, off: { next_run: new Date().toISOString() } };
+    const upText = nextUpHtml();
+    cfg = keepCfg; freshInfo = keepFresh;
+    ok('画面の器（左の列で画面を選ぶと上の帯の名前が替わる・次に動く物が分かる・左の列と中身が重ならない）',
+      nameCal === 'カレンダー' && pageName() === '対象ファイル' && railBox.right <= mainBox.left + 1 && upText.includes('次の対象') && !upText.includes('止めた対象'),
+      `${nameCal} → ${pageName()} / 列の右 ${Math.round(railBox.right)}・中身の左 ${Math.round(mainBox.left)} / ${upText}`);
+    // 仕様書（2.263.0）: 字下げで始まる箇条書きがあっても、本文を組み立てられる
+    const md = mdRender('# 見出し\n\n  - 字下げの項目\n    - 中の項目\n- 外の項目').html;
+    ok('仕様書は、字下げで始まる箇条書きでも読める', ['字下げの項目', '中の項目', '外の項目'].every((x) => md.includes(x)) && (md.match(/<li/g) || []).length === 3, md.slice(0, 200));
+
     // 上部（2.9.0）: タブは帯の中。絞り込みは小窓にまとめ、いまの条件をボタンに要約する。選ぶと道具の段が選んだ物の操作に替わる
     const navInBar = !!document.querySelector('.appbar nav button[data-p="jobs"].on');
     $('#filter-open').click();
@@ -198,7 +216,7 @@
     [cfg.jobs, freshInfo, scheduleInfo, freshReady] = keep;
     render();
     ok('対象ファイル: 状態で区切り、失敗は原因でまとめて直す操作を出し、件数を押すとその状態だけになる',
-      secText === '失敗 2件/未反映 1件/未実行 1件/正常 1件/無効 1件' && order === 'd2d4d6d1d3d5' && tabText === 'すべて6失敗2未反映1未実行1正常1無効1' && fix && file === '無い.csv' && only === 2,
+      secText === '失敗 2件/未反映 1件/未実行 1件/成功 1件/無効 1件' && order === 'd2d4d6d1d3d5' && tabText === 'すべて6失敗2未反映1未実行1成功1無効1' && fix && file === '無い.csv' && only === 2,
       `${secText} / ${order} / ${tabText} / 直す ${fix} ${file} / 失敗だけ ${only}件`);
 
     // 読取マスタの区切り（2.8.0）: 新規 → 区切り → 見本から列を作る → 名前を入れると自動で保存。一覧は1件1行で、種類で絞れる

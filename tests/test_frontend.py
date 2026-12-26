@@ -180,7 +180,7 @@ class LogParseTest(unittest.TestCase):
   self.assertEqual(got[1:4],[14132,96,'自動'])
   self.assertEqual(got[4],'設備単位実績（値ごと 3値）')
   self.assertEqual(got[5],'3件（設備単位実績・在庫一覧 ほか）')
-  self.assertEqual(got[6],'起動・設定の保存など（設定の保存 1回）')
+  self.assertEqual(got[6],'設定の保存 1回 ほか')
 
  def test_cancel_and_a_crashed_worker_are_told_apart(self):
   """中断は「中断」、結果を残せずに落ちたワーカーの対象は「失敗」。どちらも「終わりの記録なし」「途中」にしない。"""

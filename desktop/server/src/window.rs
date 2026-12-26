@@ -236,7 +236,7 @@ fn open_window(app: &AppHandle, server: &Server, visible: bool) -> tauri::Result
         .min_inner_size(1100.0, 700.0)
         .maximized(true)
         .visible(visible)
-        .background_color(tauri::window::Color(0xf3, 0xf6, 0xf8, 0xff))
+        .background_color(tauri::window::Color(0xfb, 0xfb, 0xfa, 0xff))
         .data_directory(server.home.join("webview"))
         // Tauri がドラッグ＆ドロップを横取りすると、画面の中の並べ替えやファイル落としが効かなくなる
         .disable_drag_drop_handler()
