@@ -35,7 +35,13 @@ argon2 = { version = "0.5", default-features = false, features = ["alloc", "pass
 sha2 = "0.10"
 # 起動ごとの鍵・ログインの印・塩（OS の乱数）
 uuid = { version = "1", features = ["v4"] }
+# Windows の確認（NTLM）の便りは Base64 で届く
+base64 = "0.22"
+
+[target.'cfg(not(windows))'.dependencies]
+# 番号から PC の名前を調べる（getnameinfo。Windows では windows の同じ物を使う）
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 # ファイアウォールの許可を調べる・足す、公開されている版を落とす（WinHTTP）（datarelay-core と同じ部品）
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_NetworkManagement_WindowsFirewall", "Win32_Networking_WinHttp", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_NetworkManagement_WindowsFirewall", "Win32_Networking_WinSock", "Win32_Networking_WinHttp", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

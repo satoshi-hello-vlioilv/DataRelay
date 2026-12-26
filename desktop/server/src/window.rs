@@ -284,6 +284,9 @@ fn serve(app: &AppHandle, shell: &Arc<Shell>, o: Options, home: PathBuf) -> Resu
                 Wish::Hide => hide(&app, &shell),
                 Wish::Quit => quit(&app, &shell),
                 Wish::Leave => leave(&app, &shell),
+                Wish::Applied(who) => {
+                    notify(&app, "利用の申し込みが届きました", &format!("{who}。「共通設定」の「利用者」で許可できます。"));
+                }
             });
         })
     };

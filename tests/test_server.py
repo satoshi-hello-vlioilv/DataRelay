@@ -14,7 +14,7 @@
 - 新しい版へ替え、前の版へ戻せる。ほかの PC からは、公開されている版だけ。動かない版へは替えず、替えたあとで動かなければ、前の版が起きる
 実行: python -m unittest tests.test_server -v
 """
-import contextlib,hashlib,http.client,http.server,io,ipaddress,json,os,pathlib,re,shlex,shutil,signal,socket,subprocess,sys,tempfile,threading,time,unittest,urllib.parse,zipfile
+import base64,contextlib,hashlib,http.client,http.server,io,ipaddress,json,os,pathlib,re,shlex,shutil,signal,socket,struct,subprocess,sys,tempfile,threading,time,unittest,urllib.parse,zipfile
 
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 NAME='DataRelay'+('.exe' if os.name=='nt' else '')
@@ -87,7 +87,9 @@ class Server:
     if v is not None:c.putheader(k,v)
    if data:c.putheader('Content-Type','application/x-www-form-urlencoded' if isinstance(body,bytes) else 'application/json')
    c.putheader('Content-Length',str(len(data)));c.endheaders(data)
-   r=c.getresponse();return r.status,dict((k.lower(),v) for k,v in r.getheaders()),r.read()
+   r=c.getresponse();got={}
+   for k,v in r.getheaders():got[k.lower()]='\n'.join(filter(None,(got.get(k.lower()),v)))   # クッキーは 2 つ届くことがある
+   return r.status,got,r.read()
   finally:c.close()
 
  def json(self,method,path,body=None,**over):
@@ -214,8 +216,12 @@ class PeopleTest(unittest.TestCase):
  def status(self,role,method,path,body=None):return self.s.ask(method,path,body,cookie=self.who[role][1])[0]
 
  def test_nobody_yet_says_how_to_begin(self):
-  self.assertEqual(self.empty[0],401);t=self.empty[2].decode()
-  self.assertIn('まだ登録されていません',t);self.assertNotIn('<form',t)
+  self.assertEqual(self.empty[0],401);self.assertIn('href="/first/name"',self.empty[2].decode(),'申し込みへ進める')
+
+ def test_the_name_is_remembered_by_the_browser(self):
+  h=self.s.ask('POST','/login',urllib.parse.urlencode({'name':'見る 太郎','password':'password-1'}).encode(),cookie=None)[1]
+  name=re.search(r'datarelay_name_\d+=[^;]+',h['set-cookie'])[0]
+  self.assertIn('value="見る 太郎"',self.s.ask('GET','/',cookie=name)[2].decode(),'次のログインで、名前を打たずに済む')
 
  def test_signing_in_and_out(self):
   s,_,b=self.s.ask('GET','/',cookie=None);self.assertEqual(s,401);self.assertIn('action="/login"',b.decode())
@@ -339,7 +345,7 @@ class PeopleTest(unittest.TestCase):
   self.assertEqual(self.status('run','POST','/api/run',{'job_ids':['記録の試し']}),self.status('run','POST','/api/run',{'job_ids':['記録の試し']}))
   self.s.login('password-typed-here','x')
   _,b=self.s.json('GET','/api/server/actions');got=[(a['who'],a['act']) for a in b['actions']]
-  self.assertIn(('実行+次郎','実行'),got);self.assertIn(('サーバー本体','利用者を追加'),got)
+  self.assertIn(('実行+次郎','実行'),got);me=self.s.json('GET','/api/server/me')[1];self.assertIn((me['name'],'利用者を追加'),got);self.assertEqual(me['pc'].lower(),socket.gethostname().split('.')[0].lower())
   self.assertTrue(any('記録の試し' in a['target'] for a in b['actions']))
   kept=''.join(p.read_text('utf-8','replace') for p in self.home.rglob('*') if p.is_file() and p.suffix in ('.json','.jsonl','.log'))
   for word in ('password-1','password-typed-here',self.s.key,self.s.cookie.split('=')[1]):self.assertNotIn(word,kept,word)
@@ -577,13 +583,13 @@ class NetworkTest(unittest.TestCase):
  def test_it_opens_and_closes_without_a_restart(self):
   self.need_far();self.assertFalse(self.reached(self.far))
   st,b=self.turn(True);self.assertEqual((st,b['open'],b['here'],b['people'],b['places']),(200,True,True,2,1),b)
-  self.assertEqual(self.s.ask('GET','/',cookie=None,at=self.far)[0],401,'ログインの頁が出る')
+  self.assertEqual(self.s.ask('GET','/',cookie=None,at=self.far)[0],303,'申し込みの頁へ送る')
   self.assertEqual(self.s.json('GET','/api/server/network')[1]['came']['ip'],self.far)
   self.assertEqual(self.s.ask('GET','/',origin=None)[0],200,'サーバーの中からも、続けて使える')
   # つないだままの通信も、閉じたら止まる
   c=http.client.HTTPConnection(self.far,self.s.port,timeout=30)
   try:
-   c.request('GET','/');r=c.getresponse();r.read();self.assertEqual(r.status,401)
+   c.request('GET','/');r=c.getresponse();r.read();self.assertIn(r.status,(303,401))
    self.assertEqual(self.turn(False)[0],200)
    try:c.request('GET','/');r=c.getresponse();r.read();self.assertEqual(r.status,403)
    except OSError:pass
@@ -596,7 +602,7 @@ class NetworkTest(unittest.TestCase):
   st,me=self.s.json('GET','/api/server/me',cookie=who,at=self.far);self.assertEqual((st,me['name'],me['local'],me['far']),(200,'見る人',False,True))
   html=self.s.ask('GET','/',cookie=who,at=self.far)[2].decode();self.assertIn('data-sv-far',html)
   self.assertNotIn('data-sv-far',self.s.ask('GET','/')[2].decode())
-  self.assertIn(self.far,[a['target'] for a in self.s.json('GET','/api/server/actions')[1]['actions'] if a['act']=='ログイン'],'どこから入ったかも残す')
+  self.assertIn(self.far,[a['from'] for a in self.s.json('GET','/api/server/actions')[1]['actions'] if a['act']=='ログイン'],'どこから入ったかも残す')
 
  def test_what_only_the_server_pc_may_do(self):
   self.need_far();self.turn(True);_,boss=self.s.login('管理する人','password-1',at=self.far);far=dict(cookie=boss,at=self.far)
@@ -638,10 +644,61 @@ class NetworkTest(unittest.TestCase):
   let=lambda on,**k:self.s.json('PUT','/api/server/network-range',{'at':ip,'on':on},**k);area=ip.rsplit('.',1)[0]+'.0/24'
   st,b=self.s.json('POST','/api/server/network-look',{'at':ip});self.assertEqual((st,b['range'],b['passes']),(200,area,False),b)
   st,b=let(True);self.assertEqual((st,b['also'],b['turned_away']),(200,[area],None),b)
-  self.assertEqual(self.s.ask('GET','/',cookie=None,at=ip)[0],401,'ログインの頁が出る');self.assertEqual(self.s.login('見る人','password-1',at=ip)[0],303)
+  self.assertEqual(self.s.ask('GET','/',cookie=None,at=ip)[0],303,'申し込みの頁へ送る');self.assertEqual(self.s.login('見る人','password-1',at=ip)[0],303)
   _,boss=self.s.login('管理する人','password-1',at=ip);self.assertEqual(let(False,cookie=boss,at=ip)[0],400,'範囲は、離れた所から変えられない')
   self.turn(False);self.turn(True);self.assertEqual(self.s.ask('GET','/',cookie=None,at=ip)[0],401,'開け閉めしても残る')
   self.assertEqual((let(False)[1]['also'],self.s.ask('GET','/',cookie=boss,at=ip)[0]),([],403),'やめたら、入っていた人も止まる')
+
+
+ def join(self,s,name,password='password-9',**k):
+  r=s.ask('POST','/join',urllib.parse.urlencode({'name':name,'password':password}).encode(),cookie=None,**k);return r[0],s.token(r),r[2].decode()
+
+ def test_a_new_pc_asks_to_be_let_in(self):
+  self.need_far()
+  with Place() as t:
+   s=Server(pathlib.Path(t)/'home')
+   try:
+    s.json('PUT','/api/server/places',{'folders':[t]});self.assertEqual(s.json('PUT','/api/server/network',{'open':True})[0],200)
+    top=lambda c=None:s.ask('GET','/',cookie=c,at=self.far)
+    r=top();self.assertEqual((r[0],r[1].get('location')),(303,'/first/name'),'はじめての PC は、申し込みから')
+    self.assertIn('action="/login"',s.ask('GET','/?login',cookie=None,at=self.far)[2].decode());page=s.ask('GET','/first/name',cookie=None,at=self.far);self.assertEqual(page[0],200);self.assertIn('action="/join"',page[2].decode())
+    self.assertEqual(self.join(s,'田中','short',at=self.far)[:2],(400,None))
+    st,mine,_=self.join(s,'tanaka.k',at=self.far);self.assertEqual(st,303)
+    self.assertIn('data-waiting',top(mine)[2].decode());self.assertEqual(s.ask('GET','/api/config',cookie=mine,at=self.far)[0],401,'許可されるまで、何も見られない')
+    self.assertEqual(self.join(s,'TANAKA.K',at=self.far)[0],400,'同じ名前では申し込めない')
+    self.assertEqual(s.ask('GET','/api/status')[1].get('x-dr-waiting'),'1')
+    a=s.json('GET','/api/server/accounts')[1]['accounts'][0];self.assertEqual((a['waiting'],a['active'],a['login'],a['last_from']),(True,False,'tanaka.k',self.far))
+    self.assertEqual(s.json('PUT','/api/server/accounts/'+a['id'],{'name':'田中 圭','role':'run','active':True})[1]['account']['waiting'],False)
+    self.assertIn('data-sv-role="run"',top(mine)[2].decode(),'許可されたら、同じ画面のまま始まる');self.assertIsNone(s.ask('GET','/api/status',cookie=mine)[1].get('x-dr-waiting'),'ほかの人には数を見せない')
+    self.assertEqual([s.login(n,'password-9',at=self.far)[0] for n in ('田中 圭','tanaka.k')],[303,303],'一覧の名前を直しても、本人が申し込んだ名前でも入れる');self.assertEqual(self.join(s,'tanaka.k',at=self.far)[0],400);self.assertEqual(top()[0],401,'一度入った PC は、ログインから')
+    # 断る・本人がやめる
+    _,no,_=self.join(s,'伊藤',at=self.far);i=[a['id'] for a in s.json('GET','/api/server/accounts')[1]['accounts'] if a['waiting']][0]
+    s.ask('DELETE','/api/server/accounts/'+i);self.assertIn('許可されませんでした',top(no)[2].decode())
+    _,quit_,_=self.join(s,'鈴木',at=self.far);self.assertEqual(s.ask('POST','/join/cancel',cookie=quit_,at=self.far)[0],303);self.assertEqual(len(s.json('GET','/api/server/accounts')[1]['accounts']),1)
+    acts=[x['act'] for x in s.json('GET','/api/server/actions')[1]['actions']]
+    for x in ('利用を申し込む','申し込みを許可','申し込みを断る','申し込みをやめる'):self.assertIn(x,acts)
+    # 入っている人の印では、申し込みを取り消す道から自分を消せない
+    s.ask('POST','/join/cancel',cookie=mine,at=self.far);self.assertEqual(len(s.json('GET','/api/server/accounts')[1]['accounts']),1)
+    self.assertEqual({self.join(s,f'だれか{n}',at=self.far)[0] for n in range(25)}-{303},{429},'続けて送りつけられない')
+   finally:s.stop()
+
+ def test_the_windows_name_is_read_from_the_browser(self):
+  """点の無い名前で開いた Edge・Chrome には、Windows の確認で名前を聞き、欄に入れておく。"""
+  self.need_far();self.turn(True)
+  name=socket.gethostname().split('.')[0];chrome={'user-agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0.0.0 Safari/537.36'}
+  def ask(said=None,host=name):return self.s.ask('GET','/first/name',cookie=None,at=self.far,host=f'{host}:{self.s.port}',**chrome,**({'authorization':'NTLM '+base64.b64encode(said).decode()} if said else {}))
+  self.assertEqual(ask(host=self.far)[0],200,'番号で開いた PC には聞かない（小窓が出てしまうため）')
+  r=ask();self.assertEqual((r[0],r[1]['www-authenticate']),(401,'NTLM'));self.assertIn('action="/join"',r[2].decode(),'答えないブラウザーにも、頁は出る')
+  r=ask(b'NTLMSSP\0'+struct.pack('<II',1,0xa2088207)+bytes(16));self.assertEqual(r[0],401);self.assertTrue(r[1]['www-authenticate'].startswith('NTLM TlRMTVNTUAAC'))
+  user,pc='tanaka.k'.encode('utf-16-le'),'PC-0412'.encode('utf-16-le')
+  last=b'NTLMSSP\0'+struct.pack('<I',3)+bytes(24)+struct.pack('<HHI',len(user),len(user),64)+struct.pack('<HHI',len(pc),len(pc),64+len(user))+bytes(8)+struct.pack('<I',1)+user+pc
+  r=ask(last);self.assertEqual(r[0],200);self.assertIn('value="tanaka.k"',r[2].decode());self.assertIn('PC-0412',r[2].decode())
+
+ @unittest.skipUnless(os.name=='nt','Windows の確認に答えられるのは Windows だけ')
+ def test_windows_itself_answers_with_the_name(self):
+  """本物の Windows（SSPI）が、こちらの 2 通目を受け取って、ログイン名を返す。"""
+  ps=f"$r=[Net.HttpWebRequest]::Create('http://{socket.gethostname()}:{self.s.port}/first/name');$r.UseDefaultCredentials=$true;$r.Proxy=$null;$r.UserAgent='Windows NT 10.0 Chrome/140';$s=(New-Object IO.StreamReader($r.GetResponse().GetResponseStream(),[Text.Encoding]::UTF8)).ReadToEnd();if($s -match 'name=\"name\" value=\"([^\"]*)\"'){{$matches[1]}}"
+  self.need_far();self.turn(True);p=subprocess.run(['powershell','-NoProfile','-Command',ps],capture_output=True,text=True,timeout=100);self.assertEqual(p.stdout.strip().lower(),os.environ['USERNAME'].lower(),p.stderr)
 
  def test_only_sensible_ranges_are_let_in(self):
   put=lambda at:self.s.json('PUT','/api/server/network-range',{'at':at,'on':True})
@@ -662,7 +719,7 @@ class NetworkTest(unittest.TestCase):
    home=pathlib.Path(t)/'home';home.mkdir();(home/'network.json').write_text('{"open": true}','utf-8');s=Server(home)
    try:
     self.assertTrue(s.json('GET','/api/server/network')[1]['open'],'起こし直しても、決めたとおりに開く')
-    if self.far:self.assertEqual(s.ask('GET','/',cookie=None,at=self.far)[0],401)
+    if self.far:self.assertEqual(s.ask('GET','/',cookie=None,at=self.far)[0],303)
    finally:s.stop()
 
 

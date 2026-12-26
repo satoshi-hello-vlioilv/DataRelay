@@ -16,6 +16,8 @@ use std::sync::Mutex;
 pub const PASSWORD_MIN: usize = 8;
 const PASSWORD_MAX: usize = 256;
 const NAME_MAX: usize = 40;
+/// 許可を待てる人の数（でたらめな申し込みで、一覧を埋めさせない）
+const WAITING_MAX: usize = 20;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Account {
@@ -29,18 +31,31 @@ pub struct Account {
     updated_at: String,
     /// 最後にログインした日時（まだなら空）
     last_login: String,
+    /// 最後に開いた PC の番号（まだなら空）
+    pub last_from: String,
+    /// 本人が申し込んで、管理する人の許可を待っている（まだ入れない）
+    pub waiting: bool,
+    /// 本人が申し込んだときの名前（管理する人が足したなら空）。一覧の名前を直しても、この名前でもログインできる
+    pub login: String,
 }
 
 impl Account {
+    /// ログインしたことがあるか。
+    pub fn has_been_in(&self) -> bool {
+        !self.last_login.is_empty()
+    }
+
     /// 画面へ返す形（パスワードに関わる物は返さない）。
     pub fn public(&self) -> Value {
         json!({"id": self.id, "name": self.name, "role": self.role.id(), "role_label": self.role.label(), "active": self.active,
-               "created_at": self.created_at, "updated_at": self.updated_at, "last_login": self.last_login})
+               "created_at": self.created_at, "updated_at": self.updated_at, "last_login": self.last_login,
+               "last_from": self.last_from, "waiting": self.waiting, "login": self.login})
     }
 
     fn stored(&self) -> Value {
         json!({"id": self.id, "name": self.name, "role": self.role.id(), "active": self.active, "password": self.hash,
-               "created_at": self.created_at, "updated_at": self.updated_at, "last_login": self.last_login})
+               "created_at": self.created_at, "updated_at": self.updated_at, "last_login": self.last_login,
+               "last_from": self.last_from, "waiting": self.waiting, "login": self.login})
     }
 
     fn read(v: &Value) -> Option<Account> {
@@ -54,6 +69,9 @@ impl Account {
             created_at: s("created_at").unwrap_or_default(),
             updated_at: s("updated_at").unwrap_or_default(),
             last_login: s("last_login").unwrap_or_default(),
+            last_from: s("last_from").unwrap_or_default(),
+            waiting: v["waiting"] == true,
+            login: s("login").unwrap_or_default(),
         })
     }
 }
@@ -100,22 +118,47 @@ impl Accounts {
     }
 
     pub fn add(&self, name: &str, role: Role, password: &str, now: &str) -> Done<Account> {
-        let name = good_name(name)?;
-        let hash = self.hash(password)?;
-        let a = Account {
-            id: uuid::Uuid::new_v4().simple().to_string(),
-            name,
-            role,
-            active: true,
-            hash,
-            created_at: now.into(),
-            updated_at: now.into(),
-            last_login: String::new(),
-        };
+        let a = self.made(name, role, password, now)?;
         self.edit(|list| {
             unused(list, &a.name, "")?;
             list.push(a.clone());
             Ok(a.clone())
+        })
+    }
+
+    /// 本人の申し込みを足す。管理する人が許可する（change の active）まで、入れない。
+    pub fn apply(&self, name: &str, password: &str, from: &str, now: &str) -> Done<Account> {
+        // 数を先に見る（いっぱいのときに、パスワードの計算をさせない）
+        let full = |list: &[Account]| match list.iter().filter(|a| a.waiting).count() < WAITING_MAX {
+            true => Ok(()),
+            false => {
+                Err("申し込みがたまっています。管理する人に、許可するか断るかしてもらってから、もう一度申し込んでください".to_string())
+            }
+        };
+        full(&self.lock())?;
+        let made = self.made(name, Role::View, password, now)?;
+        let a = Account { active: false, waiting: true, login: made.name.clone(), last_from: from.into(), ..made };
+        self.edit(|list| {
+            full(list)?;
+            unused(list, &a.name, "").map_err(|_| "この名前は使われています。別の名前にするか、下からログインしてください".to_string())?;
+            list.push(a.clone());
+            Ok(a.clone())
+        })
+    }
+
+    fn made(&self, name: &str, role: Role, password: &str, now: &str) -> Done<Account> {
+        Ok(Account {
+            id: uuid::Uuid::new_v4().simple().to_string(),
+            name: good_name(name)?,
+            role,
+            active: true,
+            hash: self.hash(password)?,
+            created_at: now.into(),
+            updated_at: now.into(),
+            last_login: String::new(),
+            last_from: String::new(),
+            waiting: false,
+            login: String::new(),
         })
     }
 
@@ -135,15 +178,17 @@ impl Accounts {
             }
             a.role = c.role.unwrap_or(a.role);
             a.active = c.active.unwrap_or(a.active);
+            a.waiting &= !a.active;
             a.updated_at = now.into();
             Ok(a.clone())
         })
     }
 
-    /// ログインした日時を残す。残せなくても、ログインは通す（記録のためだけの物なので）。
-    pub fn logged_in(&self, id: &str, now: &str) {
+    /// ログインした日時と PC の番号を残す。残せなくても、ログインは通す（記録のためだけの物なので）。
+    pub fn logged_in(&self, id: &str, from: &str, now: &str) {
         let _ = self.edit(|list| {
-            list.iter_mut().find(|a| a.id == id).ok_or(GONE)?.last_login = now.into();
+            let a = list.iter_mut().find(|a| a.id == id).ok_or(GONE)?;
+            (a.last_login, a.last_from) = (now.into(), from.into());
             Ok(())
         });
     }
@@ -155,9 +200,9 @@ impl Accounts {
         })
     }
 
-    /// 名前とパスワードが合えば、その利用者。止めている・居ない・違うは、外から見分けられないように同じ None・同じ手間にする。
+    /// 名前とパスワードが合えば、その利用者（許可を待っている人も）。止めている・居ない・違うは、外から見分けられないように同じ None・同じ手間にする。
     pub fn verify(&self, name: &str, password: &str) -> Option<Account> {
-        let found = self.find(name).filter(|a| a.active);
+        let found = self.find(name).filter(|a| a.active || a.waiting);
         let hash = found.as_ref().map_or(NOBODY, |a| a.hash.as_str());
         let _turn = self.turn.lock().unwrap_or_else(|e| e.into_inner());
         let ok = password.len() <= PASSWORD_MAX * 4
@@ -167,7 +212,8 @@ impl Accounts {
 
     pub fn find(&self, name: &str) -> Option<Account> {
         let key = fold(name);
-        self.lock().iter().find(|a| fold(&a.name) == key).cloned()
+        let list = self.lock();
+        list.iter().find(|a| fold(&a.name) == key).or_else(|| list.iter().find(|a| !a.login.is_empty() && fold(&a.login) == key)).cloned()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Account>> {
@@ -251,8 +297,8 @@ fn good_name(name: &str) -> Done<String> {
 }
 
 fn unused(list: &[Account], name: &str, but: &str) -> Done<()> {
-    match list.iter().find(|a| a.id != but && fold(&a.name) == fold(name)) {
-        Some(a) => Err(format!("「{}」は、すでに使われています", a.name)),
+    match list.iter().find(|a| a.id != but && [&a.name, &a.login].iter().any(|n| fold(n) == fold(name))) {
+        Some(_) => Err(format!("「{}」は、すでに使われています", name.trim())),
         None => Ok(()),
     }
 }
@@ -302,7 +348,7 @@ mod tests {
         let again = h.open();
         assert_eq!(again.all(), a.all(), "起こし直しても残る");
         assert_eq!(again.verify("山田", "ひみつの言葉です1").map(|x| x.id), Some(p.id.clone()));
-        again.logged_in(&p.id, "t9");
+        again.logged_in(&p.id, "10.0.0.5", "t9");
         assert_eq!(h.open().get(&p.id).map(|x| x.last_login), Some("t9".into()));
         assert!(again.verify("山田", "ひみつの言葉です2").is_none() && again.verify("居ない人", "ひみつの言葉です1").is_none());
     }

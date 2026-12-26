@@ -22,7 +22,9 @@ mod files;
 mod firewall;
 mod guard;
 mod network;
+mod ntlm;
 mod pages;
+mod pcs;
 mod places;
 mod releases;
 mod roles;
@@ -159,6 +161,8 @@ pub enum Wish {
     Quit,
     /// 確かめずに終える（版を替えるとき）
     Leave,
+    /// 利用の申し込みが届いたことを知らせる（だれから）
+    Applied(String),
 }
 type Window = Box<dyn Fn(Wish) + Send + Sync>;
 
@@ -221,6 +225,8 @@ impl Server {
             releases: Default::default(),
             key: guard::secret(),
             accounts,
+            owner: site::owner(),
+            pcs: Default::default(),
             sessions: session::Sessions::default(),
             audit: audit::Audit::new(&home),
             window: !o.headless,
@@ -271,7 +277,11 @@ fn headless(o: &Options) -> Result<(), String> {
     let stop = Arc::new(Notify::new());
     let server = Server::start(o, home, {
         let stop = stop.clone();
-        Box::new(move |_| stop.notify_one())
+        Box::new(move |wish| {
+            if !matches!(wish, Wish::Applied(_)) {
+                stop.notify_one();
+            }
+        })
     })?;
     println!("DataRelay サーバー版 {}", server.version);
     println!("置き場: {}", server.home.display());

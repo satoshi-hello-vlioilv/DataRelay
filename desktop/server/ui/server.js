@@ -20,7 +20,7 @@ SV.ask=ask;
 
 /* ---- ログインが切れたら知らせる。編集の途中かもしれないので、勝手には読み直さない */
 const plainFetch=window.fetch;
-window.fetch=async(...a)=>{let r=await plainFetch(...a);if(r.status===401&&r.headers.get('X-DR-By')==='server')lost();seen(Number(r.headers.get('X-DR-Config')));return r};
+window.fetch=async(...a)=>{let r=await plainFetch(...a);if(r.status===401&&r.headers.get('X-DR-By')==='server')lost();seen(Number(r.headers.get('X-DR-Config')));if(r.headers.has('X-DR-Waiting'))someoneWaits(Number(r.headers.get('X-DR-Waiting')));return r};
 /* 状態の答えに付いてくる設定の版が、読み込んだときと違えば、ほかの人の変更を取り込む。
    自分の変更と重なっていて取り込めなかったときは、10 秒おいて試し直す（毎秒は読みに行かない） */
 let tried={rev:0,at:0};
@@ -34,12 +34,22 @@ function lost(){
  (document.querySelector('dialog[open]')||document.body).append(d);
 }
 
+/* ---- 利用の申し込み: 許可を待っている人が居れば、どの画面に居ても上の帯と左の一覧で知らせる（管理する人だけ。数は状態の答えに付いてくる） */
+let waits=0;
+function someoneWaits(n,drawn){
+ if(n===waits)return;waits=n;flag('people',n>0,`許可待ち ${n} 人`,'is-warn');
+ let b=$('.sv-wait');if(!n)b?.remove();
+ else{if(!b){b=document.createElement('button');b.type='button';b.className='ctl sv-wait';b.title='利用の申し込みが届いています。押すと、許可する画面を開きます';b.onclick=()=>{side={at:'add'};openSettingsPane('people')};$('#page-name').after(b)}b.innerHTML=SV.ic('who',15)+`<span>許可待ち ${n} 人</span>`}
+ // 直している途中の欄を、読み直しで消さない
+ if(!drawn&&pane?.isConnected&&pane.offsetParent&&!pane.querySelector('.sv-side')?.contains(document.activeElement))loadPeople(pane);
+}
+
 /* ---- 右上: いま使っている人 */
 function meMenu(me){
  if(me.local&&me.window)return exitButton();   // 窓の前の人は、いつもサーバー本体。名前は出さず、窓のしまい方を出す
  let box=document.createElement('div');box.className='sv-me';
  box.innerHTML=`<button type="button" class="ctl" aria-haspopup="menu" aria-expanded="false">${avatar(me.name)}<span>${E(me.name)}</span>▾</button>
-  <div class="sv-menu" role="menu" hidden><p>${E(me.name)}<small>${E(me.role_label)}</small></p>${me.local?'':'<button type="button" role="menuitem" data-do="password">パスワードを変える</button>'}<button type="button" role="menuitem" data-do="logout">ログアウト</button></div>`;
+  <div class="sv-menu" role="menu" hidden><p>${E(me.name)}<small>${E([me.local?'サーバー本体':me.role_label,me.pc].filter(Boolean).join(' ・ '))}</small></p>${me.local?'':'<button type="button" role="menuitem" data-do="password">パスワードを変える</button>'}<button type="button" role="menuitem" data-do="logout">ログアウト</button></div>`;
  let [btn,menu]=box.children,open=dropDown(box,btn,menu);
  menu.onclick=async e=>{
   let to=e.target.closest('[data-do]')?.dataset.do;if(!to)return;open(false);
@@ -100,7 +110,7 @@ function addPane(cat,title,note,load,next='bundle'){
 function flag(cat,on,text='要対応',kind='is-ng'){let b=$(`#settings-nav [data-cat="${cat}"]`),x=b.querySelector('.sn-st')||b.appendChild(document.createElement('span'));x.className='sn-st'+(on?' '+kind:'');x.textContent=on?text:''}
 
 /* ---- 欄どうしで使い回す部品 */
-const LINE={srv:'M4 4h16v7H4zM4 13h16v7H4zM7.5 7.5h.01M7.5 16.5h.01M11 7.5h5M11 16.5h5',go:'M4 12h15M13 6l6 6-6 6',play:'M8 5v14l11-7z',pause:'M8 5v14M16 5v14',clock:'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',box:'M4 8h16v12H4zM3 4h18v4H3zM10 12h4',up:'M12 19V5M6 11l6-6 6 6',back:'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',down:'M12 4v11M7 11l5 5 5-5M5 20h14',ok:'M5 12.5l4.5 4.5L19 7.5',power:'M12 3v9M6.5 6.8a8 8 0 1 0 11 0',dir:'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z',warn:'M12 4l9 16H3zM12 10v4M12 17v.5',lock:'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',open:'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 6.8-1.2',pc:'M3 5h18v11H3zM8 20h8M12 16v4',many:'M2.5 6h11v8h-11zM6 18h4M8 14v4M16 9h5.5v9H16zM17.5 21h2.5',wall:'M4 5h16v14H4zM4 9.7h16M4 14.3h16M9 5v4.7M15 9.7v4.6M9 14.3V19'};
+const LINE={srv:'M4 4h16v7H4zM4 13h16v7H4zM7.5 7.5h.01M7.5 16.5h.01M11 7.5h5M11 16.5h5',go:'M4 12h15M13 6l6 6-6 6',play:'M8 5v14l11-7z',pause:'M8 5v14M16 5v14',clock:'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',box:'M4 8h16v12H4zM3 4h18v4H3zM10 12h4',up:'M12 19V5M6 11l6-6 6 6',back:'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',down:'M12 4v11M7 11l5 5 5-5M5 20h14',ok:'M5 12.5l4.5 4.5L19 7.5',power:'M12 3v9M6.5 6.8a8 8 0 1 0 11 0',dir:'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z',warn:'M12 4l9 16H3zM12 10v4M12 17v.5',lock:'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',who:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.5c.7-4 3.6-6 7.5-6s6.8 2 7.5 6',open:'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 6.8-1.2',pc:'M3 5h18v11H3zM8 20h8M12 16v4',many:'M2.5 6h11v8h-11zM6 18h4M8 14v4M16 9h5.5v9H16zM17.5 21h2.5',wall:'M4 5h16v14H4zM4 9.7h16M4 14.3h16M9 5v4.7M15 9.7v4.6M9 14.3V19'};
 SV.ic=(n,s=19)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${LINE[n]}"/></svg>`;
 /* 取り返しの付かないことではないが、起きることが思っているのと逆・大きいときだけ、その場で確かめる */
 SV.confirm=(after,head,text,go,then)=>{
@@ -119,20 +129,25 @@ let data={accounts:[],roles:[],me:null},side={at:'add'},pane=null;
 const level=r=>data.roles.findIndex(x=>x.id===r),roleOf=r=>data.roles[level(r)]||{label:'',note:''};
 const person=id=>data.accounts.find(a=>a.id===id);
 const when=t=>t.replace(/-/g,'/'),lastLogin=a=>a.last_login?when(a.last_login.slice(0,16)):'まだ';
-async function loadPeople(p){pane=p;try{data=await ask('GET','accounts');drawPeople()}catch(x){p.innerHTML=`<p class="sv-bad" role="alert">${E(x.message)}</p>`}}
+// 申し込んだときの名前は、一覧の名前と違うときだけ添える
+const login=a=>a.login&&a.login.toLowerCase()!==a.name.toLowerCase()?a.login:'';
+async function loadPeople(p){pane=p;try{data=await ask('GET','accounts');toWaiting();drawPeople()}catch(x){p.innerHTML=`<p class="sv-bad" role="alert">${E(x.message)}</p>`}}
+/* 許可を待っている人が居れば、足す欄の代わりに、その人から */
+function toWaiting(){let a=data.accounts.find(a=>a.waiting);if(a&&side.at==='add'&&!side.asked)side={at:'edit',id:a.id}}
 function drawPeople(){
- let live=data.accounts.filter(a=>a.active).length,off=data.accounts.length-live;
- pane.innerHTML=`<div class="sv-top"><h2>利用者</h2><p>利用中 ${live} 人${off?`・停止中 ${off} 人`:''}${data.accounts.length?'。行を押すと、変更・停止・パスワードの付け直しができます':''}</p><button type="button" class="secondary" data-do="add" aria-pressed="${side.at==='add'}">＋ 利用者を追加</button></div>
- <div class="sv-two">${data.accounts.length?`<table class="sv-table sv-people"><thead><tr><th>名前</th><th>できること</th><th>最後のログイン</th><th></th></tr></thead><tbody>${data.accounts.map(row).join('')}</tbody></table>`:'<p class="empty">まだ利用者がいません。右の欄から、最初の 1 人を追加してください。</p>'}<div class="sv-side" aria-live="polite"></div></div>`;
- pane.querySelector('[data-do=add]').onclick=()=>go({at:'add'});
+ data.accounts.sort((a,b)=>b.waiting-a.waiting);
+ let live=data.accounts.filter(a=>a.active).length,wait=data.accounts.filter(a=>a.waiting).length,off=data.accounts.length-live-wait;someoneWaits(wait,true);
+ pane.innerHTML=`<div class="sv-top"><h2>利用者</h2><p>利用中 ${live} 人${off?`・停止中 ${off} 人`:''}${wait?`・<b class="sv-waits">許可待ち ${wait} 人</b>`:''}${data.accounts.length?'。行を押すと、変更・停止・パスワードの付け直しができます':''}</p><button type="button" class="secondary" data-do="add" aria-pressed="${side.at==='add'}">＋ 利用者を追加</button></div>
+ <div class="sv-two">${data.accounts.length?`<table class="sv-table sv-people"><thead><tr><th>名前</th><th>できること</th><th>いつ・どの PC から</th><th></th></tr></thead><tbody>${data.accounts.map(row).join('')}</tbody></table>`:'<p class="empty">まだ利用者がいません。ほかの PC のブラウザーで開くと、利用を申し込む画面が出ます。ここで許可すると使えるようになります。右の欄から追加することもできます。</p>'}<div class="sv-side" aria-live="polite"></div></div>`;
+ pane.querySelector('[data-do=add]').onclick=()=>go({at:'add',asked:true});
  pane.querySelectorAll('tr[data-id]').forEach(t=>{t.onclick=()=>go({at:'edit',id:t.dataset.id});t.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();t.onclick()}}});
  drawSide();
 }
 const meter=l=>`<span class="sv-meter" aria-hidden="true">${data.roles.map((_,i)=>`<i class="${i<=l?'y':''}"></i>`).join('')}</span>`;
 function row(a){
- let l=level(a.role),off=a.active?'':'is-off',on=side.id===a.id?'on':'';
- return `<tr data-id="${E(a.id)}" class="${on}" tabindex="0" aria-label="${E(a.name)} を直す"><td class="${off}"><div class="sv-name">${avatar(a.name)}<span>${E(a.name)}</span>${a.id===data.me?'<b class="sv-tag">自分</b>':''}${a.active?'':'<b class="sv-tag is-stop">停止中</b>'}</div></td>
- <td class="${off}"><span class="sv-role">${meter(l)}${E(roleOf(a.role).label)}</span></td><td><small>${E(lastLogin(a))}</small></td><td>›</td></tr>`;
+ let l=level(a.role),off=a.active||a.waiting?'':'is-off',sub=login(a),on=side.id===a.id?'on':'';
+ return `<tr data-id="${E(a.id)}" class="${on}" tabindex="0" aria-label="${E(a.name)} を直す"><td class="${off}"><div class="sv-name">${avatar(a.name)}<span>${E(a.name)}${sub?`<small>${E(sub)}</small>`:''}</span>${a.id===data.me?'<b class="sv-tag">自分</b>':''}${off?'<b class="sv-tag is-stop">停止中</b>':''}</div></td>
+ <td class="${off}">${a.waiting?'<b class="sv-tag is-wait">許可待ち</b>':`<span class="sv-role">${meter(l)}${E(roleOf(a.role).label)}</span>`}</td><td><small>${E(a.waiting?when(a.created_at.slice(0,16))+' に申し込み':a.last_login?lastLogin(a)+' に開いた':'まだ開いていません')}${a.pc?`<br>${E(a.pc)}`:''}</small></td><td>›</td></tr>`;
 }
 function go(to){side=to;drawPeople();pane.querySelector('.sv-side [autofocus]')?.focus()}
 // kept … いまの役割（直すときだけ。どれから変えるのかが分かるように印を付ける）
@@ -164,12 +179,27 @@ function sideGiven(box){
  box.querySelector('[data-close]').onclick=()=>go({at:'edit',id:a.id});
  if(side.more)box.querySelector('[data-more]').onclick=()=>go({at:'add'});
 }
+/* 申し込みを許可する・断る */
+function sideAllow(box,a){
+ let path='accounts/'+a.id;
+ box.innerHTML=`<div class="sv-hd">${avatar(a.name)}<div><b>${E(a.name)}</b><small>${E([login(a),a.pc].filter(Boolean).join(' ・ '))}</small></div></div><p class="sv-hint is-care">${SV.ic('warn',16)}<span>本人の申し込みか、<b>声をかけて確かめてから</b>許可してください</span></p>
+ <form><label class="sv-field">一覧に出す名前（例: 田中 圭）<input name="name" maxlength="40" autocomplete="off" required value="${E(a.name)}"></label>${roleCards('view')}
+ <div data-ask></div><p class="sv-bad" role="alert"></p><div class="sv-row sv-acts"><button type="button" class="sv-stop" data-no>断る</button><span class="sp"></span><button data-yes></button></div></form>`;
+ let f=box.querySelector('form'),yes=box.querySelector('[data-yes]'),z=box.querySelector('[data-ask]'),acts=box.querySelector('.sv-acts');
+ let say=()=>{yes.textContent=`「${roleOf(f.elements.role.value).label}」で許可する`};say();f.querySelectorAll('[name=role]').forEach(r=>r.onchange=say);
+ f.onsubmit=e=>{e.preventDefault();send(box,'PUT',path,{name:f.elements.name.value,role:f.elements.role.value,active:true},d=>({at:'edit',id:a.id,just:`「${roleOf(d.account.role).label}」で許可しました`}))};
+ box.querySelector('[data-no]').onclick=()=>{
+  z.className='sv-ask is-stop';z.innerHTML='<b>この申し込みを断る</b><p>一覧から消え、本人には断られたと伝わります。</p><p>本人は、もう一度申し込めます。</p><div class="sv-row"><span class="sp"></span><button type="button" class="secondary">キャンセル</button><button type="button" class="sv-go-stop">断る</button></div>';acts.hidden=true;
+  let [no,go]=z.querySelectorAll('button');no.onclick=()=>{z.className='';z.innerHTML='';acts.hidden=false};go.onclick=()=>send(box,'DELETE',path,null,()=>({at:'add'}));no.focus();
+ };
+}
 function sideEdit(box){
  let a=person(side.id);if(!a){side={at:'add'};return sideAdd(box)}
+ if(a.waiting)return sideAllow(box,a);
  let me=a.id===data.me,path='accounts/'+a.id,same=()=>({at:'edit',id:a.id});
- box.innerHTML=`<div class="sv-hd">${avatar(a.name)}<div><b>${E(a.name)}</b><small>最後のログイン ${E(lastLogin(a))}</small></div><button type="button" class="sv-text" data-name>名前を直す</button></div>
+ box.innerHTML=`<div class="sv-hd">${avatar(a.name)}<div><b>${E(a.name)}</b><small>${E([login(a),a.last_login?`${lastLogin(a)} に開いた`:'まだ開いていません',a.pc].filter(Boolean).join(' ・ '))}</small></div><button type="button" class="sv-text" data-name>名前を直す</button></div>
  <form data-nameform hidden><label class="sv-field">名前<input name="name" maxlength="40" autocomplete="off" required value="${E(a.name)}"></label><div class="sv-row" style="margin:0 0 16px"><span class="sp"></span><button type="button" class="secondary" data-cancel>キャンセル</button><button>この名前にする</button></div></form>
- ${roleCards(a.role,me||!a.active,a.role)}${me?'<p style="margin-top:9px">自分の役割は変えられません（自分を締め出さないため）。ほかの管理する人か、サーバー本体で変えてください。</p>':''}
+ ${side.just?`<div class="sv-just" role="status">${SV.ic('ok',17)}<b>${E(side.just)}</b>${data.accounts.some(x=>x.waiting)?'<button type="button" class="sv-text" data-next>次の申し込みへ</button>':''}</div>`:''}${roleCards(a.role,me||!a.active,a.role)}${me?'<p style="margin-top:9px">自分の役割は変えられません（自分を締め出さないため）。ほかの管理する人か、サーバー本体で変えてください。</p>':''}
  <div data-ask></div><p class="sv-bad" role="alert"></p>
  <div class="sv-row sv-acts" data-acts>${a.active?`<button type="button" class="secondary" data-reset>パスワードを付け直す</button><span class="sp"></span>${me?'':'<button type="button" class="sv-stop" data-stop>利用を停止する</button>'}`:'<button type="button" data-back>利用を再開する</button><span class="sp"></span><button type="button" class="sv-stop" data-remove>一覧から消す</button>'}</div>`;
  let q=s=>box.querySelector(s),on=(s,f)=>{let b=q(s);if(b)b.onclick=f},acts=q('[data-acts]');
@@ -179,6 +209,7 @@ function sideEdit(box){
   let [no,yes]=z.querySelectorAll('button');acts.hidden=true;
   no.onclick=()=>{z.className='';z.innerHTML='';acts.hidden=false;cancel?.()};yes.onclick=run;no.focus();
  };
+ on('[data-next]',()=>go({at:'edit',id:data.accounts.find(x=>x.waiting).id}));
  on('[data-name]',()=>{q('[data-nameform]').hidden=false;q('[data-nameform] input').select()});
  on('[data-cancel]',()=>{q('[data-nameform]').hidden=true});
  q('[data-nameform]').onsubmit=e=>{e.preventDefault();send(box,'PUT',path,{name:e.target.elements.name.value},same)};
@@ -211,7 +242,7 @@ function whom(t){
 }
 async function loadActions(p){
  let d;try{d=await ask('GET','actions')}catch(x){p.innerHTML=`<p class="sv-bad" role="alert">${E(x.message)}</p>`;return}
- p.innerHTML=`<div class="sv-top"><h2>操作の記録</h2><p>だれが・いつ・何をしたか。新しい順に 200 件まで</p></div>${d.actions.length?`<table class="sv-table sv-actions"><thead><tr><th style="width:150px">日時</th><th style="width:180px">だれが</th><th style="width:240px">何を</th><th style="width:90px">結果</th><th>相手</th></tr></thead><tbody>${d.actions.map(a=>`<tr><td><small>${E(when(a.at))}</small></td><td><b>${E(a.who)}</b></td><td>${E(a.act)}</td><td>${a.status<400?'できた':`<span class="sv-ng">${a.status===403?'断った':'できず'}</span>`}</td><td><small>${E(whom(a.target))}</small></td></tr>`).join('')}</tbody></table>`:'<p class="empty">まだ記録がありません。</p>'}`;
+ p.innerHTML=`<div class="sv-top"><h2>操作の記録</h2><p>だれが・どの PC で・いつ・何をしたか。新しい順に 200 件まで。PC の名前は番号から調べた物で、変わっていることがあります</p></div>${d.actions.length?`<table class="sv-table sv-actions"><thead><tr><th style="width:150px">日時</th><th style="width:180px">だれが</th><th style="width:240px">何を</th><th style="width:90px">結果</th><th>相手</th></tr></thead><tbody>${d.actions.map(a=>`<tr><td><small>${E(when(a.at))}</small></td><td title="${E(a.from||'')}"><b>${E(a.who)}</b>${a.pc?`<small>${E(a.pc)}</small>`:''}</td><td>${E(a.act)}</td><td>${a.status<400?'できた':`<span class="sv-ng">${a.status===403?'断った':'できず'}</span>`}</td><td><small>${E(whom(a.target))}</small></td></tr>`).join('')}</tbody></table>`:'<p class="empty">まだ記録がありません。</p>'}`;
 }
 
 // ボタンのほかの入り口（行のダブルクリックなど）からも、使えない操作は始めない。訳を言葉で返す
