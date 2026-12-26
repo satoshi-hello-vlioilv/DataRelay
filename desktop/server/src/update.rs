@@ -538,10 +538,7 @@ mod tests {
     fn only_a_server_pack_is_read_and_nothing_leaves_the_folder() {
         let d = dir("zip");
         let (exe, z) = (format!("{PREFIX}{EXE}"), d.join("a.zip"));
-        let good = [
-            (exe.as_str(), "x"),
-            ("DataRelay/lib/navi_version.py", "APP_VERSION='9.9.9'; APP_VERSION_TITLE='題'"),
-        ];
+        let good = [(exe.as_str(), "x"), ("DataRelay/lib/navi_version.py", "APP_VERSION='9.9.9'; APP_VERSION_TITLE='題'")];
         zip(&z, &good);
         let p = read_pack(&z).unwrap();
         assert_eq!((p.version.as_str(), p.title.as_str()), ("9.9.9", "題"));
