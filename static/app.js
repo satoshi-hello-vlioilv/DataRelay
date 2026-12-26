@@ -87,7 +87,7 @@ function pathWhereHtml(w,value){
 async function describePath(value,folder){
  let r=await fetch('/api/path-convert',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({value,mode:'absolute',folder})});
  return (await r.json()).where}
-async function convertPath(input,mode){showWaiting('パス変換中',mode==='relative'?'置き場からの相対パスへ書き換えています...':'実際の絶対パスを解決しています...');try{let r=await fetch('/api/path-convert',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({value:input.value,mode,folder:input._pathFolder?.()})}),d=await r.json();if(!r.ok)return toast(d.error);input.value=d.value;input.dispatchEvent(new Event('change'));input._refreshPathControl?.();dirty()}finally{hideWaiting()}}
+async function convertPath(input,mode){showWaiting('パス変換中',mode==='relative'?'データの基準からの相対パスへ書き換えています...':'実際の絶対パスを解決しています...');try{let r=await fetch('/api/path-convert',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({value:input.value,mode,folder:input._pathFolder?.()})}),d=await r.json();if(!r.ok)return toast(d.error);input.value=d.value;input.dispatchEvent(new Event('change'));input._refreshPathControl?.();dirty()}finally{hideWaiting()}}
 // 書き方が相対か（最後に調べた答え。参照で選び直したとき、相対だった欄は相対へ戻す）
 function wasRelativePath(input){return input.dataset.pathKind==='rel'}
 function enhancePathInput(input,kind='folder',folder=null){if(!input||input.dataset.pathEnhanced)return;input.dataset.pathEnhanced='1';input._pathFolder=folder||(()=>undefined);

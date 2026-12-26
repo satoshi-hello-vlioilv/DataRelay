@@ -7,7 +7,11 @@ use datarelay_core::Reply;
 
 /// （中身の言い方, 返す言い方）。上から順に当てる。長い文を先に置く。
 const WORDS: [(&str, &str); 5] = [
-    ("配布の置き場（入口の DataRelay.exe があるフォルダー", "置き場（DataRelayServer.exe があるフォルダー"),
+    // サーバーは配布の置き場を持たない。相対パスは、データの基準（data）から探す（paths の Bases::rel_bases）
+    (
+        "配布の置き場（入口の DataRelay.exe があるフォルダー。版が変わっても動きません）。ここに無い物は、データの基準・アプリの場所にあれば",
+        "データの基準。ここに無い物は、アプリの場所にあれば",
+    ),
     ("このPCのあなただけ", "サーバーを動かす利用者だけ"),
     ("このPC", "このサーバー"),
     ("この PC ", "このサーバー"),
@@ -59,10 +63,7 @@ mod tests {
     #[test]
     fn the_screen_and_the_reports_speak_of_the_server() {
         assert_eq!(said("/api/machine-paths", 200, "1件がこのPCでは使えません"), "1件がこのサーバーでは使えません");
-        assert_eq!(
-            said("/api/machine-paths", 200, "配布の置き場（入口の DataRelay.exe があるフォルダー。"),
-            "置き場（DataRelayServer.exe があるフォルダー。"
-        );
+        assert_eq!(said("/api/machine-paths", 200, WORDS[0].0), WORDS[0].1, "相対パスの基準は、データの基準");
         assert_eq!(said("/api/login", 200, "このPCのあなただけが読める"), "サーバーを動かす利用者だけが読める");
         assert_eq!(said("/api/text-layouts", 400, "この PC にありません"), "このサーバーにありません");
         assert_eq!(said("/api/config", 200, "このPCの一覧"), "このPCの一覧", "登録した物は、書いたとおりに返す");
@@ -76,6 +77,8 @@ mod tests {
     #[test]
     fn the_screen_itself_speaks_of_the_server() {
         let at = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let core = std::fs::read_to_string(at.join("desktop/core/src/diag.rs")).unwrap();
+        assert!(core.contains(WORDS[0].0), "中身の文を直したら、言い換えも直す");
         for p in ["templates/index.html", "static/app.js", "static/app.css"] {
             let text = std::fs::read_to_string(at.join(p)).unwrap();
             assert!(!text.contains("このPC") && !text.contains("この PC"), "{p}: 「このサーバー」と書く");
