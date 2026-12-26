@@ -4,8 +4,8 @@ use crate::fieldshape::Shape;
 use crate::http::{Ask, Reply};
 use crate::paths::{self, Bases};
 use crate::{
-    accdb, applog, config, diag, edits, folderlist, folderquery, joinplan, joinrun, login, masters, mqueries, period, places, post,
-    poststeps, schedule, serve, textread, version, viewer, writer,
+    accdb, applog, config, datamap, diag, edits, folderlist, folderquery, joinplan, joinrun, login, masters, mqueries, period, places,
+    post, poststeps, schedule, serve, textread, version, viewer, writer,
 };
 use crate::{
     bundle, favicon, inspectroutes, inspecttask, mpreview, navidiag, postpreview, residency, rnelayout, rnemaster, runsplit, splitbatch,
@@ -136,6 +136,7 @@ pub const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/schedule-preview", schedule::get_schedule_preview),
     ("GET", "/api/calendar", schedule::get_calendar),
     ("GET", "/api/job-trend/<job_id>", schedule::get_job_trend),
+    ("GET", "/api/data-map", datamap::get_data_map),
     ("POST", "/api/settings/columns", edits::post_columns),
     ("POST", "/api/schedule/quick-add", edits::post_quick_add),
     ("POST", "/api/schedule-pause", edits::post_schedule_pause),

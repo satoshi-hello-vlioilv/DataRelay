@@ -66,6 +66,7 @@ const RULES: &[Row] = &[
     ("GET", "/api/schedule-preview", VIEW, ""),
     ("GET", "/api/calendar", VIEW, ""),
     ("GET", "/api/job-trend/<job_id>", VIEW, ""),
+    ("GET", "/api/data-map", VIEW, ""),
     ("GET", "/api/freshness", VIEW, ""),
     ("GET", "/api/machine-paths", VIEW, ""),
     ("GET", "/api/output-capabilities", VIEW, ""),

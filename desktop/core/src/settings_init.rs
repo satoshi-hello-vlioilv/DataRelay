@@ -386,6 +386,16 @@ fn decode(value: &str, kind: &str) -> Result<Value, String> {
     }
 }
 
+/// 実行の記録（run_history）→ 日ごとの集計（made_daily）。形式は、出力ファイルの拡張子から決める。
+const MADE_FROM_HISTORY: &str = "INSERT OR IGNORE INTO made_daily(day,job_id,format,job_name,runs,rows) \
+    SELECT substr(finished_at,1,10),job_id,CASE \
+      WHEN lower(output_file) LIKE '%.parquet' THEN 'parquet' WHEN lower(output_file) LIKE '%.accdb' THEN 'accdb' \
+      WHEN lower(output_file) LIKE '%.xlsx' THEN 'xlsx' WHEN lower(output_file) LIKE '%.csv' THEN 'csv' \
+      WHEN lower(output_file) LIKE '%.txt' THEN 'txt' WHEN lower(output_file) LIKE '%.sqlite%' THEN 'sqlite3' ELSE '' END,\
+      coalesce(max(job_name),''),count(*),max(rows) FROM run_history \
+    WHERE status='ok' AND coalesce(job_id,'')<>'' AND length(finished_at)>=10 GROUP BY 1,2,3;\
+    INSERT OR REPLACE INTO schema_info(key,value) VALUES('migrated_made_daily','1')";
+
 /// 設定値そのものの移行。実施済みを schema_info へ記録して、1度だけ行う（ensure_settings_migrations）。
 fn migrations(core: &Core, local: &Path) {
     let r = (|| -> Result<bool, String> {
@@ -425,9 +435,14 @@ fn migrations(core: &Core, local: &Path) {
             tx.execute("INSERT OR REPLACE INTO schema_info(key,value) VALUES('migrated_parallel_lines_12','1')", [])
                 .map_err(|e| e.to_string())?;
         }
+        let has_made = done.iter().any(|k| k == "migrated_made_daily");
+        if !has_made {
+            // 残っている実行の記録から、日ごとの集計を起こす（大きさは残っていないので、回数と行数だけ）
+            tx.execute_batch(MADE_FROM_HISTORY).map_err(|e| e.to_string())?;
+        }
         if done.iter().any(|k| k == "migrated_parallel_max_lines_24") {
             tx.commit().map_err(|e| e.to_string())?;
-            return Ok(!has12);
+            return Ok(!has12 || !has_made);
         }
         if let Some(r) = &row {
             let mut s = as_map(r)?;
