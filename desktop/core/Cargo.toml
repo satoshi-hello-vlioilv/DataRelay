@@ -54,5 +54,5 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 # Navigator の接続情報の置き場（Windows の資格情報マネージャー・汎用資格情報）
 # ACCESS の出力（DAO を COM で呼ぶ。accdb.rs）と、動いているプロセスの調べ
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_System_Variant", "Win32_System_Ole"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_System_Variant", "Win32_System_Ole"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_System_Threading"] }
