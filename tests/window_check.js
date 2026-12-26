@@ -114,26 +114,26 @@
       repFound === '品名・数量 × 2' && repShown && !$('#mq-rep-dialog').open && repCols === '伝票,番号,品名,数量,合計' && mqView.row_count === 3,
       `${repFound} / 見本 ${repShown} / ${mqView && mqView.step} / ${repCols} / ${mqView && mqView.row_count}行`);
     await mqClose(false);
-    // フォルダーの一覧（2.227.0）: 種類を選んで場所を入れると、形式と名前が先に入り、中の一覧が出る（アプリに入っている config を読む）
+    // フォルダーの一覧（2.227.0）: 種類を選んで場所を入れると、形式と名前が先に入り、中の一覧が出る（見本のフォルダーを読む。相対の名前だと、同じ名前のアプリ自身の置き場に当たることがある）
     openEditor(null);
     document.querySelector('.src-btn[data-src="folder"]').click();
     const fdFirst = document.querySelector('.src-pane[data-src="folder"]').classList.contains('is-first');
-    $('#m-folder-path').value = '.\\config';
+    $('#m-folder-path').value = input.replace(/[\\/][^\\/]*$/, '');
     $('#m-folder-path').dispatchEvent(new Event('change'));
     const fdSeen = () => [...document.querySelectorAll('#m-folder-peek tbody tr')].map((x) => x.cells[0].textContent);
     for (let i = 0; i < 60 && !fdSeen().length; i++) await sleep(150);
     const fdAll = fdSeen();
     document.querySelector('#m-folder-conds [data-k="pattern"]').click();
     const fdIn = document.querySelector('#m-folder-edit input');
-    fdIn.value = 'README*.md';
+    fdIn.value = '受注*.csv';
     fdIn.dispatchEvent(new Event('input'));
     document.querySelector('#m-folder-include [data-v="file"]').click();
-    for (let i = 0; i < 60 && !(folderPeek && folderPeek.ok && fdSeen().length && fdSeen().every((x) => x.startsWith('README'))); i++) await sleep(150);
+    for (let i = 0; i < 60 && !(folderPeek && folderPeek.ok && fdSeen().length && fdSeen().every((x) => x.startsWith('受注'))); i++) await sleep(150);
     const fdJob = collectJob(), fdFiles = fdSeen();
     $('#editor').close();
     ok('フォルダーの一覧（場所を入れると中が出る・名前で絞れる・新しい対象は SQLite3 で名前も入る）',
-      fdFirst && fdAll[0] === 'config' && fdAll.includes('README.md') && fdFiles.includes('README.md') && fdJob.source === 'folder' && fdJob.folder.include === 'file' && fdJob.folder.pattern.join() === 'README*.md'
-        && fdJob.output_format === 'sqlite3' && fdJob.output_file === 'configの一覧.sqlite3' && fdJob.name === 'configの一覧' && fdJob.table === 'DATA',
+      fdFirst && fdAll[0] === '見本' && fdAll.includes('受注明細.csv') && fdFiles.join() === '受注明細.csv' && fdJob.source === 'folder' && fdJob.folder.include === 'file' && fdJob.folder.pattern.join() === '受注*.csv'
+        && fdJob.output_format === 'sqlite3' && fdJob.output_file === '見本の一覧.sqlite3' && fdJob.name === '見本の一覧' && fdJob.table === 'DATA',
       `${fdFirst} / ${fdAll.slice(0, 4).join(',')}（${fdAll.length}行） / ${fdFiles.join(',')} / ${fdJob.output_file}・${fdJob.name}・${fdJob.table} ${folderPeek && folderPeek.error || ''}`);
     document.querySelector('nav button[data-p="jobs"]').click();
 
