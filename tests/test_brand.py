@@ -24,7 +24,10 @@ class WindowColorTest(unittest.TestCase):
  def test_the_window_opens_in_the_color_of_the_screen(self):
   main=(ROOT/'desktop'/'server'/'src'/'window.rs').read_text(encoding='utf-8')
   win=re.search(r'background_color\(tauri::window::Color\(0x(\w\w), 0x(\w\w), 0x(\w\w)',main);self.assertTrue(win,'窓の背景色が見つからない')
-  self.assertRegex((ROOT/'static'/'app.css').read_text(encoding='utf-8'),r':root\{[^}]*background:#'+''.join(win.groups()))
+  css=(ROOT/'static'/'app.css').read_text(encoding='utf-8')
+  self.assertRegex(css,r':root\{[^}]*background:var\(--page\)')
+  step=re.search(r'--page:var\(--(\w+)\)',css)[1]
+  self.assertEqual(re.search(rf'--{step}:#(\w{{6}})',css)[1],''.join(win.groups()))
 
 
 class IconTest(unittest.TestCase):

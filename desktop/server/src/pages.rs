@@ -16,13 +16,13 @@ fn page(status: u16, title: &str, inner: &str) -> Reply {
     web::dress(Reply { status, headers, body: body.into_bytes() }, "server")
 }
 
-const STYLE: &str = "body{margin:0;min-height:100vh;display:grid;place-items:center;background:#eef3f5;color:#20313a;\
+const STYLE: &str = "body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f5f5f4;color:#272521;\
     font:15px/1.7 'Yu Gothic UI','Meiryo',sans-serif}main{width:min(360px,calc(100vw - 48px));padding:32px;background:#fff;\
-    border:1px solid #d5e0e4;border-radius:12px;box-sizing:border-box}h1{margin:0 0 20px;font-size:20px}\
+    border:1px solid #e4e3e0;border-radius:12px;box-sizing:border-box}h1{margin:0 0 20px;font-size:20px}\
     label{display:block;margin:0 0 14px;font-weight:600}input{display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:9px 11px;\
-    font:inherit;font-weight:400;border:1px solid #8fa5ae;border-radius:7px}input:focus,button:focus-visible{outline:3px solid #7cc7d8;outline-offset:1px}\
-    button{width:100%;padding:10px;font:inherit;font-weight:700;color:#fff;background:#0b6478;border:0;border-radius:7px;cursor:pointer}\
-    .bad{margin:0 0 16px;padding:10px 12px;color:#8c2a1c;background:#fdeeeb;border-radius:7px}.note{margin:16px 0 0;font-size:13px;color:#4d626b}";
+    font:inherit;font-weight:400;border:1px solid #a29e97;border-radius:8px}input:focus,button:focus-visible{outline:3px solid #a8bdf1;outline-offset:1px}\
+    button{width:100%;padding:10px;font:inherit;font-weight:700;color:#fff;background:#3c58b4;border:0;border-radius:8px;cursor:pointer}\
+    .bad{margin:0 0 16px;padding:10px 12px;color:#8c1016;background:#fef2f0;border-radius:8px}.note{margin:16px 0 0;font-size:13px;color:#656058}";
 
 /// ログインの頁。wrong は、直前の失敗の知らせ。empty は、利用者がまだ 1 人も居ない。
 pub fn login(status: u16, name: &str, wrong: &str, empty: bool) -> Reply {
