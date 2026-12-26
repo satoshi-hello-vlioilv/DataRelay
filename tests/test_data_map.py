@@ -1,5 +1,8 @@
 """作ったデータの日ごとの集計（2.266.0。/api/data-map と made_daily）。本物のサーバーで実行して、残る数を確かめる。"""
+import json
+import shutil
 import sqlite3
+import subprocess
 import sys
 import time
 import unittest
@@ -76,6 +79,37 @@ class OldRecordTest(unittest.TestCase):
   try:
    with closing(sqlite3.connect(p)) as c:return bool(c.execute("SELECT 1 FROM sqlite_master WHERE name='run_history'").fetchone())
   except sqlite3.DatabaseError:return False
+
+
+@unittest.skipUnless(shutil.which('node'),'node が無い')
+class CountTest(unittest.TestCase):
+ """画面の数え方（static/data-map.js の DRMap.rows）。画面には触らないので、node だけで確かめる。"""
+ def rows(self,made,files,jobs,start='2026-12-01',today='2026-12-10'):
+  code=(f"const M=require({json.dumps(str(pathlib.Path(__file__).resolve().parents[1]/'static'/'data-map.js'))});"
+   f"const d=M.rows({json.dumps({'from':start,'today':today,'made':made})},{json.dumps(files)},{json.dumps(jobs)});"
+   "console.log(JSON.stringify({n:d.days.length,first:d.days[0],span:d.span,none:d.none,bars:M.bins(d.days).length,rows:d.rows.map(r=>({...r,lane:M.LANES[r.lane].name,days:r.days.map(x=>x.runs)}))}))")
+  p=subprocess.run(['node','-e',code],capture_output=True,text=True,encoding='utf-8');self.assertEqual(p.returncode,0,p.stderr);return json.loads(p.stdout)
+
+ @staticmethod
+ def made(day,i,f,runs,sized,b,rows=1):return {'day':day,'job_id':i,'job_name':'前の名前','format':f,'runs':runs,'sized':sized,'rows':rows,'bytes':b}
+
+ def test_runs_sizes_and_guesses(self):
+  d=self.rows([self.made('2026-12-09','a','csv',2,2,200,5),self.made('2026-12-09','a','xlsx',2,2,600,5),
+               self.made('2026-12-01','b','csv',3,0,0),self.made('2026-12-10','b','csv',2,1,50),self.made('2026-12-10','昔','csv',1,1,7)],
+              {'a':[{'format':'csv','size':100},{'format':'xlsx','size':300}],'c':[{'format':'parquet','size':9}]},
+              [{'id':'a','name':'A'},{'id':'b','name':'B'},{'id':'c','name':'C'},{'id':'d','name':'D'}])
+  r={x['id']:x for x in d['rows']};self.assertEqual((d['n'],d['span'],d['none']),(10,10,['D']),'まだ何も作っていない対象は、名前だけ')
+  self.assertEqual((r['a']['runs'],r['a']['made'],r['a']['size'],r['a']['kinds'],r['a']['guessed'],r['a']['lane']),(2,800,400,{'size':[0,100,300],'made':[0,200,600]},False,'週に数回'),'同時に出した 2 つの形式は、1 回と数える')
+  self.assertEqual((r['b']['runs'],r['b']['made'],r['b']['guessed'],r['b']['often']),(5,250,True,'週に約 4 回'),'大きさの無い回は、分かっている 1 回分で見積もる')
+  self.assertEqual((r['c']['runs'],r['c']['lane'],r['昔']['name']),(0,'作っていない','前の名前'))
+
+ def test_how_often_counts_from_the_first_record(self):
+  d=self.rows([self.made(f'2026-12-{n:02}','a','csv',1,1,1) for n in (8,9,10)],{},[{'id':'a','name':'A'}])
+  self.assertEqual((d['span'],d['rows'][0]['often'],d['rows'][0]['lane']),(3,'1 日に約 1 回','ほぼ毎日'),'使い始めて 3 日の毎日の対象は、毎日と言う')
+
+ def test_a_long_period_starts_at_the_first_record(self):
+  a=self.rows([self.made('2026-06-01','a','csv',1,1,1)],{},[],start='2025-12-11');self.assertEqual((a['first'],a['bars']),('2026-06-01',28))
+  a=self.rows([self.made('2026-12-10','a','csv',1,1,1)],{},[],start='2025-12-11');self.assertEqual((a['n'],a['bars']),(60,60),'記録が浅くても、60 日は見せる')
 
 
 if __name__=='__main__':unittest.main()

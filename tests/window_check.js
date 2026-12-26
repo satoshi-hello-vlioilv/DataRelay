@@ -70,6 +70,11 @@
       const chip = $('#sv-guide-chip');
       ok('ほかの PC から開くアドレスの案内が出て、畳める', /http:\/\/[^ ]+:\d+\//.test(text) && band.hidden && chip && !chip.hidden, text.slice(0, 90));
     }
+    // データマップ（2.266.0）: 作った物の集計を読み、1 件ずつの四角か、まだ何も無いことの案内を出す
+    document.querySelector('nav button[data-p="datamap"]').click();
+    let map = '';
+    for (let i = 0; i < 40 && !map; i++) { await sleep(150); map = document.querySelector('.dm-none') ? '案内' : document.querySelectorAll('.dm-it').length ? '地図' : ''; }
+    ok('データマップが、作った物の地図か、まだ無いことの案内を出す', !!map && $('#page-name').textContent.trim() === 'データマップ', map || $('.dm').textContent.slice(0, 90));
     // 集計表: D&D を使わず、カラムの札を押すだけで表ができる（2.1.3。Windows の窓では D&D が届かず組めなかった）
     document.querySelector('nav button[data-p="viewer"]').click();
     setViewerTable({ name: '自己診断', headers: ['工程', '作業者', '数量'], rows: [['研削', '佐藤', '3'], ['研削', '鈴木', '5'], ['検査', '佐藤', '2']] }, '');
