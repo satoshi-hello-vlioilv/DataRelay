@@ -15,6 +15,17 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.264.0"
+date = "2026-12-27"
+title = "VPN の PC からも開けるようにした"
+notes = [
+  "【VPN】VPN につないだ PC からも開けるようにした。VPN がよく PC に付ける番号（100.64〜127.）を、はじめから通す。会社や VPN がほかの番号を使っているときは、「共通設定」→「ほかの PC から開く」の「VPN の PC で開けないとき」で、番号を調べて、その並びを通せる。",
+  "【VPN の案内】開けないときに試す順（数字のアドレスで開く・PC の番号を調べる・VPN の担当へ頼む）と、頼む文のコピーを付けた。利用者に渡す案内の文にも、VPN の PC で使うアドレスを書いた。",
+  "【Windows の許可】通す番号が増えたら、Windows のファイアウォールの許可も広げられるようにした。前の版で許可を足した PC では、「VPN の PC も許可する」を押すと、Windows が 1 度だけ確かめる。",
+  "【断った通信】範囲に無い番号からの通信を断ったとき、心当たりがあれば、その場で通すようにできるようにした。",
+]
+
+[[release]]
 version = "2.263.0"
 date = "2026-12-27"
 title = "色と画面の形を一新した"

@@ -634,6 +634,21 @@ class NetworkTest(unittest.TestCase):
   self.turn(True);ip=self.outside[0]
   self.assertEqual(self.s.ask('GET','/',cookie=None,at=ip)[0],403);self.assertEqual(self.s.login('見る人','password-1',at=ip)[0],403)
   self.assertEqual(self.s.json('GET','/api/server/network')[1]['turned_away']['ip'],ip)
+  # VPN などの、通す範囲に無い番号は、サーバーの PC の画面で足すと通る。やめると、また断る
+  let=lambda on,**k:self.s.json('PUT','/api/server/network-range',{'at':ip,'on':on},**k);area=ip.rsplit('.',1)[0]+'.0/24'
+  st,b=self.s.json('POST','/api/server/network-look',{'at':ip});self.assertEqual((st,b['range'],b['passes']),(200,area,False),b)
+  st,b=let(True);self.assertEqual((st,b['also'],b['turned_away']),(200,[area],None),b)
+  self.assertEqual(self.s.ask('GET','/',cookie=None,at=ip)[0],401,'ログインの頁が出る');self.assertEqual(self.s.login('見る人','password-1',at=ip)[0],303)
+  _,boss=self.s.login('管理する人','password-1',at=ip);self.assertEqual(let(False,cookie=boss,at=ip)[0],400,'範囲は、離れた所から変えられない')
+  self.turn(False);self.turn(True);self.assertEqual(self.s.ask('GET','/',cookie=None,at=ip)[0],401,'開け閉めしても残る')
+  self.assertEqual((let(False)[1]['also'],self.s.ask('GET','/',cookie=boss,at=ip)[0]),([],403),'やめたら、入っていた人も止まる')
+
+ def test_only_sensible_ranges_are_let_in(self):
+  put=lambda at:self.s.json('PUT','/api/server/network-range',{'at':at,'on':True})
+  for bad in ('','x','0.0.0.0/0','133.0.0.0/8','127.0.0.1','239.1.1.1'):self.assertEqual(put(bad)[0],400,bad)
+  self.assertEqual(put('10.1.2.3')[1]['also'],[],'いつも通す番号は、重ねて足さない')
+  self.assertTrue(self.s.json('POST','/api/server/network-look',{'at':'100.64.1.2'})[1]['passes'],'VPN がよく付ける番号は、はじめから通す')
+  _,view=self.s.login('見る人','password-1');self.assertEqual(self.s.json('PUT','/api/server/network-range',{'at':'133.1.2.3','on':True},cookie=view)[0],403)
 
  def test_places_come_first(self):
   self.assertEqual(self.places([]),200)
