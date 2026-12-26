@@ -114,6 +114,6 @@ class VersionAgreementTest(unittest.TestCase):
  """exe（desktop/Cargo.toml の [workspace.package]）と中身（navi_version）の版が同じ。Release のタグは中身の版で付ける。"""
  def test_versions_agree(self):
   read=lambda f:tomllib.loads((ROOT/'desktop'/f).read_text(encoding='utf-8'))
-  ours=('datarelay-core','datarelay-fakenavi','datarelay-server')
+  ours=('datarelay-core','datarelay-server')   # 偽の DLL（fakenavi）は配らないので、版を持たせない（写した答えの鍵が Cargo.toml の中身を見る。tests/test_rust_jobrun.py）
   got={'Cargo.toml':read('Cargo.toml')['workspace']['package']['version'],**{p['name']:p['version'] for p in read('Cargo.lock')['package'] if p['name'] in ours}}
   self.assertEqual(got,dict.fromkeys(('Cargo.toml',*ours),navi_version.APP_VERSION))
