@@ -71,12 +71,20 @@ fn read(list: &Value) -> Vec<Release> {
     all
 }
 
-/// 見に行く先。試験の exe（debug）だけは、環境変数で決めた手元の先を見る（決めていなければ、外へは出ない）。
+/// 確かめのときの、GitHub の代わり（環境変数で決める）。配る exe そのもので替え方を試すため、どの作りでも効くが、向けられるのはこの PC の中だけ。
+/// 画面からは決められない（この PC でサーバーを起こす人だけが決められ、その人はもともと好きな exe を動かせる）。
+pub fn stand_in() -> Option<String> {
+    std::env::var("DATARELAY_RELEASES").ok().filter(|u| on_this_pc(u))
+}
+
+pub fn on_this_pc(url: &str) -> bool {
+    let port = url.strip_prefix("http://127.0.0.1:").and_then(|r| r.split('/').next());
+    port.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// 見に行く先。試験の exe（debug）は、代わりが決まっていなければ、どこも見ない（試験のたびに外へ出ないため）。
 fn source() -> Option<String> {
-    if cfg!(debug_assertions) {
-        return std::env::var("DATARELAY_RELEASES").ok().filter(|u| !u.is_empty());
-    }
-    Some(format!("https://api.github.com/repos/{REPO}/releases?per_page=20"))
+    stand_in().or_else(|| (!cfg!(debug_assertions)).then(|| format!("https://api.github.com/repos/{REPO}/releases?per_page=20")))
 }
 
 #[derive(Default)]

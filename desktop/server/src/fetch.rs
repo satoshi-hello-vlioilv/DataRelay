@@ -8,8 +8,9 @@ const WAIT: i32 = 30_000;
 
 /// url の中身。max を超えたら、途中でやめる。
 pub fn get(url: &str, max: u64) -> Result<Vec<u8>, String> {
-    // 途中で読まれたり、すり替えられたりする道は使わない（手元の先を使うのは、試験の exe だけ）
-    if !(url.starts_with("https://") || cfg!(debug_assertions) && url.starts_with("http://127.0.0.1:")) {
+    // 途中で読まれたり、すり替えられたりする道は使わない（この PC の中の先を使うのは、GitHub の代わりを決めた確かめのときだけ）
+    let stand_in = || cfg!(test) || crate::releases::stand_in().is_some();
+    if !(url.starts_with("https://") || crate::releases::on_this_pc(url) && stand_in()) {
         return Err("この場所からは落としません".into());
     }
     web::get(url, max)
@@ -173,7 +174,13 @@ mod tests {
         assert!(get(&format!("{at}/a"), 1000).unwrap_err().contains("1 時間"));
         assert!(get(&format!("{at}/a"), 1000).unwrap_err().contains("404"));
         assert!(get("http://127.0.0.1:9/", 10).unwrap_err().starts_with(NO_WAY));
-        for url in ["http://example.com/", "file:///etc/passwd", "ftp://127.0.0.1/"] {
+        for url in [
+            "http://example.com/",
+            "file:///etc/passwd",
+            "ftp://127.0.0.1/",
+            "http://127.0.0.1:80@example.com/",
+            "http://127.0.0.1.example.com/",
+        ] {
             assert!(get(url, 10).unwrap_err().contains("落としません"), "{url}");
         }
     }
