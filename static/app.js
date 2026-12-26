@@ -231,7 +231,7 @@ const JOB_STATE={
  held:{word:'未反映',tone:'ng',hint:'実行はできたが、共有先のファイルへ差し替えられていない'},
  stale:{word:'古い',tone:'warn',hint:'予定より遅れている、またはしばらく実行していない'},
  never:{word:'未実行',tone:'new',hint:'まだ1度も実行していない'},
- ok:{word:'正常',tone:'ok',hint:'前回の実行が成功し、データも新しい'},
+ ok:{word:'成功',tone:'ok',hint:'前回の実行が成功し、データも新しい'},
  off:{word:'無効',tone:'off',hint:'自動でも「全件実行」でも動かさない'}};
 const PINNED=['failed','held'];      // グループがあっても、いちばん上へ集める状態（人が直さないと進まない）
 let jobView='',freshReady=false;     // jobView: 件数の切り替えで見ている状態（空はすべて）
@@ -2396,7 +2396,7 @@ function buildLogRuns(entries){
 function logSeconds(a,b){let t=s=>s?Date.parse(s.replace(' ','T')):NaN,d=(t(b)-t(a))/1000;return Number.isFinite(d)&&d>=0?Math.round(d):null}
 /* 実行の名前（左の一覧と見出し）。1件なら対象の名前、値ごとなら値の数、何件もなら件数と頭の2件 */
 function logRunTitle(r){
- if(r.kind==='other')return r.settings?`起動・設定の保存など（設定の保存 ${r.settings}回）`:'起動・設定の保存など';
+ if(r.kind==='other')return r.settings?`設定の保存 ${r.settings}回 ほか`:'起動などの記録';
  let names=r.jobs.length?r.jobs.map(j=>j.name):r.targets||[];   // 始まる前に止まった実行は、流すはずだった対象
  if(names.length===1)return names[0]+(r.variants?`（値ごと ${r.variants}）`:'');
  if(!names.length)return `${r.jobCount||'?'}件`;
@@ -3168,7 +3168,7 @@ function renderCalendar(){
  let filt=x=>calJobFilter==='all'||x.job_id===calJobFilter;
  let sched=(calData.scheduled||[]).filter(filt),exec=(calData.executed||[]).filter(filt),intervals=(calData.interval||[]);
  let intFilt=intervals.map(d=>({date:d.date,items:(d.items||[]).filter(it=>calJobFilter==='all'||it.job_id===calJobFilter)})).filter(d=>d.items.length);
- if($('#cal-summary')){let okN=exec.filter(x=>x.status==='ok').length,ngN=exec.filter(x=>x.status==='failed').length;let offN=sched.filter(x=>calPaused(x.date,x.time)).length;$('#cal-summary').innerHTML=`この月: 予定 <b>${sched.length}</b>件${offN?`（うち <b class="cal-off">${offN}</b>件は止めている）`:''} / 定期(間隔) <b>${intFilt.length?'あり':'なし'}</b> / 実績 完了 <b>${okN}</b>・失敗 <b${ngN?' class="ng"':''}>${ngN}</b>`}
+ if($('#cal-summary')){let okN=exec.filter(x=>x.status==='ok').length,ngN=exec.filter(x=>x.status==='failed').length;let offN=sched.filter(x=>calPaused(x.date,x.time)).length;$('#cal-summary').innerHTML=`この月: 予定 <b>${sched.length}</b>件${offN?`（うち <b class="cal-off">${offN}</b>件は止めている）`:''} / 定期(間隔) <b>${intFilt.length?'あり':'なし'}</b> / 実績 成功 <b>${okN}</b>・失敗 <b${ngN?' class="ng"':''}>${ngN}</b>`}
  let byS={},byE={},byI={};
  sched.forEach(x=>{(byS[x.date]=byS[x.date]||[]).push(x)});
  exec.forEach(x=>{(byE[x.date]=byE[x.date]||[]).push(x)});
@@ -3211,7 +3211,7 @@ function openCalDay(iso){
  html+=`</div><div class="calday-sec"><div class="calday-sechead"><h3>実績 (${exec.length})</h3>${exec.length?`<button type="button" class="secondary danger-lite ci-clear-day" data-date="${iso}">この日の実績を全削除</button>`:''}</div>`;
  if(exec.length){
   html+='<div class="calday-list">';
-  exec.sort((a,b)=>a.time.localeCompare(b.time)).forEach(x=>{let st=x.status==='ok'?'完了':x.status==='failed'?'失敗':x.status==='cancelled'?'中断':x.status;html+=`<div class="calday-item exec ${calStatusClass(x.status)}"><span class="ci-time">${E(x.time)}</span><div class="ci-main"><b>${E(x.job_name)}</b><small>${E(st)} / ${x.trigger==='schedule'?'定期':'即実行'}${x.rows!=null?` / ${x.rows}行×${x.cols}列`:''}</small></div>${x.id!=null?`<button class="secondary danger-lite ci-del" data-id="${E(x.id)}" title="この実施記録を削除します">削除</button>`:''}</div>`});
+  exec.sort((a,b)=>a.time.localeCompare(b.time)).forEach(x=>{let st=x.status==='ok'?'成功':x.status==='failed'?'失敗':x.status==='cancelled'?'中断':x.status;html+=`<div class="calday-item exec ${calStatusClass(x.status)}"><span class="ci-time">${E(x.time)}</span><div class="ci-main"><b>${E(x.job_name)}</b><small>${E(st)} / ${x.trigger==='schedule'?'定期':'即実行'}${x.rows!=null?` / ${x.rows}行×${x.cols}列`:''}</small></div>${x.id!=null?`<button class="secondary danger-lite ci-del" data-id="${E(x.id)}" title="この実施記録を削除します">削除</button>`:''}</div>`});
   html+='</div>';
  }else html+='<p class="calday-empty">この日の実績はありません。</p>';
  html+='</div>';

@@ -16,7 +16,7 @@
  /* 人が直す物・消す操作。赤 */
  --r25:#fff9f8;--r50:#fef2f0;--r100:#fee7e4;--r150:#ffd9d4;--r200:#fec9c3;--r300:#f6a59d;--r400:#e87970;--r500:#d5413e;--r600:#b21920;--r700:#8c1016;--r800:#6a080d;--r900:#4c0306;--r950:#360103;
  /* まだ動いていない・止めている・一定間隔の予定・用途。紫 */
- --p25:#fbfaff;--p50:#f6f3fe;--p100:#efe9fb;--p150:#e6def8;--p200:#dcd1f4;--p300:#c5b3e9;--p400:#a98eda;--p500:#8c65c8;--p600:#6f47a7;--p700:#563683;--p800:#402663;--p900:#2c1947;--p950:#1e0f32;
+ --p25:#fcfafe;--p50:#f8f3fc;--p100:#f2e8f9;--p150:#ebdcf5;--p200:#e3cff0;--p300:#cfb0e3;--p400:#b689d1;--p500:#9b5fbd;--p600:#7c419d;--p700:#61317b;--p800:#48235d;--p900:#331642;--p950:#220d2e;
  /* 字の大きさ（補足・道具・本文・見出し…）と、角の丸さ */
  --f-1:11px;--f-2:12px;--f-3:13px;--f-4:14px;--f-5:16px;--f-6:18px;--f-7:22px;--f-8:26px;
  --rad-s:4px;--rad-m:8px;--rad-l:12px;
@@ -748,7 +748,7 @@ tr:has(.rowprogress.is-running) td{background:var(--n25)}tr:has(.rowprogress.is-
 .comment-field{display:grid;gap:5px;margin:10px 0 4px;font-size:var(--f-2);font-weight:700;color:var(--n700)}
 .comment-label{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
 .comment-label small{font-weight:400;color:var(--sub);font-size:var(--f-2)}
-#m-comment{width:100%;min-height:44px;height:auto;resize:vertical;line-height:1.5;padding:7px 9px;font:inherit;font-size:var(--f-3);border:1px solid var(--n300);border-radius:var(--rad-m);background:var(--n0)}
+#m-comment{width:100%;min-height:35px;height:auto;resize:vertical;line-height:1.5;padding:7px 9px;font:inherit;font-size:var(--f-3);border:1px solid var(--n300);border-radius:var(--rad-m);background:var(--n0)}
 #m-comment:focus{outline:3px solid var(--a150);border-color:var(--a500)}
 /* 一覧の用途コメント表示 */
 .job-comment{display:flex;align-items:center;gap:5px;margin-top:2px;min-width:0}
@@ -839,9 +839,12 @@ tr:has(.rowprogress.is-running) td{background:var(--n25)}tr:has(.rowprogress.is-
 .rowactions{gap:6px;white-space:nowrap;justify-content:flex-end}
 .jobs-table .c-action{text-align:right;padding-right:14px}
 .rowactions button{height:30px;min-width:44px;width:auto;padding:0 11px!important;font-size:var(--f-2)!important;line-height:1;font-weight:700;border-radius:var(--rad-m)}
-/* 行の操作は 3 段の強弱: 実行＝薄い塗り、受け取る＝枠、詳細＝字だけ。いちばん押す物が、読まずに見つかる */
+/* 行の操作は 3 段の強弱: 実行＝薄い塗り、受け取る＝枠、詳細＝字と ›（開く物の印。まとめの「開く ›」と同じ）。いちばん押す物が、読まずに見つかる */
 .rowactions .run-one{background:var(--a100);color:var(--a700);border:1px solid transparent}
 .rowactions .edit,.rowactions .copy-one{background:transparent;color:var(--n700);border:1px solid transparent}
+.rowactions .edit::after{content:"›";margin-left:5px;color:var(--a600)}
+/* 流すボタンは、行・グループ・全件のどれも同じ三角 */
+:is(.run-one,#run-all:not(.run-busy,.run-prog))::before{content:"";display:inline-block;width:8px;height:10px;margin-right:6px;background:currentColor;clip-path:polygon(0 0,100% 50%,0 100%);vertical-align:-1px}#run-all::before{margin-right:0!important}
 .rowactions :is(.edit,.copy-one):hover{background:var(--n100);filter:none}
 .jobs-table tr[data-id]:is(:hover,.selected) .run-one,.rowactions .run-one:focus-visible{background:var(--act);color:var(--n0);border-color:var(--act)}
 .jobs-table tr[data-id] .run-one:hover{background:var(--a700);filter:none}
@@ -2837,8 +2840,9 @@ body:has(.autosave-state.is-saving) .autosave-mark{background:var(--a500);box-sh
 .lg-tools button{height:30px;padding:0 12px;font-size:var(--f-2);white-space:nowrap}
 .lg-count{font-size:var(--f-2);color:var(--sub);white-space:nowrap}
 .lg-lines{flex:1;min-height:0;overflow:auto;padding:6px 0;background:var(--n900);color:var(--n150);font:12px/1.55 Consolas,"MS Gothic",monospace}
-.lg-ln{display:grid;grid-template-columns:100px 66px minmax(0,1fr);gap:8px;padding:1px 12px;align-items:baseline}
-.lg-ln time{color:var(--a400)}.lg-ln b{font-weight:700}
+/* 種類（ERROR など）は、ある行にだけ出す。無い行に空の列を置かない */
+.lg-ln{display:grid;grid-template-columns:86px auto minmax(0,1fr);gap:8px;padding:1px 12px;align-items:baseline}
+.lg-ln b:empty{display:none}.lg-ln b:empty+span{grid-column:2/-1}.lg-ln time{color:var(--a400)}.lg-ln b{font-weight:700}
 .lg-ln span{white-space:pre-wrap;overflow-wrap:anywhere}
 .lg-ln.is-error{background:var(--r800);color:var(--r150)}.lg-ln.is-error b{color:var(--r300)}
 .lg-ln.is-warning{background:var(--w800);color:var(--w100)}.lg-ln.is-warning b{color:var(--w200)}
@@ -3266,6 +3270,7 @@ main:has(#layouts.on,#joins.on,#mqueries.on)>.subnav{margin-bottom:0}
 .grp-live i b{display:block;height:100%;background:linear-gradient(90deg,var(--a400),var(--a500));transition:width .3s}
 .grp-live em{font-style:normal;color:var(--r600)}
 /* グループを実行: 行の「実行」（塗り）より静かに置き、触れると全件実行と同じ青緑になる。子のグループは枠だけ */
+.grp-run svg{fill:currentColor;stroke:none}
 .grp-run{height:30px;display:inline-flex;align-items:center;gap:6px;padding:0 13px;font-size:var(--f-2);white-space:nowrap;background:var(--n0);color:var(--a600);border:1px solid var(--n200)}
 .grp-run:hover{background:var(--a500);border-color:var(--a500);color:var(--n0);filter:none}
 .grp-run:disabled{opacity:.55}
@@ -3553,17 +3558,19 @@ body{grid-template-columns:188px minmax(0,1fr)}
 body>main{grid-column:2;width:auto;max-width:var(--shell-max);margin:0 var(--app-gutter);padding:0;align-self:stretch}
 body>footer{grid-column:2;grid-row:3;height:30px;padding:0 var(--app-gutter);display:flex;align-items:center;gap:8px;background:var(--page);border-top:1px solid var(--n150)}
 #jobs-head th{background:var(--page)}
-/* 一覧は、いつもと違う物だけが色を持つ。「有効」は点と字、種類の札は灰 */
-.jobs-table .state.on{padding:0;background:transparent;border-color:transparent;color:var(--n600);font-weight:600;white-space:nowrap}
-.jobs-table .state.on::before{content:"";display:inline-block;width:6px;height:6px;margin-right:5px;border-radius:50%;background:var(--g500);vertical-align:1px}
+/* 有効・無効は、どちらも同じ形のつまみ。押すと切り替わることが、説明を読まなくても分かる。種類の札は灰 */
+.jobs-table .state{display:inline-flex;align-items:center;gap:5px;min-width:0;padding:3px 0;background:transparent;border-color:transparent;color:var(--n700);font-weight:600;white-space:nowrap}
+.jobs-table .state::before{content:"";flex:none;width:20px;height:12px;border-radius:99px;background:radial-gradient(circle at 14px 50%,var(--n0) 4px,transparent 4.5px) var(--g500)}
+.jobs-table .state.off{color:var(--n600)}.jobs-table .state.off::before{background:radial-gradient(circle at 6px 50%,var(--n0) 4px,transparent 4.5px) var(--n400)}
+.jobs-table .state:hover{border-color:transparent;box-shadow:none;color:var(--a700)}
 .jobs-table .src-tag{background:var(--n100);color:var(--n700);font-weight:600}
 /* 押せない字（見出し・種類の札）は墨色。藍は、押せる物だけ */
 .sectiontitle,.sectiontitle :is(h3,h4,b),.modalhead small{color:var(--n800)}.modalhead small{color:var(--n600)}
 .jobs-table :is(.var-badge,.also-badge){color:var(--n700);background:var(--n100)}
 .cal-nav button{height:34px;min-height:0;padding:0 14px}.cal-nav .iconnav{padding:0 12px}
-.path-help b{color:var(--n800)}.path-help{border-color:var(--n150)}
+:is(.path-help,.setting-intro) b{color:var(--n800)}:is(.path-help,.setting-intro){border-color:var(--n150);column-gap:12px}
 #editor .fieldgrid+.fieldgrid{margin-top:10px}
-@media(min-height:900px){#editor .modalbody{height:min(78vh,800px)}}
+@media(min-height:900px){#editor .modalbody{height:min(78vh,740px)}}
 @media(max-width:1600px){
  body{grid-template-columns:88px minmax(0,1fr)}
  .brand{padding:0;justify-content:center}
