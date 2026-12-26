@@ -1,8 +1,8 @@
-"""画面（static/app.js・templates/index.html）と窓（desktop/src/main.rs）のつながりを、静的に確かめる。
+"""画面（static/app.js・templates/index.html）と窓（desktop/server/src/window.rs）のつながりを、静的に確かめる。
 
 画面の組み替え（2.1.3: 集計表・共通設定・ログ）で、JS が探す要素が HTML から消えると、
 その欄だけが黙って動かなくなる。D&D が窓に横取りされて集計表が組めなかった不具合（2.1.3）も、ここで再発を止める。
-本物の WebView の中での動き（札を押して表ができる）は、自己診断（desktop/src/selftest.js）が確かめる。
+本物の WebView の中での動き（札を押して表ができる）は、tests/window_check.js（tests/test_server.py の WindowTest が流す）が確かめる。
 
 実行: python -m unittest tests.test_frontend -v
 """
@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent.parent
 JS=(ROOT/'static'/'app.js').read_text(encoding='utf-8')
 HTML=(ROOT/'templates'/'index.html').read_text(encoding='utf-8')
-MAIN=(ROOT/'desktop'/'src'/'main.rs').read_text(encoding='utf-8')
+WINDOW=(ROOT/'desktop'/'server'/'src'/'window.rs').read_text(encoding='utf-8')
 
 
 class IdWiringTest(unittest.TestCase):
@@ -41,7 +41,7 @@ class SectionVisibilityTest(unittest.TestCase):
 class DragDropTest(unittest.TestCase):
  """Windows の窓（Tauri）は、WebView2 の D&D を横取りする。外さないと画面の HTML5 の D&D（集計表・並べ替え・ファイル落とし）が届かない"""
  def test_window_hands_drag_and_drop_to_the_page(self):
-  w=MAIN[MAIN.index('fn window('):]
+  w=WINDOW[WINDOW.index('fn open_window('):]
   w=w[:w.index('.build()')]
   self.assertIn('WebviewWindowBuilder::new(app, "main"',w)
   self.assertIn('.disable_drag_drop_handler()',w,'窓の作りで D&D の横取りを外す')

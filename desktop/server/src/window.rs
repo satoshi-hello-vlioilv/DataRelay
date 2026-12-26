@@ -8,17 +8,17 @@
 use crate::update::{clean, moved_on};
 use crate::{settle_home, Options, Server, FRESH};
 use datarelay_core::shell::{fresh_alerts, may_open_outside};
-use datarelay_core::{Ask, Core};
+use datarelay_core::{jikki, Ask, Core};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{mpsc, Arc, OnceLock};
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
-use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_notification::NotificationExt;
 use tokio::sync::Notify;
@@ -26,6 +26,8 @@ use tokio::sync::Notify;
 const TITLE: &str = "DataRelay サーバー";
 /// 自己診断（tests/test_server.py）の結果を書く場所。ダイアログと通知を出さずに、窓の開け閉めを確かめて終わる。
 const SELFTEST: &str = "DATARELAY_SERVER_SELFTEST";
+/// 自己診断のとき、窓の画面の中で流す台本（tests/window_check.js）。終わると、答えを window.dataRelayCheck に置く。
+const SELFTEST_SCRIPT: &str = "DATARELAY_SERVER_SELFTEST_SCRIPT";
 
 #[derive(Default)]
 struct Shell {
@@ -37,6 +39,8 @@ struct Shell {
     quitting: AtomicBool,
     /// 終えてよいかを聞いている（二重に聞かない）
     asking: AtomicBool,
+    /// 実機チェックを流している（二重に流さない）
+    checking: AtomicBool,
     /// 「閉じても動いています」を、もう伝えた
     told: AtomicBool,
 }
@@ -130,17 +134,44 @@ fn leave(app: &AppHandle, shell: &Shell) {
     shell.stop.notify_one();
 }
 
-fn build_tray(app: &AppHandle, shell: &Arc<Shell>) -> tauri::Result<TrayIcon> {
+/// 同梱の確認用の対象と DLL の読み込みを、本物のワーカーで流し、合格か問題ありかを知らせる（結果の頁も開く）。サーバーは止めない。
+fn check_up(app: &AppHandle, shell: &Shell, site: &crate::site::Site) {
+    if shell.checking.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    notify(app, "実機チェックを始めました", "終わると、合格か問題ありかを知らせ、結果の頁が開きます。");
+    let code = std::env::current_exe().map_or(2, |exe| jikki::main(&site.core, &site.program, &exe, &[], true));
+    shell.log(&format!("JIKKI_CHECK_END code={code}"));
+    let (title, body) = outcome(code);
+    notify(app, title, body);
+    shell.checking.store(false, Ordering::SeqCst);
+}
+
+/// 実機チェックの終わり方から、知らせの題と本文。流せなかったことを、合格と取り違えない文にする。
+fn outcome(code: i32) -> (&'static str, &'static str) {
+    match code {
+        0 => ("実機チェック: 合格", "確認は全部通りました。結果の頁が開きます。"),
+        1 => ("実機チェック: 問題あり", "通らなかった確認があります。結果の頁の「なぜ」と「次に」を読んでください。"),
+        _ => ("実機チェック: 流せませんでした", "「ログ・診断」の内容を確かめてください。"),
+    }
+}
+
+fn build_tray(app: &AppHandle, shell: &Arc<Shell>, site: Arc<crate::site::Site>) -> tauri::Result<TrayIcon> {
     let open = MenuItem::with_id(app, "open", "画面を開く", true, None::<&str>)?;
+    let check = MenuItem::with_id(app, "check", "実機チェック（問題が無いか確かめる）", true, None::<&str>)?;
     let end = MenuItem::with_id(app, "quit", "サーバーを終える", true, None::<&str>)?;
     let shell = shell.clone();
     TrayIconBuilder::with_id("main")
         .icon(app.default_window_icon().cloned().expect("icon"))
         .tooltip(TITLE)
-        .menu(&Menu::with_items(app, &[&open, &end])?)
+        .menu(&Menu::with_items(app, &[&open, &check, &end])?)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, e| match e.id().as_ref() {
             "open" => show(app),
+            "check" => {
+                let (app, shell, site) = (app.clone(), shell.clone(), site.clone());
+                std::thread::spawn(move || check_up(&app, &shell, &site));
+            }
             "quit" => {
                 let (app, shell) = (app.clone(), shell.clone());
                 std::thread::spawn(move || quit(&app, &shell));
@@ -181,7 +212,7 @@ fn open_window(app: &AppHandle, server: &Server, visible: bool) -> tauri::Result
         .visible(visible)
         .background_color(tauri::window::Color(0xf3, 0xf6, 0xf8, 0xff))
         .data_directory(server.home.join("webview"))
-        // Tauri がドラッグ＆ドロップを横取りすると、画面の中の並べ替えやファイル落としが効かなくなる（デスクトップ版の窓と同じ）
+        // Tauri がドラッグ＆ドロップを横取りすると、画面の中の並べ替えやファイル落としが効かなくなる
         .disable_drag_drop_handler()
         .on_navigation(move |u| {
             let inside = is_inside(u, port);
@@ -229,7 +260,7 @@ fn serve(app: &AppHandle, shell: &Arc<Shell>, o: Options, home: PathBuf) -> Resu
     let server = Server::start(&o, home, ask_quit)?;
     let _ = shell.core.set(server.site.core.clone());
     open_window(app, &server, !o.tray).map_err(|e| format!("窓を開けません: {e}"))?;
-    match build_tray(app, shell) {
+    match build_tray(app, shell, server.site.clone()) {
         Ok(t) => {
             let _ = shell.tray.set(t);
         }
@@ -249,18 +280,36 @@ fn serve(app: &AppHandle, shell: &Arc<Shell>, o: Options, home: PathBuf) -> Resu
     server.run(shell.stop.clone())
 }
 
-/// 自己診断: 画面がサーバー本体として開く・閉じても隠れるだけ・また出せる・画面の「サーバーを終える」で終わる。
+/// 台本を窓の画面の中で流し、答え（JSON）を待つ。
+fn play(w: &WebviewWindow, script: &str) -> Value {
+    _ = w.eval(script);
+    for _ in 0..600 {
+        let (tell, hear) = mpsc::channel();
+        _ = w.eval_with_callback("JSON.stringify(window.dataRelayCheck||null)", move |r| _ = tell.send(r));
+        // 答えは、JSON の字を、もう一度 JSON の字にした物で届く
+        let said = hear.recv_timeout(Duration::from_secs(5)).ok().and_then(|r| serde_json::from_str::<String>(&r).ok());
+        match said.and_then(|t| serde_json::from_str(&t).ok()) {
+            Some(Value::Null) | None => std::thread::sleep(Duration::from_millis(200)),
+            Some(v) => return v,
+        }
+    }
+    Value::Null
+}
+
+/// 自己診断: 画面がサーバー本体として開く・台本があれば画面の中で流す・閉じても隠れるだけ・また出せる・画面の「サーバーを終える」で終わる。
 fn check(app: &AppHandle, site: &crate::site::Site, to: PathBuf, visible: bool) {
     let until = |what: &dyn Fn() -> bool| (0..300).any(|_| what() || (std::thread::sleep(Duration::from_millis(200)), false).1);
     let shown = |on: bool| app.get_webview_window("main").is_some_and(|w| w.is_visible().is_ok_and(|v| v == on));
     let opened = until(&|| site.opened.load(Ordering::SeqCst));
     let first = until(&|| shown(visible));
     let w = app.get_webview_window("main");
+    let script = std::env::var_os(SELFTEST_SCRIPT).and_then(|f| std::fs::read_to_string(f).ok());
+    let screen = w.as_ref().zip(script).map(|(w, s)| play(w, &s));
     w.iter().for_each(|w| _ = w.close());
     let hidden = until(&|| shown(false));
     show(app);
     let back = until(&|| shown(true));
-    let _ = std::fs::write(to, json!({"opened": opened, "first": first, "hidden": hidden, "back": back}).to_string());
+    let _ = std::fs::write(to, json!({"opened": opened, "first": first, "hidden": hidden, "back": back, "screen": screen}).to_string());
     w.iter().for_each(|w| _ = w.eval("fetch('/api/shutdown-app',{method:'POST'})"));
 }
 
@@ -335,8 +384,15 @@ pub fn run(o: Result<Options, String>) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::is_inside;
+    use super::{is_inside, outcome};
     use tauri::Url;
+
+    #[test]
+    fn only_a_clean_check_is_called_a_pass() {
+        let titles = [0, 1, 2, -1].map(|c| outcome(c).0);
+        assert_eq!(titles.iter().filter(|t| t.contains("合格")).count(), 1);
+        assert!(titles[0].ends_with("合格") && titles[1].contains("問題") && titles[2] == titles[3]);
+    }
 
     #[test]
     fn only_this_server_is_shown_in_the_window() {

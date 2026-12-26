@@ -3,7 +3,7 @@
 //!   2. だれか（session.rs）。鍵つきの URL とログインの頁だけは、だれでも送れる
 //!   3. その人の役割でできることか（roles.rs。表に無い物は通さない）
 //!
-//! 通ったあとの振り分けは、窓（desktop/src/router.rs）と同じ部品を使う。窓だけができる操作は、使えないと答える。
+//! 通ったあとの振り分けは、中身の web.rs の部品を使う。
 //! 何かを変える操作は、だれがしたかを残す（audit.rs）。
 
 use crate::accounts::{new_password, Account, Accounts, Change};

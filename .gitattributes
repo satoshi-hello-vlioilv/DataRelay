@@ -1,7 +1,6 @@
-# 何を配らないかは、ここにだけ書く。印は 3 つ:
-#   export-ignore  … GitHub の「Download ZIP」と、配る zip（Release の DataRelay_v（版）.zip）の両方から外す（git archive の決まり）
+# 何を配らないかは、ここにだけ書く。印は 2 つ:
+#   export-ignore  … GitHub の「Download ZIP」と、配る zip（Release の DataRelayServer_v（版）.zip）の両方から外す（git archive の決まり）
 #   release-ignore … 配る zip からだけ外す。GitHub の「Download ZIP」には入る（このリポジトリの印。.github/scripts/release.py が読む）
-#   server-ignore  … サーバー版の zip（DataRelayServer_v（版）.zip）からだけ、さらに外す（同じく release.py が読む）
 /.github export-ignore
 /.gitattributes export-ignore
 /.gitignore export-ignore
@@ -10,18 +9,14 @@
 /tests export-ignore
 /CLAUDE.md export-ignore
 
-# 窓と中身のソース。GitHub の「Download ZIP」だけで作れるように、desktop/core が組み込む更新履歴（include_str!）も一緒に残す
+# ソース。GitHub の「Download ZIP」だけで作れるように、desktop/core が組み込む更新履歴（include_str!）も一緒に残す
 /desktop release-ignore
 /lib/changelog.toml release-ignore
 
-# サーバー版には要らない物（デスクトップ版の入れ方と説明・計画書）。説明は desktop/server/readme.txt を「はじめにお読みください.txt」の名前で入れる
-/install_local.cmd server-ignore
-/README.md server-ignore
-/docs server-ignore
-# lib/navi_version.py は版の目印として配る（窓が版を読む。旧い exe が探す app.py・sidecar.py は、release.py が目印だけの物を足す）
+# このリポジトリを見る人の説明と計画書。使う人の説明は、desktop/server/readme.txt を「はじめにお読みください.txt」の名前で入れる
+/README.md release-ignore
+/docs release-ignore
+# lib/navi_version.py は版の目印として配る（サーバーと、版を替える仕組みが読む）
 
-
-# Windows のバッチは CRLF・UTF-8 のまま持つ（変換すると改行が LF になり、ラベルへの goto が外れることがある）
-*.cmd -text
-# メモ帳で開く説明書（BOM 付きの UTF-8・CRLF）も、このまま持つ
+# メモ帳で開く説明書（BOM 付きの UTF-8・CRLF）は、このまま持つ（変換させない）
 /desktop/server/readme.txt -text

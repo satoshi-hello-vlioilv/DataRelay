@@ -21,8 +21,8 @@ NAME='DataRelayServer'+('.exe' if os.name=='nt' else '')
 
 
 def server_exe():
- """いちばん新しく作った物（debug／release／server＝配る設定）。"""
- found=[p for k in ('debug','release','server') for p in [ROOT/'desktop'/'target'/k/NAME] if p.is_file()]
+ """いちばん新しく作った物（debug／release＝配る設定）。"""
+ found=[p for k in ('debug','release') for p in [ROOT/'desktop'/'target'/k/NAME] if p.is_file()]
  return max(found,key=lambda p:p.stat().st_mtime) if found else None
 
 
@@ -381,9 +381,9 @@ class ServerLifeTest(unittest.TestCase):
  def test_the_zip_runs_by_itself(self):
   sys.path.insert(0,str(ROOT/'.github'/'scripts'));import release
   with Place() as t:
-   t=pathlib.Path(t);exe=t/'DataRelayServer.exe';shutil.copy(server_exe(),exe);(t/'DataRelay.exe').write_bytes(b'MZ')
-   v,_=release.package(t/'DataRelay.exe',exe,t/'out')
-   with zipfile.ZipFile(t/'out'/release.zip_name(v,server=True)) as z:z.extractall(t/'app')
+   t=pathlib.Path(t);exe=t/'DataRelayServer.exe';shutil.copy(server_exe(),exe)
+   v,_=release.package(exe,t/'out')
+   with zipfile.ZipFile(t/'out'/release.zip_name(v)) as z:z.extractall(t/'app')
    exe=t/'app'/'DataRelayServer'/'DataRelayServer.exe';exe.chmod(0o755)
    s=Server(t/'home',exe=exe)
    try:
@@ -402,10 +402,23 @@ class WindowTest(unittest.TestCase):
    p=subprocess.run([*self.WRAP,str(server_exe()),'--port',str(free_port()),'--home',str(home),'--program',str(ROOT)],
     env={**os.environ,'DATARELAY_SERVER_SELFTEST':str(got)},stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=170)
    self.assertTrue(got.is_file(),p.stdout.decode('utf-8','replace'))
-   self.assertEqual(json.loads(got.read_text(encoding='utf-8')),{'opened':True,'first':True,'hidden':True,'back':True})
+   self.assertEqual(json.loads(got.read_text(encoding='utf-8')),{'opened':True,'first':True,'hidden':True,'back':True,'screen':None})
    self.assertEqual(p.returncode,0)
    log=(home/'logs'/'app.log').read_text(encoding='utf-8');self.assertIn('window=true',log);self.assertIn('SERVER_STOP',log)
    self.assertTrue((home/'webview').is_dir(),'窓の作業用のファイルも、置き場の中に置く（片づけるのが 1 か所で済む）')
+
+ def test_the_screen_works_in_the_window(self):
+  """本物の WebView の中で、画面を押して確かめる（台本は tests/window_check.js）: 接続情報・同時の変更・集計表・後処理・一覧・読取マスタ・実行。"""
+  with Place() as t:
+   t=pathlib.Path(t);got=t/'got.json';seen=t/'見本'/'受注明細.csv';seen.parent.mkdir();shutil.copy(ROOT/'samples'/'text'/seen.name,seen)
+   play=t/'play.js';play.write_text((ROOT/'tests'/'window_check.js').read_text(encoding='utf-8').replace("'@INPUT@'",json.dumps(str(seen))),encoding='utf-8')
+   p=subprocess.run([*self.WRAP,str(server_exe()),'--port',str(free_port()),'--home',str(t/'home'),'--program',str(ROOT)],
+    env={**os.environ,'DATARELAY_SERVER_SELFTEST':str(got),'DATARELAY_SERVER_SELFTEST_SCRIPT':str(play),'NAVI_SECRET_FILE':str(t/'secret.json')},
+    stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=300)
+   self.assertTrue(got.is_file(),p.stdout.decode('utf-8','replace'))
+   checks=json.loads(got.read_text(encoding='utf-8'))['screen'] or []
+   self.assertEqual([c for c in checks if not c['ok']],[]);self.assertGreaterEqual(len(checks),14)
+   made=(seen.parent/'出力.csv').read_text(encoding='utf-8-sig').splitlines();self.assertEqual((made[0],len(made)>1),('番号',True))
 
  def test_a_failure_is_told_and_ends(self):
   """始められないときは、理由を伝えて、失敗として終わる。"""
@@ -476,7 +489,7 @@ class StartupTest(unittest.TestCase):
   p=subprocess.run([*WindowTest.WRAP,str(server_exe()),'--tray','--port',str(port),'--home',str(self.home),'--program',str(ROOT)],
    env={**self.run_.env,'DATARELAY_SERVER_SELFTEST':str(got)},stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=170)
   self.assertTrue(got.is_file(),p.stdout.decode('utf-8','replace'))
-  self.assertEqual(json.loads(got.read_text(encoding='utf-8')),{'opened':True,'first':True,'hidden':True,'back':True})
+  self.assertEqual(json.loads(got.read_text(encoding='utf-8')),{'opened':True,'first':True,'hidden':True,'back':True,'screen':None})
   self.points_here(end)
   self.assertIn('SERVER_STARTUP_MOVED',(self.home/'logs'/'app.log').read_text(encoding='utf-8'))
 
