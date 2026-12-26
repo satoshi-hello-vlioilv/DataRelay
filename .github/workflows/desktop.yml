@@ -1,6 +1,6 @@
-# DataRelayServer.exe（desktop/・Rust）を Windows で作り、本物の WebView2 の窓まで確かめる。
+# DataRelay.exe（desktop/・Rust）を Windows で作り、本物の WebView2 の窓まで確かめる。
 # main に入ったら、通ったものを Release（v{版}）に置く:
-#   DataRelayServer_v（版）.zip … 一式＋exe（展開すればそのまま動く。画面の「新しい版へ替える」も、これを使う）
+#   DataRelay_v（版）.zip … 一式＋exe（展開すればそのまま動く。画面の「新しい版へ替える」も、これを使う）
 #   いつもの最新版: https://github.com/satoshi-hello-vlioilv/DataRelay/releases/latest
 name: desktop
 
@@ -71,7 +71,7 @@ jobs:
         working-directory: desktop
         run: cargo build --release --locked
 
-      # exe を作ったあとに流す（いま作った desktop/target/release の exe の答えを、写しと突き合わせる。配る DataRelayServer.exe も、窓と HTTP で試す）
+      # exe を作ったあとに流す（いま作った desktop/target/release の exe の答えを、写しと突き合わせる。配る DataRelay.exe も、窓と HTTP で試す）
       - name: 試験（全ルートの答えと写しの突き合わせ・配る zip・本物の窓とサーバーを含む）
         run: python -m unittest discover -s tests -t . -v
 
@@ -79,7 +79,7 @@ jobs:
         if: always()
         with:
           name: DataRelay-server-windows
-          path: desktop/target/release/DataRelayServer.exe
+          path: desktop/target/release/DataRelay.exe
           if-no-files-found: warn
 
   # main に入ったものだけ配る。Windows の試験が全部通ったときだけ進む（needs）。
@@ -104,7 +104,7 @@ jobs:
       - name: 配る形にする（zip・本文）
         id: pkg
         shell: bash            # pipefail 付き（作るのに失敗したら tee で隠さず止まる）
-        run: python3 .github/scripts/release.py package --exe dist/DataRelayServer.exe --out out | tee -a "$GITHUB_OUTPUT"
+        run: python3 .github/scripts/release.py package --exe dist/DataRelay.exe --out out | tee -a "$GITHUB_OUTPUT"
 
       - name: Release に置く（v{版}）
         env:

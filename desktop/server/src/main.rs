@@ -1,6 +1,6 @@
 //! DataRelay のサーバー版（docs/SERVER_PLAN.md）。
 //!
-//!   DataRelayServer [--headless] [--tray] [--port 5031] [--home <置き場>] [--program <アプリのフォルダー>]
+//!   DataRelay [--headless] [--tray] [--port 5031] [--home <置き場>] [--program <アプリのフォルダー>]
 //!
 //! ダブルクリックすると、窓が開く（window.rs）。サーバーは同じプロセスの中で動き、窓を閉じても通知領域に残って動き続ける。
 //! `--tray` は、窓を出さず、通知領域だけで始める（サインインしたときの自動の起動。startup.rs）。
@@ -45,8 +45,7 @@ const PORT: u16 = 5031;
 const CLEANUP_WAIT: f64 = 20.0;
 /// 終わるとき、答えている途中の問い合わせを待つ長さ
 const LINGER: Duration = Duration::from_secs(5);
-const USAGE: &str =
-    "使い方: DataRelayServer [--headless] [--tray] [--port 番号] [--home 置き場のフォルダー] [--program アプリのフォルダー]";
+const USAGE: &str = "使い方: DataRelay [--headless] [--tray] [--port 番号] [--home 置き場のフォルダー] [--program アプリのフォルダー]";
 
 #[derive(Debug, PartialEq)]
 struct Options {
@@ -150,12 +149,20 @@ struct Server {
     _held: std::fs::File,
 }
 
-/// サーバーを終える。true なら、窓の前の人に確かめてから（窓を出していないときは、確かめない）。
-type Quit = Box<dyn Fn(bool) + Send + Sync>;
+/// 窓（窓を出していないときは、サーバー）にしてほしいこと。
+pub enum Wish {
+    /// 窓を通知領域へ隠す
+    Hide,
+    /// 確かめてから、サーバーを終える
+    Quit,
+    /// 確かめずに終える（版を替えるとき）
+    Leave,
+}
+type Window = Box<dyn Fn(Wish) + Send + Sync>;
 
 impl Server {
-    /// home は settle_home で決めた置き場。quit は、サーバー本体で開いている人が「終える」を押したときにすること。
-    fn start(o: &Options, home: PathBuf, quit: Quit) -> Result<Server, String> {
+    /// home は settle_home で決めた置き場。ask は、サーバー本体で開いている人が、窓に頼むこと。
+    fn start(o: &Options, home: PathBuf, ask: Window) -> Result<Server, String> {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let program = program_dir(o.program.clone(), &exe)?;
         let held = hold(&home)?;
@@ -214,7 +221,7 @@ impl Server {
             sessions: session::Sessions::default(),
             audit: audit::Audit::new(&home),
             window: !o.headless,
-            quit,
+            ask,
             changing: Default::default(),
             opened: false.into(),
         });
@@ -285,6 +292,15 @@ fn headless(o: &Options) -> Result<(), String> {
 const FRESH: &str =
     "自動実行は、止めた状態で始めます（デスクトップ版と二重に走らないように）。動かすときは、画面の「再開」を押してください。";
 
+/// 2.257.0 までのデスクトップ版の「配布と更新」で配られて、起こされたか。名前が同じなので、取り違えて置ける。
+/// 各 PC で別々のサーバーが動き出さないよう、始めずに、戻し方を伝える（デスクトップ版が渡す指定・配る置き場の形で見分ける）。
+fn sent_as_desktop(args: &[String]) -> bool {
+    let given = args.iter().any(|a| a == "--install-from" || a == "--after-pid");
+    let dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
+    given || dir.is_some_and(|d| d.join("release.json").is_file() && d.join("versions").is_dir())
+}
+const SENT_AS_DESKTOP: &str = "この版は、1 台のサーバーの PC で動かし、ほかの PC はブラウザーで開いて使う形です。\nデスクトップ版の「配布と更新」では配れません。\n\nデスクトップ版の「配布と更新」で、配る版を 2.257.0 に戻してください。";
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // Navigator の DLL を呼ぶ別プロセス（落ちてもサーバーを巻き込まない）。窓の exe と同じ約束
@@ -297,7 +313,7 @@ fn main() -> ExitCode {
         let done = update::switch(Path::new(args.get(1).map_or("", String::as_str)));
         return if done.is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
-    let o = options(&args);
+    let o = if sent_as_desktop(&args) { Err(SENT_AS_DESKTOP.into()) } else { options(&args) };
     if !args.iter().any(|a| a == "--headless") {
         return window::run(o);
     }

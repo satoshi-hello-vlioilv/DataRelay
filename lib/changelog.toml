@@ -15,6 +15,18 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.261.0"
+date = "2026-12-26"
+title = "名前を DataRelay に戻し、版の替え方とトレイのボタンを使いやすくした"
+notes = [
+  "【名前】アプリの名前を、前と同じ「DataRelay」に戻した。exe は <code>DataRelay.exe</code>、配る ZIP は <code>DataRelay_v（版）.zip</code>、展開してできるフォルダーは <code>DataRelay</code>。設定はそのまま使える。",
+  "【タスクトレイ】右上に「タスクトレイへ」のボタンを戻した。押すと窓を画面右下の通知領域にしまい、サーバーは動き続ける。右の ▾ で「終了する」も選べ、選んだ方が次からボタンの動きになる。",
+  "【版の替え方】新しい版の ZIP を、展開せずに、サーバーの PC の画面へドラッグ&ドロップすると替えられるようにした。どの画面を開いていてもよい。",
+  "【版の替え方】いつものフォルダーへ上書きする替え方も使えるようにした。別の場所に展開した新しい <code>DataRelay.exe</code> を、終えないまま起動しても、替えるかを聞いて切り替える。",
+  "【この版へ替えるとき】2.260.0 までの版からは、一度だけ、「サーバーを終える」で終えてから、新しい ZIP を展開し、中の <code>DataRelay.exe</code> をダブルクリックする（画面からの切り替えは、名前が変わったため、この版の ZIP を見つけられない）。",
+]
+
+[[release]]
 version = "2.260.0"
 date = "2026-12-26"
 title = "ほかの PC からの守りを強くした"

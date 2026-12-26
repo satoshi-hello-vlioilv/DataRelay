@@ -6,7 +6,7 @@
 //!   - 2 つめを起こしたら、前の窓を出すだけ
 
 use crate::update::{clean, moved_on};
-use crate::{settle_home, Options, Server, FRESH};
+use crate::{settle_home, Options, Server, Wish, FRESH};
 use datarelay_core::shell::{fresh_alerts, may_open_outside};
 use datarelay_core::{jikki, Ask, Core};
 use serde_json::{json, Value};
@@ -23,7 +23,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_notification::NotificationExt;
 use tokio::sync::Notify;
 
-const TITLE: &str = "DataRelay サーバー";
+const TITLE: &str = "DataRelay";
 /// 自己診断（tests/test_server.py）の結果を書く場所。ダイアログと通知を出さずに、窓の開け閉めを確かめて終わる。
 const SELFTEST: &str = "DATARELAY_SERVER_SELFTEST";
 /// 自己診断のとき、窓の画面の中で流す台本（tests/window_check.js）。終わると、答えを window.dataRelayCheck に置く。
@@ -32,6 +32,7 @@ const SELFTEST_SCRIPT: &str = "DATARELAY_SERVER_SELFTEST_SCRIPT";
 #[derive(Default)]
 struct Shell {
     core: OnceLock<Arc<Core>>,
+    site: OnceLock<Arc<crate::site::Site>>,
     tray: OnceLock<TrayIcon>,
     /// サーバーを終える合図
     stop: Arc<Notify>,
@@ -89,7 +90,7 @@ fn hide(app: &AppHandle, shell: &Shell) {
         let _ = w.hide();
     }
     if !shell.told.swap(true, Ordering::SeqCst) {
-        notify(app, "DataRelay サーバーは動き続けています", "画面を開く・サーバーを終えるときは、通知領域のアイコンを使ってください。");
+        notify(app, "DataRelay は動き続けています", "画面を開く・サーバーを終えるときは、通知領域のアイコンを使ってください。");
     }
 }
 
@@ -108,7 +109,7 @@ fn quit(app: &AppHandle, shell: &Shell) {
         let ask = app
             .dialog()
             .message(format!("{busy}終えているあいだは、だれも画面を開けず、自動実行も動きません。"))
-            .title("DataRelay サーバーを終えますか？")
+            .title("DataRelay を終えますか？")
             .kind(MessageDialogKind::Warning)
             .buttons(MessageDialogButtons::OkCancelCustom("終える".into(), "続ける".into()));
         // 出ている窓があれば、その手前に出す（後ろに隠れると、押しても何も起きないように見える）
@@ -122,6 +123,31 @@ fn quit(app: &AppHandle, shell: &Shell) {
         }
     }
     leave(app, shell);
+}
+
+/// もう 1 つ起こされた exe（args の先頭）が新しい版なら、替えるかを聞く。そうでなければ、いまの窓を出す。
+fn called_again(app: &AppHandle, shell: &Shell, args: &[String]) {
+    let exe = PathBuf::from(args.first().map(String::as_str).unwrap_or(""));
+    let new = shell.site.get().and_then(|s| s.versions.offered(&exe).map(|v| (s, v)));
+    // 自動の起動が重なっただけなら、窓は出さない
+    if args.iter().any(|a| a == "--tray") {
+        return;
+    }
+    show(app);
+    let Some((site, version)) = new.filter(|_| !shell.asking.swap(true, Ordering::SeqCst)) else { return };
+    let ask = app
+        .dialog()
+        .message(format!(
+            "いま動いているのは {} です。\n替えるあいだ（1 分ほど）は、ほかの PC からも使えません。設定はそのまま使えます。",
+            site.versions.current()
+        ))
+        .title(format!("DataRelay {version} へ替えますか？"))
+        .buttons(MessageDialogButtons::OkCancelCustom("替える".into(), "替えない".into()));
+    let made = if selftest().is_some() || ask.blocking_show() { site.move_to_folder(&exe) } else { Ok(version) };
+    shell.asking.store(false, Ordering::SeqCst);
+    if let Err(e) = made {
+        app.dialog().message(e).title("替えられませんでした").kind(MessageDialogKind::Error).blocking_show();
+    }
 }
 
 /// 確かめずに終える（版を替えるとき。もう画面で確かめてある）。
@@ -250,15 +276,20 @@ fn watch(app: AppHandle, shell: Arc<Shell>) {
 
 /// サーバーを起こして窓を開き、終わるまで答え続ける（裏の糸で）。
 fn serve(app: &AppHandle, shell: &Arc<Shell>, o: Options, home: PathBuf) -> Result<(), String> {
-    let ask_quit = {
+    let asked = {
         let (app, shell) = (app.clone(), shell.clone());
-        Box::new(move |ask: bool| {
+        Box::new(move |wish: Wish| {
             let (app, shell) = (app.clone(), shell.clone());
-            std::thread::spawn(move || if ask { quit(&app, &shell) } else { leave(&app, &shell) });
+            std::thread::spawn(move || match wish {
+                Wish::Hide => hide(&app, &shell),
+                Wish::Quit => quit(&app, &shell),
+                Wish::Leave => leave(&app, &shell),
+            });
         })
     };
-    let server = Server::start(&o, home, ask_quit)?;
+    let server = Server::start(&o, home, asked)?;
     let _ = shell.core.set(server.site.core.clone());
+    let _ = shell.site.set(server.site.clone());
     open_window(app, &server, !o.tray).map_err(|e| format!("窓を開けません: {e}"))?;
     match build_tray(app, shell, server.site.clone()) {
         Ok(t) => {
@@ -296,7 +327,7 @@ fn play(w: &WebviewWindow, script: &str) -> Value {
     Value::Null
 }
 
-/// 自己診断: 画面がサーバー本体として開く・台本があれば画面の中で流す・閉じても隠れるだけ・また出せる・画面の「サーバーを終える」で終わる。
+/// 自己診断: 画面がサーバー本体として開く・台本があれば画面の中で流す・閉じても隠れるだけ・また出せる・「タスクトレイへ」でも隠れる・画面からの「終了」で終わる。
 fn check(app: &AppHandle, site: &crate::site::Site, to: PathBuf, visible: bool) {
     let until = |what: &dyn Fn() -> bool| (0..300).any(|_| what() || (std::thread::sleep(Duration::from_millis(200)), false).1);
     let shown = |on: bool| app.get_webview_window("main").is_some_and(|w| w.is_visible().is_ok_and(|v| v == on));
@@ -309,7 +340,11 @@ fn check(app: &AppHandle, site: &crate::site::Site, to: PathBuf, visible: bool) 
     let hidden = until(&|| shown(false));
     show(app);
     let back = until(&|| shown(true));
-    let _ = std::fs::write(to, json!({"opened": opened, "first": first, "hidden": hidden, "back": back, "screen": screen}).to_string());
+    w.iter().for_each(|w| _ = w.eval("document.querySelector('.sv-exit>button').click()"));
+    let tray = until(&|| shown(false));
+    show(app);
+    let told = json!({"opened": opened, "first": first, "hidden": hidden, "back": back, "tray": tray, "screen": screen});
+    let _ = std::fs::write(to, told.to_string());
     w.iter().for_each(|w| _ = w.eval("fetch('/api/shutdown-app',{method:'POST'})"));
 }
 
@@ -327,10 +362,11 @@ pub fn run(o: Result<Options, String>) -> ExitCode {
     let failed = Arc::new(AtomicBool::new(false));
     let closing = shell.clone();
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
-            // 自動の起動が重なっただけなら、窓は出さない
-            if !args.iter().any(|a| a == "--tray") {
-                show(app);
+        .plugin(tauri_plugin_single_instance::init({
+            let shell = shell.clone();
+            move |app, args, _| {
+                let (app, shell) = (app.clone(), shell.clone());
+                std::thread::spawn(move || called_again(&app, &shell, &args));
             }
         }))
         .plugin(tauri_plugin_opener::init())
@@ -355,7 +391,7 @@ pub fn run(o: Result<Options, String>) -> ExitCode {
                                 _ = app
                                     .dialog()
                                     .message(e)
-                                    .title("DataRelay サーバーを始められません")
+                                    .title("DataRelay を始められません")
                                     .kind(MessageDialogKind::Error)
                                     .blocking_show()
                             }

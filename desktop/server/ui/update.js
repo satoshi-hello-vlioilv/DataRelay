@@ -1,10 +1,11 @@
 /* 共通設定の「バージョン情報」: 新しい版へ替える・前の版へ戻す（update.rs）。
    いちばん上の帯に、いまの様子と次にすることを 1 つだけ出す。ダウンロードのフォルダーに新しい版の ZIP があれば、選ばなくても見つける。
+   ZIP は、どの画面へドラッグ&ドロップしても受け取る（この欄へ移り、替えるかを確かめる）。
    替えるのも戻すのも、このサーバーを起こし直す。ほかの PC の人も使えなくなるので、戻すときは、その場で確かめる（替えるときは帯に書いてある）。 */
 if(SV.manage)(() => {
 'use strict';
 const ic=SV.ic,$pane=()=>$('.settings-pane[data-cat="version"]'),DAY=864e5;
-let now,picked,box,wait;
+let now,picked,box,wait,loading;
 const time=t=>t.slice(5,16).replace('-','/'),since=t=>Date.now()-new Date(t.replace(' ','T'));
 const STOP='替えるあいだ（1 分ほど）は、ほかの PC からも使えません。終わったら、みなさんログインし直しになります';
 const button=(k,t,sub)=>now.here?`<button type="button"${sub?' class="secondary"':''} data-${k}>${t}</button>`:'';
@@ -23,7 +24,7 @@ function band(){
  if(bad){return ['is-bad','warn',`${newer(bad.to)?'新しい版':'版'} ${E(bad.to)} が動かなかったので、${E(now.version)} に戻しました`,`${time(bad.at)}・いまは、替える前と同じように使えます。もう一度だめなら、このまま次の版を待ってください<br>理由: ${E(bad.why||'分かりません')}`,n?button('change','もう一度、替える',1):button('page','ダウンロードのページを開く',1)]}
  if(n)return ['','up',n.newer<0?`${E(n.version)} は、いまの版より前の版です`:`新しい版 ${E(n.version)} があります`,`${E(n.title)}<br>${there(STOP)}`,button('change',n.newer<0?'この版へ替える':'新しい版へ替える')];
  if(done&&done.to===now.version)return ['is-ok','ok',newer(done.from)?`前の版 ${E(done.to)} に戻しました`:`新しい版 ${E(done.to)} に替わりました`,`${time(done.at)}・${E(done.from)} から。設定はそのまま使えます`,''];
- return ['','down','新しい版は、まだ見つかっていません',there('DataRelayServer_v….zip をダウンロードのフォルダーに落とすと、ここに自動で出ます'),button('page','ダウンロードのページを開く')+button('pick','ZIP を選ぶ',1)];
+ return ['','down','新しい版は、まだ見つかっていません',there('DataRelay_v….zip を、この画面へドラッグ&ドロップしてください。ダウンロードのフォルダーにあれば、自動で見つけます'),button('page','ダウンロードのページを開く')+button('pick','ZIP を選ぶ',1)];
 }
 function draw(){
  let [kind,icon,head,text,go]=band(),mixed=now.kept.some(k=>newer(k.version)),rows=now.kept.map((k,i)=>`<li>${ic(newer(k.version)?'up':'back',22)}<div><b>${E(k.version)}<i class="sv-tag">${time(k.until)} まで使用</i></b><small>${E(k.title||'')}</small></div>${now.here?`<button type="button" class="secondary" data-back="${i}">この版へ${newer(k.version)?'替える':'戻す'}</button>`:''}</li>`);
@@ -37,10 +38,25 @@ function draw(){
 }
 const say=x=>{box.querySelector('.sv-bad').textContent=x.message};
 function mark(){let bad=failed(),n=next();SV.flag('version',!!bad||n?.newer>0,bad?'要対応':'新しい版',bad?'is-ng':'is-new')}
+/* 選んだ・落とした ZIP の中身を見て、替えられるように出す */
+function take(p){if(!p.newer)throw new Error(`いま動いている版と同じです（${p.version}）`);picked=p;now.last=null;draw()}
+const open=()=>{nav.click();$('.appbar nav [data-p="paths"]').click()};
+dropPlaces.push({
+ on:e=>now?.here&&!('svSwitch' in document.body.dataset)&&!$('.settings-pane.on[data-cat="bundle"]')?.offsetParent
+  &&(!!$pane().offsetParent||[...e.dataTransfer.items].some(i=>i.type.includes('zip'))),
+ title:'ここに落とすと、新しい版を読み込みます',note:'DataRelay_v….zip を、展開せずにそのまま。替えるかどうかは、このあと確かめます',
+ async take(f){
+  open();await loading;picked=null;box.innerHTML=`<div class="sv-mode" role="status"><i class="sv-spin"></i><div><b>${E(f.name)} を読んでいます</b><span>まだ、版は替わりません</span></div></div><p class="sv-bad" role="alert"></p>`;
+  try{
+   let r=await fetch('/api/server/update-drop',{method:'POST',headers:{'Content-Type':'application/zip'},body:f}),d=await r.json().catch(()=>({}));
+   if(!r.ok)throw new Error(d.error||`読み込めませんでした（${r.status}）`);
+   take(d);
+  }catch(x){draw();say(x)}
+ }});
 async function pick(){
  let r=await(await fetch('/api/pick-file',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({what:'新しい版の ZIP',types:[['ZIP','*.zip']]})})).json();
  if(!r.path)return;
- try{let p=await SV.ask('POST','update-look',{file:r.path});if(!p.newer)throw new Error(`いま動いている版と同じです（${p.version}）`);picked=p;now.last=null;draw()}catch(x){say(x)}
+ try{take(await SV.ask('POST','update-look',{file:r.path}))}catch(x){say(x)}
 }
 /* 替える。答えが返るまでに、新しい版を試しに起こしている。返ったら、このサーバーは終わり、替わった版が続きをする */
 async function change(what,version){
@@ -56,7 +72,7 @@ async function change(what,version){
   let r=await fetch('/api/server/me',{cache:'no-store'}).catch(()=>null);
   if(r?.status===401)return location.reload();   // 起こし直すとログインが切れる。つまり、替わった版が答えている
   if(Date.now()<end)return setTimeout(look,1000);
-  say(new Error('時間がかかっています。サーバーの PC で、DataRelayServer を起動し直してください'));
+  say(new Error('時間がかかっています。サーバーの PC で、DataRelay を起動し直してください'));
  };
  setTimeout(look,1000);
 }
@@ -75,13 +91,13 @@ async function refresh(){
 let p=$pane(),nav=$('#settings-nav .settings-navbtn[data-cat="version"]');
 p.classList.add('sv','sv-ver');box=document.createElement('div');p.querySelector('.settings-block').before(box);
 nav.querySelector('small').textContent='新しい版へ替える・前の版へ戻す';
-nav.addEventListener('click',load);
+nav.addEventListener('click',()=>loading=load());
 // 開いたときに札を付け、替わった直後なら、どうなったかを知らせる
 async function tell(){
  now=await SV.ask('GET','update');
  if(now.moving)return setTimeout(()=>tell().catch(()=>{}),1000);   // 替わった版が続けて動くかを、まだ見届けている
  mark();let l=now.last;if(!l||!now.here||since(l.at)>3*6e4||sessionStorage.svTold===l.at)return;
- sessionStorage.svTold=l.at;nav.click();$('.appbar nav [data-p="paths"]').click();
+ sessionStorage.svTold=l.at;open();
 }
 tell().catch(()=>{});
 })();

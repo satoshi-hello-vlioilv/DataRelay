@@ -21,7 +21,7 @@ CI（Windows の `desktop.yml`）は確かめ直す場所で、手元の確認�
 | | `node --check static/app.js` ／ `node --check tests/window_check.js` | 画面と自己診断の JS の構文（`desktop/server/ui/*.js` も同じ） |
 | lint | `cd desktop && cargo fmt --check` | 整形（`desktop/rustfmt.toml`）。差分があれば `cargo fmt` |
 | | `cd desktop && cargo clippy --locked --all-targets -- -D warnings` | 警告 0 |
-| test | `python -m unittest discover -s tests -t .` | 答えの突き合わせ（全ルート・ワーカー）・サーバーと本物の窓・配る zip など。上の `cargo build` でできた `datarelay-core` と `DataRelayServer` を使う。要る部品は `tests/requirements.txt` |
+| test | `python -m unittest discover -s tests -t .` | 答えの突き合わせ（全ルート・ワーカー）・サーバーと本物の窓・配る zip など。上の `cargo build` でできた `datarelay-core` と `DataRelay` を使う。要る部品は `tests/requirements.txt` |
 | | `cd desktop && cargo test --locked` | Rust の中の試験 |
 | 自己診断 | `python -m unittest tests.test_server.WindowTest`（上の test にも入っている） | 本物の WebView の窓の中で、画面を押して確かめる（台本は `tests/window_check.js`）。画面の動きを変えたら、台本も直す |
 

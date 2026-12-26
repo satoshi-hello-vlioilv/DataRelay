@@ -1,21 +1,21 @@
 """main に入った版を配る形にする（.github/workflows/desktop.yml の release から呼ぶ）。
 
-  python .github/scripts/release.py package --exe DataRelayServer.exe --out out [--ref HEAD]
-    out/DataRelayServer_v（版）.zip … 一式（DataRelayServer/ の下）＋ DataRelayServer.exe・はじめにお読みください.txt。展開すればそのまま動く
+  python .github/scripts/release.py package --exe DataRelay.exe --out out [--ref HEAD]
+    out/DataRelay_v（版）.zip … 一式（DataRelay/ の下）＋ DataRelay.exe・はじめにお読みください.txt。展開すればそのまま動く
     out/notes.md … Release の本文（更新履歴のいまの版と、ファイルの指紋）
     標準出力の終わりに zip=（zip の名前）と version=（版）を出す（GITHUB_OUTPUT へ足す）
   python .github/scripts/release.py is-latest --tag v（版）  … 標準入力のタグ（1 行に 1 つ）より新しいか、同じ版なら true
 
 zip の中身は git archive に任せる。入れないものは .gitattributes にだけ書く（ここで別に並べると、片方だけ直して食い違う）。
 export-ignore は GitHub の「Download ZIP」とこの zip の両方から、release-ignore はこの zip からだけ外す（ソースの desktop/ など）。
-zip の名前には版を必ず入れる（zip_name）。zip の名前と、中のフォルダー・exe の名前は変えない（2.256.0 からの版が、この形を探して自分を替える。
-desktop/server/src/update.rs）。
+zip の名前には版を必ず入れる（zip_name）。zip の名前と、中のフォルダー・exe の名前は変えない（2.261.0 からの版が、この形を探して自分を替える。
+desktop/server/src/update.rs）。2.257.0 までの同じ名前の zip は、デスクトップ版。
 """
 import argparse,hashlib,html,re,subprocess,sys,tomllib,zipfile
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[2]
-PREFIX='DataRelayServer/'
+PREFIX='DataRelay/'
 # 使い方の説明。zip の中では、いちばん先に目に入る名前にする
 README=(ROOT/'desktop'/'server'/'readme.txt','はじめにお読みください.txt')
 # 窓だけの版（デスクトップ版）を配った、最後の版
@@ -48,8 +48,10 @@ def to_markdown(text):
 def notes(version,title,released,entry,sha,files=()):
  """Release の本文。files: 配るファイル。落とした物が、作った物と同じかを確かめられるように、指紋（SHA-256）を載せる。"""
  lines=[f'## {version} {title}','',f'リリース日: {released or "（記録なし）"}　／　作ったコミット: {sha[:12]}','',
-        f'**始め方**: `{zip_name(version)}` を展開し、`DataRelayServer.exe` をダブルクリックします。くわしくは、中の「はじめにお読みください.txt」にあります。','',
-        '**版を替えるとき**: zip を落としたら、展開せずに、サーバーの PC の「共通設定」→「バージョン情報」で替えます（2.256.0 からの版）。','',
+        f'**始め方**: `{zip_name(version)}` を展開し、`DataRelay.exe` をダブルクリックします。くわしくは、中の「はじめにお読みください.txt」にあります。','',
+        '**版を替えるとき**: zip を落としたら、展開せずに、サーバーの PC の DataRelay の画面へドラッグ&ドロップします（2.261.0 からの版）。'
+        'それより前の版からは、通知領域のアイコンの「サーバーを終える」で終えてから、zip を展開し、中の `DataRelay.exe` をダブルクリックします。設定は引き継がれます。','',
+        '**ご注意**: デスクトップ版の「配布と更新」には置かないでください（全部の PC に配られてしまいます）。','',
         f'**デスクトップ版をお使いの方へ**: {LAST_DESKTOP} が最後の版です（[Release v{LAST_DESKTOP}](https://github.com/satoshi-hello-vlioilv/DataRelay/releases/tag/v{LAST_DESKTOP})）。入れてある物は、そのまま使えます。'
         'サーバー版へは「共通設定」→「デスクトップ版から移す」で移せます。','']
  for n in (entry or {}).get('notes',[]):lines+=[f'- {to_markdown(n)}']
@@ -73,7 +75,7 @@ def ignored(names,*attrs):
 
 def zip_name(version):
  """配る zip の名前。落とした後でも、どの版か名前で分かるように版を必ず入れる（タグ v{版} と同じ形）。"""
- return f'DataRelayServer_v{version}.zip'
+ return f'DataRelay_v{version}.zip'
 
 
 def is_latest(tag,tags):

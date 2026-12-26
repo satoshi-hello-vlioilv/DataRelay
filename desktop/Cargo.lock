@@ -776,7 +776,7 @@ dependencies = [
 
 [[package]]
 name = "datarelay-core"
-version = "2.260.0"
+version = "2.261.0"
 dependencies = [
  "chrono",
  "encoding_rs",
@@ -807,7 +807,7 @@ dependencies = [
 
 [[package]]
 name = "datarelay-server"
-version = "2.260.0"
+version = "2.261.0"
 dependencies = [
  "argon2",
  "axum",

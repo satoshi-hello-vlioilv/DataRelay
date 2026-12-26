@@ -1,5 +1,5 @@
 # DataRelay の作業場。配る物の版は、ここの 1 か所で持つ（lib/navi_version.py と同じ。tests/test_package.py が見張る）
-#   server   … 配る exe（DataRelayServer.exe）。サーバーの PC の窓と、ほかの PC のブラウザーに答える口
+#   server   … 配る exe（DataRelay.exe）。サーバーの PC の窓と、ほかの PC のブラウザーに答える口
 #   core     … 中身（窓にも HTTP にも依らない業務の処理）
 #   fakenavi … 試験で使う、SymNaviA.dll の代役（配らない。写し取った答えがこの中身を鍵にするので、版をそろえない）
 [workspace]
@@ -7,7 +7,7 @@ resolver = "2"
 members = ["core", "fakenavi", "server"]
 
 [workspace.package]
-version = "2.260.0"
+version = "2.261.0"
 edition = "2021"
 rust-version = "1.90"
 publish = false
