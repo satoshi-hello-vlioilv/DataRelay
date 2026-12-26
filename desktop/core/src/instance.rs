@@ -1,6 +1,5 @@
 //! 中身の名乗り（GET /api/instance。lib/navi_web.py の instance_info）。
 //!
-//! 窓の自己診断（desktop/src/selftest.js）が、`instance_id` の変わるのを見て「中身が起こし直された」と見分ける。
 //! instance_id は、このプロセスが起きるたびに変わる値を持つ。
 
 use crate::http::{Ask, Reply};

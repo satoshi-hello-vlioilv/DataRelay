@@ -1,4 +1,4 @@
-//! 実機チェック（`DataRelay.exe --jikki-check`）。Python を使わず、Rust のワーカーだけで、同梱の確認用の対象を流して「合格」か「問題あり」を日本語で出す。
+//! 実機チェック（通知領域のアイコンの「実機チェック」）。本物のワーカーで、同梱の確認用の対象を流して「合格」か「問題あり」を日本語で出す。
 //!
 //! 確認すること（どれか 1 つでも通らなければ「問題あり」）:
 //!   1. テキスト変換 → CSV ・ Parquet ・ SQLite3（DLL を使わない対象を、本物のワーカーで流す。出力のファイルを開き直して、行の数まで確かめる）
@@ -7,8 +7,8 @@
 //!
 //! 加えて、直近 24 時間の記録に失敗の行が残っていれば、「注意」として出す（確認そのものは通っているので、問題ありにはしない。見落とさないための知らせ）。
 //!
-//! 以前の実機チェック（2.162.0〜2.202.0）は、登録した対象を Python と Rust で流して出力を比べる物だった。ジョブが失敗しても「問題無し」と出し、
-//! 64bit 版 SymNaviA.dll を読めない失敗を見落とした。Python を同梱しなくなった（段 8a）ので、比べる相手も無い。この版は「失敗を失敗として出す」ことだけをする。
+//! 以前の実機チェック（2.202.0 まで）は、ジョブが失敗しても「問題無し」と出し、64bit 版 SymNaviA.dll を読めない失敗を見落とした。
+//! この版は「失敗を失敗として出す」ことだけをする。
 //!
 //! 本番の物を壊さない作り: 確認用の対象は、手元の置き場（`<このPCの置き場>\jikki_check\<日時>\…`）の中だけに出す。登録した対象・本番の出力・設定は書き換えない。
 //! ワーカーが手元へ残す「前回と同じなら更新しない」ための指紋は、確認の置き場の名前で付くので、終わりに片づける。
@@ -323,7 +323,7 @@ pub fn csv_shape(bytes: &[u8]) -> (usize, usize) {
 pub struct Opts {
     /// アプリの場所（ワーカーの今いるフォルダー）
     pub program_root: PathBuf,
-    /// ワーカーを動かす実行ファイル（窓の exe。`--navi-worker` を持つ）
+    /// ワーカーを動かす実行ファイル（配る exe。`--navi-worker` を持つ）
     pub exe: PathBuf,
     /// 結果と一時の置き場の親（既定は `<このPCの置き場>\jikki_check`）
     pub root: PathBuf,
@@ -333,7 +333,7 @@ pub struct Opts {
 fn run_worker(opts: &Opts, payload: &mut Value, dir: &Path) -> Result<Map<String, Value>, String> {
     payload["program"] = json!(opts.program_root.to_string_lossy());
     let spawn = Spawn { exe: &opts.exe, program_root: &opts.program_root, dir, payload, line: "ライン 1" };
-    let mut w = Worker::spawn(&spawn).map_err(|e| format!("ワーカーを起こせませんでした: {e}"))?;
+    let mut w = Worker::spawn_check(&spawn).map_err(|e| format!("ワーカーを起こせませんでした: {e}"))?;
     loop {
         if let Some(end) = w.poll(Some(WORKER_LIMIT)) {
             return judge_worker(&end);
@@ -579,7 +579,7 @@ pub fn run(core: &Core, opts: &Opts, say: &dyn Fn(&str)) -> Result<(Report, Path
     };
     std::fs::write(root.join("report.txt"), report.text()).map_err(|e| e.to_string())?;
     std::fs::write(root.join("report.html"), report.html()).map_err(|e| e.to_string())?;
-    // いつも同じ名前でも読めるように（実機チェックの .cmd が表示する）
+    // いつも同じ名前でも読めるように
     let _ = std::fs::write(opts.root.join("last.txt"), report.text());
     let _ = std::fs::write(opts.root.join("last.html"), report.html());
     remove_fingerprints(&root);

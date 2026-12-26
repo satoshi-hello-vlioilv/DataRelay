@@ -1,6 +1,5 @@
 //! PC ごとに実体が変わる場所の決まり（lib/navi_paths.py・navi_release.py の置き場の決め方と同じ答え。2.16.0 で移した）。
 //!
-//! 窓（desktop/src/release.rs・locate.rs）もここを使う（置き場・入れたかの見分けを2か所で持たない）。
 //! Python の Path・os.path と同じ字になるよう、道の書き方（区切り・`.`・末尾の区切り）と、`resolve()`（在る所までは
 //! 実体へ・無い所は字のまま）をここで真似る。Windows と Linux（手元の試験）で同じ決まりを、それぞれの OS の流儀で。
 

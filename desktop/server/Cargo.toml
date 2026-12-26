@@ -1,10 +1,10 @@
 [package]
 name = "datarelay-server"
-version = "0.1.0"
+version.workspace = true
 description = "DataRelay のサーバー版。中身（datarelay-core）を HTTP で答え、画面をブラウザーで開けるようにする"
-edition = "2021"
-rust-version = "1.90"
-publish = false
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
 
 [[bin]]
 name = "DataRelayServer"
@@ -14,7 +14,7 @@ path = "src/main.rs"
 tauri-build = { version = "2.7", features = [] }
 
 [dependencies]
-# サーバーの PC で開く窓・通知領域のアイコン・確かめのダイアログ・通知（デスクトップ版と同じ部品）
+# サーバーの PC で開く窓・通知領域のアイコン・確かめのダイアログ・通知
 tauri = { version = "2.12", features = ["tray-icon", "custom-protocol"] }
 tauri-plugin-single-instance = "2.5"
 tauri-plugin-opener = "2.7"

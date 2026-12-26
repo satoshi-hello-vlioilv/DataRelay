@@ -17,22 +17,21 @@ CI（Windows の `desktop.yml`）は確かめ直す場所で、手元の確認�
 | 種類 | コマンド（リポジトリの直下から） | 中身 |
 |---|---|---|
 | typecheck | `cd desktop && cargo build --locked` | Rust はコンパイルが型検査。警告も 0 にする |
-| | `python -m compileall -q -x desktop/target lib tests .github/scripts desktop/selftest_runner.py` | 試験と配る道具（Python）の構文 |
-| | `node --check static/app.js` ／ `node --check desktop/src/selftest.js` | 画面と自己診断の JS の構文 |
+| | `python -m compileall -q -x desktop/target lib tests .github/scripts` | 試験と配る道具（Python）の構文 |
+| | `node --check static/app.js` ／ `node --check tests/window_check.js` | 画面と自己診断の JS の構文（`desktop/server/ui/*.js` も同じ） |
 | lint | `cd desktop && cargo fmt --check` | 整形（`desktop/rustfmt.toml`）。差分があれば `cargo fmt` |
 | | `cd desktop && cargo clippy --locked --all-targets -- -D warnings` | 警告 0 |
-| test | `python -m unittest discover -s tests -t .` | 答えの突き合わせ（全ルート・ワーカー）・配る zip・install_local.cmd の形など。上の `cargo build` でできた `datarelay-core` を使う。要る部品は `tests/requirements.txt` |
+| test | `python -m unittest discover -s tests -t .` | 答えの突き合わせ（全ルート・ワーカー）・サーバーと本物の窓・配る zip など。上の `cargo build` でできた `datarelay-core` と `DataRelayServer` を使う。要る部品は `tests/requirements.txt` |
 | | `cd desktop && cargo test --locked` | Rust の中の試験 |
-| 自己診断 | `python desktop/selftest_runner.py desktop/target/debug/DataRelay --wrap "dbus-run-session -- xvfb-run -a" --modes full,close,local` | `desktop/`・`static/`・`templates/`・`lib/` を変えたとき。本物の WebView の中から確かめる |
+| 自己診断 | `python -m unittest tests.test_server.WindowTest`（上の test にも入っている） | 本物の WebView の窓の中で、画面を押して確かめる（台本は `tests/window_check.js`）。画面の動きを変えたら、台本も直す |
 
 - 窓の Windows 向けの部分（`#[cfg(windows)]`）を変えたときは、`rustup target add x86_64-pc-windows-msvc` のうえで
   `cd desktop && sh tools/clippy-windows.sh` も通す（Linux の確かめでは、その部分をコンパイルしない）。中身は `cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings` で、
   組み込みの SQLite（C）の組み立てだけを代役に任せる（Windows SDK のヘッダーが Linux に無いため。clippy はつながないので中身は使わない）。
   `GNU compiler is not supported for this target` は build script が資源（アイコン）を組めないという cargo の知らせで、clippy の警告ではない。
 - 窓（`desktop/`。Tauri）を Linux で作るには WebKitGTK などが要る（`libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev`、自己診断には `xvfb dbus-x11`）。
-- 自己診断の `update`・`release` の型は、入れ替えて起こし直した exe が画面を失わないよう、`xvfb-run` ではなく別に立てた Xvfb（`DISPLAY` を渡す）の上で流す。
 - CI の失敗を直すときは、まず手元で同じ失敗を再現し、直したあと同じ確認が通ることを示してから push する。
-- 手元で動かせないもの（Windows でしか動かない `install_local.cmd` など）は、静的な試験を足して手元で確かめられる部分を増やす。それでも確かめられない部分は、推測で直して push せず、確かめていないことを PR に書く。
+- 手元で動かせないもの（Windows のファイアウォールの許可・サインインしたときの自動の起動など）は、静的な試験を足して手元で確かめられる部分を増やす。それでも確かめられない部分は、推測で直して push せず、確かめていないことを PR に書く。
 
 ## 2. レビュー指摘の修正は、まとめて1回で push する
 

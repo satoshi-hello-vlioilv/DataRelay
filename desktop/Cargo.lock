@@ -776,7 +776,7 @@ dependencies = [
 
 [[package]]
 name = "datarelay-core"
-version = "0.1.0"
+version = "2.258.0"
 dependencies = [
  "chrono",
  "encoding_rs",
@@ -799,20 +799,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "datarelay-desktop"
-version = "2.257.0"
-dependencies = [
- "datarelay-core",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-notification",
- "tauri-plugin-opener",
- "tauri-plugin-single-instance",
-]
-
-[[package]]
 name = "datarelay-fakenavi"
 version = "0.1.0"
 dependencies = [
@@ -821,7 +807,7 @@ dependencies = [
 
 [[package]]
 name = "datarelay-server"
-version = "0.1.0"
+version = "2.258.0"
 dependencies = [
  "argon2",
  "axum",

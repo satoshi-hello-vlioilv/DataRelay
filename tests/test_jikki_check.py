@@ -1,4 +1,4 @@
-"""実機チェック（desktop/core/src/jikki.rs。`DataRelay.exe --jikki-check`）が、失敗を見落とさず「問題あり」と出すか。
+"""実機チェック（desktop/core/src/jikki.rs。通知領域のアイコンの「実機チェック」）が、失敗を見落とさず「問題あり」と出すか。
 
 背景: 以前の実機チェックは、ジョブが失敗しても「問題無し」と出し、64bit 版 SymNaviA.dll を読めない失敗（Rust のワーカーの DLL の探し方）を見落とした。
 今の実機チェックは Python を使わず、同梱の確認用の対象（テキスト → CSV・Parquet・SQLite3）と DLL の読み込みを Rust のワーカーで流し、
@@ -102,6 +102,11 @@ class JikkiCheckTest(unittest.TestCase):
   self.assertIn('banner ok',html)
   self.assertTrue((self.t/'res'/'last.txt').is_file() and (self.t/'res'/'last.html').is_file())
 
+ def test_it_passes_where_jobs_are_kept_out_of_our_own_place(self):
+  """確認用の対象はアプリ自身の置き場に作る。利用者の対象を置き場に入れない決まり（fence.rs）が効いていても、確認は通る。"""
+  r=self.check(DATARELAY_FENCE='1',NAVI_LOCAL_ROOT=str(self.t))
+  self.assertEqual(r.returncode,0,r.stdout+r.stderr);self.assertIn('■ 合格です',r.stdout)
+
  # ---- 問題あり（評価関数）-----------------------------------------------------------------------
 
  def test_unreadable_dll_is_a_problem(self):
@@ -180,17 +185,6 @@ class JikkiCheckTest(unittest.TestCase):
   block=r.stdout[r.stdout.index('【注意】'):]
   self.assertIn('job=最近',block)
   self.assertNotIn('job=古い',block,'24 時間より前の行は数えない')
-
- def test_cmd_is_well_formed(self):
-  """desktop/tools/jikki_check.cmd の形（Windows でしか動かないので、静的に確かめる）: CRLF・UTF-8・goto 先のラベルがある・終わりを待つ・終了コードで知らせる。"""
-  raw=(ROOT/'desktop'/'tools'/'jikki_check.cmd').read_bytes()
-  self.assertNotIn(b'\n',raw.replace(b'\r\n',b''),'改行は CRLF')
-  text=raw.decode('utf-8')
-  labels=set(re.findall(r'^:(\w+)',text,re.M))
-  for g in re.findall(r'goto (\w+)',text):self.assertIn(g,labels,f'goto {g} の行き先がない')
-  self.assertIn('start "" /wait "%EXE%" --jikki-check',text)
-  self.assertIn('last.txt',text)
-  self.assertNotIn('Python',text,'Python を使わない実機チェックの説明にする')
 
 
 if __name__=='__main__':

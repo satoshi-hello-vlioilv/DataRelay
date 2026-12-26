@@ -1,7 +1,6 @@
-# DataRelay.exe（desktop/・Tauri）を Windows で作り、本物の WebView2 で自己診断する。
+# DataRelayServer.exe（desktop/・Rust）を Windows で作り、本物の WebView2 の窓まで確かめる。
 # main に入ったら、通ったものを Release（v{版}）に置く:
-#   DataRelay_v（版）.zip … アプリのフォルダー一式＋exe（展開すればそのまま動く）／DataRelay.exe … exe だけの差し替え用
-#   DataRelayServer_v（版）.zip … サーバー版（試作）の一式＋exe
+#   DataRelayServer_v（版）.zip … 一式＋exe（展開すればそのまま動く。画面の「新しい版へ替える」も、これを使う）
 #   いつもの最新版: https://github.com/satoshi-hello-vlioilv/DataRelay/releases/latest
 name: desktop
 
@@ -70,90 +69,22 @@ jobs:
 
       - name: exe を作る
         working-directory: desktop
-        run: cargo build --release --locked --workspace --exclude datarelay-server
+        run: cargo build --release --locked
 
-      # 1 人の問い合わせが落ちても全員を止めないよう、別の設定で作る（desktop/Cargo.toml の [profile.server]）
-      - name: サーバー版の exe を作る
-        working-directory: desktop
-        run: cargo build --profile server -p datarelay-server --locked
-
-      # exe を作ったあとに流す（いま作った desktop/target/release/datarelay-core.exe の答えを、写しと突き合わせる）
-      - name: 試験（全ルートの答えと写しの突き合わせ・配る zip・install_local.cmd の形を含む）
+      # exe を作ったあとに流す（いま作った desktop/target/release の exe の答えを、写しと突き合わせる。配る DataRelayServer.exe も、窓と HTTP で試す）
+      - name: 試験（全ルートの答えと写しの突き合わせ・配る zip・本物の窓とサーバーを含む）
         run: python -m unittest discover -s tests -t . -v
-
-      - name: 自己診断（本物の WebView2・ポートなし。全体・閉じるだけ・手元に置いた形・入れ替え・配布）
-        if: ${{ !cancelled() }}
-        run: python desktop/selftest_runner.py desktop/target/release/DataRelay.exe
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
-        if: always()
-        with:
-          name: DataRelay-desktop-windows
-          path: desktop/target/release/DataRelay.exe
-          if-no-files-found: warn
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         if: always()
         with:
           name: DataRelay-server-windows
-          path: desktop/target/server/DataRelayServer.exe
+          path: desktop/target/release/DataRelayServer.exe
           if-no-files-found: warn
 
-  # GPUI の画面（desktop/ui。別の Cargo の作業場・Rust 1.100.1）を Linux で確かめる。窓を出さずに描いた PNG も取る。
-  # 手順の名前に「: 」を入れない（YAML として読めなくなる。docs/GPUI_PORTING_GUIDE.md）。
-  ui:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    defaults:
-      run:
-        working-directory: desktop/ui
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
-
-      - name: "GPUI を組む部品と、描くための部品（Vulkan の lavapipe・日本語の字・Xvfb）"
-        working-directory: .
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb-xkb-dev libvulkan-dev mesa-vulkan-drivers libasound2-dev libfontconfig1-dev libfreetype-dev pkg-config xvfb fonts-ipafont
-
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1   # stable
-        with:
-          toolchain: "1.100.1"
-          components: rustfmt, clippy
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0   # v2.9.3
-        with:
-          workspaces: desktop/ui
-
-      - name: 整形
-        run: cargo fmt --check
-
-      - name: 組み立て
-        run: cargo build --locked --all-targets
-
-      - name: clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
-
-      - name: 試験
-        run: cargo test --locked
-
-      - name: "窓を出さずに描く（PNG を撮る。撮れなければ失敗）"
-        env:
-          DATARELAY_UI_FONT: IPAGothic
-        run: |
-          xvfb-run -a cargo run --locked --example shoot -- shots
-          test "$(ls shots/*.png | wc -l)" -ge 4
-          for f in shots/*.png; do test "$(stat -c %s "$f")" -gt 20000 || { echo "小さすぎる PNG: $f"; exit 1; }; done
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
-        with:
-          name: DataRelay-ui-shots
-          path: desktop/ui/shots/*.png
-          if-no-files-found: error
-
-  # main に入ったものだけ配る。Windows の試験・自己診断が全部通ったときだけ進む（needs）。
+  # main に入ったものだけ配る。Windows の試験が全部通ったときだけ進む（needs）。
   release:
-    needs: [windows, ui]
+    needs: windows
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -167,18 +98,13 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
         with:
-          name: DataRelay-desktop-windows
-          path: dist
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
-        with:
           name: DataRelay-server-windows
           path: dist
 
-      - name: 配る形にする（zip・exe・本文）
+      - name: 配る形にする（zip・本文）
         id: pkg
         shell: bash            # pipefail 付き（作るのに失敗したら tee で隠さず止まる）
-        run: python3 .github/scripts/release.py package --exe dist/DataRelay.exe --server dist/DataRelayServer.exe --out out | tee -a "$GITHUB_OUTPUT"
+        run: python3 .github/scripts/release.py package --exe dist/DataRelayServer.exe --out out | tee -a "$GITHUB_OUTPUT"
 
       - name: Release に置く（v{版}）
         env:
@@ -186,7 +112,6 @@ jobs:
           TAG: v${{ steps.pkg.outputs.version }}
           TITLE: ${{ steps.pkg.outputs.title }}
           ZIP: ${{ steps.pkg.outputs.zip }}
-          SERVER_ZIP: ${{ steps.pkg.outputs.server_zip }}
         run: |
           # 版を上げずに main が進んだときは、その版の Release を作り直す（タグも新しいコミットへ）。
           # 配っている zip とタグの指すコミットを、いつも同じにしておくため。
@@ -200,7 +125,7 @@ jobs:
           fi
           # 「最新版」の印は、終わった順ではなく版の番号で決める（古い版が後から終わっても、印を奪わない）
           latest=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' | python3 .github/scripts/release.py is-latest --tag "$TAG")
-          gh release create "$TAG" "out/$ZIP" out/DataRelay.exe "out/$SERVER_ZIP" \
+          gh release create "$TAG" "out/$ZIP" \
             --title "$TITLE" --notes-file out/notes.md --target "$GITHUB_SHA" --latest="$latest"
           echo "### $TITLE" >> "$GITHUB_STEP_SUMMARY"
           echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"

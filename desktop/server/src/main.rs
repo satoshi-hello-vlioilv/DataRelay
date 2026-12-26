@@ -263,7 +263,7 @@ fn headless(o: &Options) -> Result<(), String> {
         let stop = stop.clone();
         Box::new(move |_| stop.notify_one())
     })?;
-    println!("DataRelay サーバー版 {}（試作）", server.version);
+    println!("DataRelay サーバー版 {}", server.version);
     println!("置き場: {}", server.home.display());
     println!("使う人の URL: http://127.0.0.1:{}/ （登録済みの利用者 {} 人）", o.port, server.site.accounts.all().len());
     println!("サーバー本体で管理する URL（ログインなしで利用者を直せます。起動のたびに変わります。人に渡さないでください）:");

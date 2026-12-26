@@ -14,7 +14,7 @@
 //!   datarelay-core shortcut-make <.lnk> <行き先> <作業フォルダー> / shortcut-target <.lnk>
 //!                           … （Windows だけ）本物の .lnk を作る・行き先を読む。別の作り（tests/winparts.py）との相互の読み書きの試験が使う
 //!   datarelay-core jikki-check [--base <アプリの場所>] [--root <結果の置き場>] [--exe <ワーカーの代役>]
-//!                           … 実機チェック（jikki.rs）。窓の `DataRelay.exe --jikki-check` と同じ物を窓なしで流す（試験が使う）。
+//!                           … 実機チェック（jikki.rs）。窓の通知領域の「実機チェック」と同じ物を窓なしで流す（試験が使う）。
 //!                             `--exe` は、ワーカーを動かす実行ファイルの差し替え（失敗する状況を作る試験の代役。無ければこの exe 自身）
 //!   datarelay-core call     … 標準入力の1行1件の問い {"fn","args"} に、{"ok","result"|"error"} で返す（関数ごとの試験。probe.rs）
 

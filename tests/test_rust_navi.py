@@ -7,7 +7,7 @@ Python（ctypes）と Rust（libloading）へ同じ操作の並びを流して�
   - 保存したファイルの中身
 文字コードは cp932 にして比べる（日本語の Windows と同じ形。CI の英語版 Windows は cp1252 で日本語の名前を扱えない）。
 時間型の管理ポイントと期間（N1b-1）・カテゴリと行の絞り込み（N1b-2）・データ項目と列分割と条件（N1c）まで。この層を使う側（実行・診断・候補探し）は、次の段で足す。
-実機の確認は、desktop/tools/jikki_check.cmd で行う。
+実機の確認は、通知領域のアイコンの「実機チェック」（desktop/core/src/jikki.rs）で行う。
 実行: python -m unittest tests.test_rust_navi -v
 """
 import ctypes,json,os,random,subprocess,sys,tempfile,types,unittest

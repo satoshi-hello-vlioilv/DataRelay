@@ -1,7 +1,7 @@
 """データビュワーの表示列・計算列・条件の中身（2.2.0。static/viewer-model.js）。
 
 WaveLog（list-formula.js・filters.js）から移した式と条件、このアプリで足した日付の関数・日付とみなす列の判定・列の当て方を、
-node で動かして確かめる。画面での動きは自己診断（desktop/src/selftest.js）が確かめる。
+node で動かして確かめる。画面での動きはtests/window_check.jsが確かめる。
 
 実行: python -m unittest tests.test_viewer_model -v
 """

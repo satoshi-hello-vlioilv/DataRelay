@@ -87,13 +87,23 @@ fn minutes_g(x: f64) -> String {
 impl Worker {
     /// payload.json を書いて、ワーカーを起こす。
     pub fn spawn(s: &Spawn) -> std::io::Result<Worker> {
+        Worker::start(s, Command::new(s.exe))
+    }
+
+    /// 同梱の確認用の対象（jikki.rs）を流す。使うのはアプリ自身の置き場の中だけなので、利用者の対象に当てる場所の決まり（fence.rs）を外す。
+    pub fn spawn_check(s: &Spawn) -> std::io::Result<Worker> {
+        let mut cmd = Command::new(s.exe);
+        cmd.env_remove(crate::fence::ENV);
+        Worker::start(s, cmd)
+    }
+
+    fn start(s: &Spawn, mut cmd: Command) -> std::io::Result<Worker> {
         std::fs::create_dir_all(s.dir)?;
         let payload = s.dir.join("payload.json");
         let status_path = s.dir.join("status.json");
         let result_path = s.dir.join("result.json");
         std::fs::write(&payload, serde_json::to_vec(s.payload).unwrap_or_default())?;
         let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
-        let mut cmd = Command::new(s.exe);
         cmd.arg("--navi-worker")
             .arg(&payload)
             .current_dir(s.program_root)

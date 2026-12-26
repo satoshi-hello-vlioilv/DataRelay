@@ -1,40 +1,16 @@
-[package]
-name = "datarelay-desktop"
-version = "2.257.0"
-description = "DataRelay デスクトップ版（Tauri の窓＋Python の中身・ポートなし）"
+# DataRelay の作業場。配る物の版は、ここの 1 か所で持つ（lib/navi_version.py と同じ。tests/test_package.py が見張る）
+#   server   … 配る exe（DataRelayServer.exe）。サーバーの PC の窓と、ほかの PC のブラウザーに答える口
+#   core     … 中身（窓にも HTTP にも依らない業務の処理）
+#   fakenavi … 試験で使う、SymNaviA.dll の代役（配らない。写し取った答えがこの中身を鍵にするので、版をそろえない）
+[workspace]
+resolver = "2"
+members = ["core", "fakenavi", "server"]
+
+[workspace.package]
+version = "2.258.0"
 edition = "2021"
 rust-version = "1.90"
 publish = false
-
-# 窓（この package）と中身（core: Tauri に依らない業務の処理）を同じ置き場で作る。
-# default-members に core も入れて、cargo build・test・clippy が両方を見るようにする（Rust を主にする移行・2.15.0）
-[workspace]
-members = ["core", "fakenavi", "server"]
-default-members = [".", "core", "fakenavi", "server"]
-# GPUI の画面（ui）は Rust 1.100 以上が要るので、別の Cargo の作業場にしてある（docs/GPUI_PLAN.md）
-exclude = ["ui"]
-
-[[bin]]
-name = "DataRelay"
-path = "src/main.rs"
-
-[features]
-default = ["custom-protocol"]
-custom-protocol = ["tauri/custom-protocol"]
-
-[build-dependencies]
-tauri-build = { version = "2.7", features = [] }
-
-[dependencies]
-# DPA（版 2.0.0）と同じ版に、通知領域のアイコン（tray-icon）・ダイアログ・通知を足す
-tauri = { version = "2.12", features = ["tray-icon"] }
-tauri-plugin-single-instance = "2.5"
-tauri-plugin-opener = "2.7"
-tauri-plugin-dialog = "2"
-tauri-plugin-notification = "2"
-serde_json = "1"
-# 中身（業務の処理）のうち Rust へ移したもの。答えられない問い合わせは Python へ回す
-datarelay-core = { path = "core" }
 
 # パスワードの計算は、わざと重い。試験で使うデバッグ版でも、ここだけは速く作る
 [profile.dev.package.argon2]
@@ -42,15 +18,9 @@ opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
 
+# panic は既定（巻き戻す）のまま: 1 人の問い合わせが途中で落ちても、全員を止めない（desktop/server/src/crash.rs）
 [profile.release]
 opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
-panic = "abort"
-
-# サーバー版だけは、1 人の問い合わせが途中で落ちても全員を止めないように、巻き戻せる形で作る（desktop/server/src/crash.rs）
-#   cargo build --profile server -p datarelay-server --locked → target/server/DataRelayServer.exe
-[profile.server]
-inherits = "release"
-panic = "unwind"
