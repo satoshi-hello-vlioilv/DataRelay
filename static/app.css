@@ -836,7 +836,7 @@ tr:has(.rowprogress.is-running) td{background:var(--n25)}tr:has(.rowprogress.is-
 
 .rowactions{gap:6px;white-space:nowrap;justify-content:flex-end}
 .jobs-table .c-action{text-align:right;padding-right:14px}
-.rowactions button{height:30px;min-width:44px;width:auto;padding:0 11px!important;font-size:var(--f-2)!important;line-height:1;font-weight:700;border-radius:var(--rad-m)}
+.rowactions button{height:30px;min-width:44px;width:auto;padding:0 10px!important;font-size:var(--f-2)!important;line-height:1;font-weight:700;border-radius:var(--rad-m)}
 /* 行の操作は 3 段の強弱: 実行＝薄い塗り、受け取る＝枠、詳細＝字と ›（開く物の印。まとめの「開く ›」と同じ）。いちばん押す物が、読まずに見つかる */
 .rowactions .run-one{background:var(--a100);color:var(--a700);border:1px solid transparent}
 .rowactions .edit,.rowactions .copy-one{background:transparent;color:var(--n700);border:1px solid transparent}

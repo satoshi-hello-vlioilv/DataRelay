@@ -594,7 +594,7 @@ const COLUMNS=[
   optUI:[{name:'sub',label:'形式も出す',toggle:true},
          {name:'place',label:'出力先の見せ方',
           choices:[['smart','同じ場所は「共通」と省略'],['full','いつも場所を出す'],['tail','いちばん下のフォルダー名だけ'],['none','出さない']]}]},
- {key:'progress',name:'進捗・次回実行',w:270,cls:'c-progress',
+ {key:'progress',name:'進捗・次回実行',w:258,cls:'c-progress',
   why:'いつのデータか、次はいつ動くか。実行中はここが進捗になります',
   opts:{metrics:true},optUI:[{name:'metrics',label:'前回の実績も出す（所要・件数・速度）',toggle:true}]},
  {key:'action',name:'操作',cls:'c-action',why:'行から直接押せるボタン',
@@ -625,9 +625,9 @@ function setColOpt(key,name,value){
 /* 列の幅（2.12.0）: 決めた幅を下限にし、表の幅の余りを、文字が長くなりやすい列（名前・入力・出力ファイル）へ割合で配る。
    隠した列のぶんは下限にも入れない（固定のまま残すと、列を減らしたのに横スクロールが残る） */
 const COL_GROW={name:3,source:4,file:4};
-// 操作の列は、出すボタンの数だけの幅（ボタン1つ 64px。印と間を含む）。rowMore は、サーバー版が足すボタンと、並べ替えられる人か（desktop/server/ui/take.js）
+// 操作の列は、出すボタンの数だけの幅（ボタン1つ 60px。印と間を含む）。rowMore は、サーバー版が足すボタンと、並べ替えられる人か（desktop/server/ui/take.js）
 let rowMore={width:0,html:()=>'',reorder:true};
-const colBase=k=>k==='action'?24+rowMore.width+64*Math.max(2,(colOpt('action','buttons')||[]).length):colDef(k).w;
+const colBase=k=>k==='action'?24+rowMore.width+60*Math.max(2,(colOpt('action','buttons')||[]).length):colDef(k).w;
 function colMinWidth(cols){return cols.reduce((a,k)=>a+colBase(k),0)}
 function textWidth(t,font){let c=textWidth.c||(textWidth.c=document.createElement('canvas').getContext('2d'));c.font=font;return Math.ceil(c.measureText(t).width)}
 function colWidths(cols){
