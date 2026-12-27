@@ -36,7 +36,7 @@ sha2 = "0.10"
 # 数えた結果の控えの名前（対象の番号の sha1。Python の hashlib.sha1 と同じ名前にする）
 sha1 = "0.10"
 # 出力の XLSX を ZIP/XML として組み立てる（export.rs）
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 
 # 出力の Parquet を書く（parquetout.rs）。Arrow や圧縮は入れず、低レベルの書き手と snappy だけにする
 parquet = { version = "60", default-features = false, features = ["snap"] }

@@ -27,7 +27,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "signal", "sync", "time"] }
 # できたファイルを、読みながら送る（本文の流れの形・まとめて渡すときの ZIP・その中の日付）
 futures-core = "0.3"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # パスワードを、元に戻せない形にする（Argon2id）
 argon2 = { version = "0.5", default-features = false, features = ["alloc", "password-hash"] }
