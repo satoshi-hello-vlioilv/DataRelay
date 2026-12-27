@@ -352,7 +352,7 @@ impl Site {
                     self.accounts.logged_in(id, &self.from(c.peer), &self.core.stamp());
                 }
             }
-            let r = if path == "/" { with_ui(r, me.role, !c.peer.here()) } else { r };
+            let r = if path == "/" { with_ui(r, me.role, !c.peer.here(), &crate::splash::over(me.id.is_none())) } else { r };
             return web::dress(r, "server");
         }
         let rule = roles::rule(method, path);
@@ -811,11 +811,16 @@ fn ui_part(path: &str) -> Option<Reply> {
 }
 
 /// 画面に、サーバー版の部品と、この人の役割・ほかの PC から開いているかを足す。役割を先に書いておくので、使えない操作が一瞬見えることもない。
-fn with_ui(mut r: Reply, role: Role, far: bool) -> Reply {
+fn with_ui(mut r: Reply, role: Role, far: bool, splash: &str) -> Reply {
     if r.status == 200 {
         let html = String::from_utf8_lossy(&r.body)
             .replacen("</head>", "<link rel=\"stylesheet\" href=\"/server/ui.css\"></head>", 1)
             .replacen("<body", &format!("<body data-sv-role=\"{}\"{}", role.id(), if far { " data-sv-far" } else { "" }), 1);
+        // 起動画面は、本画面の中身より先に置く（読み込みの途中の画面を見せない）
+        let html = match html.find("<body").and_then(|i| Some(i + html[i..].find('>')? + 1)) {
+            Some(i) => format!("{}{splash}{}", &html[..i], &html[i..]),
+            None => html,
+        };
         let html = match html.rfind("</body>") {
             Some(i) => format!("{}<script src=\"/server/ui.js\"></script>{}", &html[..i], &html[i..]),
             None => html,

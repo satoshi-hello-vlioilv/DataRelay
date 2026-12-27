@@ -1,5 +1,6 @@
 //! 画面の外の頁（ログイン・断りの知らせ）。JS を使わない、ふつうの HTML。画面（templates/index.html）はログインのあとに返す。
 
+use crate::splash::WORDMARK;
 use datarelay_core::web;
 use datarelay_core::Reply;
 
@@ -10,15 +11,18 @@ pub fn escape(s: &str) -> String {
 fn page(status: u16, title: &str, head: &str, inner: &str) -> Reply {
     let body = format!(
         "<!doctype html><html lang=\"ja\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">{head}\
-         <title>{title} — DataRelay</title><style>{STYLE}</style></head><body><main><h1>DataRelay</h1>{inner}</main></body></html>"
+         <title>{title} — DataRelay</title><style>{STYLE}</style></head><body><main><h1>{MARK}{WORDMARK}</h1>{inner}</main></body></html>"
     );
     let headers = vec![("Content-Type".into(), "text/html; charset=utf-8".into()), ("Cache-Control".into(), "no-store".into())];
     web::dress(Reply { status, headers, body: body.into_bytes() }, "server")
 }
 
+/// 名前の前に置く印（ブラウザーのタブと同じ絵）。
+const MARK: &str = include_str!("../../../static/favicon.svg");
+
 const STYLE: &str = "body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f5f5f4;color:#272521;\
     font:15px/1.7 'Yu Gothic UI','Meiryo',sans-serif}main{width:min(360px,calc(100vw - 48px));padding:32px;background:#fff;word-break:auto-phrase;\
-    border:1px solid #e4e3e0;border-radius:12px;box-sizing:border-box}h1{margin:0 0 20px;font-size:20px}h2{margin:0 0 6px;font-size:17px}\
+    border:1px solid #e4e3e0;border-radius:12px;box-sizing:border-box}h1{display:flex;align-items:center;gap:10px;margin:0 0 20px;font-size:20px}h1 svg{height:28px}h1 svg+svg{height:26px;transform:translateY(2px)}h2{margin:0 0 6px;font-size:17px}\
     label{display:block;margin:0 0 14px;font-weight:600}label small{margin-left:8px;font-size:13px;font-weight:400;color:#656058}label .under{display:block;margin:4px 0 0}\
     input{display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:9px 11px;\
     font:inherit;font-weight:400;border:1px solid #a29e97;border-radius:8px}input:focus,button:focus-visible,a:focus-visible{outline:3px solid #a8bdf1;outline-offset:1px}\

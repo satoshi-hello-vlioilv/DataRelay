@@ -103,7 +103,7 @@ RNE 以外の入力だけを使うなら、Navigator への接続は要りませ
 ### 1. 起動する
 
 1. [Releases](https://github.com/satoshi-hello-vlioilv/DataRelay/releases/latest) から `DataRelay_v（版）.zip` を落とし、サーバーにする PC の中（共有フォルダーではない所）に展開します。
-2. `DataRelay.exe` を**ダブルクリック**します。
+2. `DataRelay.exe` を**ダブルクリック**します。起動画面のあと、本画面が開きます。
 
 - 窓を閉じても、サーバーは動き続けます。通知領域のアイコンに残ります。
 - くわしい使い方は、ZIP の中の「はじめにお読みください.txt」にあります。

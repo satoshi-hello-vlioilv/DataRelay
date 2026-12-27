@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
 JS=(ROOT/'static'/'app.js').read_text(encoding='utf-8')
-HTML=(ROOT/'templates'/'index.html').read_text(encoding='utf-8')
+HTML=(ROOT/'templates'/'index.html').read_text(encoding='utf-8')+(ROOT/'desktop'/'server'/'ui'/'splash.html').read_text(encoding='utf-8')   # 起動画面は、サーバーが差し込む
 WINDOW=(ROOT/'desktop'/'server'/'src'/'window.rs').read_text(encoding='utf-8')
 
 

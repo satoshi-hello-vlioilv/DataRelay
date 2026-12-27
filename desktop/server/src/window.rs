@@ -6,7 +6,7 @@
 //!   - 2 つめを起こしたら、前の窓を出すだけ
 
 use crate::update::{clean, moved_on};
-use crate::{settle_home, Options, Server, Wish, FRESH};
+use crate::{settle_home, splash, Options, Server, Wish, FRESH};
 use datarelay_core::shell::{fresh_alerts, may_open_outside};
 use datarelay_core::{jikki, Ask, Core};
 use serde_json::{json, Value};
@@ -15,10 +15,11 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, OnceLock};
 use std::time::Duration;
+use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
-use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{include_image, AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_notification::NotificationExt;
 use tokio::sync::Notify;
@@ -187,8 +188,9 @@ fn build_tray(app: &AppHandle, shell: &Arc<Shell>, site: Arc<crate::site::Site>)
     let check = MenuItem::with_id(app, "check", "実機チェック（問題が無いか確かめる）", true, None::<&str>)?;
     let end = MenuItem::with_id(app, "quit", "サーバーを終える", true, None::<&str>)?;
     let shell = shell.clone();
+    let scale = app.primary_monitor().ok().flatten().map_or(1.0, |m| m.scale_factor());
     TrayIconBuilder::with_id("main")
-        .icon(app.default_window_icon().cloned().expect("icon"))
+        .icon(icon(16.0 * scale))
         .tooltip(TITLE)
         .menu(&Menu::with_items(app, &[&open, &check, &end])?)
         .show_menu_on_left_click(false)
@@ -212,17 +214,32 @@ fn build_tray(app: &AppHandle, shell: &Arc<Shell>, site: Arc<crate::site::Site>)
         .build(app)
 }
 
-/// この窓の中で開いてよい所（このサーバーの画面・その場で作った中身）。
+/// 画面の上で side 画素になるアイコン。原寸の絵を選ぶ（大きい絵を Windows に縮めさせると、線がにじむ）。
+fn icon(side: f64) -> Image<'static> {
+    let all = [
+        include_image!("../icons/px/16.png"),
+        include_image!("../icons/px/20.png"),
+        include_image!("../icons/px/24.png"),
+        include_image!("../icons/px/28.png"),
+        include_image!("../icons/px/32.png"),
+        include_image!("../icons/px/40.png"),
+        include_image!("../icons/px/48.png"),
+    ];
+    let at = all.iter().position(|i| f64::from(i.width()) >= side.round()).unwrap_or(all.len() - 1);
+    all[at].clone()
+}
+
+/// この窓の中で開いてよい所（起動画面・このサーバーの画面・その場で作った中身）。
 fn is_inside(u: &Url, port: u16) -> bool {
     matches!(u.scheme(), "about" | "blob" | "data")
+        || splash::is_here(u)
         || (u.scheme(), u.host_str(), u.port_or_known_default()) == ("http", Some("127.0.0.1"), Some(port))
 }
 
-fn open_window(app: &AppHandle, server: &Server, visible: bool) -> tauri::Result<()> {
-    let (port, url) = (server.site.port, server.site.url());
-    let start = Url::parse(&url).map_err(tauri::Error::InvalidUrl)?;
-    // ログインの頁に戻ってしまったら（印が切れた）、鍵で開き直す。この窓は、いつもサーバー本体として開く
-    let again = format!("if(document.querySelector('[data-login]'))location.replace({})", json!(url));
+/// 窓を、起動画面で開く。サーバーの準備は、この裏で進む。
+fn open_window(app: &AppHandle, shell: &Arc<Shell>, port: u16, data: PathBuf, visible: bool) -> tauri::Result<WebviewWindow> {
+    splash::begin();
+    let shell = shell.clone();
     let (nav, pop) = (app.clone(), app.clone());
     let outside = |app: &AppHandle, u: &Url| {
         if may_open_outside(u.scheme()) {
@@ -230,14 +247,16 @@ fn open_window(app: &AppHandle, server: &Server, visible: bool) -> tauri::Result
             let _ = app.opener().open_url(u.as_str(), None::<&str>);
         }
     };
-    WebviewWindowBuilder::new(app, "main", WebviewUrl::External(start))
+    WebviewWindowBuilder::new(app, "main", WebviewUrl::CustomProtocol(splash::url()))
         .title(TITLE)
         .inner_size(1600.0, 1000.0)
         .min_inner_size(1100.0, 700.0)
         .maximized(true)
         .visible(visible)
         .background_color(tauri::window::Color(0xfb, 0xfb, 0xfa, 0xff))
-        .data_directory(server.home.join("webview"))
+        .data_directory(data)
+        // 題名の帯（16pt）とタスクバー（24pt）の両方に使われる。どちらへも縮めるだけで済む大きさ
+        .icon(icon(32.0))?
         // Tauri がドラッグ＆ドロップを横取りすると、画面の中の並べ替えやファイル落としが効かなくなる
         .disable_drag_drop_handler()
         .on_navigation(move |u| {
@@ -254,12 +273,12 @@ fn open_window(app: &AppHandle, server: &Server, visible: bool) -> tauri::Result
             NewWindowResponse::Deny
         })
         .on_page_load(move |w, p| {
-            if p.event() == PageLoadEvent::Finished && p.url().path() == "/" {
-                let _ = w.eval(&again);
+            // ログインの頁に戻ってしまったら（印が切れた）、鍵で開き直す。この窓は、いつもサーバー本体として開く
+            if let (PageLoadEvent::Finished, "/", Some(site)) = (p.event(), p.url().path(), shell.site.get()) {
+                let _ = w.eval(format!("if(document.querySelector('[data-login]'))location.replace({})", json!(site.url())));
             }
         })
-        .build()?;
-    Ok(())
+        .build()
 }
 
 /// 5 秒ごとに、新しい知らせ（抽出の失敗など）を通知へ出し、通知領域の文を、いまの様子にする。
@@ -290,10 +309,12 @@ fn serve(app: &AppHandle, shell: &Arc<Shell>, o: Options, home: PathBuf) -> Resu
             });
         })
     };
+    let window = open_window(app, shell, o.port, home.join("webview"), !o.tray).map_err(|e| format!("窓を開けません: {e}"))?;
     let server = Server::start(&o, home, asked)?;
     let _ = shell.core.set(server.site.core.clone());
     let _ = shell.site.set(server.site.clone());
-    open_window(app, &server, !o.tray).map_err(|e| format!("窓を開けません: {e}"))?;
+    let start = Url::parse(&server.site.url()).map_err(|e| e.to_string())?;
+    window.navigate(start).map_err(|e| format!("画面を開けません: {e}"))?;
     match build_tray(app, shell, server.site.clone()) {
         Ok(t) => {
             let _ = shell.tray.set(t);
@@ -376,6 +397,7 @@ pub fn run(o: Result<Options, String>) -> ExitCode {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .register_uri_scheme_protocol(splash::SCHEME, |_, _| splash::page())
         .on_window_event(move |w, e| {
             if let (WindowEvent::CloseRequested { api, .. }, false) = (e, closing.quitting.load(Ordering::SeqCst)) {
                 api.prevent_close();
@@ -437,7 +459,13 @@ mod tests {
     #[test]
     fn only_this_server_is_shown_in_the_window() {
         let at = |s: &str| is_inside(&Url::parse(s).unwrap(), 5031);
-        for ok in ["http://127.0.0.1:5031/", "http://127.0.0.1:5031/server/ui.js", "about:blank", "blob:http://127.0.0.1:5031/x"] {
+        for ok in [
+            "splash://localhost/",
+            "http://127.0.0.1:5031/",
+            "http://127.0.0.1:5031/server/ui.js",
+            "about:blank",
+            "blob:http://127.0.0.1:5031/x",
+        ] {
             assert!(at(ok), "{ok}");
         }
         for ng in ["http://127.0.0.1:80/", "http://127.0.0.1.evil.example:5031/", "https://example.com/", "file:///C:/x.html"] {
