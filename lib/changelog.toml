@@ -15,6 +15,15 @@ summary = "SymNaviA.dll が公開する関数・定数・呼び出し順序の�
 source = "Navigator Visual Basic Interface API 9.6.0 / FUJITSU Interstage Navigator Server V9.4.1"
 
 [[release]]
+version = "2.267.0"
+date = "2026-12-27"
+title = "使っている部品の脆弱性の確認と更新"
+notes = [
+  "【部品の更新】使っている部品を、公開されている脆弱性の一覧（RustSec）と突き合わせ、当たった 3 つ（ZIP の読み書き zip・アドレスの読み取り url・Cookie の読み書き cookie）を、直った版へ上げた。どれも、問題の起きる使い方はしていなかった。",
+  "【そのほか】動きの正しさに注意の出ていた部品（tokio・tao・rustix）と、作者が取り下げた版の部品も新しくした。画面と操作は変わらない。",
+]
+
+[[release]]
 version = "2.266.0"
 date = "2026-12-27"
 title = "データマップ（種類・大きさ・頻度）"

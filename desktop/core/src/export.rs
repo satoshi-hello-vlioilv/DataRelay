@@ -397,10 +397,9 @@ fn header_columns(sheet: &str) -> usize {
 pub fn verify_xlsx_direct(dst: &Path, expected_columns: usize) -> R<()> {
     let file = std::fs::File::open(dst).map_err(|e| ExportErr::Fail(e.to_string()))?;
     let mut z = zip::ZipArchive::new(file).map_err(|e| ExportErr::Fail(e.to_string()))?;
-    let names: Vec<String> = z.file_names().map(String::from).collect();
     let missing: Vec<&str> = ["[Content_Types].xml", "xl/workbook.xml", "xl/worksheets/sheet1.xml"]
         .into_iter()
-        .filter(|n| !names.iter().any(|x| x == n))
+        .filter(|n| z.index_for_name(n).is_none())
         .collect();
     if !missing.is_empty() {
         let list = missing.iter().map(|m| format!("'{m}'")).collect::<Vec<_>>().join(", ");

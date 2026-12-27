@@ -297,7 +297,7 @@ fn read_pack(zip: &Path) -> Made<Pack> {
         return Err("これはデスクトップ版（2.257.0 まで）の ZIP です。2.261.0 より新しい DataRelay_v….zip を選んでください".into());
     }
     // GitHub が自動で並べる「Source code (zip)」。名前が似ているので、取り違えたと分かるように言う
-    if z.file_names().any(|n| n.ends_with("/desktop/Cargo.toml")) {
+    if z.file_names().flatten().any(|n| n.ends_with("/desktop/Cargo.toml")) {
         return Err("これはプログラムの元（Source code）の ZIP です。DataRelay_v….zip を選んでください".into());
     }
     let shapes = [(PREFIX, EXE), (OLD_PREFIX, OLD_EXE)];
