@@ -15,14 +15,14 @@ function big() {
   const run = arc(262, 142, -66, 14), ramp = (id, a, b, to = 'x2="1" y2="1"') => `<linearGradient id="${id}" ${to}><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>`;
   return svg(512, `<defs>${ramp('g', '#4a69cb', '#1a2a63', 'x1=".15" y1="0" x2=".85" y2="1"')}${ramp('w', '#fff', '#d8e3fc')}${ramp('i', '#c9d7f9', '#809be5')}${ramp('o', '#ffb066', '#f06a17')}<radialGradient id="l" cx=".22" cy=".06" r=".85"><stop stop-color="#fff" stop-opacity=".2"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient><linearGradient id="e" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".42"/><stop offset=".35" stop-color="#fff" stop-opacity=".05"/><stop offset="1" stop-color="#fff" stop-opacity=".08"/></linearGradient>${cut(512, run, 76)}</defs>`
     + `<rect x="16" y="16" width="480" height="480" rx="112" fill="url(#g)"/><rect x="16" y="16" width="480" height="480" rx="112" fill="url(#l)"/><rect x="18" y="18" width="476" height="476" rx="110" fill="none" stroke="url(#e)" stroke-width="4"/>`
-    + `<path d="${lane(128, 262, 142)}" fill="none" stroke="url(#w)" stroke-width="52" stroke-linejoin="round" mask="url(#m)"/><path d="M209 211h72a11 11 0 0 1 0 22h-72a11 11 0 0 1 0-22zM209 245h96a11 11 0 0 1 0 22h-96a11 11 0 0 1 0-22zM209 279h72a11 11 0 0 1 0 22h-72a11 11 0 0 1 0-22z" fill="url(#i)"/><path d="${run}" fill="none" stroke="url(#o)" stroke-width="52" stroke-linecap="round"/>`);
+    + `<path d="M128 88H262A168 168 0 0 1 262 424H128A26 26 0 0 1 102 398V114A26 26 0 0 1 128 88ZM166 140A12 12 0 0 0 154 152V360A12 12 0 0 0 166 372H262A116 116 0 0 0 262 140Z" fill="url(#w)" mask="url(#m)"/><path d="M209 211h72a11 11 0 0 1 0 22h-72a11 11 0 0 1 0-22zM209 245h96a11 11 0 0 1 0 22h-96a11 11 0 0 1 0-22zM209 279h72a11 11 0 0 1 0 22h-72a11 11 0 0 1 0-22z" fill="url(#i)"/><path d="${run}" fill="none" stroke="url(#o)" stroke-width="52" stroke-linecap="round"/>`);
 }
 
 /** px の原寸。線の太さ t と上下の余り m は整数の画素にする。 */
 function small(px) {
   const t = Math.round(px / 7.5), m = Math.round(px * .19), left = Math.round(px * .22), r = (px - 2 * m - t) / 2, c = px - Math.round(px * .17) - t / 2 - r;
   at.y = px / 2;
-  const run = arc(c, r, -56, 18);
+  const run = arc(c, r, -56, px > 20 ? 18 : 4); // ごく小さいときは、下の白い弧を長く残して D と読ませる
   return svg(px, `<defs>${cut(px, run, t * 1.55 + 1)}</defs><rect width="${px}" height="${px}" rx="${n(px * .22)}" fill="#3c58b4"/><path d="${lane(left + t / 2, c, r)}" fill="none" stroke="#fff" stroke-width="${t}" stroke-linejoin="round" mask="url(#m)"/><path d="${run}" fill="none" stroke="#ff8a35" stroke-width="${n(t * 1.15)}" stroke-linecap="round"/>`);
 }
 const master = px => px > 36 ? big() : small(px);

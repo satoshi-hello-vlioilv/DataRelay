@@ -16,12 +16,13 @@
 #boot .boot-slow{position:absolute;left:0;top:100%;margin-top:12px;font-size:14px;color:#656058;white-space:nowrap;visibility:hidden;animation:boot-late 0s calc(8s + var(--at)) forwards}
 /* 準備ができた: 棒が満ち、バトンが下の直線の手前（ゴール）まで走り切り、本画面が左から現れる。全部で 0.45 秒 */
 #boot.done .boot-run{transform:rotate(97deg)!important;transition:transform .3s cubic-bezier(.4,0,.5,1)}
+#boot.done .boot-text{opacity:0;transition:opacity .08s .14s}
 #boot.done .boot-state b{transform:none!important;transition:transform .16s ease-out}
 #boot.done{clip-path:inset(0 0 0 100%);transition:clip-path .3s .15s cubic-bezier(.6,0,.3,1)}
 @keyframes boot-late{to{visibility:visible}}
 @keyframes boot-run{from{transform:rotate(-26deg)}to{transform:rotate(62deg)}}
 @keyframes boot-bar{from{transform:scaleX(.12)}to{transform:scaleX(.94)}}
-@media(prefers-reduced-motion:reduce){#boot .boot-run,#boot .boot-state b{animation:none}#boot .boot-state b{transform:scaleX(.5)}#boot.done,#boot.done .boot-run,#boot.done .boot-state b{transition:none}}
+@media(prefers-reduced-motion:reduce){#boot .boot-run,#boot .boot-state b{animation:none}#boot .boot-state b{transform:scaleX(.5)}#boot.done,#boot.done .boot-text,#boot.done .boot-run,#boot.done .boot-state b{transition:none}}
 </style>
 <div id="boot" role="status"><div class="boot-text"><div class="boot-name"></div><p>決めた時刻に、決めた形で、次の人へ。</p><div class="boot-state"><i><b></b></i><span>設定を読み込んでいます</span></div><small class="boot-slow">いつもより時間がかかっています。このままお待ちください。</small></div>
 <svg class="boot-art" viewBox="0 0 1728 1200" preserveAspectRatio="xMaxYMid slice" aria-hidden="true"><defs>
