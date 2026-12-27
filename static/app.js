@@ -2322,7 +2322,13 @@ async function testNavigatorApi(){
   }
  }finally{hideWaiting();if(b)b.disabled=false}
 }
-$('#api-test').onclick=testNavigatorApi;setInterval(poll,1000);init().then(async()=>{poll();loadCommandQueue();loadLogin(true);try{
+$('#api-test').onclick=testNavigatorApi;setInterval(poll,1000);
+/* 起動画面（desktop/server/ui/splash.html）を下げる。動き終わったら画面から外して、返る */
+async function showScreen(){let b=$('#boot');if(!b)return;let moving=()=>b.getAnimations({subtree:true});
+ // 走っている途中の位置で止めてから、ゴールへ走らせる（止めないと、終わりの位置へ飛ぶ）
+ moving().forEach(a=>{a.commitStyles();a.cancel()});b.offsetWidth;b.classList.add('done');
+ await Promise.allSettled(moving().map(a=>a.finished));b.remove()}
+let shown;init().finally(()=>{shown=showScreen()}).then(async()=>{poll();loadCommandQueue();shown.then(()=>loadLogin(true));try{
  let d=await fetch('/api/navigator-api-status',{cache:'no-store'}).then(r=>r.json());
  renderDllRequirement(d.requirement);
  renderApiReadiness(d.readiness,d.cached?'前回の確認結果です。「いま確認する」で取り直せます。':'');

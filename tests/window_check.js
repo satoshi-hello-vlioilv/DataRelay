@@ -14,6 +14,10 @@
     for (let i = 0; i < 40 && painted !== '正常'; i++) { await sleep(250); painted = ($('#mon-state') || {}).textContent || ''; }
     ok('画面の監視欄が「正常」と出す', painted === '正常', painted);
 
+    // 起動画面は、読み込みのあと走り切ってから外れる（監視欄より、少しあと）
+    for (let i = 0; i < 40 && document.getElementById('boot'); i++) await sleep(250);
+    ok('起動画面が下がって、画面から外れている', !document.getElementById('boot'));
+
     // Navigator の接続情報（1.99.0）: 新しい置き場では未登録なので、初めて開いたときに登録を聞く。
     // 画面から保存すると「登録済み」と描き、パスワードはどの答えにも出ない。確かめたら消して元に戻す
     let asked = false;

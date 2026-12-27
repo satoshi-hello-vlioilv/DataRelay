@@ -31,6 +31,7 @@ mod roles;
 mod session;
 mod shell;
 mod site;
+mod splash;
 mod startup;
 mod take;
 mod update;
